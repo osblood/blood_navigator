@@ -10,6 +10,7 @@ pub enum Screen {
     Browser
     System
     Settings
+    Happ
 }
 
 @derive(Copy, Eq)
@@ -236,6 +237,7 @@ pub fn screen_title(screen: Screen) -> str {
         .Browser => "Browser"
         .System => "System Explorer"
         .Settings => "Settings"
+        .Happ => "Happ"
     }
 }
 

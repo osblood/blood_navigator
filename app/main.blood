@@ -251,12 +251,18 @@ impl ui.App<Msg> for Model {
     fn draw(s: Model, mut v: ui.View<Msg>) {
         let bg = ui.Style { bg: .Some(hero.ink(s.theme.background)) }
         v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(bg) }) { mut v =>
-            v.row("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                draw_sidebar(s, mut v)
-                v.col("workspace", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    draw_topbar(s, mut v)
-                    hero.separator(mut v, "top_sep", .Horizontal, s.theme)
-                    draw_stage(s, mut v)
+            if s.screen == .Happ {
+                v.scroll("happ_full", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(20.0) }) { mut v =>
+                    hflow_ui.render(s.hflow_rt, s.theme, mut v) { move ev => .HflowEvent { event: move ev } }
+                }
+            } else {
+                v.row("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    draw_sidebar(s, mut v)
+                    v.col("workspace", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                        draw_topbar(s, mut v)
+                        hero.separator(mut v, "top_sep", .Horizontal, s.theme)
+                        draw_stage(s, mut v)
+                    }
                 }
             }
             draw_overlays(s, mut v)
@@ -553,8 +559,30 @@ impl ui.App<Msg> for Model {
     }
 }
 
+priv fn parse_app_cli_arg(args: [str]) -> Option<str> {
+    let i: u64 = 0
+    while i < args.len() {
+        let a = args[i]
+        if a == "--app" {
+            if i + 1 < args.len() {
+                return .Some(args[i + 1].clone())
+            }
+            return .None
+        }
+        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--books" || a == "--book" {
+            i += 2
+            continue
+        }
+        if !a.starts_with("-") && a.ends_with(".hflow") {
+            return .Some(a.clone())
+        }
+        i += 1
+    }
+    .None
+}
+
 priv fn parse_books_cli_arg(args: [str]) -> Option<str> {
-    let i: u64 = 1
+    let i: u64 = 0
     while i < args.len() {
         let a = args[i]
         if a == "--books" || a == "--book" {
@@ -563,11 +591,11 @@ priv fn parse_books_cli_arg(args: [str]) -> Option<str> {
             }
             return .None
         }
-        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" {
+        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--app" {
             i += 2
             continue
         }
-        if !a.starts_with("-") {
+        if !a.starts_with("-") && !a.ends_with(".hflow") {
             return .Some(a.clone())
         }
         i += 1
@@ -585,7 +613,7 @@ priv fn write_cli_line(msg: str) -> u8 needs { std.sys.Stdio } {
 }
 
 priv fn maybe_handle_external_launch_cli(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let i: u64 = 1
+    let i: u64 = 0
     while i < args.len() {
         let a = args[i]
         if a == "--open-office" {
@@ -612,6 +640,29 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if maybe_handle_external_launch_cli(args.view_of()) is .Some(code) {
             return code
+        }
+        let cli_app_path = parse_app_cli_arg(args.view_of())
+        let cli_app_rt: Option<hflow_ui.Runtime> = if cli_app_path is .Some(p) {
+            let src = std.sys.Fs.read_text(p) catch {
+                std.sys.IoError { .. } => {
+                    std.sys.Stdio.eprintln("blood_navigator: could not read $p")
+                    ""
+                }
+                std.Malformed { .. } => {
+                    std.sys.Stdio.eprintln("blood_navigator: invalid UTF-8 in $p")
+                    ""
+                }
+            }
+            if !src.is_empty() {
+                match hflow_ui.Runtime.from_source(src) {
+                    .Ok(rt) => .Some(move rt)
+                    .Err(_) => .None
+                }
+            } else {
+                .None
+            }
+        } else {
+            .None
         }
         let cli_books_path = parse_books_cli_arg(args.view_of())
         let cli_books: Option<books.Library> = if cli_books_path is .Some(p) {
@@ -644,7 +695,10 @@ pub fn main() -> u8 {
             scenes,
         ) { o =>
             let m = Model.for_scene(o, router.clone())
-            if cli_books is .Some(lib) {
+            if cli_app_rt is .Some(rt) {
+                m.hflow_rt = rt.clone()
+                m.screen = .Happ
+            } else if cli_books is .Some(lib) {
                 m.books = lib.clone()
                 if o.scene.is_empty() || o.scene == "desktop" {
                     m.screen = .Books

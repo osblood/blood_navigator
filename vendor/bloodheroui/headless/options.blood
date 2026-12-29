@@ -182,7 +182,7 @@ pub fn Options.parse(args: [str], default_scene: str) -> Options fails { Error }
             "--strip" => o.strip = value.clone()
             "--script" => o.script = value.clone()
             "--trace" => o.trace = value.clone()
-            "--books" | "--book" => ()
+            "--books" | "--book" | "--app" => ()
             _ => fail Error { message: "Unknown argument $flag" }
         }
     }
