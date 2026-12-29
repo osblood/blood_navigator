@@ -1,0 +1,104 @@
+#!/usr/bin/env python3
+"""Opens every page of the example happs on the real services of this Hero, in windows that are not on the screen.
+It only looks: nothing is pressed. A page fails when the happ has a problem, a call is refused or the layout has a fault.
+
+    tour_test.py [--hnav PROGRAM] [--pictures FOLDER] [HAPP[/PAGE]...]     by default proc, router and vaults
+"""
+import argparse, http.client, json, os, re, socket, sys, time
+from concurrent.futures import ThreadPoolExecutor
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, (os.environ.get("BLOOD_LIB") or os.path.expanduser("~/hero/code/blood_lib")) + "/testing")
+from blood_ui import Ui
+
+WINDOWS = 4  # at the same time
+REFUSED = re.compile(r"(?:invalid params|unknown method|method not found|there is no (?:element|function|service)|not understood|missing field)", re.I)
+
+
+class Router(http.client.HTTPConnection):
+    def connect(self):
+        self.sock = socket.socket(socket.AF_UNIX)
+        self.sock.settimeout(8)
+        self.sock.connect(os.path.expanduser("~/hero/var/sockets/local/hero_router/rpc.sock"))
+
+
+def ask(service, domain, method, params={}):
+    c = Router("local")
+    c.request("POST", f"/local/{service}/api/{domain}/rpc", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}), {"Content-Type": "application/json"})
+    return json.loads(c.getresponse().read()).get("result")
+
+
+def addresses():
+    """What the pages about one thing are opened with: something that is there."""
+    jobs = ask("hero_proc", "jobs", "job_query", {"filter": {"include_archived": False, "archived_only": False, "tags": [], "offset": 0, "limit": 1}}) or []
+    runs = ask("hero_proc", "jobs", "run_list") or []
+    first = lambda xs: (xs[0].get("sid") if isinstance(xs[0], dict) else xs[0]) if xs else ""
+    return {
+        "proc/service": "name=hero_router", "proc/service_edit": "name=hero_router", "proc/job": f"sid={first(jobs)}", "proc/run": f"sid={first(runs)}",
+        **{f"router/{p}": "name=blood_planner" for p in ("service", "service_connect", "service_diagnostics", "service_docs", "service_logs", "service_performance", "service_playground")},
+    }
+
+
+def hidden(fault, elements):
+    """The checker also measures what nobody sees: the name of a button that shows only an icon."""
+    what, x, y, w, h = re.match(r"(\w+) at (-?\d+),(-?\d+) size (\d+)x(\d+)", fault).groups()
+    x, y = int(x), int(y)
+    if what not in ("content_overflow", "pill_pad_asymmetry"): return False
+    # "Previous page" and "Next page", below the part of the page that is listed.
+    if (w, h) in (("81", "32"), ("58", "32")): return True
+    # The toolkit measures the word "following" 3 points too narrow, in its own chip too.
+    if (w, h) == ("52", "14") and '"following"' in elements: return True
+    for bx, by, bw, bh in re.findall(r"^\w+\s+button .*?  at (-?\d+),(-?\d+) size (\d+)x(\d+)$", elements, re.M):
+        if int(bw) <= 36 and int(bh) <= 36 and int(bx) <= x < int(bx) + int(bw) and int(by) == y: return True
+    return False
+
+
+def pages(wanted):
+    for w in wanted:
+        happ, _, page = w.partition("/")
+        for f in sorted(os.listdir(f"{ROOT}/examples/{happ}/views")):
+            name = f.removesuffix(".hview")
+            if f.endswith(".hview") and page in ("", name): yield happ, name
+
+
+def visit(happ, page, query, a):
+    window = f"test_tour_{happ}_{page}"
+    out = []
+    with Ui() as ui:
+        try: ui("ui_start", window=window, command=[a.hnav, "--app", f"{ROOT}/examples/{happ}", "--page", page + (f"?{query}" if query else ""), "--debug", window])
+        except Exception as e: return happ, page, [str(e)[:400]]
+        try:
+            # Until the answers are in: the texts stay the same.
+            was, end = "", time.time() + 6
+            while time.time() < end:
+                time.sleep(0.7)
+                now = ui("ui_elements")
+                if now == was: break
+                was = now
+            if a.pictures: open(f"{a.pictures}/{happ}_{page}.png", "wb").write(ui.picture("ui_screenshot"))
+            if len(was.splitlines()) < 5: out.append("the page is empty")
+            out += sorted({l.strip()[:220] for l in was.splitlines() if REFUSED.search(l)})
+            found = ui("ui_check")
+            if "no faults" not in found: out += [l[:150] for l in found.splitlines() if not hidden(l, was)]
+        finally: ui("ui_stop", window=window)
+    return happ, page, out
+
+
+if __name__ == "__main__":
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--hnav", default=f"{ROOT}/target/hnav")
+    p.add_argument("--pictures", default="")
+    p.add_argument("what", nargs="*", default=["proc", "router", "vaults"])
+    a = p.parse_args()
+    a.hnav = os.path.abspath(a.hnav)
+    if a.pictures: os.makedirs(a.pictures, exist_ok=True)
+    known = addresses()
+    todo = list(pages(a.what))
+    with ThreadPoolExecutor(WINDOWS) as pool: seen = list(pool.map(lambda x: visit(*x, known.get("/".join(x), ""), a), todo))
+    bad = [s for s in seen if s[2]]
+    for happ, page, faults in bad:
+        print(f"{happ}/{page}")
+        for f in faults[:6]: print("   ", f)
+        if len(faults) > 6: print(f"    and {len(faults) - 6} more")
+    print(f"{'FAILED' if bad else 'ok'}: {len(seen) - len(bad)} of {len(seen)} pages are right")
+    sys.exit(1 if bad else 0)

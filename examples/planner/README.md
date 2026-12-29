@@ -1,19 +1,25 @@
-# Blood Planner — Pure `.hflow` Port (`examples/planner/`)
+# Planner
 
-This example ports the full [`blood_planner`](https://forge.ourworld.tf/blood_code/blood_planner) desktop UI into **pure declarative `.hflow` views** running natively on `blood_navigator`'s `hflow_ui` engine + **BloodHeroUI**.
+The planner as a happ: the same screens as the native `blood_planner`, written in hview, on the live service.
 
-## Views
+```bash
+hnav --app ~/hero/code/blood_navigator/examples/planner
+```
 
-| File | Mirrors `blood_planner/desktop/` |
+| File | What is in it |
 |---|---|
-| `planner.hflow` | Unified multi-page Blood Planner workspace (Today, Projects, To-dos, Board, Plan & SWOT, People & Money) |
-| `today.hflow` | Today triage: overdue, at-risk, waiting items, and personal to-do list |
-| `board.hflow` | Project Overview & Kanban Board with live card filters and sprint progress |
-| `swot.hflow` | Milestones, Gantt timeline, 4-quadrant SWOT, and Risk Heatmap |
-| `finance.hflow` | People capacity & Money (budgets, costs, revenue bar/line/donut charts) |
+| `views/main.hview` | The window: which page shows, the shortcuts and the search |
+| `widgets/data.hview` | What is asked of the service, and how it is sorted and counted |
+| `widgets/sidebar.hview` | Pages and projects on the left |
+| `widgets/pages.hview` | Today, Projects, To-dos |
+| `widgets/project.hview` | The head and tabs of one project, its overview and its people |
+| `widgets/board.hview` | The board, with cards that are dragged |
+| `widgets/plan.hview` | Milestones, SWOT and risks |
+| `widgets/money.hview` | Budget, costs and revenue |
+| `widgets/editor.hview` | The panel in which a card is written |
+| `widgets/parts.hview` | Small pieces that all of them use |
 
-## Performance & Architecture
+`python3 examples/test/planner_test.py` does with it what the test of the native planner does.
 
-Every `.hflow` view is parsed once into a compact Blood AST (`hflow_ui.parse`), initialized into `hflow_ui.Runtime`, and rendered directly to native GPU BloodHeroUI calls — zero HTML, zero CSS DOM, zero JavaScript interpreter.
-
-See `hflow_ui/hflow_ui_tests.blood` (`planner_hflow_benchmark`) for measured parse, init, and frame redraw timings.
+The `.hflow` files are older samples of `hflow_ui`, another language, with fixed data. They are not the planner; the
+test `hflow_ui/planner_bench_tests.blood` measures with them.

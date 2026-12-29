@@ -1,0 +1,166 @@
+/// `DagGraph`: what depends on what, drawn from what runs first to what runs after it.
+namespace happ
+
+pub const DAG_W: f32 = 190.0
+pub const DAG_H: f32 = 54.0
+priv const RANK_GAP: f32 = 72.0
+priv const ROW_GAP: f32 = 16.0
+priv const SMALLEST: f32 = 0.35
+priv const LARGEST: f32 = 2.0
+
+/// Where each node lies, and how large the whole is.
+pub struct Placed { pub at: Vec<(f32, f32)>, pub w: f32, pub h: f32 }
+
+/// Nodes in columns by what they wait for, ordered so that few edges cross. Those without an edge stand in rows under them.
+pub fn placed(count: u64, ways: Vec<(u64, u64)>, wide: f32) -> Placed {
+    let at = Vec.filled<(f32, f32)>(count, (0.0, 0.0))
+    let tied = Vec.filled<bool>(count, false)
+    for (x, y) in ways { tied[x] = true; tied[y] = true }
+    let rank = Vec.filled<u64>(count, 0)
+    // As many turns as there can be ranks: a circle ends there too.
+    for _ in 0..std.num.min(count, 24) { for (x, y) in ways { if rank[y] < rank[x] + 1 && rank[x] < 24 { rank[y] = rank[x] + 1 } } }
+    let cols: Vec<Vec<u64>> = []
+    for j in 0..count { if !tied[j] { continue }; while cols.len() <= rank[j] { cols.push([]) }; cols[rank[j]].push(j) }
+    let place = Vec.filled<f64>(count, 0.0)
+    for c in cols { for r in 0..c.len() { place[c[r]] = r.to_f64() - c.len().to_f64() * 0.5 } }
+    for turn in 0..6 {
+        for step in 0..cols.len() {
+            let c = if turn % 2 == 0 { step } else { cols.len() - 1 - step }
+            let want = place.clone()
+            for j in cols[c] {
+                let (sum, n) = (0.0f64, 0.0f64)
+                for (x, y) in ways { if y == j && turn % 2 == 0 { sum += place[x]; n += 1.0 }; if x == j && turn % 2 == 1 { sum += place[y]; n += 1.0 } }
+                if n > 0.0 { want[j] = sum / n }
+            }
+            cols[c].sort_by { a, b => if want[a] < want[b] { .Less } else if want[a] > want[b] { .Greater } else { a.cmp(b) } }
+            let k = cols[c].len()
+            for r in 0..k { place[cols[c][r]] = r.to_f64() - k.to_f64() * 0.5 }
+        }
+    }
+    let most: u64 = 0
+    for c in cols { most = std.num.max(most, c.len()) }
+    let high = if most > 0 { most.to_f32() * (DAG_H + ROW_GAP) - ROW_GAP } else { 0.0 }
+    let whole = if cols.len() > 0 { cols.len().to_f32() * (DAG_W + RANK_GAP) - RANK_GAP } else { 0.0 }
+    for c in 0..cols.len() {
+        let top = (high - cols[c].len().to_f32() * (DAG_H + ROW_GAP) + ROW_GAP) * 0.5
+        for r in 0..cols[c].len() { at[cols[c][r]] = (c.to_f32() * (DAG_W + RANK_GAP), top + r.to_f32() * (DAG_H + ROW_GAP)) }
+    }
+    let alone: Vec<u64> = []
+    for j in 0..count { if !tied[j] { alone.push(j) } }
+    if alone.len() == 0 { return Placed { at, w: whole, h: high } }
+    let across = std.num.max(1, std.f32.floor((std.f32.max(wide, whole) + ROW_GAP) / (DAG_W + ROW_GAP)).to_u64())
+    let across = std.num.min(across, alone.len())
+    let under = if high > 0.0 { high + 40.0 } else { 0.0 }
+    for j in 0..alone.len() { at[alone[j]] = ((j % across).to_f32() * (DAG_W + ROW_GAP), under + (j / across).to_f32() * (DAG_H + ROW_GAP)) }
+    Placed { at, w: std.f32.max(whole, across.to_f32() * (DAG_W + ROW_GAP) - ROW_GAP), h: under + ((alone.len() + across - 1) / across).to_f32() * (DAG_H + ROW_GAP) - ROW_GAP }
+}
+
+/// What part of a graph shows: how large, and the point of it in the middle of the box.
+@derive(Copy)
+priv struct Sight { zoom: f32, x: f32, y: f32 }
+
+priv fn touches(on: Option<u64>, x: u64, y: u64) -> bool { if on is .Some(o) { o == x || o == y } else { false } }
+
+priv fn dag(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let key = a.rt.nodes[i].key
+    let names = a.rt.p.syms
+    let list = a.rt.get(i, "pos")
+    let edges = a.rt.get(i, "edges")
+    let count = a.rt.h.span(list).n
+    let box_h = if a.looks[i].h > 0.0 { a.looks[i].h } else { 420.0 }
+    if count == 0 {
+        v.col_ix(key, ui.Box { w: .Fixed(w), min_h: 120.0, justify: .Center, align: .Center, style: v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 12.0 }) }) { mut v => if a.rt.nodes[i].first > 0 { stacked(a, n, i, w, false, mut v) } else { hero.text(mut v, "none", "Nothing to show", t, hero.Text { size: 13.0, muted: true }) } }
+        return
+    }
+    let ids: Vec<str> = []
+    for j in 0..count { ids.push(a.rt.show(a.rt.h.field(a.rt.h.at(list, j), names.find_id("id")))) }
+    let ways: Vec<(u64, u64)> = []
+    for j in 0..a.rt.h.span(edges).n {
+        let e = a.rt.h.at(edges, j)
+        if spot(ids, of(a, e, "from")) is .Some(x) && spot(ids, of(a, e, "to")) is .Some(y) { if x != y { ways.push((x, y)) } }
+    }
+    let p = placed(count, ways, w - 40.0)
+    let on = spot(ids, a.rt.text(i, "selected"))
+    let focus = spot(ids, a.rt.text(i, "focus"))
+    let m = a.rt.mem_of.lookup(key) ?? 0
+    let whole = std.f32.clamp(std.f32.min((w - 32.0) / p.w, (box_h - 32.0) / p.h), SMALLEST, 1.0)
+    let sight = Sight { zoom: whole, x: p.w * 0.5, y: p.h * 0.5 }
+    // One that is looked for is shown large enough to read, in the middle.
+    if focus is .Some(f) { if whole < 0.8 { sight = Sight { zoom: 0.8, x: p.at[f].0 + DAG_W * 0.5, y: p.at[f].1 + DAG_H * 0.5 } } }
+    if a.rt.mems[m].zoom > 0.0 { sight = Sight { zoom: a.rt.mems[m].zoom, x: a.rt.mems[m].x, y: a.rt.mems[m].y } }
+    let f = sight.zoom
+    let (dx, dy) = (w * 0.5 - sight.x * f, box_h * 0.5 - sight.y * f)
+    let g = v.open_col_ix(key, ui.Box { w: .Fixed(w), gap: 8.0 })
+    let s = v.open_stack("s", ui.Box { w: .Fixed(w), h: .Fixed(box_h), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 12.0, clip_children: true }) })
+    // The ground: dragged or rolled, the graph moves with it.
+    v.row("ground", ui.Box { w: .Fixed(w), h: .Fixed(box_h), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut _v => () }
+    v.on_input { move e =>
+        match e.kind {
+            .Wheel { dx: wx, dy: wy, precise } => {
+                let k: f32 = if precise { 1.0 } else { 40.0 }
+                if e.mods.cmd || e.mods.ctrl { let z = std.f32.clamp(f * (if wy > 0.0 { 0.92 } else { 1.08 }), SMALLEST, LARGEST); return .Send(.Sight { key, zoom: z, x: sight.x, y: sight.y }) }
+                if p.w * f <= w && p.h * f <= box_h { return .Pass }
+                .Send(.Sight { key, zoom: f, x: std.f32.clamp(sight.x + wx * k / f, 0.0, p.w), y: std.f32.clamp(sight.y + wy * k / f, 0.0, p.h) })
+            }
+            _ => .Pass
+        }
+    }
+    v.on_drag { e => if e.kind == .Move { .Some(.Sight { key, zoom: f, x: std.f32.clamp(sight.x - e.dx / f, 0.0, p.w), y: std.f32.clamp(sight.y - e.dy / f, 0.0, p.h) }) } else { .None } }
+    v.describe_label("Graph")
+    let (quiet, clear) = (hero.ink(hero.core.soft_mix(t.muted, 0.85)), hero.ink(t.foreground))
+    let faint = hero.ink(hero.core.soft_mix(t.muted, 0.25))
+    v.canvas_static_styled("ways", ui.Size { w, h: box_h }, v.style(ui.Style { overlay: false, blocks_input: false })) { mut c =>
+        for (x, y) in ways {
+            let ((ax, ay), (bx, by)) = (p.at[x], p.at[y])
+            let (x1, y1) = (dx + (ax + DAG_W) * f, dy + (ay + DAG_H * 0.5) * f)
+            let (x2, y2) = (dx + bx * f, dy + (by + DAG_H * 0.5) * f)
+            let ink = if on is .None { quiet } else if touches(on, x, y) { clear } else { faint }
+            let bend = std.f32.max(18.0 * f, std.f32.abs(x2 - x1) * 0.5)
+            let tip = 8.0 * f
+            c.cubic_bezier(ui.canvas.Pt { x: x1, y: y1 }, ui.canvas.Pt { x: x1 + bend, y: y1 }, ui.canvas.Pt { x: x2 - tip - bend, y: y2 }, ui.canvas.Pt { x: x2 - tip, y: y2 }, ui.canvas.StrokeStyle { ink, width: if touches(on, x, y) { 2.0 } else { 1.4 } })
+            c.tri_solid(ui.canvas.Pt { x: x2, y: y2 }, ui.canvas.Pt { x: x2 - tip, y: y2 - tip * 0.55 }, ui.canvas.Pt { x: x2 - tip, y: y2 + tip * 0.55 }, ink, 0u32)
+        }
+    }
+    let act = a.rt.does(i, "@select")
+    for j in 0..count {
+        let x = a.rt.h.at(list, j)
+        let (px, py) = (dx + p.at[j].0 * f, dy + p.at[j].1 * f)
+        if px + DAG_W * f < 0.0 || py + DAG_H * f < 0.0 || px > w || py > box_h { continue }
+        let (label, sub, state, tone) = (of(a, x, "label"), of(a, x, "sub"), of(a, x, "state"), of(a, x, "tone"))
+        if label == "" { label = ids[j].clone() }
+        let c: hero.core.Color = if tone != "" { color_of(tone) } else { match std.text.lower(state) { "running" | "ok" | "succeeded" | "up" => .Success, "failed" | "error" | "down" => .Danger, "waiting" | "queued" | "pending" => .Warning, _ => .Default } }
+        let here = if on is .Some(o) { o == j } else { false }
+        let ground = if here { hero.core.mix(t.surface, t.accent, 0.18) } else { t.surface }
+        let place = v.open_col_ix(j, ui.Box { w: .Fixed(px + DAG_W * f), pad: ui.Insets { left: px, top: py }, style: v.style(ui.Style { blocks_input: false }) })
+        let b = v.style(ui.Style { bg: .Some(hero.ink(ground)), hover_bg: .Some(hero.ink(t.surface_hover())), border: .Some(hero.ink(if here { t.accent } else { t.border })), border_w: if here { 2.0 } else { 1.0 }, radius: 9.0 * f, blocks_input: true, clip_children: true })
+        v.row("b", ui.Box { w: .Fixed(DAG_W * f), h: .Fixed(DAG_H * f), style: b }) { mut v =>
+            v.rect("edge", ui.Box { w: .Fixed(4.0 * f), h: .Fill, style: v.style(ui.Style { bg: .Some(hero.ink(if c == .Default { t.muted } else { t.role(c).color })) }) })
+            v.col("in", ui.Box { w: .Fixed((DAG_W - 4.0) * f), h: .Fill, pad: sides(9.0 * f, 4.0 * f), justify: .Center, gap: 2.0 * f }) { mut v =>
+                let font = ui.Font { size_pt: 13.0 * f, face: ui.FACE_MEDIUM, explicit_face: true }
+                let room = (DAG_W - 24.0) * f
+                hero.text(mut v, "l", fit(mut v, label, font, room), t, hero.Text { size: 13.0 * f, face: ui.FACE_MEDIUM })
+                v.row("u", ui.Box { gap: 6.0 * f, align: .Center }) { mut v =>
+                    let small = ui.Font { size_pt: 11.5 * f, face: ui.FACE_MEDIUM, explicit_face: true }
+                    if state != "" { hero.text(mut v, "state", fit(mut v, state, small, room), t, hero.Text { size: 11.5 * f, face: ui.FACE_MEDIUM, color: .Some(if c == .Default { t.muted } else { t.soft_foreground(c) }) }) }
+                    let left = room - (if state == "" { 0.0 } else { v.measure_text(state, small) + 8.0 * f })
+                    if sub != "" && left > 20.0 * f { hero.text(mut v, "sub", fit(mut v, sub, ui.Font { size_pt: 11.5 * f, explicit_face: true }, left), t, hero.Text { size: 11.5 * f, muted: true }) }
+                }
+            }
+        }
+        v.on_click(.Say { act, text: ids[j].clone() })
+        v.describe_click_label(if state == "" { label } else { "$label, $state" })
+        v.end(move place)
+    }
+    v.end(move s)
+    v.row("foot", ui.Box { w: .Fixed(w), gap: 6.0, align: .Center }) { mut v =>
+        let legend = a.rt.nodes[i].first
+        if legend > 0 { one(a, n, legend, std.f32.max(60.0, std.f32.min(w - 180.0, n[legend])), false, mut v) }
+        v.spacer("room", .Fill, .Hug)
+        hero.button(mut v, "less", "Smaller", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Minus), icon_only: true, disabled: f <= SMALLEST }, .Sight { key, zoom: std.f32.clamp(f / 1.25, SMALLEST, LARGEST), x: sight.x, y: sight.y })
+        hero.text(mut v, "size", "${(f * 100.0 + 0.5).to_u64()} %", t, hero.Text { size: 12.5, muted: true })
+        hero.button(mut v, "more", "Larger", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Plus), icon_only: true, disabled: f >= LARGEST }, .Sight { key, zoom: std.f32.clamp(f * 1.25, SMALLEST, LARGEST), x: sight.x, y: sight.y })
+        hero.button(mut v, "fit", "Fit", t, hero.Button { variant: .Tertiary, size: .Sm }, .Sight { key, zoom: 0.0, x: 0.0, y: 0.0 })
+    }
+    v.end(move g)
+}

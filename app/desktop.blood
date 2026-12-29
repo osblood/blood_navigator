@@ -187,6 +187,14 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     .LaunchExternalApp { app: "blood_planner", file: .None },
                 )
             }
+            // The happs of `examples/`, on the live services: each in a window of its own.
+            v.row("happs_btns", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                hero.card_description(mut v, "Happs:", t)
+                let happs: [(str, str, hero.theme.IconName); 5] = [("planner", "Planner", .Sparkles), ("proc", "Processes", .Activity), ("router", "Router", .Server), ("terminal", "Terminal", .Terminal), ("vaults", "Vaults", .Folder)]
+                for (name, label, icon) in happs {
+                    hero.button(mut v, "happ_$name", label, t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(icon) }, .LaunchExternalApp { app: "happ:$name", file: .None })
+                }
+            }
         }
 
         // Pinned h-apps & surfaces launcher
@@ -214,8 +222,8 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     mut v,
                     TileSpec {
                         key: "app_planner"
-                        title: "Blood Planner"
-                        subtitle: "Projects, sprint milestones, burn-up, and SWOT in .hflow."
+                        title: "Planner sample"
+                        subtitle: "A sketch of the planner in .hflow. The real one is under Happs."
                         tag: ".hflow"
                         icon: .Sparkles
                         color: .Accent

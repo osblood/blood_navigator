@@ -398,7 +398,7 @@ test "load_from_path gracefully handles missing directory" {
 
 test "load_from_path loads real repo docs directory" {
     provide { std.sys.SystemFs } {
-        let lib = load_from_path("/home/builder/hero/code/blood_navigator/docs")
+        let lib = load_from_path("docs")
         assert lib.mode == .Catalog
         assert !lib.books.is_empty()
         assert !lib.books[0].chapters.is_empty()

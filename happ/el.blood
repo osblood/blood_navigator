@@ -1,0 +1,43 @@
+/// The elements the engine draws itself. Everything else is a component, written in hview: the kit, or the happ's own.
+namespace happ
+
+@derive(Copy, Eq)
+pub enum E {
+    None, Row, Column, Grid, Box, Stack, Scroll, Text, Icon, Spacer, Divider, Button, TextInput, TextArea, Check, Switch, Select, Segmented, DateInput
+    Pill, Bar, Spinner, Skeleton, Chart, Spark, Markdown, Code, Log, Over, Drawer, Modal, Palette, Table, Tree, Dag, Image, Terminal, Menu, Tabs, Board, Avatar, Ring, Unknown
+}
+
+pub fn el_of(name: str) -> E {
+    match name {
+        "Row" => .Row, "Column" => .Column, "Col" => .None, "Grid" => .Grid, "Box" => .Box, "Stack" => .Stack, "Scroll" => .Scroll, "El" => .Box, "Form" => .Column
+        "Text" => .Text, "Icon" => .Icon, "Spacer" => .Spacer, "Divider" => .Divider, "Button" => .Button, "TextInput" => .TextInput, "TextArea" => .TextArea, "CodeEditor" => .TextArea
+        "Checkbox" => .Check, "Switch" => .Switch, "Select" => .Select, "Segmented" => .Segmented, "DateInput" => .DateInput
+        "Pill" => .Pill, "Progress" => .Bar, "Spinner" => .Spinner, "Skeleton" => .Skeleton, "Chart" => .Chart, "Sparkline" => .Spark, "Markdown" => .Markdown, "Code" => .Code, "TermOutput" => .Code
+        "LogView" => .Log, "Popup" => .Menu, "MenuButton" => .Menu, "ContextMenu" => .Menu, "Drawer" => .Drawer, "Modal" => .Modal, "CommandPalette" => .Palette
+        "Table" => .Table, "Tree" => .Tree, "DagGraph" => .Dag, "Image" => .Image, "Terminal" => .Terminal, "Tabs" => .Tabs, "Board" => .Board, "Avatar" => .Avatar, "Ring" => .Ring
+        _ => .Unknown
+    }
+}
+
+/// Words that a property takes without quotes. Anything else is an expression.
+pub fn is_choice(prop: str, word: str) -> bool {
+    match prop {
+        "tone" => word == "mut" || word == "faint" || word == "ok" || word == "error" || word == "neutral" || word == "accent" || word == "primary" || word == "success" || word == "warning" || word == "danger" || word == "info" || word == "default" || word == "quiet" || word == "hero" || word == "orange" || word == "ghost"
+        "size" => word == "sm" || word == "md" || word == "lg" || word == "xs"
+        "align" | "justify" => word == "start" || word == "center" || word == "end" || word == "stretch" || word == "between" || word == "around" || word == "left" || word == "right" || word == "baseline"
+        "weight" => word == "regular" || word == "medium" || word == "bold"
+        "kind" => word == "bar" || word == "line" || word == "area" || word == "donut"
+        "side" => word == "left" || word == "right"
+        "only" => word == "wide" || word == "narrow"
+        "bg" | "hover_bg" => word == "surface" || word == "raised" || word == "sunken" || word == "accent" || word == "clear" || word == "soft" || word == "hover"
+        "surface" => word == "card" || word == "base" || word == "raised" || word == "sunken"
+        "direction" => word == "right" || word == "down"
+        "density" => word == "compact" || word == "normal" || word == "comfortable"
+        "layout" => word == "dag" || word == "force" || word == "radial"
+        "trigger" => word == "click" || word == "menu"
+        _ => false
+    }
+}
+
+/// What only the element around it understands.
+pub fn is_part(name: str) -> bool { match name { "Col" | "BulkAction" | "Tab" | "Lane" => true, _ => false } }

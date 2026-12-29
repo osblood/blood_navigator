@@ -9,6 +9,7 @@ Workspace {
         "code_color",
         "widgets",
         "hflow_ui",
+        "happ",
         "books",
         "browser",
         "router_client",

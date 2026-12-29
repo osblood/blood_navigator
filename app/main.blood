@@ -430,8 +430,8 @@ impl ui.App<Msg> for Model {
             .LaunchExternalApp { app, file } => {
                 let desc = if file is .Some(f) { "$app $f" } else { app.clone() }
                 s.last_launch = desc.clone()
-                push_toast(mut s, "External App", "Launch requested: $desc", .Success)
                 push_notification(mut s, "[Launcher] $desc")
+                s.launches.push(Launch { app: app.clone(), file: file.clone() })
             }
 
             .RpcServiceChanged { value } => s.rpc_service = value.clone()
@@ -591,7 +591,7 @@ priv fn parse_books_cli_arg(args: [str]) -> Option<str> {
             }
             return .None
         }
-        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--app" {
+        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--app" || a == "--page" || a == "--debug" {
             i += 2
             continue
         }
@@ -618,15 +618,15 @@ priv fn maybe_handle_external_launch_cli(args: [str]) -> Option<u8> needs { std.
         let a = args[i]
         if a == "--open-office" {
             let file_arg: Option<str> = if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None }
-            let msg = launch_external("blood_office", file_arg)
+            let msg = launch_external("blood_office", file_arg, places())
             return .Some(write_cli_line(msg))
         }
         if a == "--open-business" {
-            let msg = launch_external("blood_business", .None)
+            let msg = launch_external("blood_business", .None, places())
             return .Some(write_cli_line(msg))
         }
         if a == "--open-planner" {
-            let msg = launch_external("blood_planner", .None)
+            let msg = launch_external("blood_planner", .None, places())
             return .Some(write_cli_line(msg))
         }
         i += 1
@@ -634,13 +634,36 @@ priv fn maybe_handle_external_launch_cli(args: [str]) -> Option<u8> needs { std.
     .None
 }
 
+priv fn wants_capture(args: [str]) -> bool {
+    for a in args { for w in ["--scene", "--snap", "--script", "--out", "--strip", "--video", "--trace", "--frames", "--theme", "--accent", "--size", "--scale", "--help"] { if a == w { return true } } }
+    false
+}
+
+/// The window of the Navigator. `--debug NAME` opens it out of sight, for a test.
+priv fn run_window(mut m: Model) -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks } {
+    let watch = rpcbin.stop_signals() catch { e => { std.sys.Stdio.eprintln("signals: ${e.kind}"); return 1 } }
+    let theme = if m.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+    let at = places()
+    let code = ui_debug.run_with(
+        "Blood Navigator", 1280.0, 820.0, theme, watch, mut m, { s, mut v => ui.App.draw(s, mut v) },
+        { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
+        { mut s =>
+            let asked: Vec<Launch> = std.mem.take(mut s.launches)
+            for x in asked { push_toast(mut s, "Launcher", launch_external(x.app, x.file, at), .Default) }
+            ui_debug.Turn { changed: asked.len() > 0 }
+        })
+    std.sys.Signals.close(move watch) ?? ()
+    code
+}
+
 /// Launch Blood Navigator in interactive desktop mode or headless capture mode.
 pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost } {
+    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks } {
         let args = std.os.args()
         if maybe_handle_external_launch_cli(args.view_of()) is .Some(code) {
             return code
         }
+        if happ_from_args(args.view_of()) is .Some(code) { return code }
         let cli_app_path = parse_app_cli_arg(args.view_of())
         let cli_app_rt: Option<hflow_ui.Runtime> = if cli_app_path is .Some(p) {
             let src = std.sys.Fs.read_text(p) catch {
@@ -672,6 +695,13 @@ pub fn main() -> u8 {
         }
 
         let router = router_client.probe_system()
+        // Without a picture to take it is the window that a person uses, which can start other programs.
+        if !wants_capture(args.view_of()) {
+            let m = Model.new(!args.contains("--light"), true, router)
+            if cli_app_rt is .Some(rt) { m.hflow_rt = rt.clone(); m.screen = .Happ }
+            else if cli_books is .Some(lib) { m.books = lib.clone(); m.screen = .Books }
+            return run_window(mut m)
+        }
         let scenes = [
             "desktop",
             "studio",

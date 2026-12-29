@@ -3,6 +3,7 @@ Package {
     entry: "navigator.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.tokens", source: .Blood }
         Dep { name: "hero.core" }
         Dep { name: "hero.theme" }
         Dep { name: "hero" }
@@ -11,6 +12,7 @@ Package {
         Dep { name: "widgets", source: .Path { path: "../widgets" } }
         Dep { name: "hflow_ui", source: .Path { path: "../hflow_ui" } }
         Dep { name: "books", source: .Path { path: "../books" }, caps: [.Fs] }
+        Dep { name: "happ", source: .Path { path: "../happ" }, caps: [.Fs] }
         Dep { name: "browser", source: .Path { path: "../browser" } }
         Dep { name: "router_client", source: .Path { path: "../router_client" }, caps: [.Env, .Fs, .Net] }
         Dep { name: "rpcbin" }

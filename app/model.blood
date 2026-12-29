@@ -64,6 +64,7 @@ pub enum Msg {
     BrowserEvent { event: browser.BrowserEvent }
     FileManagerEvent { event: widgets.FileManagerEvent }
     MarkdownEditorEvent { event: widgets.MarkdownEditorEvent }
+    /// `app`: a program of Hero, or `happ:NAME` for one of `examples/`.
     LaunchExternalApp { app: str, file: Option<str> }
 
     // System Explorer RPC builder
@@ -127,6 +128,8 @@ pub enum Msg {
     IdentityStoreEvent { event: widgets.AppStoreEvent }
 }
 
+pub struct Launch { pub app: str, pub file: Option<str> }
+
 pub struct Model {
     pub theme: hero.theme.Theme
     pub dark: bool
@@ -154,6 +157,8 @@ pub struct Model {
     pub file_manager: widgets.FileManagerState
     pub markdown_editor: widgets.MarkdownEditorState
     pub last_launch: str
+    /// Programs and happs that were asked for: the window starts them, for `on` may not.
+    pub launches: Vec<Launch>
 
     pub router: router_client.RouterSnapshot
     pub rpc_service: str
@@ -567,6 +572,7 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         file_manager: widgets.FileManagerState.sample()
         markdown_editor: widgets.MarkdownEditorState.sample()
         last_launch: ""
+        launches: []
 
         router: router.clone()
         rpc_service: rpc_service

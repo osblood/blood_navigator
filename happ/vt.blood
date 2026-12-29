@@ -1,0 +1,313 @@
+/// A terminal screen: what a program writes goes in as bytes, and rows of coloured cells come out.
+namespace happ
+
+/// One place of the screen. `look`: the colour of the letter and of the ground in 9 bits each (0 = the usual one,
+/// otherwise 1 + the number in the table of 256), then bold, dim, underlined and turned around.
+@derive(Copy, Eq)
+pub struct Cell { pub ch: u32 = 32, pub look: u32 = 0 }
+
+/// Letters after each other that look the same.
+pub struct Run { pub text: str, pub n: u64, pub look: u32 }
+
+pub const BOLD: u32 = 0x40000u32
+pub const DIM: u32 = 0x80000u32
+pub const LINE: u32 = 0x100000u32
+pub const TURNED: u32 = 0x200000u32
+/// How many rows that left the screen are kept.
+priv const KEPT: u64 = 2000
+
+@derive(Copy, Eq)
+priv enum At { Text, Esc, Csi, Osc, OscEsc, Skip }
+
+/// Where the cursor was, and how it wrote.
+@derive(Copy)
+priv struct Mark { row: u64 = 0, col: u64 = 0, look: u32 = 0 }
+
+pub struct Vt {
+    pub cols: u64
+    pub rows: u64
+    priv cells: Vec<Vec<Cell>> = []
+    pub past: Vec<Vec<Cell>> = []
+    pub row: u64 = 0
+    pub col: u64 = 0
+    pub cursor: bool = true
+    /// The arrows are sent as a full-screen program asked for.
+    pub app_keys: bool = false
+    pub paste_marks: bool = false
+    pub title: str = ""
+    priv look: u32 = 0
+    /// The last column is full: the next letter goes to the next row.
+    priv full: bool = false
+    priv top: u64 = 0
+    priv end: u64
+    priv saved: Mark = Mark {}
+    /// The usual screen, while a program has the other one.
+    priv under: Option<Vec<Vec<Cell>>> = .None
+    priv at: At = .Text
+    priv args: str = ""
+    priv rest: Vec<u8> = []
+}
+
+pub fn Vt.new(cols: u64, rows: u64) -> Vt {
+    let t = Vt { cols, rows, end: rows }
+    for _ in 0..rows { t.cells.push(t.blank()) }
+    move t
+}
+
+priv fn Vt.blank(t: Vt) -> Vec<Cell> { Vec.filled<Cell>(t.cols, Cell { look: t.look & 0x3fe00u32 }) }
+
+pub fn Vt.resize(mut t: Vt, cols: u64, rows: u64) {
+    if cols == t.cols && rows == t.rows || cols == 0 || rows == 0 { return }
+    t.cols = cols
+    // Rows go to the past when the cursor would fall off, and empty ones below it first.
+    while t.cells.len() > rows {
+        if t.row + 1 < t.cells.len() { let _ = try t.cells.pop() }
+        else { let gone = try t.cells.remove(0); if gone is .Ok(x) && t.under is .None { t.past.push(move x) }; if t.row > 0 { t.row -= 1 } }
+    }
+    while t.cells.len() < rows { t.cells.push(t.blank()) }
+    for r in 0..rows { while t.cells[r].len() > cols { let _ = try t.cells[r].pop() }; while t.cells[r].len() < cols { t.cells[r].push(Cell {}) } }
+    t.rows = rows
+    t.top = 0
+    t.end = rows
+    t.col = std.num.min(t.col, cols - 1)
+    t.row = std.num.min(t.row, rows - 1)
+    t.full = false
+}
+
+pub fn Vt.feed(mut t: Vt, more: [u8]) {
+    let all: Vec<u8> = std.mem.take(mut t.rest)
+    for b in more { all.push(b) }
+    let i: u64 = 0
+    while i < all.len() {
+        let b = all[i]
+        match t.at {
+            .Text => {
+                if b < 32u8 || b == 127u8 { t.control(b); i += 1; continue }
+                let n: u64 = if b < 128u8 { 1 } else if b >= 240u8 { 4 } else if b >= 224u8 { 3 } else if b >= 192u8 { 2 } else { 1 }
+                // A letter may be cut in two by the wire.
+                if i + n > all.len() { for j in i..all.len() { t.rest.push(all[j]) }; return }
+                let ch = if n == 1 { if b < 128u8 { b.to_u32() } else { 0xfffdu32 } } else { let x = b.to_u32() & (if n == 2 { 31u32 } else if n == 3 { 15u32 } else { 7u32 }); for j in 1..n { x = (x << 6) | (all[i + j].to_u32() & 63u32) }; x }
+                t.put(ch)
+                i += n
+            }
+            .Esc => {
+                i += 1
+                t.args = ""
+                match b {
+                    91u8 => t.at = .Csi
+                    93u8 => t.at = .Osc
+                    80u8 | 94u8 | 95u8 | 88u8 => { t.at = .Osc; t.args = "-" }
+                    40u8 | 41u8 | 42u8 | 43u8 | 35u8 | 37u8 => t.at = .Skip
+                    _ => { t.at = .Text; t.escape(b) }
+                }
+            }
+            .Skip => { i += 1; t.at = .Text }
+            .Csi => {
+                i += 1
+                if b >= 64u8 && b <= 126u8 { t.at = .Text; t.order(b) }
+                else if b < 32u8 { if b == 27u8 { t.at = .Esc } else { t.control(b) } }
+                else if t.args.len() < 200 { let s = std.text.from_utf8([b]) ?? ""; t.args.push(s) }
+            }
+            .Osc => {
+                i += 1
+                if b == 7u8 { t.at = .Text; t.named() } else if b == 27u8 { t.at = .OscEsc }
+                else if b >= 32u8 && b < 128u8 && t.args.len() < 400 { let s = std.text.from_utf8([b]) ?? ""; t.args.push(s) }
+            }
+            .OscEsc => { i += 1; t.at = .Text; t.named() }
+        }
+    }
+}
+
+/// `0;TITLE` and `2;TITLE` name the window.
+priv fn Vt.named(mut t: Vt) { if t.args.starts_with("0;") || t.args.starts_with("2;") { t.title = t.args[2..t.args.len()].clone() } }
+
+priv fn Vt.control(mut t: Vt, b: u8) {
+    match b {
+        27u8 => t.at = .Esc
+        13u8 => { t.col = 0; t.full = false }
+        10u8 | 11u8 | 12u8 => t.down()
+        8u8 => { if t.col > 0 { t.col -= 1 }; t.full = false }
+        9u8 => t.col = std.num.min(t.cols - 1, (t.col / 8 + 1) * 8)
+        _ => {}
+    }
+}
+
+priv fn Vt.put(mut t: Vt, ch: u32) {
+    // What joins the letter before it has no place of its own.
+    if ch == 0x200du32 || ch >= 0x300u32 && ch < 0x370u32 || ch >= 0xfe00u32 && ch < 0xfe10u32 { return }
+    let wide: u64 = if ch >= 0x1100u32 && ch < 0x1160u32 || ch >= 0x2e80u32 && ch < 0xa4d0u32 || ch >= 0xac00u32 && ch < 0xd7a4u32 || ch >= 0xf900u32 && ch < 0xfb00u32 || ch >= 0xff00u32 && ch < 0xff61u32 || ch >= 0x1f300u32 && ch < 0x1fb00u32 { 2 } else { 1 }
+    if t.full || wide == 2 && t.col + 1 >= t.cols { t.col = 0; t.full = false; t.down() }
+    t.cells[t.row][t.col] = Cell { ch, look: t.look }
+    // The second half of a wide one is a cell without a letter.
+    if wide == 2 && t.col + 1 < t.cols { t.cells[t.row][t.col + 1] = Cell { ch: 0, look: t.look } }
+    if t.col + wide >= t.cols { t.full = true; t.col = t.cols - 1 } else { t.col += wide }
+}
+
+priv fn Vt.down(mut t: Vt) { if t.row + 1 == t.end { t.up(t.top, 1) } else if t.row + 1 < t.rows { t.row += 1 } }
+
+/// The rows from `from` to the end of the region go up by `n`.
+priv fn Vt.up(mut t: Vt, from: u64, n: u64) {
+    if from >= t.end { return }
+    for _ in 0..std.num.min(n, t.end - from) {
+        let gone = try t.cells.remove(from)
+        if gone is .Ok(x) && from == 0 && t.top == 0 && t.under is .None { t.past.push(move x); if t.past.len() > KEPT { let _ = try t.past.remove(0) } }
+        let b = t.blank()
+        let _ = try t.cells.insert(t.end - 1, move b)
+    }
+}
+
+priv fn Vt.back_down(mut t: Vt, from: u64, n: u64) {
+    if from >= t.end { return }
+    for _ in 0..std.num.min(n, t.end - from) { let _ = try t.cells.remove(t.end - 1); let b = t.blank(); let _ = try t.cells.insert(from, move b) }
+}
+
+priv fn Vt.escape(mut t: Vt, b: u8) {
+    match b {
+        55u8 => t.saved = Mark { row: t.row, col: t.col, look: t.look }
+        56u8 => t.restore()
+        68u8 => t.down()
+        69u8 => { t.col = 0; t.down() }
+        77u8 => if t.row == t.top { t.back_down(t.top, 1) } else if t.row > 0 { t.row -= 1 }
+        99u8 => { let v = Vt.new(t.cols, t.rows); v.past = std.mem.take(mut t.past); t = move v }
+        _ => {}
+    }
+}
+
+priv fn Vt.restore(mut t: Vt) { let m = t.saved; t.row = std.num.min(m.row, t.rows - 1); t.col = std.num.min(m.col, t.cols - 1); t.look = m.look; t.full = false }
+
+priv fn Vt.wipe(mut t: Vt, r: u64, from: u64, to: u64) { let c = Cell { look: t.look & 0x3fe00u32 }; for x in from..std.num.min(to, t.cols) { t.cells[r][x] = c } }
+
+/// An order of the form `ESC [ 1 ; 2 m`.
+priv fn Vt.order(mut t: Vt, b: u8) {
+    let private = t.args.starts_with("?")
+    if t.args.starts_with(">") || t.args.starts_with("<") || t.args.starts_with("=") || t.args.contains("$") || t.args.contains("!") || t.args.contains(" ") { return }
+    let n: Vec<u64> = []
+    for w in (if private { t.args[1..t.args.len()].clone() } else { t.args.clone() }).replace(":", ";").split(";") { let v: Option<i64> = try std.text.parse_i64(w); n.push(std.num.max(0i64, std.num.min(v.unwrap_or(0), 9999)).to_u64()) }
+    let first = if n.len() > 0 { n[0] } else { 0 }
+    let one = std.num.max(first, 1)
+    let second = if n.len() > 1 { n[1] } else { 0 }
+    if b != 109u8 { t.full = false }
+    match b {
+        109u8 => t.paint(n)
+        65u8 => t.row = std.num.max(if t.row >= t.top { t.top } else { 0 }, t.row - std.num.min(one, t.row))
+        66u8 | 101u8 => t.row = std.num.min(if t.row < t.end { t.end - 1 } else { t.rows - 1 }, t.row + one)
+        67u8 | 97u8 => t.col = std.num.min(t.cols - 1, t.col + one)
+        68u8 => t.col -= std.num.min(one, t.col)
+        69u8 => { t.col = 0; t.row = std.num.min(t.rows - 1, t.row + one) }
+        70u8 => { t.col = 0; t.row -= std.num.min(one, t.row) }
+        71u8 | 96u8 => t.col = std.num.min(t.cols, one) - 1
+        100u8 => t.row = std.num.min(t.rows, one) - 1
+        72u8 | 102u8 => { t.row = std.num.min(t.rows, one) - 1; t.col = std.num.min(t.cols, std.num.max(second, 1)) - 1 }
+        74u8 => {
+            let (r, c) = (t.row, t.col)
+            if first == 0 { t.wipe(r, c, t.cols); for x in r + 1..t.rows { t.wipe(x, 0, t.cols) } }
+            else if first == 1 { for x in 0..r { t.wipe(x, 0, t.cols) }; t.wipe(r, 0, c + 1) }
+            else { for x in 0..t.rows { t.wipe(x, 0, t.cols) }; if first == 3 { t.past.clear() } }
+        }
+        75u8 => { let (r, c) = (t.row, t.col); if first == 0 { t.wipe(r, c, t.cols) } else if first == 1 { t.wipe(r, 0, c + 1) } else { t.wipe(r, 0, t.cols) } }
+        88u8 => { let (r, c) = (t.row, t.col); t.wipe(r, c, c + one) }
+        76u8 => if t.row >= t.top { t.back_down(t.row, one) }
+        77u8 => if t.row >= t.top { let from = t.row; let kept = t.past.len(); t.up(from, one); while t.past.len() > kept { let _ = try t.past.pop() } }
+        80u8 => { let c = Cell { look: t.look & 0x3fe00u32 }; for _ in 0..std.num.min(one, t.cols - t.col) { let _ = try t.cells[t.row].remove(t.col); t.cells[t.row].push(c) } }
+        64u8 => { let c = Cell { look: t.look & 0x3fe00u32 }; for _ in 0..std.num.min(one, t.cols - t.col) { let _ = try t.cells[t.row].insert(t.col, c); let _ = try t.cells[t.row].pop() } }
+        83u8 => { let from = t.top; t.up(from, one) }
+        84u8 => { let from = t.top; t.back_down(from, one) }
+        114u8 => if !private { let e = if second == 0 { t.rows } else { std.num.min(second, t.rows) }; if one < e { t.top = one - 1; t.end = e; t.row = 0; t.col = 0 } }
+        115u8 => if !private { t.saved = Mark { row: t.row, col: t.col, look: t.look } }
+        117u8 => t.restore()
+        104u8 | 108u8 => if private { for m in n { t.mode(m, b == 104u8) } }
+        _ => {}
+    }
+}
+
+priv fn Vt.mode(mut t: Vt, m: u64, on: bool) {
+    match m {
+        1u64 => t.app_keys = on
+        25u64 => t.cursor = on
+        2004u64 => t.paste_marks = on
+        47u64 | 1047u64 | 1049u64 => {
+            if on && t.under is .None {
+                t.saved = Mark { row: t.row, col: t.col, look: t.look }
+                t.look = 0
+                let other: Vec<Vec<Cell>> = []
+                for _ in 0..t.rows { other.push(t.blank()) }
+                t.under = .Some(std.mem.replace(mut t.cells, move other))
+            } else if !on && t.under.take() is .Some(c) {
+                t.cells = move c
+                let (cols, rows) = (t.cols, t.rows)
+                // It may have another size since.
+                while t.cells.len() < rows { t.cells.push(Vec.filled<Cell>(cols, Cell {})) }
+                while t.cells.len() > rows { let _ = try t.cells.pop() }
+                for r in 0..rows { while t.cells[r].len() > cols { let _ = try t.cells[r].pop() }; while t.cells[r].len() < cols { t.cells[r].push(Cell {}) } }
+                t.restore()
+            }
+            t.top = 0
+            t.end = t.rows
+        }
+        _ => {}
+    }
+}
+
+/// `38;5;208`, `1`, `31`: how the next letters look.
+priv fn Vt.paint(mut t: Vt, n: Vec<u64>) {
+    let i: u64 = 0
+    while i < n.len() {
+        let x = n[i]
+        i += 1
+        if x == 0 { t.look = 0 }
+        else if x == 1 { t.look |= BOLD } else if x == 2 { t.look |= DIM } else if x == 4 { t.look |= LINE } else if x == 7 { t.look |= TURNED }
+        else if x == 22 { t.look = t.look & ~(BOLD | DIM) } else if x == 24 { t.look = t.look & ~LINE } else if x == 27 { t.look = t.look & ~TURNED }
+        else if x >= 30 && x < 38 { t.ink(x - 29) } else if x == 39 { t.ink(0) } else if x >= 90 && x < 98 { t.ink(x - 81) }
+        else if x >= 40 && x < 48 { t.ground(x - 39) } else if x == 49 { t.ground(0) } else if x >= 100 && x < 108 { t.ground(x - 91) }
+        else if x == 38 || x == 48 {
+            let c: u64 = 0
+            if i + 1 < n.len() && n[i] == 5 { c = 1 + std.num.min(n[i + 1], 255); i += 2 }
+            else if i + 3 < n.len() && n[i] == 2 { c = 17 + 36 * step(n[i + 1]) + 6 * step(n[i + 2]) + step(n[i + 3]); i += 4 }
+            else { return }
+            if x == 38 { t.ink(c) } else { t.ground(c) }
+        }
+    }
+}
+
+/// The nearest of the six steps of the table of 256.
+priv fn step(v: u64) -> u64 { if v < 48 { 0 } else if v < 115 { 1 } else { std.num.min(5, (v - 35) / 40) } }
+
+priv fn Vt.ink(mut t: Vt, c: u64) { t.look = (t.look & ~0x1ffu32) | c.to_u32() }
+priv fn Vt.ground(mut t: Vt, c: u64) { t.look = (t.look & ~0x3fe00u32) | (c.to_u32() << 9) }
+
+/// The rows that show, `back` rows up in the past; with the cursor as a cell that is turned around.
+pub fn Vt.shown(t: Vt, back: u64, focus: bool) -> Vec<Vec<Run>> {
+    let up = std.num.min(back, t.past.len())
+    let out: Vec<Vec<Run>> = []
+    for r in 0..t.rows {
+        let at = t.past.len() - up + r
+        let line = if at < t.past.len() { t.past[at].clone() } else { t.cells[at - t.past.len()].clone() }
+        if focus && t.cursor && at == t.past.len() + t.row && t.col < line.len() { line[t.col].look = line[t.col].look ^ TURNED }
+        out.push(runs(line))
+    }
+    move out
+}
+
+priv fn runs(line: Vec<Cell>) -> Vec<Run> {
+    let out: Vec<Run> = []
+    let last = line.len()
+    while last > 0 && line[last - 1] == (Cell {}) { last -= 1 }
+    for i in 0..last {
+        let c = line[i]
+        let s = ""
+        if c.ch != 0u32 { std.text.push_char(mut s, std.text.Char(if c.ch > 0x10ffffu32 || c.ch >= 0xd800u32 && c.ch < 0xe000u32 { 0xfffdu32 } else { c.ch })) }
+        let k = out.len()
+        // Letters that are not of the font for certain stand alone, so that the others keep their place.
+        let plain = c.ch < 0x250u32 && c.ch > 0u32
+        if k > 0 && out[k - 1].look == c.look && (plain || c.ch == 0u32) && (c.ch == 0u32 || out[k - 1].text.is_ascii()) { out[k - 1].text.push(s); out[k - 1].n += 1 }
+        else { out.push(Run { text: s, n: 1, look: c.look }) }
+    }
+    move out
+}
+
+/// The screen as text, a row per line.
+pub fn Vt.text(t: Vt) -> str {
+    let out = ""
+    for row in t.shown(0, false) { let s = ""; for x in row { s.push(x.text) }; out.push(s.trim_end()); out.push("\n") }
+    out.trim_end()
+}

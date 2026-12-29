@@ -1,0 +1,1204 @@
+/// From the program and its states to the tree on the screen, and what a press, a reply or the time changes.
+namespace happ
+
+// ---- the tree ----
+
+/// `@click`: where a node keeps what a press does.
+pub fn Rt.mark(mut rt: Rt, name: u64) -> u64 {
+    if rt.marks.lookup(name) is .Some(m) { return m }
+    let text = "@${rt.p.syms.names[name]}"
+    let m = rt.p.syms.id(text)
+    rt.marks.insert(name, m)
+    m
+}
+
+pub fn Rt.act(mut rt: Rt, key: u64, a: Act) -> u64 { rt.acts.insert(key, a); key }
+
+pub fn Rt.add(mut rt: Rt, up: u64, el: E, name: u64, key: u64, props: Vec<Pair>) -> u64 {
+    let at = rt.props.len()
+    for x in props { rt.props.push(x) }
+    let i = rt.nodes.len()
+    rt.nodes.push(Node { name, el, key, props: Span { at, n: props.len() }, up })
+    if up > 0 {
+        if rt.nodes[up].last > 0 { rt.nodes[rt.nodes[up].last].next = i } else { rt.nodes[up].first = i }
+        rt.nodes[up].last = i
+    }
+    i
+}
+
+/// One property of a node, by its name.
+pub fn Rt.get(rt: Rt, node: u64, name: str) -> Val {
+    let p = rt.nodes[node].props
+    for i in p.at..p.at + p.n { if rt.p.syms.names[rt.props[i].key] == name { return rt.props[i].val } }
+    .Nil
+}
+
+pub fn Rt.text(rt: Rt, node: u64, name: str) -> str { rt.show(rt.get(node, name)) }
+
+/// What `name` does, 0 for nothing.
+pub fn Rt.does(rt: Rt, node: u64, name: str) -> u64 { if rt.get(node, name) is .Action(a) { a } else { 0 } }
+
+pub fn Rt.pair(mut rt: Rt, name: str, val: Val) -> Pair { Pair { key: rt.p.syms.id(name), val } }
+
+/// Draws everything anew. The names of the time before are gone after this.
+pub fn Rt.expand(mut rt: Rt) {
+    if rt.h.size() > 2 * rt.packed + 4000000 { rt.pack() }
+    rt.gen += 1
+    rt.epoch += 1
+    while rt.env.len() > 1 { let _ = rt.env.pop() ?? Env { up: 0, name: 0, slot: .V { v: .Nil } } }
+    while rt.memos.len() > 1 { let _ = rt.memos.pop() ?? Memo {} }
+    while rt.lenses.len() > 1 { let _ = rt.lenses.pop() ?? Lens { inst: 0, ix: 0 } }
+    while rt.nodes.len() > 1 { let _ = rt.nodes.pop() ?? Node { name: 0, el: .None, key: 0 } }
+    rt.props.clear()
+    rt.acts.clear()
+    rt.overs.clear()
+    rt.commands.clear()
+    rt.clock = 0
+    rt.ui = rt.about()
+    rt.root_env = rt.bind(0, rt.names.ui, .V { v: rt.ui })
+    let root = rt.add(0, .Stack, 0, 1, [])
+    let view = rt.place.view
+    if view < rt.p.defs.len() {
+        let i = rt.instance(mix(rt.serial, view + 1), view)
+        let env = rt.enter(i, rt.root_env, true)
+        rt.kids(rt.p.defs[view].root, env, i, root, mix(7, view), false)
+    }
+    if rt.question.take() is .Some(q) { let ask = q.ask; rt.question = .Some(move q); rt.show_question(ask, root) }
+    for i in 0..rt.notices.len() { let id = rt.notices[i].id; let _ = rt.act(mix(97, id), .Own { what: .ToastAct, key: 0, arg: id, next: 0 }) }
+    rt.sweep()
+    rt.dirty = false
+}
+
+/// What is done now reads the time of now, not that of the last drawing.
+priv fn Rt.look_at_clock(mut rt: Rt) {
+    if rt.root_env == 0 { return }
+    rt.ui = rt.about()
+    rt.env[rt.root_env].slot = .V { v: rt.ui }
+    rt.epoch += 1
+}
+
+/// `ui`: what the program around the happ knows.
+priv fn Rt.about(mut rt: Rt) -> Val {
+    let s = rt.now / 1000
+    let can = rt.h.rec([rt.pair("books", .Bool(false)), rt.pair("browse", .Bool(true))])
+    let heroes: Vec<Val> = []
+    for i in 0..rt.heroes.len() {
+        let name = rt.str(rt.heroes[i].name)
+        let label = rt.str(rt.heroes[i].label)
+        heroes.push(rt.h.rec([rt.pair("name", name), rt.pair("label", label), rt.pair("selected", .Bool(i == 0))]))
+    }
+    let heroes = rt.h.list(heroes)
+    let today = rt.str(iso(rt.today()))
+    let date = rt.str(iso(rt.today()))
+    let node = rt.str(rt.hero)
+    let state = rt.str("ok")
+    let form = rt.str("desktop")
+    let view = rt.str(if rt.place.view < rt.p.defs.len() { rt.p.syms.names[rt.p.defs[rt.place.view].name] } else { "" })
+    rt.h.rec([rt.pair("now", .Int(s)), rt.pair("ms", .Int(rt.now)), rt.pair("width", .Int(rt.wide)), rt.pair("height", .Int(rt.tall)), rt.pair("form", form), rt.pair("name", node), rt.pair("listening", .Bool(false)), rt.pair("utc_offset", .Int(rt.offset)), rt.pair("today", today), rt.pair("date", date), rt.pair("node", node), rt.pair("node_state", state), rt.pair("embedded", .Bool(true)), rt.pair("dark", .Bool(rt.dark)), rt.pair("view", view), rt.pair("can", can), rt.pair("heroes", heroes)])
+}
+
+/// The instance with this key, made when it is new.
+priv fn Rt.instance(mut rt: Rt, key: u64, def: u64) -> u64 {
+    if rt.inst_of.lookup(key) is .Some(i) { rt.insts[i].seen = rt.gen; return i }
+    let x = Inst { key, def, seen: rt.gen }
+    let i = if rt.free_insts.len() > 0 { let k = rt.free_insts.pop() ?? 0; rt.insts[k] = move x; k } else { rt.insts.push(move x); rt.insts.len() - 1 }
+    rt.inst_of.insert(key, i)
+    i
+}
+
+/// Binds what a view or component declares. `up` has its parameters. With `draw`, its queries are asked too.
+priv fn Rt.enter(mut rt: Rt, i: u64, up: u64, draw: bool) -> u64 {
+    let d = rt.p.defs[rt.insts[i].def]
+    let env = up
+    let first = !rt.insts[i].ready
+    let lets: Vec<u64> = []
+    for k in 0..d.decls.n {
+        let id = rt.p.decl_ids[d.decls.at + k]
+        let q = rt.p.decls[id]
+        if first { rt.insts[i].cells.push(.Nil); rt.insts[i].asks.push(0); rt.insts[i].timers.push(0) }
+        match q.kind {
+            .State => {
+                if first {
+                    let seed: Option<Val> = if d.is_view { rt.seed(q) } else { .None }
+                    let v = if seed is .Some(x) { x } else { rt.ev(q.ex, env) }
+                    rt.insts[i].cells[k] = v
+                }
+                env = rt.bind(env, q.name, .State { inst: i, ix: k })
+            }
+            .Bind => {
+                let given = rt.find(up, q.name)
+                if given > 0 && (rt.env[given].slot is .Lens { .. }) { continue }
+                if given > 0 {
+                    // A plain value: followed when it changes, and written by the component itself.
+                    let v = rt.read_slot(given)
+                    if first || !rt.h.same(rt.insts[i].params_at(k), v) {
+                        while rt.insts[i].params.len() <= k { rt.insts[i].params.push(.Nil) }
+                        rt.insts[i].params[k] = v
+                        rt.insts[i].cells[k] = v
+                    }
+                } else if first { rt.insts[i].cells[k] = rt.ev(q.ex, env) }
+                env = rt.bind(env, q.name, .State { inst: i, ix: k })
+            }
+            .Let => {
+                rt.memos.push(Memo {})
+                env = rt.bind(env, q.name, .Let { ex: q.ex, env, memo: rt.memos.len() - 1 })
+                lets.push(env)
+            }
+            .Query => {
+                if first {
+                    let x = Query { inst: i, decl: id }
+                    let at = if rt.free_queries.len() > 0 { let f = rt.free_queries.pop() ?? 0; rt.queries[f] = move x; f } else { rt.queries.push(move x); rt.queries.len() - 1 }
+                    rt.insts[i].asks[k] = at
+                }
+                env = rt.bind(env, q.name, .V { v: .Query(rt.insts[i].asks[k]) })
+            }
+            .Action => {
+                if first {
+                    let x = Doing { inst: i, decl: id }
+                    let at = if rt.free_doings.len() > 0 { let f = rt.free_doings.pop() ?? 0; rt.doings[f] = move x; f } else { rt.doings.push(move x); rt.doings.len() - 1 }
+                    rt.insts[i].asks[k] = at
+                }
+                env = rt.bind(env, q.name, .V { v: .Action(rt.insts[i].asks[k]) })
+            }
+            .Stream => {
+                if first {
+                    let x = Follow { inst: i, decl: id }
+                    let at = if rt.free_follows.len() > 0 { let f = rt.free_follows.pop() ?? 0; rt.follows[f] = move x; f } else { rt.follows.push(move x); rt.follows.len() - 1 }
+                    rt.insts[i].asks[k] = at
+                }
+                env = rt.bind(env, q.name, .V { v: .Stream(rt.insts[i].asks[k]) })
+            }
+            .Every => if first { rt.insts[i].timers[k] = rt.now + q.every.to_i64() }
+            .Clock => rt.clock = if rt.clock == 0 { q.every } else { std.num.min(rt.clock, q.every) }
+            _ => {}
+        }
+    }
+    // A `let` may use what is declared after it.
+    for l in lets { if rt.env[l].slot is .Let { ex, memo, .. } { rt.env[l].slot = .Let { ex, env, memo } } }
+    if first { rt.epoch += 1 }
+    rt.insts[i].ready = true
+    rt.insts[i].env = env
+    if draw {
+        for k in 0..d.decls.n {
+            let id = rt.p.decl_ids[d.decls.at + k]
+            let q = rt.p.decls[id]
+            if q.kind == .Query { rt.aim(rt.insts[i].asks[k], q, env) }
+            if q.kind == .Stream { rt.aim_stream(rt.insts[i].asks[k], q, env) }
+            if q.kind == .Command && q.ex > 0 {
+                let act = rt.act(mix(rt.insts[i].key, id), .Block { block: q.ok, env, inst: i, names: 0 })
+                rt.commands.push(Command { keys: rt.ev_text(q.ex, env), act, inst: i })
+            }
+        }
+    }
+    env
+}
+
+priv fn Inst.params_at(i: Inst, k: u64) -> Val { if k < i.params.len() { i.params[k] } else { .Nil } }
+
+/// The first value of a state that the address or `go` gave.
+priv fn Rt.seed(mut rt: Rt, q: Decl) -> Option<Val> {
+    for i in 0..rt.place.args.len() {
+        let (name, v) = rt.place.args[i]
+        if name != q.name { continue }
+        // In an address everything is text: it becomes what the state is.
+        if v is .Str(_) && q.ex > 0 && !(rt.p.exs[q.ex] is .Lit { v: .Str(_) }) {
+            let s = rt.show(v)
+            if s == "" { return .None }
+            return .Some(rt.h.parse(mut rt.p.syms, s).unwrap_or(v))
+        }
+        return .Some(v)
+    }
+    .None
+}
+
+/// The elements of `kids`. With `arms`, named blocks are left out: they belong to the element around.
+pub fn Rt.kids(mut rt: Rt, kids: Span, env: u64, inst: u64, up: u64, key: u64, arms: bool) {
+    let i: u64 = 0
+    while i < kids.n {
+        let nd = rt.p.kids[kids.at + i]
+        i += 1
+        if arms && rt.p.nodes[nd].kind == .Arm { continue }
+        rt.one(nd, env, inst, up, mix(key, nd))
+    }
+}
+
+priv fn Rt.one(mut rt: Rt, nd: u64, env: u64, inst: u64, up: u64, key: u64) {
+    let n = rt.p.nodes[nd]
+    match n.kind {
+        .If => {
+            if n.key == 1 || truthy(rt.ev(n.pos, env)) { rt.kids(n.kids, env, inst, up, key, false) }
+            else if n.other > 0 { rt.one(n.other - 1, env, inst, up, mix(key, n.other)) }
+        }
+        .For => {
+            let list = rt.ev(n.pos, env)
+            let max = if n.max > 0 { int(rt.ev(n.max, env)).to_u64() } else { 2000 }
+            let p = rt.h.span(list)
+            let many = if list is .List(_) { std.num.min(p.n, max) } else { 0 }
+            for i in 0..many {
+                let x = rt.h.at(list, i)
+                let e = rt.bind(env, n.var, .V { v: x })
+                if n.index > 0 { e = rt.bind(e, n.index, .V { v: .Int(i.to_i64()) }) }
+                let k = if n.key > 0 { mix_text(key, rt.ev_text(n.key, e)) } else { mix(key, i) }
+                rt.kids(n.kids, e, inst, up, k, false)
+            }
+            if many == 0 { rt.kids(n.none, env, inst, up, key, false) }
+        }
+        .Match => rt.matching(n, env, inst, up, key)
+        .Hole => {
+            let at = rt.find(env, n.name)
+            if at > 0 && rt.env[at].slot is .Fill { kids, env: outer, inst: owner, .. } { rt.kids(kids, outer, owner, up, mix(key, n.name), true) }
+        }
+        .Arm => {
+            let f = rt.p.nodes[nd].line
+            let text = "`${rt.p.syms.names[n.name]}` has no element that takes it"
+            rt.p.trouble(rt.file_of_node(nd), f, text)
+        }
+        .El => if n.def > 0 { rt.component(n, env, inst, up, key) } else { rt.element(nd, env, inst, up, key) }
+    }
+}
+
+pub fn Rt.file_of_node(rt: Rt, nd: u64) -> u64 {
+    for i in 0..rt.p.files.len() { let s = rt.p.files[i].nodes; if nd >= s.at && nd < s.at + s.n { return i } }
+    0
+}
+
+/// `match query`: loading, err, ok.
+priv fn Rt.matching(mut rt: Rt, n: Nd, env: u64, inst: u64, up: u64, key: u64) {
+    let v = rt.ev(n.pos, env)
+    let value = rt.field(v, rt.names.value)
+    let error = rt.field(v, rt.names.error)
+    let (want, bound) = if !is_nil(value) { ("ok", value) } else if !is_nil(error) { ("err", error) } else { ("loading", v) }
+    for i in n.kids.at..n.kids.at + n.kids.n {
+        let a = rt.p.nodes[rt.p.kids[i]]
+        if a.kind == .Arm && rt.p.syms.names[a.name] == want {
+            let e = if a.var > 0 { rt.bind(env, a.var, .V { v: bound }) } else { env }
+            rt.kids(a.kids, e, inst, up, mix(key, i), false)
+        }
+    }
+}
+
+/// The value of a property: a word of its own (`tone=danger`), or an expression.
+pub fn Rt.prop(mut rt: Rt, name: u64, ex: u64, env: u64) -> Val {
+    if rt.p.exs[ex] is .Name { name: w } {
+        let word = rt.p.syms.names[w].clone()
+        if is_choice(rt.p.syms.names[name], word) || rt.find(env, w) == 0 { return rt.str(word) }
+    }
+    rt.ev(ex, env)
+}
+
+/// The place that `value<=>form.title` writes.
+pub fn Rt.lens(mut rt: Rt, ex: u64, env: u64) -> u64 {
+    let path: Vec<Step> = []
+    let e = ex
+    while true {
+        match rt.p.exs[e] {
+            .Field { of, name } => { path.push(Step { name }); e = of }
+            .At { of, ix } => { let i = rt.ev(ix, env); if i is .Str(_) { let k = rt.show(i); path.push(Step { name: rt.p.syms.id(k) }) } else { path.push(Step { ix: int(i) }) }; e = of }
+            .Name { name } => {
+                let at = rt.find(env, name)
+                // What came in as `value` hides the state of that name only for who reads.
+                while at > 0 && rt.env[at].slot is .V { .. } { at = rt.find(rt.env[at].up, name) }
+                let steps: Vec<Step> = []
+                for i in 0..path.len() { steps.push(path[path.len() - 1 - i]) }
+                match rt.env[at].slot {
+                    .State { inst, ix } => { rt.lenses.push(Lens { inst, ix, path: move steps }); return rt.lenses.len() - 1 }
+                    .Lens { lens } => {
+                        let all = rt.lenses[lens].path.clone()
+                        for s in steps { all.push(s) }
+                        rt.lenses.push(Lens { inst: rt.lenses[lens].inst, ix: rt.lenses[lens].ix, path: move all })
+                        return rt.lenses.len() - 1
+                    }
+                    _ => {
+                        let text = "`${rt.p.syms.names[name]}` cannot be written"
+                        let line = rt.p.ex_line[ex].to_u64()
+                        rt.p.trouble(rt.file_of(ex), line, text)
+                        return 0
+                    }
+                }
+            }
+            _ => return 0
+        }
+    }
+    0
+}
+
+/// Writes a value where a lens points; the records on the way are written anew.
+pub fn Rt.write(mut rt: Rt, lens: u64, v: Val) {
+    if lens == 0 { return }
+    let inst = rt.lenses[lens].inst
+    let ix = rt.lenses[lens].ix
+    let path = rt.lenses[lens].path.clone()
+    let old = rt.insts[inst].cells[ix]
+    rt.insts[inst].cells[ix] = rt.put(old, path, 0, v)
+    rt.epoch += 1
+    rt.dirty = true
+}
+
+priv fn Rt.put(mut rt: Rt, old: Val, path: Vec<Step>, i: u64, v: Val) -> Val {
+    if i >= path.len() { return v }
+    let s = path[i]
+    if s.ix < 0 { let inner = rt.put(rt.h.field(old, s.name), path, i + 1, v); return rt.h.with(old, s.name, inner) }
+    let out: Vec<Val> = []
+    for k in 0..rt.h.span(old).n { let x = rt.h.at(old, k); out.push(if k == s.ix.to_u64() { rt.put(x, path, i + 1, v) } else { x }) }
+    rt.h.list(out)
+}
+
+/// An element that is a component: its parameters, what it raises, what stands under it, then its own elements.
+priv fn Rt.component(mut rt: Rt, n: Nd, env: u64, inst: u64, up: u64, key: u64) {
+    let def = n.def - 1
+    let d = rt.p.defs[def]
+    let i = rt.instance(mix(key, def + 1), def)
+    let inner = rt.root_env
+    for k in 0..d.params.n {
+        let q = rt.p.params[d.params.at + k]
+        let ex: u64 = if k == 0 { n.pos } else { 0 }
+        for j in n.props.at..n.props.at + n.props.n { if rt.p.props[j].name == q.name { ex = rt.p.props[j].ex } }
+        // A default may use the parameters before it.
+        let v = if ex > 0 { rt.prop(q.name, ex, env) } else if q.ex > 0 { rt.prop(q.name, q.ex, inner) } else { Val.Nil }
+        inner = rt.bind(inner, q.name, .V { v })
+    }
+    for j in n.props.at..n.props.at + n.props.n {
+        let x = rt.p.props[j]
+        if x.kind == .Bind { let l = rt.lens(x.ex, env); inner = rt.bind(inner, x.name, .Lens { lens: l }) }
+        else if !rt.p.has_param(d, x.name) {
+            let v = rt.prop(x.name, x.ex, env)
+            inner = rt.bind(inner, x.name, .V { v })
+            if !rt.p.has_decl(d, x.name, .Bind) {
+                let text = "`${rt.p.syms.names[d.name]}` has no property `${rt.p.syms.names[x.name]}`"
+                rt.p.trouble(rt.file_of(x.ex), n.line, text)
+            }
+        }
+    }
+    for j in n.ons.at..n.ons.at + n.ons.n {
+        let o = rt.p.ons[j]
+        let act = rt.act(mix(rt.insts[i].key, o.name), .Block { block: o.block, env, inst, names: rt.p.event(d, o.name) })
+        inner = rt.bind(inner, rt.mark(o.name), .On { act })
+    }
+    inner = rt.bind(inner, rt.names.slot, .Fill { kids: n.kids, env, inst, var: 0 })
+    for j in n.kids.at..n.kids.at + n.kids.n {
+        let a = rt.p.nodes[rt.p.kids[j]]
+        if a.kind == .Arm { inner = rt.bind(inner, a.name, .Fill { kids: a.kids, env, inst, var: a.var }) }
+    }
+    let e = rt.enter(i, inner, true)
+    rt.kids(d.root, e, i, up, rt.insts[i].key, false)
+}
+
+priv fn Prog.has_param(p: Prog, d: Def, name: u64) -> bool { for k in 0..d.params.n { if p.params[d.params.at + k].name == name { return true } }; false }
+
+priv fn Prog.has_decl(p: Prog, d: Def, name: u64, kind: DK) -> bool { for k in 0..d.decls.n { let q = p.decls[p.decl_ids[d.decls.at + k]]; if q.name == name && q.kind == kind { return true } }; false }
+
+/// The declaration of an event, for the names of what it brings.
+priv fn Prog.event(p: Prog, d: Def, name: u64) -> u64 { for k in 0..d.decls.n { let id = p.decl_ids[d.decls.at + k]; let q = p.decls[id]; if q.name == name && q.kind == .Event { return id } }; 0 }
+
+/// The properties and handlers of an element that the engine draws.
+pub fn Rt.props_of(mut rt: Rt, n: Nd, env: u64, inst: u64, key: u64) -> Vec<Pair> {
+    let out: Vec<Pair> = []
+    if n.pos > 0 { let v = rt.ev(n.pos, env); out.push(rt.pair("pos", v)) }
+    for j in n.props.at..n.props.at + n.props.n {
+        let x = rt.p.props[j]
+        if x.kind == .Bind {
+            let l = rt.lens(x.ex, env)
+            out.push(Pair { key: x.name, val: rt.through_or(l) })
+            let m = rt.mark(x.name)
+            // What is typed to look for an option is not yet a choice.
+            let also = if rt.p.syms.names[x.name] == "text" { 0 } else { rt.on_change(n, x.name, env, inst, key) }
+            out.push(Pair { key: m, val: .Action(rt.act(mix(key, m), .Write { lens: l, next: also })) })
+        } else { let v = rt.prop(x.name, x.ex, env); out.push(Pair { key: x.name, val: v }) }
+    }
+    for j in n.ons.at..n.ons.at + n.ons.n {
+        let o = rt.p.ons[j]
+        let m = rt.mark(o.name)
+        if value_of(out, m) is .Action(_) { continue }
+        out.push(Pair { key: m, val: .Action(rt.act(mix(key, m), .Block { block: o.block, env, inst, names: 0 })) })
+    }
+    out
+}
+
+priv fn Rt.through_or(rt: Rt, lens: u64) -> Val { if lens == 0 { .Nil } else { rt.through(lens) } }
+
+/// `on change` or `on input` of an element with a bound value runs after the value is written,
+/// and so does a handler with the name of what is bound: `selection<=>sel` with `on selection`.
+priv fn Rt.on_change(mut rt: Rt, n: Nd, prop: u64, env: u64, inst: u64, key: u64) -> u64 {
+    for j in n.ons.at..n.ons.at + n.ons.n {
+        let o = rt.p.ons[j]
+        let w = rt.p.syms.names[o.name].clone()
+        if w == "change" || w == "input" || o.name == prop { return rt.act(mix(key, mix(o.name, 3)), .Block { block: o.block, env, inst, names: 0 }) }
+    }
+    0
+}
+
+/// The named block `name` of an element.
+pub fn Rt.arm(rt: Rt, n: Nd, name: str) -> Option<Nd> {
+    for j in n.kids.at..n.kids.at + n.kids.n { let a = rt.p.nodes[rt.p.kids[j]]; if a.kind == .Arm && (rt.p.syms.names[a.name] == name || rt.p.syms.names[a.name] == "slot $name") { return .Some(a) } }
+    .None
+}
+
+priv fn Rt.element(mut rt: Rt, nd: u64, env: u64, inst: u64, up: u64, key: u64) {
+    let n = rt.p.nodes[nd]
+    let el = el_of(rt.p.syms.names[n.name])
+    if el == .Table { rt.table(n, env, inst, up, key); return }
+    if el == .Unknown {
+        let text = "there is no element `${rt.p.syms.names[n.name]}`"
+        rt.p.trouble(rt.file_of_node(nd), n.line, text)
+    }
+    let props = rt.props_of(n, env, inst, key)
+    if el == .Drawer || el == .Modal || el == .Palette {
+        let open = value_of(props, rt.p.syms.id("open"))
+        if !truthy(open) { return }
+        let o = rt.add(0, el, n.name, key, props)
+        rt.overs.push(o)
+        // A component that is a panel keeps its shortcuts while it is open; those of the view wait.
+        if !rt.p.defs[rt.insts[inst].def].is_view { for k in 0..rt.commands.len() { if rt.commands[k].inst == inst { rt.commands[k].over = o } } }
+        rt.kids(n.kids, env, inst, o, key, true)
+        if rt.arm(n, "actions") is .Some(x) { let foot = rt.add(o, .Row, rt.p.syms.id("foot"), mix(key, 5), [rt.pair("gap", .Int(2))]); rt.kids(x.kids, env, inst, foot, mix(key, 5), false) }
+        return
+    }
+    if el == .Menu {
+        let m = rt.memory(key)
+        let i = rt.add(up, el, n.name, key, props)
+        rt.nodes[i].line = n.line
+        rt.kids(n.kids, env, inst, i, key, true)
+        if rt.mems[m].open {
+            let a = if rt.arm(n, "menu") is .Some(x) { x } else { rt.arm(n, "popup") ?? Nd {} }
+            let o = rt.add(0, el, n.name, key, [])
+            rt.kids(a.kids, env, inst, o, mix(key, 11), false)
+            rt.overs.push(o)
+        }
+        return
+    }
+    if el == .Tabs { rt.tabs(n, env, inst, up, key, props); return }
+    if el == .Board { rt.board(n, env, inst, up, key, props); return }
+    let i = rt.add(up, el, n.name, key, props)
+    rt.nodes[i].line = n.line
+    if el == .Log || el == .Dag { let _ = rt.memory(key) }
+    if el == .Dag {
+        // What a graph says under it, or when there is none.
+        let some = rt.h.span(value_of(props, rt.p.syms.id("pos"))).n > 0
+        let word = if some { "legend" } else { "empty" }
+        if rt.arm(n, word) is .Some(x) { let k = mix(key, 51); let under = rt.add(i, .Column, rt.p.syms.id(word), k, []); rt.kids(x.kids, env, inst, under, k, false) }
+    }
+    rt.kids(n.kids, env, inst, i, key, el != .Unknown)
+}
+
+pub fn value_of(v: Vec<Pair>, key: u64) -> Val { for x in v { if x.key == key { return x.val } }; .Nil }
+
+/// `Tabs value<=>tab` with `Tab "Label" value="x"`: only the chosen one is drawn.
+priv fn Rt.tabs(mut rt: Rt, n: Nd, env: u64, inst: u64, up: u64, key: u64, props: Vec<Pair>) {
+    let labels: Vec<Val> = []
+    let values: Vec<Val> = []
+    let bodies: Vec<Nd> = []
+    for j in n.kids.at..n.kids.at + n.kids.n {
+        let a = rt.p.nodes[rt.p.kids[j]]
+        if a.kind != .El || rt.p.syms.names[a.name] != "Tab" { continue }
+        let label = rt.ev(a.pos, env)
+        let value = label
+        for q in a.props.at..a.props.at + a.props.n { if rt.p.syms.names[rt.p.props[q].name] == "value" { value = rt.ev(rt.p.props[q].ex, env) } }
+        labels.push(label)
+        values.push(value)
+        bodies.push(a)
+    }
+    let m = rt.memory(key)
+    let bound = value_of(props, rt.names.value)
+    let on = if is_nil(bound) { if rt.mems[m].find == "" && values.len() > 0 { values[0] } else { let f = rt.mems[m].find.clone(); rt.str(f) } } else { bound }
+    let all = props.clone()
+    all.push(Pair { key: rt.p.syms.id("options"), val: rt.h.list(values) })
+    all.push(Pair { key: rt.p.syms.id("labels"), val: rt.h.list(labels) })
+    all.push(Pair { key: rt.p.syms.id("on"), val: on })
+    if is_nil(bound) { let a = rt.act(mix(key, 21), .Own { what: .Tab, key, arg: 0, next: 0 }); all.push(rt.pair("@value", .Action(a))) }
+    let i = rt.add(up, .Tabs, n.name, key, all)
+    for k in 0..bodies.len() { if rt.h.same(values[k], on) { rt.kids(bodies[k].kids, env, inst, i, mix(key, k + 1), false) } }
+}
+
+/// `Board items as c columns=[...] group="column"`: a lane for each column, with the cards that belong there.
+priv fn Rt.board(mut rt: Rt, n: Nd, env: u64, inst: u64, up: u64, key: u64, props: Vec<Pair>) {
+    let i = rt.add(up, .Board, n.name, key, props)
+    let columns = value_of(props, rt.p.syms.id("columns"))
+    let labels = value_of(props, rt.p.syms.id("labels"))
+    let group = rt.show(value_of(props, rt.p.syms.id("group")))
+    let by = rt.p.syms.id(group)
+    let key_field = rt.show(value_of(props, rt.names.key))
+    let kf = rt.p.syms.id(if key_field == "" { "sid" } else { key_field })
+    let items = value_of(props, rt.p.syms.id("pos"))
+    let item = rt.arm(n, "item") ?? Nd {}
+    let head = rt.arm(n, "head") ?? Nd {}
+    for c in 0..rt.h.span(columns).n {
+        let col = rt.h.at(columns, c)
+        let label = if c < rt.h.span(labels).n { rt.h.at(labels, c) } else { col }
+        let count: i64 = 0
+        for k in 0..rt.h.span(items).n { if rt.h.same(rt.h.field(rt.h.at(items, k), by), col) { count += 1 } }
+        let ck = mix(key, c + 1)
+        let lane = rt.add(i, .Column, rt.p.syms.id("lane"), ck, [rt.pair("column", col), rt.pair("label", label), rt.pair("count", .Int(count))])
+        let e = if head.var > 0 { rt.bind(env, head.var, .V { v: col }) } else { env }
+        let top = rt.add(lane, .Column, rt.p.syms.id("head"), mix(ck, 1), [])
+        rt.kids(head.kids, e, inst, top, mix(ck, 1), false)
+        for k in 0..rt.h.span(items).n {
+            let x = rt.h.at(items, k)
+            if !rt.h.same(rt.h.field(x, by), col) { continue }
+            let sid = rt.h.field(x, kf)
+            let e = rt.bind(env, if item.var > 0 { item.var } else { n.var }, .V { v: x })
+            let k2 = mix_text(key, rt.show(sid))
+            let card = rt.add(lane, .Box, rt.p.syms.id("card"), k2, [rt.pair("sid", sid)])
+            rt.kids(item.kids, e, inst, card, k2, false)
+        }
+    }
+}
+
+/// Instances that are no longer on the screen go, with what they asked. One with a call under way stays until the answer.
+priv fn Rt.sweep(mut rt: Rt) {
+    for i in 0..rt.insts.len() {
+        if !rt.insts[i].live || rt.insts[i].seen == rt.gen { continue }
+        let d = rt.p.defs[rt.insts[i].def]
+        let busy = false
+        for k in 0..rt.insts[i].asks.len() { if rt.p.decls[rt.p.decl_ids[d.decls.at + k]].kind == .Action && rt.doings[rt.insts[i].asks[k]].running { busy = true } }
+        if busy { continue }
+        for k in 0..rt.insts[i].asks.len() {
+            let a = rt.insts[i].asks[k]
+            match rt.p.decls[rt.p.decl_ids[d.decls.at + k]].kind {
+                .Query => { rt.queries[a] = Query { inst: 0, decl: 0, live: false }; rt.free_queries.push(a) }
+                .Action => { rt.doings[a] = Doing { inst: 0, decl: 0, live: false }; rt.free_doings.push(a) }
+                .Stream => { if rt.follows[a].id > 0 { rt.want.push(.Leave { id: rt.follows[a].id }) }; rt.follows[a] = Follow { inst: 0, decl: 0, live: false }; rt.free_follows.push(a) }
+                _ => {}
+            }
+        }
+        let _ = rt.inst_of.remove(rt.insts[i].key)
+        rt.insts[i] = Inst { key: 0, def: 0, live: false }
+        rt.free_insts.push(i)
+    }
+}
+
+// ---- asking services ----
+
+/// What a query asks now. Asked again when that changed.
+priv fn Rt.aim(mut rt: Rt, q: u64, d: Decl, env: u64) {
+    let calls: Vec<str> = []
+    let on = d.when == 0 || truthy(rt.ev(d.when, env))
+    if on {
+        if d.each {
+            let list = rt.ev(d.ex, env)
+            for i in 0..rt.h.span(list).n {
+                let e = rt.bind(env, rt.names.item, .V { v: rt.h.at(list, i) })
+                let e = rt.bind(e, rt.names.index, .V { v: .Int(i.to_i64()) })
+                calls.push(rt.call_text(d, e))
+            }
+        } else { calls.push(rt.call_text(d, env)) }
+    }
+    if rt.queries[q].wanted == calls { return }
+    let first = rt.queries[q].wanted.len() == 0
+    rt.queries[q].wanted = move calls
+    if !on { return }
+    rt.queries[q].wanted_at = if first || d.debounce == 0 { rt.now } else { rt.now + d.debounce.to_i64() }
+    if rt.queries[q].wanted_at <= rt.now { rt.ask(q) }
+}
+
+/// `service.domain.method` and its parameters, in one text: two that are the same are asked once.
+priv fn Rt.call_text(mut rt: Rt, d: Decl, env: u64) -> str {
+    let params = rt.ev(rt.args_ex(d), env)
+    "${rt.p.syms.names[d.svc]}\t${rt.p.syms.names[d.dom]}\t${rt.p.syms.names[d.method]}\t${rt.h.json(rt.p.syms, params)}"
+}
+
+/// The arguments of a call, as the record they are sent as.
+priv fn Rt.args_ex(mut rt: Rt, d: Decl) -> u64 {
+    // One expression for each place that calls, kept behind the arguments' own.
+    let k = d.args.at * 65536 + d.args.n + 1
+    if rt.marks.lookup(k + 0x4000000000000000) is .Some(e) { return e }
+    let e = rt.p.ex(.Rec { args: d.args }, d.line)
+    rt.marks.insert(k + 0x4000000000000000, e)
+    e
+}
+
+priv fn Rt.ask(mut rt: Rt, q: u64) {
+    let calls = rt.queries[q].wanted.clone()
+    rt.queries[q].wanted_at = 0
+    rt.queries[q].calls = calls.clone()
+    rt.queries[q].loading = true
+    rt.queries[q].missing = calls.len()
+    rt.queries[q].parts = Vec.filled<Val>(calls.len(), Val.Nil)
+    if calls.len() == 0 { rt.queries[q].loading = false; rt.queries[q].value = rt.h.list([]); return }
+    // What was known the last time shows until the new answer is here.
+    if is_nil(rt.queries[q].value) {
+        let known: Vec<Val> = []
+        for c in calls { if rt.cache.lookup_str(c) is .Some(v) { known.push(v) } }
+        if known.len() == calls.len() { rt.queries[q].value = if rt.p.decls[rt.queries[q].decl].each { rt.h.list(known) } else { known[0] } }
+    }
+    for c in calls { rt.send(c, .None) }
+}
+
+priv fn Rt.send(mut rt: Rt, call: str, action: Option<u64>) {
+    if action is .None { for w in rt.wires { if w.call == call && (w.action is .None) { return } } }
+    let id = rt.id()
+    let part = call.split("\t")
+    let params = call[part[0].len() + part[1].len() + part[2].len() + 3..call.len()].clone()
+    rt.wires.push(Wire { id, call: call.clone(), action })
+    rt.want.push(.Call { id, service: part[0].clone(), domain: part[1].clone(), method: part[2].clone(), params })
+}
+
+priv fn Rt.error(mut rt: Rt, code: i64, message: str) -> Val {
+    let m = rt.str(message)
+    rt.h.rec([Pair { key: rt.names.message, val: m }, Pair { key: rt.names.code, val: .Int(code) }])
+}
+
+/// The answer of a service: its JSON-RPC body, or why there is none.
+pub fn Rt.reply(mut rt: Rt, id: u64, body: std.Result<str, str>) {
+    let at = rt.wires.len()
+    for i in 0..rt.wires.len() { if rt.wires[i].id == id { at = i } }
+    if at >= rt.wires.len() { return }
+    let call = rt.wires[at].call.clone()
+    let action = rt.wires[at].action
+    let _ = try rt.wires.remove(at)
+    let result: Val = .Nil
+    let error: Val = .Nil
+    match body {
+        .Err(e) => error = rt.error(-32058, e)
+        .Ok(t) => {
+            let v = rt.h.parse(mut rt.p.syms, t)
+            if v is .Some(m) {
+                error = rt.h.field(m, rt.names.error)
+                result = rt.h.field(m, rt.names.result)
+            } else { error = rt.error(-32700, "the answer could not be read: ${cut(t, 200)}") }
+        }
+    }
+    rt.dirty = true
+    if action is .Some(d) { rt.finished(d, result, error); return }
+    // An answer without content is still an answer.
+    if is_nil(error) && is_nil(result) { result = .Bool(true) }
+    if is_nil(error) { if rt.cache.len() > 300 { rt.cache.clear() }; rt.cache.insert(call.clone(), result) }
+    for q in 0..rt.queries.len() {
+        if !rt.queries[q].live || !rt.queries[q].loading { continue }
+        for k in 0..rt.queries[q].calls.len() {
+            if rt.queries[q].calls[k] != call || !is_nil(rt.queries[q].parts[k]) { continue }
+            rt.queries[q].parts[k] = if is_nil(error) { result } else { .Bool(false) }
+            if !is_nil(error) { rt.queries[q].error = error }
+            rt.queries[q].missing -= 1
+        }
+        if rt.queries[q].missing > 0 { continue }
+        let d = rt.p.decls[rt.queries[q].decl]
+        rt.queries[q].loading = false
+        if d.each {
+            let out: Vec<Val> = []
+            // One that failed is null, so that the list has the order of what was asked for.
+            for v in rt.queries[q].parts { out.push(if v is .Bool(false) { .Nil } else { v }) }
+            rt.queries[q].value = rt.h.list(out)
+            if is_nil(error) { rt.queries[q].error = .Nil }
+        } else if is_nil(error) { rt.queries[q].value = result; rt.queries[q].error = .Nil }
+        rt.queries[q].next = if d.every > 0 { rt.now + d.every.to_i64() } else { 0 }
+    }
+}
+
+// ---- actions ----
+
+/// Runs an action by its name, as `save(id=1)` does.
+priv fn Rt.start(mut rt: Rt, a: u64, args: Vec<Val>) {
+    if rt.doings[a].running { return }
+    let d = rt.p.decls[rt.doings[a].decl]
+    if d.confirm > 0 {
+        let env = rt.action_env(a, args)
+        let v = rt.ev(d.confirm, env)
+        if v is .Str(_) { v = rt.h.rec([rt.pair("title", v)]) }
+        rt.question = .Some(Question { doing: a, args: args.clone(), ask: v })
+        rt.dirty = true
+        return
+    }
+    rt.perform(a, args)
+}
+
+/// The names an action sees: those of its instance, and its parameters.
+priv fn Rt.action_env(mut rt: Rt, a: u64, args: Vec<Val>) -> u64 {
+    let d = rt.p.decls[rt.doings[a].decl]
+    let env = rt.insts[rt.doings[a].inst].env
+    if env >= rt.env.len() || rt.insts[rt.doings[a].inst].seen != rt.gen { env = rt.enter(rt.doings[a].inst, rt.root_env, false) }
+    for i in 0..d.params.n {
+        let q = rt.p.params[d.params.at + i]
+        let v = if i < args.len() && !is_nil(args[i]) { args[i] } else if q.ex > 0 { rt.ev(q.ex, env) } else { Val.Nil }
+        env = rt.bind(env, q.name, .V { v })
+    }
+    env
+}
+
+priv fn Rt.perform(mut rt: Rt, a: u64, args: Vec<Val>) {
+    let d = rt.p.decls[rt.doings[a].decl]
+    let env = rt.action_env(a, args)
+    rt.dirty = true
+    if d.local { rt.block(d.ok, env); return }
+    rt.doings[a].running = true
+    rt.doings[a].started = rt.now
+    rt.doings[a].args = args.clone()
+    rt.doings[a].error = .Nil
+    rt.epoch += 1
+    if !d.raw { let call = rt.call_text(d, env); rt.send(call, .Some(a)); return }
+    // The parameters are a text that somebody wrote: it is read before anything is sent.
+    let q = rt.ev(rt.args_ex(d), env)
+    let svc = rt.word_of(q, "service")
+    let dom = rt.word_of(q, "domain")
+    let method = rt.word_of(q, "method")
+    let text = rt.word_of(q, "params")
+    let v = rt.h.parse(mut rt.p.syms, if text.trim().len() == 0 { "{}" } else { text })
+    if v is .Some(x) { let json = rt.h.json(rt.p.syms, x); rt.send("$svc\t$dom\t$method\t$json", .Some(a)) }
+    else { let e = rt.error(-32700, "The params are not JSON: look near line ${line_of_fault(text)}"); rt.finished(a, .Nil, e) }
+}
+
+priv fn Rt.finished(mut rt: Rt, a: u64, result: Val, error: Val) {
+    if !rt.doings[a].live { return }
+    let d = rt.p.decls[rt.doings[a].decl]
+    rt.doings[a].running = false
+    rt.doings[a].result = result
+    rt.doings[a].error = error
+    rt.epoch += 1
+    let args = rt.doings[a].args.clone()
+    let env = rt.action_env(a, args)
+    let took = rt.now - rt.doings[a].started
+    env = rt.bind(env, rt.p.syms.id("elapsed"), .V { v: .Int(took) })
+    let answer = if d.raw && is_nil(error) { let t = rt.h.json(rt.p.syms, result); let t = pretty(t); rt.str(t) } else { result }
+    if is_nil(error) { let e = rt.bind(env, rt.names.result, .V { v: answer }); rt.block(d.ok, e); return }
+    // A write that failed is always said.
+    let said = rt.notices.len()
+    let e = rt.bind(env, rt.names.err, .V { v: error })
+    rt.block(d.err, e)
+    if d.err.n == 0 && rt.notices.len() == said { let text = rt.show(rt.h.field(error, rt.names.message)); rt.notify(text, "danger") }
+}
+
+pub fn Rt.notify(mut rt: Rt, text: str, tone: str) {
+    let id = rt.id()
+    let bad = tone == "danger" || tone == "error"
+    rt.notices.push(Notice { id, text: text.clone(), tone: tone.clone(), until: if bad { 0 } else { rt.now + 5000 } })
+    while rt.notices.len() > 3 { let _ = try rt.notices.remove(0) }
+    rt.dirty = true
+}
+
+// ---- statements ----
+
+pub fn Rt.block(mut rt: Rt, b: Span, env: u64) { for i in b.at..b.at + b.n { rt.statement(rt.p.st_ids[i], env) } }
+
+/// Arguments in the order of `params`, given by name or by place.
+pub fn Rt.fit(mut rt: Rt, args: Span, params: Span, env: u64) -> Vec<Val> {
+    let out = Vec.filled<Val>(params.n, Val.Nil)
+    let place: u64 = 0
+    for i in args.at..args.at + args.n {
+        let a = rt.p.args[i]
+        let v = rt.ev(a.ex, env)
+        if a.name == 0 { if place < params.n { out[place] = v }; place += 1; continue }
+        for k in 0..params.n { if rt.p.params[params.at + k].name == a.name { out[k] = v } }
+    }
+    out
+}
+
+priv fn Rt.statement(mut rt: Rt, id: u64, env: u64) {
+    let s = rt.p.sts[id]
+    match s.kind {
+        .Set => { let v = rt.ev(s.ex, env); let l = rt.lens(s.to, env); rt.write(l, v) }
+        .If => if truthy(rt.ev(s.ex, env)) { rt.block(s.then, env) } else { rt.block(s.other, env) }
+        .Toast => {
+            let text = rt.ev_text(s.ex, env)
+            let tone = rt.p.syms.names[s.name].clone()
+            rt.notify(text, tone)
+            if s.then.n > 0 {
+                let label = rt.ev_text(s.to, env)
+                let at = rt.notices.len() - 1
+                rt.notices[at].label = label
+                rt.notices[at].act = s.then
+                rt.notices[at].env = rt.kept(s.then, env)
+                if rt.notices[at].until > 0 { rt.notices[at].until += 4000 }
+            }
+        }
+        .Call => {
+            let at = rt.find(env, s.name)
+            if at > 0 && rt.read_slot(at) is .Action(a) {
+                let args = rt.fit(s.args, rt.p.decls[rt.doings[a].decl].params, env)
+                rt.start(a, args)
+            } else {
+                let word = rt.p.syms.names[s.name].clone()
+                if word == "shade" { rt.shade = .Some(!rt.dark); return }
+                rt.p.trouble(rt.p.files.len(), s.line, "there is no action `$word`")
+            }
+        }
+        .Reload => {
+            let at = rt.find(env, s.name)
+            if at > 0 {
+                match rt.read_slot(at) {
+                    .Query(q) => if rt.queries[q].wanted.len() > 0 || rt.p.decls[rt.queries[q].decl].when == 0 {
+                        // The arguments may have changed in this same handler.
+                        let d = rt.p.decls[rt.queries[q].decl]
+                        let e = rt.insts[rt.queries[q].inst].env
+                        rt.queries[q].wanted = []
+                        rt.aim(q, d, e)
+                        rt.dirty = true
+                    }
+                    .Stream(f) => { if rt.follows[f].id > 0 { rt.want.push(.Leave { id: rt.follows[f].id }) }; rt.follows[f].id = 0; rt.follows[f].path = ""; rt.follows[f].items = []; rt.follows[f].list = .Nil; rt.follows[f].tries = 0; rt.dirty = true }
+                    _ => {}
+                }
+            }
+        }
+        .Emit => {
+            let m = rt.mark(s.name)
+            let at = rt.find(env, m)
+            if at > 0 && rt.env[at].slot is .On { act } {
+                let given: Vec<(u64, Val)> = []
+                let names = if rt.acts.lookup(act) is .Some(.Block { names, .. }) { names } else { 0 }
+                let ps = rt.p.decls[names].params
+                let vals = rt.fit(s.args, ps, env)
+                for k in 0..vals.len() { given.push((rt.p.params[ps.at + k].name, vals[k])) }
+                rt.fire(act, given)
+            }
+        }
+        .Go => {
+            let args: Vec<(u64, Val)> = []
+            for i in s.args.at..s.args.at + s.args.n { let a = rt.p.args[i]; let v = rt.ev(a.ex, env); args.push((a.name, v)) }
+            let name = rt.p.syms.names[s.name].clone()
+            if rt.p.view(name) is .Some(v) { rt.goto(v, args) } else { rt.p.trouble(rt.p.files.len(), s.line, "there is no view `$name`") }
+        }
+        .Back => rt.go_back()
+        .Browse => { let a = rt.ev_text(s.ex, env); rt.browse(a) }
+        .Copy => { let t = rt.ev_text(s.ex, env); rt.want.push(.Copy { text: t }) }
+        .Save => {
+            let v = rt.ev(s.ex, env)
+            let name = rt.show(rt.h.field(v, rt.p.syms.id("name")))
+            let text = rt.show(rt.h.field(v, rt.p.syms.id("text")))
+            let data = rt.show(rt.h.field(v, rt.names.data))
+            // `data:audio/mpeg;base64,…`: only what comes after the comma.
+            let cut: Option<u64> = if data.starts_with("data:") { try data.find(",") } else { .None }
+            if cut is .Some(c) { data = data[c + 1..data.len()].clone() }
+            let base64 = text == ""
+            rt.want.push(.Save { name, text: if base64 { data } else { text }, base64 })
+        }
+        .Pick => { let path = rt.ev_text(s.ex, env); let at = rt.find(env, rt.p.syms.id("@files")); if at > 0 && rt.env[at].slot is .On(act) { rt.want.push(.Read { act, path }) } }
+        .Focus => { let t = rt.ev_text(s.ex, env); rt.focus = .Some(t) }
+        .Close => { for i in 0..rt.mems.len() { rt.mems[i].open = false }; rt.dirty = true }
+        .Nop => {}
+    }
+}
+
+/// The values that a statement for later needs, taken now.
+priv fn Rt.kept(mut rt: Rt, b: Span, env: u64) -> Vec<(u64, Val)> {
+    let out: Vec<(u64, Val)> = []
+    let i = env
+    while i > 0 && out.len() < 400 {
+        let e = rt.env[i]
+        if !(e.slot is .Fill { .. }) && !(e.slot is .On { .. }) && b.n > 0 { let v = rt.read_slot(i); out.push((e.name, v)) }
+        i = e.up
+    }
+    out
+}
+
+/// Does what a press, a change or an event of a component stands for.
+pub fn Rt.fire(mut rt: Rt, act: u64, given: Vec<(u64, Val)>) {
+    let .Some(a) = rt.acts.lookup(act) else { return }
+    rt.look_at_clock()
+    rt.dirty = true
+    match a {
+        .Block { block, env, .. } => {
+            let e = env
+            for (name, v) in given { e = rt.bind(e, name, .V { v }) }
+            rt.block(block, e)
+        }
+        .Write { lens, next } => {
+            for (name, v) in given { if name == rt.names.value { rt.write(lens, v) } }
+            if next > 0 { rt.fire(next, given) }
+        }
+        .Two { a, b } => { rt.fire(a, given); rt.fire(b, given) }
+        .Own { what, key, arg, next } => {
+            let v: Val = .Nil
+            for (name, x) in given { if name == rt.names.value { v = x } }
+            rt.own(what, key, arg, v)
+            if next > 0 { rt.fire(next, given) }
+        }
+    }
+}
+
+/// A handler reads what came as `value`, or as the `key` or `text` it is.
+pub fn Rt.fire_value(mut rt: Rt, act: u64, v: Val) { let t = rt.p.syms.id("text"); rt.fire(act, [(rt.names.value, v), (rt.names.key, v), (t, v)]) }
+
+// ---- where the happ is ----
+
+priv fn Rt.goto(mut rt: Rt, view: u64, args: Vec<(u64, Val)>) {
+    let old = std.mem.replace(mut rt.place, Place { view, args: args.clone() })
+    // Back shows the states as they were.
+    let key = mix(rt.serial, old.view + 1)
+    if rt.inst_of.lookup(key) is .Some(i) && old.view < rt.p.defs.len() {
+        let d = rt.p.defs[old.view].decls
+        let seeds: Vec<(u64, Val)> = []
+        for k in 0..rt.insts[i].cells.len() { let q = rt.p.decls[rt.p.decl_ids[d.at + k]]; if q.kind == .State { seeds.push((q.name, rt.insts[i].cells[k])) } }
+        old.args = move seeds
+    }
+    if rt.serial > 0 { rt.back.push(move old) }
+    if rt.back.len() > 50 { let _ = try rt.back.remove(0) }
+    rt.serial += 1
+    rt.dirty = true
+}
+
+pub fn Rt.go_back(mut rt: Rt) {
+    if (try rt.back.pop()) is .Ok(b) { rt.place = move b; rt.serial += 1; rt.dirty = true }
+}
+
+/// Opens an address: `jobs?phase=failed`, or something outside the happ.
+pub fn Rt.browse(mut rt: Rt, address: str) {
+    let q = address.find("?") ?? address.len()
+    let path = address[0..q].clone()
+    let name = if (try std.text.rfind(path, "/")) is .Ok(i) && !path.starts_with("/") { path[i + 1..path.len()].clone() } else { path.clone() }
+    let view = rt.p.view(name)
+    if view is .Some(v) {
+        let args: Vec<(u64, Val)> = []
+        if q < address.len() {
+            let tail: str = address[q + 1..address.len()].clone()
+            for piece in tail.split("&") {
+                let part = piece.clone()
+                let e = part.find("=") ?? part.len()
+                let value = if e < part.len() { unquote(part[e + 1..part.len()].clone()) } else { "" }
+                let id = rt.p.syms.id(part[0..e].clone())
+                args.push((id, rt.str(value)))
+            }
+        }
+        rt.goto(v, args)
+    } else if rt.serial == 0 {
+        // The first view when the address names none.
+        for i in 0..rt.p.defs.len() { if rt.p.defs[i].is_view { rt.goto(i, []); return } }
+    } else { rt.want.push(.Open { address: address.clone() }) }
+}
+
+/// `%7B` as `{`.
+pub fn unquote(s: str) -> str {
+    if !s.contains("%") && !s.contains("+") { return s.clone() }
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 37u8 && i + 2 < s.len() && (try std.text.from_hex(s[i + 1..i + 3])) is .Ok(h) { out.push(h[0]); i += 3; continue }
+        out.push(b)
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+// ---- time ----
+
+/// Lets the time pass. True when something is to be drawn anew.
+pub fn Rt.tick(mut rt: Rt, now: i64) -> bool {
+    rt.now = now
+    let looked = false
+    for q in 0..rt.queries.len() {
+        if !rt.queries[q].live { continue }
+        if rt.queries[q].wanted_at > 0 && rt.queries[q].wanted_at <= now { rt.ask(q) }
+        else if rt.queries[q].next > 0 && rt.queries[q].next <= now && !rt.queries[q].loading && rt.queries[q].wanted.len() > 0 { rt.queries[q].next = 0; rt.again(q) }
+    }
+    for i in 0..rt.insts.len() {
+        if !rt.insts[i].live || rt.insts[i].seen != rt.gen { continue }
+        let d = rt.p.defs[rt.insts[i].def]
+        for k in 0..rt.insts[i].timers.len() {
+            if rt.insts[i].timers[k] == 0 || rt.insts[i].timers[k] > now { continue }
+            let q = rt.p.decls[rt.p.decl_ids[d.decls.at + k]]
+            rt.insts[i].timers[k] = now + q.every.to_i64()
+            if !looked { looked = true; rt.look_at_clock() }
+            rt.block(q.ok, rt.insts[i].env)
+            rt.dirty = true
+        }
+    }
+    rt.watch_streams()
+    let i: u64 = 0
+    while i < rt.notices.len() { if rt.notices[i].until > 0 && rt.notices[i].until <= now { let _ = try rt.notices.remove(i); rt.dirty = true } else { i += 1 } }
+    if rt.clock > 0 && now - rt.ticked >= rt.clock.to_i64() { rt.ticked = now; rt.dirty = true }
+    // "3 min ago" moves too.
+    if now - rt.ticked > 20000 { rt.ticked = now; rt.dirty = true }
+    rt.dirty
+}
+
+/// The same question once more; what is shown stays until the answer.
+priv fn Rt.again(mut rt: Rt, q: u64) {
+    let value = rt.queries[q].value
+    rt.ask(q)
+    if !is_nil(value) { rt.queries[q].value = value }
+}
+
+// ---- streams ----
+
+priv fn Rt.aim_stream(mut rt: Rt, f: u64, d: Decl, env: u64) {
+    let on = d.when == 0 || truthy(rt.ev(d.when, env))
+    let path = if on { rt.call_text(d, env) } else { "" }
+    if rt.follows[f].path == path { return }
+    if rt.follows[f].id > 0 { rt.want.push(.Leave { id: rt.follows[f].id }) }
+    rt.follows[f].path = path.clone()
+    rt.follows[f].id = 0
+    rt.follows[f].open = false
+    rt.follows[f].done = false
+    rt.follows[f].tries = 0
+    rt.follows[f].again = 0
+    if path == "" { return }
+    rt.follows[f].items = []
+    rt.follows[f].list = rt.h.list([])
+    rt.follows[f].received = 0
+    rt.follow(f)
+}
+
+priv fn Rt.follow(mut rt: Rt, f: u64) {
+    let part = rt.follows[f].path.split("\t")
+    let id = rt.id()
+    rt.follows[f].id = id
+    rt.follows[f].again = 0
+    rt.want.push(.Follow { id, service: part[0].clone(), domain: part[1].clone(), args: rt.query_of(part[3]) })
+}
+
+priv fn Rt.watch_streams(mut rt: Rt) {
+    for f in 0..rt.follows.len() { if rt.follows[f].live && rt.follows[f].again > 0 && rt.follows[f].again <= rt.now { rt.follow(f) } }
+}
+
+/// One event of a stream: its name and its data.
+pub fn Rt.heard(mut rt: Rt, id: u64, event: str, data: str) {
+    let f = rt.follow_of(id) ?? { return }
+    let d = rt.p.decls[rt.follows[f].decl]
+    rt.follows[f].open = true
+    rt.follows[f].tries = 0
+    let v = if rt.h.parse(mut rt.p.syms, data) is .Some(x) { x } else { rt.str(data) }
+    let name = rt.p.syms.id(event)
+    rt.dirty = true
+    for i in d.ons.at..d.ons.at + d.ons.n {
+        let o = rt.p.ons[i]
+        if o.name != name { continue }
+        if o.mode == 0 {
+            let env = rt.insts[rt.follows[f].inst].env
+            if rt.insts[rt.follows[f].inst].seen != rt.gen { continue }
+            let e = rt.bind(env, rt.names.data, .V { v })
+            let ev = rt.str(event)
+            let e = rt.bind(e, rt.names.event, .V { v: ev })
+            rt.block(o.block, e)
+            continue
+        }
+        rt.follows[f].received += 1
+        let at = rt.follows[f].items.len()
+        if o.mode > 1 { for k in 0..rt.follows[f].items.len() { if rt.h.same(rt.h.field(rt.follows[f].items[k], o.key), rt.h.field(v, o.key)) { at = k } } }
+        if o.mode == 3 { if at < rt.follows[f].items.len() { let _ = try rt.follows[f].items.remove(at) } }
+        else if at < rt.follows[f].items.len() { rt.follows[f].items[at] = v }
+        else { rt.follows[f].items.push(v) }
+        let keep = if d.keep == 0 { 1000 } else { d.keep }
+        if rt.follows[f].items.len() > keep { let extra = rt.follows[f].items.len() - keep; rt.follows[f].items.drop_front(extra) }
+        rt.follows[f].list = rt.h.list(rt.follows[f].items)
+    }
+}
+
+priv fn Rt.follow_of(rt: Rt, id: u64) -> Option<u64> { for f in 0..rt.follows.len() { if rt.follows[f].live && rt.follows[f].id == id { return .Some(f) } }; .None }
+
+/// A stream is open, or it ended: by itself (`why` is "") or with an error.
+pub fn Rt.stream_open(mut rt: Rt, id: u64) { if rt.follow_of(id) is .Some(f) { rt.follows[f].open = true; rt.follows[f].error = .Nil; rt.dirty = true } }
+
+pub fn Rt.stream_end(mut rt: Rt, id: u64, why: str) {
+    let .Some(f) = rt.follow_of(id) else { return }
+    rt.follows[f].open = false
+    rt.follows[f].id = 0
+    rt.dirty = true
+    if why == "" { rt.follows[f].done = true; return }
+    rt.follows[f].tries += 1
+    if rt.follows[f].tries < 4 { rt.follows[f].again = rt.now + 3000 } else { rt.follows[f].error = rt.error(-32058, why) }
+}
+
+// ---- a question before an action ----
+
+priv fn Rt.show_question(mut rt: Rt, ask: Val, root: u64) {
+    let def: Option<u64> = .None
+    for i in 0..rt.p.defs.len() { if rt.p.syms.names[rt.p.defs[i].name] == "Confirm" && rt.p.defs[i].file == 0 { def = .Some(i) } }
+    let .Some(def) = def else { return }
+    let d = rt.p.defs[def]
+    let i = rt.instance(mix(99, def), def)
+    let inner = rt.root_env
+    for k in 0..d.params.n {
+        let q = rt.p.params[d.params.at + k]
+        let word = rt.p.syms.names[q.name].clone()
+        let v = if word == "open" { Val.Bool(true) } else { rt.h.field(ask, q.name) }
+        if is_nil(v) && q.ex > 0 { v = rt.ev(q.ex, inner) }
+        inner = rt.bind(inner, q.name, .V { v })
+    }
+    let yes = rt.act(mix(98, 1), .Own { what: .Yes, key: 0, arg: 0, next: 0 })
+    let no = rt.act(mix(98, 2), .Own { what: .No, key: 0, arg: 0, next: 0 })
+    inner = rt.bind(inner, rt.p.syms.id("@confirm"), .On { act: yes })
+    inner = rt.bind(inner, rt.p.syms.id("@cancel"), .On { act: no })
+    let e = rt.enter(i, inner, true)
+    rt.kids(d.root, e, i, root, rt.insts[i].key, false)
+}
+
+// ---- what the engine does itself ----
+
+priv fn Rt.own(mut rt: Rt, what: Own, key: u64, arg: u64, v: Val) {
+    match what {
+        .Yes => if rt.question.take() is .Some(q) { if q.bulk > 0 { rt.bulk(q.bulk, q.keys, q.once) } else { rt.perform(q.doing, q.args) } }
+        .No => rt.question = .None
+        .Dismiss => { let i: u64 = 0; while i < rt.notices.len() { if rt.notices[i].id == arg { let _ = try rt.notices.remove(i) } else { i += 1 } } }
+        .ToastAct => {
+            for i in 0..rt.notices.len() {
+                if rt.notices[i].id != arg { continue }
+                let env = rt.root_env
+                for k in 0..rt.notices[i].env.len() { let at = rt.notices[i].env.len() - 1 - k; let (n, x) = rt.notices[i].env[at]; env = rt.bind(env, n, .V { v: x }) }
+                let b = rt.notices[i].act
+                let _ = try rt.notices.remove(i)
+                rt.block(b, env)
+                return
+            }
+        }
+        .Tab => { let m = rt.memory(key); rt.mems[m].find = rt.show(v) }
+        .Href => { let s = rt.show(v); rt.browse(s) }
+        _ => rt.table_does(what, key, arg, v)
+    }
+}
+
+pub fn Rt.word_of(mut rt: Rt, rec: Val, name: str) -> str { let k = rt.p.syms.id(name); rt.show(rt.h.field(rec, k)) }
+
+priv fn pretty(json: str) -> str { let t: Option<str> = try std.json.format_pretty(json); t.unwrap_or(json.clone()) }
+
+/// The line up to which the brackets and quotes of a JSON text are still right.
+priv fn line_of_fault(text: str) -> u64 {
+    let line: u64 = 1
+    let deep: i64 = 0
+    let quoted = false
+    let last: u64 = 1
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        if b == 10u8 { if quoted { return line }; line += 1; continue }
+        if b == 34u8 && (i == 0 || text.byte(i - 1) != 92u8) { quoted = !quoted }
+        if quoted { continue }
+        if b == 123u8 || b == 91u8 { deep += 1 }
+        if b == 125u8 || b == 93u8 { deep -= 1; if deep < 0 { return line } }
+        if b > 32u8 { last = line }
+    }
+    last
+}
+
+/// What the button of a notice does.
+pub fn Rt.toast_act(rt: Rt, id: u64) -> u64 { mix(97, id) }
+
+/// The arguments of a stream as the query of an address: the fields of a record are its own names.
+priv fn Rt.query_of(mut rt: Rt, json: str) -> str {
+    let v = rt.h.parse(mut rt.p.syms, json).unwrap_or(.Nil)
+    let out = ""
+    let p = rt.h.span(v)
+    if !(v is .Rec(_)) { return out }
+    for i in p.at..p.at + p.n {
+        let x = rt.h.pairs[i]
+        if x.val is .Rec(_) {
+            let q = rt.h.span(x.val)
+            for j in q.at..q.at + q.n { let y = rt.h.pairs[j]; let s = rt.show(y.val); if s != "" { out.push("&${rt.p.syms.names[y.key]}=${quote(s)}") } }
+        } else if !is_nil(x.val) { out.push("&${rt.p.syms.names[x.key]}=${quote(rt.show(x.val))}") }
+    }
+    if out == "" { out } else { out[1..out.len()].clone() }
+}
+
+/// A text as it may stand in an address.
+pub fn quote(s: str) -> str {
+    let hex = "0123456789ABCDEF"
+    let out: Vec<u8> = []
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 48u8 && b <= 57u8 || b >= 65u8 && b <= 90u8 || b >= 97u8 && b <= 122u8 || b == 45u8 || b == 46u8 || b == 95u8 || b == 126u8 { out.push(b) }
+        else { out.push(37u8); out.push(hex.byte((b >> 4u8).to_u64())); out.push(hex.byte((b & 15u8).to_u64())) }
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// The file that a person named, as `files` of the event.
+pub fn Rt.picked(mut rt: Rt, act: u64, path: str, body: std.Result<Vec<u8>, str>) {
+    match body {
+        .Err(why) => rt.notify("Cannot read $path: $why", "danger")
+        .Ok(b) => {
+            let parts = path.split("/")
+            let name = rt.str(parts[parts.len() - 1])
+            let data = rt.str(std.enc.base64_str(b, .Standard))
+            let mime = rt.str("")
+            let file = rt.h.rec([rt.pair("name", name), rt.pair("mime", mime), rt.pair("size", .Int(b.len().to_i64())), rt.pair("data", data)])
+            let files = rt.h.list([file])
+            rt.fire(act, [(rt.p.syms.id("files"), files)])
+        }
+    }
+}

@@ -2,6 +2,8 @@
 
 The `hflow_ui` package defines a **brand-new declarative UI and flow language** built from the ground up for BloodHeroUI (`hero.*`). There is **no backwards compatibility** with the legacy Rust `hview`/El HTML/CSS syntax.
 
+This is the language of the UI Studio. Screens that are happs are written in hview, and are run by the package `happ` (see the README).
+
 ## Design Philosophy
 
 1. **Native BloodHeroUI First**: Every UI node in `hflow_ui` maps directly to a BloodHeroUI component or layout primitive — no HTML tags, no CSS cascade, no `VNode` DOM translation.

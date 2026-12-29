@@ -3,7 +3,7 @@ namespace navigator
 priv fn test_harness() -> hero.scene.Harness<Model, Msg> {
     let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
     let model = Model.new(true, true, router)
-    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, true)
+    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 1000.0, true)
     h.redraw()
     move h
 }
@@ -297,15 +297,25 @@ test "desktop native blood app launcher buttons record launch requests" {
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_office")
     h.redraw()
     assert h.model.last_launch.starts_with("blood_office ")
-    assert h.model.notices.len() == 1
+    assert h.model.launches.len() == 1
 
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_business")
     h.redraw()
     assert h.model.last_launch == "blood_business"
-    assert h.model.notices.len() == 2
+    assert h.model.launches.len() == 2
 
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_planner")
     h.redraw()
     assert h.model.last_launch == "blood_planner"
-    assert h.model.notices.len() == 3
+    assert h.model.launches.len() == 3
+}
+
+test "the happs of the desktop are handed to the window to start" {
+    let h = test_harness()
+    for name in ["planner", "proc", "router", "terminal", "vaults"] {
+        assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/happs_btns/happ_$name")
+        h.redraw()
+    }
+    assert h.model.launches.len() == 5
+    assert h.model.launches[0].app == "happ:planner" && h.model.launches[4].app == "happ:vaults"
 }
