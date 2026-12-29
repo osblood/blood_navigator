@@ -99,7 +99,7 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     hero.description(
                         mut v,
                         "welcome_desc",
-                        "Pure Blood desktop workspace on BloodHeroUI — node '${s.router.node_name}' · ${s.router.services.len()} services · ${s.books.books.len()} handbooks.",
+                        "Pure Blood desktop workspace on BloodHeroUI — node '${s.router.node_name}' · ${s.router.services.len()} services · ${docs_count(s)} books.",
                         t,
                     )
                 }
@@ -128,8 +128,8 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                 mut v,
                 KpiSpec {
                     key: "kpi_books"
-                    title: "Handbook Chapters"
-                    value: "${s.books.books.len()} Books"
+                    title: "Books on this Hero"
+                    value: "${docs_count(s)} Books"
                     subtitle: "Native"
                     color: .Accent
                 },
@@ -289,7 +289,7 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     TileSpec {
                         key: "app_books"
                         title: "Books Library"
-                        subtitle: "Split-pane Markdown reader with bookmarks, search, and tasks."
+                        subtitle: "All books of this Hero, from source and ebooks, with bookmarks and search."
                         tag: "Native"
                         icon: .BookOpen
                         color: .Default

@@ -107,28 +107,45 @@ test "launch hflow app from desktop and interact in studio playground" {
     assert h.model.studio_tab == .Charts
 }
 
-test "navigate books inside full navigator shell" {
+priv fn small_page(title: str) -> docbook.Page {
+    docbook.Page { title: title.clone(), id: title.clone(), heads: [docbook.Head { level: 1, id: title.clone(), words: title.clone() }], parts: [.Heading { level: 1, nth: 0, runs: [docbook.Run { text: title.clone() }] }] }
+}
+
+/// Two short pages.
+priv fn small_book() -> docbook.Book {
+    let nav: Vec<docgen.Nav> = [docgen.Nav { label: "One", page: .Some(0) }, docgen.Nav { label: "Two", page: .Some(1) }]
+    docbook.Book { title: "Small", path: "/small", nav, pages: [small_page("One"), small_page("Two")] }
+}
+
+test "a book is opened from the shelf, read, and gets a bookmark inside the full shell" {
     let h = test_harness()
     assert h.click("root/shell/nav_rail/nav_books")
+    assert h.model.screen == .Books && docs_count(h.model) == "…"
+    let room = docs_room(h.model, 1280.0, 1000.0)
+    assert room.w == 1074.0
+    h.model.docs.heard(.Shelf([docbook.Source { name: "small", group: "test", path: "/small" }]))
+    let _ = h.model.docs.arrange(room, .Even)
     h.redraw()
-    assert h.model.screen == .Books
-    assert h.model.books.mode == .Catalog
-
-    // Open first book
-    assert h.click("root/shell/workspace/stage_books/books_layer/books_root/books_catalog_scroll/book_card_0/book_foot_0/open_book_0")
+    assert docs_count(h.model) == "1"
+    let reader = "root/shell/workspace/stage_books/reader/all"
+    assert h.click("$reader/shelf scroll/shelf list/book 0")
+    assert h.model.docs.opening == "/small"
+    h.model.docs.heard(.Book { path: "/small", book: small_book() })
+    let _ = h.model.docs.arrange(room, .Even)
     h.redraw()
-    assert h.model.books.mode == .Reader
-    assert h.model.books.selected_chapter == 0
-
-    // Advance chapter
-    assert h.click("root/shell/workspace/stage_books/books_layer/books_root/reader_split/reader_main/reader_footer/reader_next")
+    assert h.click("$reader/bar/mark")
+    assert h.model.docs.memory.bookmarks.len() == 1
     h.redraw()
-    assert h.model.books.selected_chapter == 1
-
-    // Toggle bookmark
-    assert h.click("root/shell/workspace/stage_books/books_layer/books_root/reader_split/reader_main/reader_topbar/reader_actions/reader_bookmark")
+    h.model.docs.on(.Step { ahead: true })
+    let _ = h.model.docs.arrange(room, .Even)
     h.redraw()
-    assert h.model.books.bookmarks.len() == 1
+    assert h.speak("$reader/bar/mark").contains("Add a bookmark")
+    assert h.model.docs.page == 1 && h.model.docs.read.contains("One")
+    // The colours follow the theme.
+    let dark = h.model.docs.skin.dark
+    h.model.dark = !h.model.dark
+    apply_theme(mut h.model)
+    assert h.model.docs.skin.dark != dark
 }
 
 test "navigate browser inside full navigator shell" {

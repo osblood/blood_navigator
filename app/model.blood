@@ -61,7 +61,7 @@ pub enum Msg {
     HflowEvent { event: hflow_ui.Event }
 
     // Books, Browser, Files, Markdown & External Apps
-    BookEvent { event: books.BookEvent }
+    DocsEvent { event: docs_view.Event }
     BrowserEvent { event: browser.BrowserEvent }
     FileManagerEvent { event: widgets.FileManagerEvent }
     MarkdownEditorEvent { event: widgets.MarkdownEditorEvent }
@@ -155,7 +155,7 @@ pub struct Model {
     pub hflow_rt: hflow_ui.Runtime
     pub active_app_name: str
 
-    pub books: books.Library
+    pub docs: docs_view.Reader
     pub browser: browser.BrowserState
     pub file_manager: widgets.FileManagerState
     pub markdown_editor: widgets.MarkdownEditorState
@@ -433,7 +433,7 @@ pub fn build_command_items() -> Vec<hero.Item> {
     [
         hero.Item { key: "go_desktop", label: "Go Desktop", detail: "App launcher and live KPI overview", icon: .Some(.LayoutDashboard), hint: "1" }
         hero.Item { key: "go_studio", label: "Open UI Studio", detail: "BloodHeroUI gallery and live .hflow runner", icon: .Some(.Sparkles), hint: "2" }
-        hero.Item { key: "go_books", label: "Open Books", detail: "Native split-pane handbook reader", icon: .Some(.BookOpen), hint: "3" }
+        hero.Item { key: "go_books", label: "Open Books", detail: "Read the books of this Hero, with bookmarks", icon: .Some(.BookOpen), hint: "3" }
         hero.Item { key: "go_browser", label: "Open Browser", detail: "Multi-tab native Hero page browser", icon: .Some(.Globe), hint: "4" }
         hero.Item { key: "go_system", label: "System Explorer", detail: "Inspect hero_router and hero_proc", icon: .Some(.Server), hint: "5" }
         hero.Item { key: "go_settings", label: "Settings", detail: "Theme, skin, notifications and about", icon: .Some(.Settings), hint: "6" }
@@ -573,7 +573,7 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         hflow_rt: move rt
         active_app_name: "System Metrics"
 
-        books: books.Library.new_builtin()
+        docs: docs_reader(resolve_theme(dark, blood_red), dark)
         browser: browser.BrowserState.new()
         file_manager: widgets.FileManagerState.sample()
         markdown_editor: widgets.MarkdownEditorState.sample()
@@ -690,7 +690,6 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
         }
         "books" => {
             m.screen = .Books
-            let _ = m.books.apply(.OpenBook { book_index: 0 })
         }
         "browser" => {
             m.screen = .Browser
@@ -746,6 +745,7 @@ pub fn push_notification(mut s: Model, entry: str) {
 
 pub fn apply_theme(mut s: Model) {
     s.theme = resolve_theme(s.dark, s.blood_red)
+    s.docs.skin = docs_skin(s.theme, s.dark)
 }
 
 pub fn load_hflow_app(mut s: Model, name: str, source: str) {

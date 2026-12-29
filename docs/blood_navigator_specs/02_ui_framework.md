@@ -6,7 +6,7 @@ Blood Navigator is built natively on **BloodHeroUI** (`v0.2.0`, packages `hero.c
 
 Blood Navigator follows BloodHeroUI's deterministic Elm-style architecture:
 
-- **`Model`**: Owns the resolved `hero.theme.Theme`, active screen, shell navigation state, `hflow_ui` runtime state, `books` state, `browser` state, `router_client` state, overlay states, and collection/chart states.
+- **`Model`**: Owns the resolved `hero.theme.Theme`, active screen, shell navigation state, `hflow_ui` runtime state, `docs` (the reader), `browser` state, `router_client` state, overlay states, and collection/chart states.
 - **`draw(s: Model, mut v: ui.View<Msg>)`**: Pure rendering pass that reads `Model` and emits BloodHeroUI components with **stable keys**.
 - **`on(mut s: Model, move msg: Msg, mut cmds: ui.Cmds<Msg>)`**: Single state transition point handling every user interaction, picker event, list event, chart event, and async command.
 - **Desktop Entry**: `pub fn main() -> u8` provides `ui.WindowHost` and launches `ui.app.run(...)` (or `ui_debug` when `--debug` is passed, or `hero.capture` when `--scene` / `--snap` is passed).

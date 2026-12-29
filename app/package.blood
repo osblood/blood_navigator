@@ -11,7 +11,11 @@ Package {
         Dep { name: "hero.capture", allow_ffi: true, caps: [.Env, .Fs, .Process, .Stdio] }
         Dep { name: "widgets", source: .Path { path: "../lib/widgets" } }
         Dep { name: "hflow_ui", source: .Path { path: "../lib/hflow_ui" } }
-        Dep { name: "books", source: .Path { path: "../lib/books" }, caps: [.Fs] }
+        Dep { name: "docgen", caps: [.Fs, .Clock], allow_ffi: true }
+        Dep { name: "docgen_assets", allow_ffi: true }
+        Dep { name: "docgen_live", caps: [.Fs, .Clock], allow_ffi: true }
+        Dep { name: "docbook", caps: [.Fs, .Clock], allow_ffi: true }
+        Dep { name: "docs_view", caps: [.Fs, .Clock], allow_ffi: true }
         Dep { name: "happ", source: .Path { path: "../lib/happ" }, caps: [.Fs] }
         Dep { name: "browser", source: .Path { path: "../lib/browser" } }
         Dep { name: "router_client", source: .Path { path: "../lib/router_client" }, caps: [.Env, .Fs, .Net] }

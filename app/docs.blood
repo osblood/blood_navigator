@@ -1,0 +1,60 @@
+/// The Books screen: the reader of `docs_view`, in the colours of the Navigator and beside its rail.
+namespace navigator
+
+pub const TOPBAR: f32 = 56.0
+
+/// How wide the rail at the left is. In a narrow window it has no words.
+pub fn rail_width(compact: bool, window: f32) -> f32 { if compact || window < 860.0 { 68.0 } else { 206.0 } }
+
+/// What is left for the reader: right of the rail, and under the bar with its line.
+pub fn docs_room(s: Model, w: f32, h: f32) -> ui.Size {
+    ui.Size { w: std.num.max(w - rail_width(s.compact_rail, w), 240.0), h: std.num.max(h - TOPBAR - 1.0, 160.0) }
+}
+
+pub fn docs_skin(t: hero.theme.Theme, dark: bool) -> docs_view.Skin {
+    docs_view.Skin {
+        dark
+        paper: hero.ink(t.background)
+        side: hero.ink(t.surface)
+        text: hero.ink(t.foreground)
+        muted: hero.ink(t.muted)
+        accent: hero.ink(t.accent)
+        on_accent: hero.ink(t.accent_foreground)
+        link: hero.ink(t.accent)
+        soft: hero.ink(t.surface_secondary)
+        line: hero.ink(t.border)
+    }
+}
+
+/// The reader as the Navigator has it: the theme is chosen elsewhere, and no buttons of the window are in its bar.
+pub fn docs_reader(t: hero.theme.Theme, dark: bool) -> docs_view.Reader {
+    let r = docs_view.Reader.new(docs_skin(t, dark))
+    r.themes = false
+    r.lead = 12.0
+    r
+}
+
+/// How many books there are, once somebody looked.
+pub fn docs_count(s: Model) -> str { if s.docs.shelf is .Some(all) { "${all.len()}" } else { "…" } }
+
+/// Opens an address with the program that the system has for it.
+pub fn show_in_browser(to: str) needs { std.sys.Process } {
+    let _done = try std.sys.Process.run_status(std.sys.Command { args: [to.clone()], timeout_ns: 10_000_000_000, ..std.sys.command(if std.os.target() is .MacOs { "open" } else { "xdg-open" }) })
+}
+
+/// Where books and what was read are. `--reading FILE` is for tests: the file is the same one as that of `hdocs2_ui`.
+pub fn docs_places(args: [str]) -> docs_view.Places needs { std.sys.Env } {
+    let home = std.sys.Env.var("HOME") ?? "."
+    let var = std.sys.Env.var("PATH_VAR") ?? "$home/hero/var"
+    let memory = "$var/docs_view/reading.json"
+    for i in 1..args.len() { if args[i - 1] == "--reading" { memory = args[i].clone() } }
+    docs_view.Places { code: "$home/hero/code", made: ["$home/Downloads"], home, memory }
+}
+
+/// From the root. The shell gives the folder in which it was started.
+pub fn whole_path(path: str) -> str needs { std.sys.Env } {
+    let p = path.clone()
+    if !p.starts_with("/") { p = "${std.sys.Env.var("PWD") ?? "."}/${if p == "." { "" } else if p.starts_with("./") { p[2..].clone() } else { p.clone() }}" }
+    while p.len() > 1 && p.ends_with("/") { p = p[0..p.len() - 1].clone() }
+    p
+}

@@ -2,7 +2,9 @@
 """Opens every page of the happs of this Navigator (happs2) on the real services of this Hero, in windows that are not on the screen.
 It only looks: nothing is pressed. A page fails when the happ has a problem, a call is refused or the layout has a fault.
 
-    tour_test.py [--hnav PROGRAM] [--pictures FOLDER] [HAPP[/PAGE]...]     by default proc, router and vaults
+    tour_test.py [--hnav PROGRAM] [--pictures FOLDER] [HAPP[/PAGE] | FOLDER]...     by default proc, router and vaults
+
+FOLDER is the source of a happ, such as ../hero_db/services/hero_db/happs2/db.
 """
 import argparse, http.client, json, os, re, socket, sys, time
 from concurrent.futures import ThreadPoolExecutor
@@ -40,13 +42,14 @@ HAPPS = {
 
 def app(happ):
     """What `hnav --app` opens: the happ in the running program, or with HAPPS2=disk its source, before it is built."""
+    if os.path.isdir(happ): return os.path.abspath(happ)
     service, source = HAPPS[happ]
     return f"{os.path.dirname(ROOT)}/{source}/happs2/{happ}" if os.environ.get("HAPPS2") == "disk" else f"{service}/{happ}"
 
 
 def views(happ):
     """The pages of a happ, from the same place."""
-    if os.environ.get("HAPPS2") == "disk": files = os.listdir(app(happ) + "/views")
+    if os.path.isdir(happ) or os.environ.get("HAPPS2") == "disk": files = os.listdir(app(happ) + "/views")
     else:
         inside = [f["path"].split(f"/happs2/{happ}/views/") for f in ask("hero_router", "services", "metadata_file_list", {"req": {"hero": "", "service": HAPPS[happ][0]}}) or []]
         files = [p[1] for p in inside if len(p) == 2 and "/" not in p[1]]
@@ -81,13 +84,14 @@ def hidden(fault, elements):
 
 def pages(wanted):
     for w in wanted:
-        happ, _, page = w.partition("/")
+        happ, _, page = (w.rstrip("/"), "", "") if os.path.isdir(w) else w.partition("/")
         for name in views(happ):
             if page in ("", name): yield happ, name
 
 
 def visit(happ, page, query, a):
-    window = f"test_tour_{happ}_{page}"
+    name = "_".join(re.sub(r".*/(?=[^/]+/services/)", "", os.path.abspath(happ)).split("/")[::4]) if os.path.isdir(happ) else happ  # repo and happ
+    window = f"test_tour_{name}_{page}"
     out = []
     with Ui() as ui:
         try: ui("ui_start", window=window, command=[a.hnav, "--app", app(happ), "--page", page + (f"?{query}" if query else ""), "--debug", window])
@@ -100,7 +104,7 @@ def visit(happ, page, query, a):
                 now = ui("ui_elements")
                 if now == was: break
                 was = now
-            if a.pictures: open(f"{a.pictures}/{happ}_{page}.png", "wb").write(ui.picture("ui_screenshot"))
+            if a.pictures: open(f"{a.pictures}/{name}_{page}.png", "wb").write(ui.picture("ui_screenshot"))
             if len(was.splitlines()) < 5: out.append("the page is empty")
             out += sorted({l.strip()[:220] for l in was.splitlines() if REFUSED.search(l)})
             found = ui("ui_check")

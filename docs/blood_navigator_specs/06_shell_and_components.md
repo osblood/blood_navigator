@@ -1,6 +1,6 @@
 # Navigator Shell and Core Non-Office Components
 
-The `app` package (`namespace navigator`) assembles the complete **Blood Navigator** desktop workspace using BloodHeroUI (`hero.*`) and the four workspace libraries (`hflow_ui`, `books`, `browser`, `router_client`).
+The `app` package (`namespace navigator`) assembles the complete **Blood Navigator** desktop workspace using BloodHeroUI (`hero.*`) and the workspace libraries (`hflow_ui`, `browser`, `router_client`) and the shared reader `docs_view`.
 
 ## Shell Layout
 
@@ -10,7 +10,7 @@ Blood Navigator uses a cohesive multi-pane desktop shell:
    - Workspace switcher for all core surfaces:
      - **Desktop** (App Launcher, Quick Stats, Active Node status, Recent items)
      - **UI Studio** (Interactive BloodHeroUI Component Showcase covering all 7 categories + live `.hflow` editor & runner)
-     - **Books** (Native `books` library & split reader)
+     - **Books** (the reader `docs_view`)
      - **Browser** (Native `browser` multi-tab web & Hero page reader)
      - **System** (External `hero_router` & `hero_proc` Explorer: services, domains, OpenRPC inspector, jobs)
      - **Settings** (Appearance/Theme/Skin, Heroes/Peers, Notifications, Desktop, About)

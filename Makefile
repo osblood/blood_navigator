@@ -13,7 +13,7 @@ M        ?=
 # What is written here: the app, and the libraries that lib.own names
 OWN      := app $(addprefix lib/,$(shell cat lib.own))
 
-.PHONY: help build install check lint test test-hflow test-happ test-live test-books test-browser test-router test-app snap run run-fg docs-check push
+.PHONY: help build install check lint test test-hflow test-happ test-live test-browser test-router test-app snap run run-fg docs-check push
 
 help: ## Show available targets
 	@echo "$(NAME): $$(sed -n 's/^description *= *"\(.*\)"/\1/p' hero_repo.toml | head -1)"
@@ -55,9 +55,7 @@ test-live: build ## Use the happs in the running programs of this Hero. HAPPS2=d
 	@python3 examples/test/terminal_test.py $(PROGRAM)
 	@python3 examples/test/planner_test.py $(PROGRAM)
 	@python3 examples/test/desktop_test.py $(PROGRAM)
-
-test-books: libs ## Test books package
-	@$(BLOOD) test --guard lib/books
+	@python3 examples/test/books_test.py $(PROGRAM)
 
 test-browser: libs ## Test browser package
 	@$(BLOOD) test --guard lib/browser

@@ -1,47 +1,33 @@
-# Books Library Specification
+# Books
 
-The `books` package is a **complete ground-up rewrite** of Hero Books in pure Blood (`caps: []`) rendered natively with BloodHeroUI (`hero.*`). It replaces the legacy Blitz HTML book viewer entirely.
+**The Books screen reads all books of this Hero, drawn by the Navigator itself: no browser, no running service.** Bookmarks and how far each book was read are kept.
 
-## Architecture
+The reader is not in this repo. It is `docs_view` of `blood_lib`, and `hdocs2_ui` uses the same one.
 
-Instead of converting Markdown into a monolithic HTML string, `books` parses and stores structured books as typed Blood data structures and renders every block with native GPU BloodHeroUI widgets.
+| Library of `blood_lib` | What it does |
+|---|---|
+| `docgen`, `docgen_assets` | Markdown to pages, with all macros and drawings |
+| `docgen_live` | what macros ask of hero_reflex and hero_forge_api |
+| `docbook` | a book as pages, from its source or from an ebook |
+| `docs_view` | the reader: shelf, contents, search, pages, bookmarks, progress |
 
-## Data Model
+`app/docs.blood` holds what is special here: the colours of the theme, and the room beside the rail.
 
-- **`Library`**: Holds a collection of `Book` entries, active search query, active category/tag filter, selected book index, selected chapter index, bookmarks (`Vec<Bookmark>`), and reading progress per book.
-- **`Book`**:
-  - `id: str`, `title: str`, `subtitle: str`, `author: str`, `version: str`, `tags: Vec<str>`, `summary: str`
-  - `chapters: Vec<Chapter>`
-- **`Chapter`**:
-  - `id: str`, `number: u64`, `title: str`, `blocks: Vec<Block>`
-- **`Block`** (structured native document blocks):
-  - `Heading { level: u8, text: str }`
-  - `Paragraph { text: str }`
-  - `Callout { kind: CalloutKind, title: str, body: str }` (maps to `hero.alert`)
-  - `CodeBlock { lang: str, code: str }` (rendered inside a styled monospace `hero.surface`)
-  - `BulletList { items: Vec<str> }`
-  - `TaskList { items: Vec<TaskItem> }` (rendered with `hero.checkbox`)
-  - `Table { headers: Vec<str>, rows: Vec<Vec<str>> }` (rendered natively)
-  - `KeyValue { pairs: Vec<KvPair> }`
-  - `MetricChart { title: str, labels: Vec<str>, values: Vec<f64> }` (rendered with native `hero.bar_chart` / `hero.line_chart`)
-  - `Divider` (maps to `hero.separator`)
+## What a person can do
 
-## Markdown Ingestion
+| You want | Do this |
+|---|---|
+| a book | choose it on the shelf. It lists every `.collection_docs` folder below `~/hero/code`, and the ebooks in `~/Downloads` |
+| a book from another place | `hnav --books PATH`: a folder, a `.md` file or an ebook |
+| go on where you stopped | **Continue reading** on the shelf. Any book opens at the last place |
+| a bookmark | the star in the bar, or Cmd+D. It marks the heading you are at |
+| find words in the book | the field at the top left |
+| the next page, or the one before | the arrow keys right and left |
 
-`books.parse_markdown(title: str, md: str) -> Chapter` converts standard `.collection_docs` Markdown chapters directly into `Vec<Block>`, supporting:
+A page counts as read when its end was in sight.
 
-- `#` / `##` / `###` headings
-- Fenced code blocks (` ```lang `)
-- Blockquotes and GitHub-style callouts (`> [!NOTE]`, `> [!TIP]`, `> [!WARNING]`)
-- Bullet lists and task lists (`- [x]` / `- [ ]`)
-- GFM pipe tables
-- Horizontal rules (`---`)
+## Where it is kept
 
-## User Workflows in the Books Reader
+In `$PATH_VAR/docs_view/reading.json`, one file for the Navigator and `hdocs2_ui`. Each program only adds its own changes, so two of them can be open. A bookmark goes by the words of its page and heading, so it is still right when pages are added before it.
 
-1. **Library Catalog View**: Searchable, tag-filterable grid of book cards (`hero.card`, `hero.search_field`, `hero.tag_group`, `hero.chip`, `hero.progress_bar`).
-2. **Split Reader View**:
-   - **Left Outline Rail**: Chapter list with reading status, search-in-book filter, and bookmarks tab.
-   - **Main Reading Pane**: Breadcrumbs (`Library > Book > Chapter`), native typography & structured blocks, previous/next chapter navigation, bookmark toggle, and font/reading density controls.
-3. **Cross-Book Full-Text Search**: Instant substring matching across titles, headings, and paragraph blocks with direct jump to the matching chapter.
-4. **Built-in Showcase & Specs Books**: Ships with built-in books (including the Blood Navigator architecture overview and BloodHeroUI guide) so the reader is immediately useful offline, while supporting dynamic loading from `router_client` or local Markdown.
+`--reading FILE` takes another file. Tests use that.

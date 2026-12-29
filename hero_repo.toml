@@ -2,7 +2,7 @@
 
 name              = "blood_navigator"
 display           = "Blood Navigator"
-description       = "Native GPU Hero Navigator in Blood built on BloodHeroUI (PoraUI) with a clean-slate hflow UI language, Books library, and Browser library."
+description       = "Native GPU Hero Navigator in Blood built on BloodHeroUI (PoraUI) with a clean-slate hflow UI language, a Books reader, and Browser library."
 status            = "construction"
 forge_org         = "blood_code"
 forge_repo        = "blood_navigator"
@@ -23,7 +23,7 @@ dependencies = []
 name         = "blood_navigator_specs"
 path         = "docs/blood_navigator_specs"
 display      = "Blood Navigator Specifications"
-description  = "Clean-slate architecture, BloodHeroUI (PoraUI) framework, hflow UI language, Books library, Browser library, and verification specs."
+description  = "Clean-slate architecture, BloodHeroUI (PoraUI) framework, hflow UI language, the Books reader, Browser library, and verification specs."
 status       = "ok"
 content_type = "hero_doc"
 dependencies = []

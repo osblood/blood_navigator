@@ -5,7 +5,7 @@ A clean-slate native GPU Hero Navigator written in **Blood (`0.0.25`)** and buil
 - **No backwards compatibility** with the legacy Rust/Blitz HTML/CSS DOM or legacy El/hview HTML lowering: hview itself runs, drawn natively by `happ`.
 - **Full BloodHeroUI coverage**: Display, Buttons & Navigation, Forms & Inputs, Overlays & Pickers, Colors, Dates & Time, and Charts & DataViz.
 - **New `hflow_ui` language**: Declarative UI & flow language mapping directly to BloodHeroUI components.
-- **Redone `books` library**: Native Blood Books catalog, Markdown parser, full-text search, bookmarks, and split GPU reader.
+- **Books**: reads all books of this Hero, from source and from ebooks, with all macros, search, bookmarks and reading progress. The reader is `docs_view` of `blood_lib`.
 - **Redone `browser` library**: Native multi-tab Blood Browser with zero untrusted client JS, clean HTML/Markdown reader, history, and bookmarks.
 - **External `hero_router` & `hero_proc`**: Relies on the system Rust daemons via `router_client` with graceful standalone fallback.
 - **No Office components**: Office editing lives in [`blood_office`](https://forge.ourworld.tf/blood_code/blood_office).
@@ -18,7 +18,6 @@ A clean-slate native GPU Hero Navigator written in **Blood (`0.0.25`)** and buil
 |---|---|
 | `lib/hflow_ui` | Clean-slate hflow UI language parser, reactive runtime, and BloodHeroUI renderer |
 | `lib/happ` | Runs a happ (a folder with `happ.otoml` and `.hview` screens) natively: language, queries, streams, tables, boards, terminal |
-| `lib/books` | Native Blood Books library, Markdown parser, and split reader |
 | `lib/browser` | Native Blood multi-tab Browser, HTML/Markdown cleaner, history, and bookmarks |
 | `lib/router_client` | Socket discovery and JSON-RPC client for external Rust `hero_router` & `hero_proc` |
 | `lib/widgets`, `lib/code_color` | Composite widgets; the colors of code |
