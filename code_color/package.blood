@@ -1,0 +1,7 @@
+/// `code_color`: the colors of code, line by line: Markdown, HTML, CSS, YAML and the languages of Hero, and with `syntax` of Blood the programming languages.
+Package {
+    name: "code_color"
+    deps: [
+        Dep { name: "syntax", source: .Blood },
+    ]
+}

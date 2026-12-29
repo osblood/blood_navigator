@@ -1,0 +1,168 @@
+/// Which language a file is in, and the colors of one line after the other.
+namespace code_color
+
+@derive(Copy, Eq, Show)
+pub enum Lang { Plain, Known, Markdown, Html, Css, Scss, Oschema, Otoml, Toml, Yaml, Hflow, Hview, Ini, Make, Docker, Go, Java, Php, Lua, Ruby }
+
+/// Where the lexer is between two lines. A copy of it is a place to go on from, and two that are equal color all that follows the same.
+@derive(Copy, Eq)
+pub struct Pen {
+    /// This is Markdown, and `lang` is what stands between its fences.
+    priv paper: bool = false
+    priv top: bool = true
+    priv front: bool = false
+    /// Of the fence that is open: its sign, or 0, and how many of them.
+    priv fence: u8 = 0
+    priv fence_len: u64 = 0
+    priv note: bool = false
+    priv lang: Lang = .Plain
+    priv mode: u8 = 0
+    /// Of CSS: braces that are open. Of YAML: how far in the key of a text block is.
+    priv deep: u64 = 0
+    /// Of HTML: 1 in a script, 2 in a style, and the same for the tag that is still open.
+    priv within: u8 = 0
+    priv tag: u8 = 0
+    priv inner: u8 = 0
+    priv known: syntax.Lexer
+}
+
+/// The language with this name or this file ending. One that is not known has no colors.
+pub fn start(name: str) -> Pen {
+    let key = name.trim().lower()
+    let lang: Lang = match key {
+        "md" | "markdown" | "mdx" | "mdown" => .Markdown
+        "html" | "htm" | "xhtml" | "xml" | "svg" | "vue" | "svelte" | "plist" | "rss" => .Html
+        "css" => .Css
+        "scss" | "less" | "sass" => .Scss
+        "oschema" => .Oschema
+        "otoml" => .Otoml
+        "toml" => .Toml
+        "yaml" | "yml" => .Yaml
+        "hflow" | "hdag" => .Hflow
+        "hview" | "el" => .Hview
+        "ini" | "conf" | "cfg" | "env" | "properties" | "service" => .Ini
+        "make" | "makefile" | "mk" => .Make
+        "docker" | "dockerfile" => .Docker
+        "go" | "golang" => .Go
+        "java" | "cs" | "csharp" | "c#" | "scala" | "dart" | "groovy" | "gradle" => .Java
+        "php" => .Php
+        "lua" => .Lua
+        "ruby" | "rb" => .Ruby
+        _ => if syntax.lang_from_name(key) == .Plain { .Plain } else { .Known }
+    }
+    Pen { paper: lang == .Markdown, lang: if lang == .Markdown { .Plain } else { lang }, known: syntax.start(if lang == .Known { key } else { "" }) }
+}
+
+/// What `start` takes for this file: from its name, else from its ending. Empty: no language that is known.
+pub fn of_path(path: str) -> str {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1].lower()
+    match name {
+        "makefile" | "gnumakefile" | "justfile" => return "make"
+        "dockerfile" | "containerfile" => return "dockerfile"
+        ".gitignore" | ".dockerignore" | ".gitattributes" | ".gitconfig" | ".editorconfig" | ".npmrc" | ".env" => return "ini"
+        ".zshrc" | ".bashrc" | ".profile" | ".zprofile" | ".bash_profile" => return "sh"
+        "cargo.lock" | "poetry.lock" => return "toml"
+        "gemfile" | "rakefile" => return "rb"
+        _ => ()
+    }
+    let ends = name.split(".")
+    if ends.len() < 2 { return "" }
+    let end = ends[ends.len() - 1].clone()
+    match end { "pyi" => "py", "jsonl" | "ipynb" | "webmanifest" => "json", "lock" => "", _ => if start(end).colors() { end } else { "" } }
+}
+
+pub fn Pen.colors(p: Pen) -> bool { p.paper || p.lang != .Plain }
+
+/// The colors of one line, without its end. The spans lie one after the other and cover all of it.
+pub fn Pen.line(mut p: Pen, text: str, mut out: Vec<syntax.Span>) {
+    out.clear()
+    if p.paper { p.paper_line(text, mut out) } else { p.code_line(text, 0, text.len(), mut out) }
+    p.top = false
+}
+
+/// A part of a line in the language `lang`. What stands before `from_` is not of it.
+fn Pen.code_line(mut p: Pen, text: str, from_: u64, to: u64, mut out: Vec<syntax.Span>) {
+    match p.lang {
+        .Plain | .Markdown => put(mut out, from_, to, .Plain)
+        .Known => p.known_line(text, from_, to, mut out)
+        .Html => p.html_line(text, from_, to, mut out)
+        .Css | .Scss => p.css_line(text, from_, to, mut out)
+        _ => p.word_line(text, from_, to, mut out)
+    }
+}
+
+fn Pen.known_line(mut p: Pen, text: str, from_: u64, to: u64, mut out: Vec<syntax.Span>) {
+    let spans: Vec<syntax.Span> = []
+    syntax.lex_line(mut p.known, text[from_..to], mut spans)
+    let at = from_
+    for s in spans { put(mut out, at, from_ + s.end, s.tone); at = from_ + s.end }
+    put(mut out, at, to, .Plain)
+}
+
+/// One more span. Two of one color that touch are one.
+fn put(mut out: Vec<syntax.Span>, start: u64, end: u64, tone: syntax.Tone) {
+    if end <= start { return }
+    let n = out.len()
+    if n > 0 && out[n - 1].tone == tone && out[n - 1].end == start { out[n - 1].end = end; return }
+    out.push(syntax.Span { start, end, tone })
+}
+
+fn is_digit(b: u8) -> bool { b >= 48 && b <= 57 }
+
+fn is_letter(b: u8) -> bool { (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b >= 128 }
+
+fn is_word(b: u8) -> bool { is_letter(b) || is_digit(b) }
+
+fn is_space(b: u8) -> bool { b == 32 || b == 9 || b == 13 }
+
+fn is_big(b: u8) -> bool { b >= 65 && b <= 90 }
+
+/// Does `part` stand at this place?
+fn stands(text: str, at: u64, to: u64, part: str) -> bool {
+    if at + part.len() > to { return false }
+    for i in 0..part.len() { if text.byte(at + i) != part.byte(i) { return false } }
+    true
+}
+
+/// The same, and letters may be capitals. `part` has none.
+fn stands_small(text: str, at: u64, to: u64, part: str) -> bool {
+    if at + part.len() > to { return false }
+    for i in 0..part.len() { let b = text.byte(at + i); if (if is_big(b) { b + 32 } else { b }) != part.byte(i) { return false } }
+    true
+}
+
+/// The place of `part`, or `to`.
+fn seek(text: str, from_: u64, to: u64, part: str) -> u64 {
+    let i = from_
+    while i < to { if stands(text, i, to, part) { return i }; i += 1 }
+    to
+}
+
+fn skip_space(text: str, from_: u64, to: u64) -> u64 {
+    let i = from_
+    while i < to && is_space(text.byte(i)) { i += 1 }
+    i
+}
+
+/// The end of a string that starts at `from_`, with `\` before a sign that does not end it.
+fn string_end(text: str, from_: u64, to: u64) -> u64 {
+    let quote = text.byte(from_)
+    let i = from_ + 1
+    while i < to {
+        let b = text.byte(i)
+        if b == 92 && i + 1 < to { i += 2 } else if b == quote { return i + 1 } else { i += 1 }
+    }
+    to
+}
+
+/// How a line is made a comment in this language. Empty: it cannot be done with a sign before the line.
+pub fn note_sign(name: str) -> str {
+    match start(name).lang {
+        .Oschema | .Otoml | .Toml | .Yaml | .Hflow | .Hview | .Ini | .Make | .Docker | .Ruby => "#"
+        .Go | .Java | .Php | .Scss => "//"
+        .Lua => "--"
+        .Known => match syntax.lang_from_name(name) { .Python | .Shell => "#", .Sql => "--", .Json | .Diff => "", _ => "//" }
+        _ => ""
+    }
+}

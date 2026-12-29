@@ -320,9 +320,15 @@ priv fn draw_block<Msg: std.Clone + std.Storable>(
         .CodeBlock { lang, code } => {
             hero.surface(mut v, "blk_code_$bi", t, .Tertiary, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
                 if !lang.is_empty() {
-                    v.text("blk_code_lang_$bi", lang, muted_st)
+                    hero.chip(
+                        mut v,
+                        "blk_code_lang_$bi",
+                        lang,
+                        t,
+                        hero.Chip { color: .Default, variant: .Soft, size: .Sm, icon: .Some(.Code) },
+                    )
                 }
-                v.text("blk_code_body_$bi", code, mono_st)
+                draw_highlighted_code_block(mut v, "blk_code_body_$bi", code, lang, t.font_sm * font_scale, t)
             }
         }
         .BulletList { items } => {
@@ -781,6 +787,62 @@ priv fn draw_lightbox<Msg: std.Clone + std.Storable>(
                 hero.Button { variant: .Primary, size: .Sm },
                 send(BookEvent.CloseLightbox),
             )
+        }
+    }
+}
+
+priv fn book_tone_color(t: hero.theme.Theme, tone: syntax.Tone) -> hero.core.RgbaColor {
+    let dark = t.is_dark()
+    match tone {
+        .Keyword => hero.core.rgba32(if dark { 0xff7b72ff } else { 0xcf222eff })
+        .StringLit => hero.core.rgba32(if dark { 0xa5d6ffff } else { 0x0a3069ff })
+        .Comment => t.muted
+        .Number | .Constant | .Property => hero.core.rgba32(if dark { 0x79c0ffff } else { 0x0550aeff })
+        .Type | .Variable | .Parameter => hero.core.rgba32(if dark { 0xffa657ff } else { 0x953800ff })
+        .Info => hero.core.rgba32(if dark { 0x58a6ffff } else { 0x0969daff })
+        .Addition => t.success
+        .Deletion => t.danger
+        .Function => hero.core.rgba32(if dark { 0xd2a8ffff } else { 0x6639baff })
+        .Punctuation => t.muted
+        _ => t.foreground
+    }
+}
+
+priv fn draw_highlighted_code_block<Msg: std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    code: str,
+    lang: str,
+    font_size: f32,
+    t: hero.theme.Theme,
+) {
+    let pen = code_color.start(lang)
+    let spans: Vec<syntax.Span> = []
+    let lines = code.split("\n")
+    let line_h = font_size * 1.45
+    let count = if lines.len() > 1 && lines[lines.len() - 1] == "" {
+        lines.len() - 1
+    } else {
+        lines.len()
+    }
+    v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        for i in 0..count {
+            let line = std.text.replace(std.text.replace(lines[i], "\r", ""), "\t", "    ")
+            pen.line(line, mut spans)
+            if spans.is_empty() {
+                let st = text_style(mut v, font_size, ui.FACE_MONO, t.foreground, line_h)
+                v.text("${key}_b_$i", if line.is_empty() { " " } else { line }, st)
+            } else {
+                v.row("${key}_r_$i", ui.Box { w: .Hug, h: .Fixed(line_h), align: .Center, gap: 0.0 }) { mut v =>
+                    let j: u64 = 0
+                    for s in spans {
+                        let word = line[s.start..s.end].clone()
+                        let st = text_style(mut v, font_size, ui.FACE_MONO, book_tone_color(t, s.tone), line_h)
+                        v.text("${key}_t_${i}_$j", word, st)
+                        j += 1
+                    }
+                }
+            }
         }
     }
 }

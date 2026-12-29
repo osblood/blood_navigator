@@ -20,27 +20,46 @@ priv fn user_home() -> str needs { std.sys.Env } {
 }
 
 /// Resolve the local executable path for an external Blood desktop app.
+/// Checks `~/hero/bin/<h-name>` first, then falls back to repo `target/` paths.
 pub fn resolve_external_binary(app_name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
     let home = user_home()
     match app_name {
-        "blood_office" => {
+        "hoffice" | "blood_office" => {
+            let installed = std.path.join(home, "hero/bin/hoffice")
+            if path_exists(installed) { return .Some(installed) }
             let ui_bin = std.path.join(home, "hero/code/blood_office/target/bloodoffice-ui")
-            if path_exists(ui_bin) {
-                return .Some(ui_bin)
-            }
+            if path_exists(ui_bin) { return .Some(ui_bin) }
             let fallback = std.path.join(home, "hero/code/blood_office/target/bloodoffice")
-            if path_exists(fallback) {
-                return .Some(fallback)
-            }
+            if path_exists(fallback) { return .Some(fallback) }
             .None
         }
-        "blood_business" => {
+        "hbiz" | "blood_business" => {
+            let installed = std.path.join(home, "hero/bin/hbiz")
+            if path_exists(installed) { return .Some(installed) }
             let bin = std.path.join(home, "hero/code/blood_business/target/business_app")
             if path_exists(bin) { .Some(bin) } else { .None }
         }
-        "blood_planner" => {
+        "hplanner" | "blood_planner" => {
+            let installed = std.path.join(home, "hero/bin/hplanner")
+            if path_exists(installed) { return .Some(installed) }
             let bin = std.path.join(home, "hero/code/blood_planner/target/planner_app")
             if path_exists(bin) { .Some(bin) } else { .None }
+        }
+        "hcode" | "blood_code" => {
+            let installed = std.path.join(home, "hero/bin/hcode")
+            if path_exists(installed) { return .Some(installed) }
+            let bin = std.path.join(home, "hero/code/blood_code/target/code_app")
+            if path_exists(bin) { .Some(bin) } else { .None }
+        }
+        "hboard" | "blood_whiteboard" => {
+            let installed = std.path.join(home, "hero/bin/hboard")
+            if path_exists(installed) { return .Some(installed) }
+            let bin = std.path.join(home, "hero/code/blood_whiteboard/target/whiteboard_app")
+            if path_exists(bin) { .Some(bin) } else { .None }
+        }
+        "hchat" | "hmail" | "hcal" | "hcontacts" | "hcommunicator" | "hfoundry" | "hlab" | "hpub" => {
+            let installed = std.path.join(home, "hero/bin/$app_name")
+            if path_exists(installed) { .Some(installed) } else { .None }
         }
         _ => .None
     }

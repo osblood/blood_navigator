@@ -6,6 +6,7 @@ Workspace {
         "vendor/bloodheroui/components",
         "vendor/bloodheroui/scene",
         "vendor/bloodheroui/headless",
+        "code_color",
         "widgets",
         "hflow_ui",
         "books",

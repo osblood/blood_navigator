@@ -1,0 +1,125 @@
+namespace code_color
+
+/// The lines with a letter for each color: easy to read beside the text.
+priv fn seen(name: str, text: str) -> Vec<str> {
+    let p = start(name)
+    let spans: Vec<syntax.Span> = []
+    let out: Vec<str> = []
+    for l in text.split("\n") {
+        p.line(l, mut spans)
+        let row = ""
+        for s in spans {
+            let sign = match s.tone { .Plain => ".", .Space => " ", .Keyword => "k", .StringLit => "s", .Comment => "c", .Number => "n", .Type => "t", .Function => "f", .Property => "p", .Parameter => "a", .Variable => "v", .Constant => "o", .Operator => "+", .Punctuation => "-", .Addition => "A", .Deletion => "D", .Info => "i" }
+            for i in s.start..s.end { row.push(sign) }
+        }
+        out.push(row)
+    }
+    out
+}
+
+test "markdown, and the code in it" {
+    let r = seen("md", "---\ntitle: x\n---\n# Head\nsay **it** and `b`\n- [x] a [b](c)\n```rust\nfn a() {}\n```\nend <!-- no\nte --> yes")
+    assert r[0] == "---" && r[1] == "ppppp- ." && r[2] == "---"
+    assert r[3] == "iiiiii"
+    assert r[4] == "....tttttt.....sss"
+    assert r[5] == "k ooo...fffsss"
+    assert r[6] == "---tttt"
+    assert r[7].starts_with("kk ")
+    assert r[8] == "---"
+    assert r[9] == "....ccccccc" && r[10] == "cccccc...."
+}
+
+test "html with a script and a style" {
+    let r = seen("html", "<!doctype html>\n<p class=\"a\">x &amp; y</p>\n<style>\nb { color: red }\n</style>\n<script>\nconst a = 1\n</script>\n<b>")
+    assert r[0].starts_with("--ccccccc ")
+    assert r[1] == "-k ppppp-sss-..ooooo..--k-"
+    assert r[3] == "k - ppppp- ... -"
+    assert r[4] == "--kkkkk-"
+    assert r[6].starts_with("kkkkk ")
+    assert r[7] == "--kkkkkk-" && r[8] == "-k-"
+}
+
+test "css: selectors and values" {
+    let r = seen("css", ".a:hover, #b {\n  margin: 2px var(--x);\n  background: #fff url(\"a\");\n}\n@media (max-width: 9px) {\n  p { top: 0 }\n}\n/* a\nb */ i {}")
+    assert r[0] == "tt-fffff- oo -"
+    assert r[1] == "  pppppp- nnn fff-vvv--"
+    assert r[2] == "  pppppppppp- nnnn fff-sss--"
+    assert r[5] == "  k - ppp- n -"
+    assert r[7] == "cccc" && r[8] == "cccc k --"
+}
+
+test "the languages of hero" {
+    let o = seen("oschema", "# a\nJob = {\n  id?: u64  # n\n}\nservice S {\n  list(a: [Job]) -> str @readonly")
+    assert o[0] == "ccc" && o[1] == "ttt + -"
+    assert o[2] == "  pp+- ttt  ccc"
+    assert o[4] == "kkkkkkk t -"
+    assert o[5] == "  ffff-p- -ttt-- ++ ttt ooooooooo"
+    let f = seen("hflow", "flow a \"b\"\ninput x: str = 1\ns = q.w.go(k=x)\n    when s.y > 2h\n    text: \"\"\"\nin\n\"\"\"")
+    assert f[0] == "kkkk f sss" && f[1] == "kkkkk v- ttt + n"
+    assert f[2] == "v + .-.-ff-a+.-"
+    assert f[3] == "    kkkk .-. + nn"
+    assert f[4] == "    pppp- sss" && f[5] == "ss" && f[6] == "sss"
+    let h = seen("hview", "view main \"A\"\nstate n: int = 0 route\nButton \"x\" on=(a in b)\n    on click: go(b)")
+    assert h[0] == "kkkk ffff sss" && h[1] == "kkkkk v- ttt + n kkkkk"
+    assert h[2] == "tttttt sss aa+-. kk .-"
+    let t = seen("otoml", "O:\nname = \"a\" # c\n[[turns]]\nat = 2026-01-02\nx = true")
+    assert t[0] == "kk" && t[1] == "pppp + sss ccc" && t[2] == "ttttttttt" && t[3] == "pp + nnnnnnnnnn" && t[4] == "p + oooo"
+}
+
+test "yaml, with a block of text" {
+    let r = seen("yaml", "runs-on: it's # c\n- a: true\n  run: |\n    x: 1\n\n    y\n  b: 2")
+    assert r[0] == "ppppppp- .... ccc" || r[0] == "ppppppp- ..+. ccc"
+    assert r[1] == "+ p- oooo" && r[2] == "  ppp- +"
+    assert r[3] == "ssssssss" && r[5] == "sssss" && r[6] == "  p- n"
+}
+
+test "files are known by their names" {
+    assert of_path("a/b/README.md") == "md" && of_path("Makefile") == "make" && of_path("x.oschema") == "oschema" && of_path(".gitignore") == "ini"
+    assert of_path("a.png") == "" && of_path("LICENSE") == "" && of_path("a.d/none") == ""
+    for n in ["md", "html", "rs", "blood", "css", "hflow", "hview", "oschema", "otoml", "yaml", "toml", "json", "py", "ts", "sh", "sql", "go", "c", "swift", "diff"] { assert start(n).colors() }
+}
+
+priv fn covers(name: str, text: str) -> Option<str> {
+    let p = start(name)
+    let spans: Vec<syntax.Span> = []
+    for l in text.split("\n") {
+        p.line(l, mut spans)
+        let at: u64 = 0
+        for s in spans { if s.start != at || s.end <= s.start || !l.is_char_boundary(s.end) { return .Some(l.clone()) }; at = s.end }
+        if at != l.len() { return .Some(l.clone()) }
+    }
+    .None
+}
+
+test "every line is covered, whatever is in it" {
+    let odd = "é<a b='\n\"`#\\\n**x\n<script>\n`$${\n</SCRIPT>\n<!--\n[[é]]\n$(\n$\n@\n/*\n'''\n\"\"\"é\n--[[\n|\n- \n1.\n&#;\n.\n#é\n-\n--\n```é\n{{{\n}}}}\n\\"
+    for n in ["", "md", "html", "css", "scss", "oschema", "otoml", "toml", "yaml", "hflow", "hview", "ini", "make", "docker", "go", "java", "php", "lua", "ruby", "rs", "js", "blood"] { assert covers(n, odd) is .None }
+}
+
+priv fn walk(dir: str, deep: u64, mut found: std.Map<str, u64>) needs { std.sys.Fs } {
+    if deep == 0 { return }
+    for e in std.sys.Fs.list(dir) ?? [] {
+        if e.name.starts_with(".") || e.name == "target" || e.name == "node_modules" { continue }
+        let path = "$dir/${e.name}"
+        if e.kind is .Dir { walk(path, deep - 1, mut found); continue }
+        let name = of_path(e.name)
+        let n = try found.get(name)
+        let had = if n is .Ok(k) { k } else { 0 }
+        // Some of each: enough to see what people write, and still quick.
+        if name == "" || had >= 25 { continue }
+        let text = std.sys.Fs.read_text(path) ?? continue
+        if text.len() > 200_000 { continue }
+        found.insert(name.clone(), had + 1)
+        let bad = covers(name, text)
+        assert bad is .None
+    }
+}
+
+test "the files of this machine" {
+    provide { std.sys.Host } {
+        let root = "${std.sys.Env.var("HOME") ?? ""}/hero/code"
+        let found: std.Map<str, u64> = std.Map.new()
+        for r in ["hero_code", "hero_reflex", "hero_communicator", "blood_code"] { walk("$root/$r", 9, mut found) }
+        assert found.len() > 8
+    }
+}

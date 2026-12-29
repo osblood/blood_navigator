@@ -1,0 +1,151 @@
+/// Markdown: its own signs, and between fences the language that is named there.
+namespace code_color
+
+fn Pen.paper_line(mut p: Pen, text: str, mut out: Vec<syntax.Span>) {
+    let to = text.len()
+    let at = skip_space(text, 0, to)
+    if p.front {
+        if text.trim() == "---" || text.trim() == "..." { p.front = false; p.plain_again(); put(mut out, 0, to, .Punctuation) } else { p.code_line(text, 0, to, mut out) }
+        return
+    }
+    if p.top && text.trim() == "---" { p.front = true; p.become("yaml"); put(mut out, 0, to, .Punctuation); return }
+    if p.fence != 0 {
+        let n = run_of(text, at, to, p.fence)
+        if n >= p.fence_len && skip_space(text, at + n, to) == to { p.fence = 0; p.plain_again(); put(mut out, 0, to, .Punctuation) } else { p.code_line(text, 0, to, mut out) }
+        return
+    }
+    if p.note { let end = p.note_end(text, 0, to); put(mut out, 0, end, .Comment); p.words(text, end, to, mut out); return }
+    put(mut out, 0, at, .Space)
+    if at == to { return }
+    let b = text.byte(at)
+    if b == 96 || b == 126 {
+        let n = run_of(text, at, to, b)
+        let rest = at + n
+        if n >= 3 && (b == 126 || seek(text, rest, to, "`") == to) {
+            p.fence = b
+            p.fence_len = n
+            let end = skip_space(text, rest, to)
+            let last = end
+            while last < to && !is_space(text.byte(last)) && text.byte(last) != 123 && text.byte(last) != 44 { last += 1 }
+            p.become(text[end..last])
+            put(mut out, at, rest, .Punctuation)
+            put(mut out, rest, to, .Type)
+            return
+        }
+    }
+    if b == 35 {
+        let n = run_of(text, at, to, 35)
+        if n <= 6 && (at + n == to || is_space(text.byte(at + n))) { put(mut out, at, to, .Info); return }
+    }
+    if b == 62 { put(mut out, at, at + 1, .Comment); p.words(text, at + 1, to, mut out); return }
+    // A line of only `-`, `*`, `_` or `=`: a rule, or it makes a heading of the line above.
+    if (b == 45 || b == 42 || b == 95 || b == 61) && at + run_of(text, at, to, b) == text.trim_end().len() && to - at >= 3 { put(mut out, at, to, .Punctuation); return }
+    let after = mark_end(text, at, to)
+    if after > at {
+        put(mut out, at, after, .Keyword)
+        let box = skip_space(text, after, to)
+        put(mut out, after, box, .Space)
+        if stands(text, box, to, "[ ]") || stands_small(text, box, to, "[x]") { put(mut out, box, box + 3, .Constant); box += 3 }
+        p.words(text, box, to, mut out)
+        return
+    }
+    p.words(text, at, to, mut out)
+}
+
+priv fn Pen.become(mut p: Pen, name: str) {
+    let inner = start(name)
+    // Markdown in Markdown stays as it is: which fence ends which cannot be seen.
+    p.lang = inner.lang
+    p.known = inner.known
+    p.mode = 0
+    p.deep = 0
+    p.within = 0
+    p.tag = 0
+    p.inner = 0
+}
+
+priv fn Pen.plain_again(mut p: Pen) { p.become("") }
+
+priv fn run_of(text: str, at: u64, to: u64, sign: u8) -> u64 {
+    let i = at
+    while i < to && text.byte(i) == sign { i += 1 }
+    i - at
+}
+
+/// The end of `-`, `*`, `+` or `3.` before an item, or `at`.
+priv fn mark_end(text: str, at: u64, to: u64) -> u64 {
+    let i = at
+    if text.byte(i) == 45 || text.byte(i) == 42 || text.byte(i) == 43 { i += 1 } else {
+        while i < to && is_digit(text.byte(i)) { i += 1 }
+        if i == at || i == to || (text.byte(i) != 46 && text.byte(i) != 41) { return at }
+        i += 1
+    }
+    if i == to || is_space(text.byte(i)) { i } else { at }
+}
+
+priv fn Pen.note_end(mut p: Pen, text: str, from_: u64, to: u64) -> u64 {
+    let i = seek(text, from_, to, "-->")
+    p.note = i == to
+    if i == to { to } else { i + 3 }
+}
+
+/// Where `sign` closes what opened before `from_`, or 0. Nothing is closed after a space.
+priv fn closes(text: str, from_: u64, to: u64, sign: str) -> u64 {
+    if from_ >= to || is_space(text.byte(from_)) { return 0 }
+    let i = from_ + 1
+    while i < to {
+        if text.byte(i) == 92 { i += 2; continue }
+        if stands(text, i, to, sign) && !is_space(text.byte(i - 1)) { return i + sign.len() }
+        i += 1
+    }
+    0
+}
+
+priv fn Pen.words(mut p: Pen, text: str, from_: u64, to: u64, mut out: Vec<syntax.Span>) {
+    let i = from_
+    while i < to {
+        let b = text.byte(i)
+        let end: u64 = 0
+        let tone: syntax.Tone = .Plain
+        match b {
+            92 => if i + 1 < to && !is_word(text.byte(i + 1)) { end = i + 2; tone = .Constant }
+            96 => {
+                let n = run_of(text, i, to, 96)
+                let sign = text[i..i + n].clone()
+                let k = seek(text, i + n, to, sign)
+                end = if k < to { k + n } else { i + n }
+                tone = if k < to { .StringLit } else { .Plain }
+            }
+            42 => if stands(text, i, to, "**") { end = closes(text, i + 2, to, "**"); tone = .Type } else { end = closes(text, i + 1, to, "*"); tone = .Parameter }
+            95 => if i == from_ || !is_word(text.byte(i - 1)) { if stands(text, i, to, "__") { end = closes(text, i + 2, to, "__"); tone = .Type } else { end = closes(text, i + 1, to, "_"); tone = .Parameter } }
+            126 => if stands(text, i, to, "~~") { end = closes(text, i + 2, to, "~~"); tone = .Comment }
+            33 | 91 => {
+                let open = if b == 33 { i + 1 } else { i }
+                if open < to && text.byte(open) == 91 {
+                    let k = seek(text, open, to, "](")
+                    let last = if k < to { seek(text, k, to, ")") } else { to }
+                    if last < to && seek(text, open + 1, k, "[") == k {
+                        put(mut out, i, k + 1, .Function)
+                        put(mut out, k + 1, last + 1, .StringLit)
+                        i = last + 1
+                        continue
+                    }
+                }
+            }
+            60 => {
+                if stands(text, i, to, "<!--") { end = p.note_end(text, i, to); tone = .Comment }
+                else if i + 1 < to && (is_letter(text.byte(i + 1)) || text.byte(i + 1) == 47) { let k = seek(text, i, to, ">"); if k < to { end = k + 1; tone = .Keyword } }
+            }
+            104 => if (i == from_ || !is_word(text.byte(i - 1))) && (stands(text, i, to, "https://") || stands(text, i, to, "http://")) {
+                end = i
+                while end < to && !is_space(text.byte(end)) && text.byte(end) != 41 && text.byte(end) != 62 { end += 1 }
+                tone = .StringLit
+            }
+            124 => { end = i + 1; tone = .Punctuation }
+            _ => ()
+        }
+        if end <= i { end = i + 1; tone = .Plain }
+        put(mut out, i, end, tone)
+        i = end
+    }
+}

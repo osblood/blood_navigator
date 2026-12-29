@@ -23,13 +23,14 @@ pub struct MarkdownHeading {
 pub struct MarkdownEditorState {
     pub title: str
     pub source: str
-    pub editor: hero.TextAreaState
+    pub editor: SyntaxEditorState
     pub mode: MarkdownViewMode
     pub show_toc: bool
 }
 
 /// Events emitted by [[markdown_editor]].
 pub enum MarkdownEditorEvent {
+    EditorStroke { stroke: SyntaxEditorStroke, lie: SyntaxEditorLie }
     FieldChanged { change: ui.FieldChange }
     SetMode { mode: MarkdownViewMode }
     InsertSnippet { snippet: str }
@@ -46,7 +47,7 @@ pub fn MarkdownEditorState.new(title: str, source: str) -> MarkdownEditorState {
     MarkdownEditorState {
         title: title.clone()
         source: text.clone()
-        editor: hero.TextAreaState.new(move text)
+        editor: SyntaxEditorState.new(move text, "md")
         mode: .Split
         show_toc: false
     }
@@ -107,20 +108,24 @@ pub fn MarkdownEditorState.sample() -> MarkdownEditorState {
 
 pub fn MarkdownEditorState.apply(mut s: MarkdownEditorState, move ev: MarkdownEditorEvent) {
     match ev {
+        .EditorStroke { stroke, lie } => {
+            s.editor.stroke(stroke, lie)
+            s.source = s.editor.value()
+        }
         .FieldChanged { change } => {
-            s.editor.apply(change)
-            s.source = s.editor.value().to_owned()
+            s.editor.apply_field_change(change)
+            s.source = s.editor.value()
         }
         .SetMode { mode } => {
             s.mode = mode
         }
         .InsertSnippet { snippet } => {
             if !s.source.is_empty() && !s.source.ends_with("\n") {
-                s.source.push("\n")
+                s.editor.append("\n$snippet")
+            } else {
+                s.editor.append(snippet)
             }
-            s.source.push(snippet)
-            let updated = s.source.clone()
-            s.editor = hero.TextAreaState.new(move updated)
+            s.source = s.editor.value()
         }
         .ToggleToc => {
             s.show_toc = !s.show_toc
@@ -129,7 +134,7 @@ pub fn MarkdownEditorState.apply(mut s: MarkdownEditorState, move ev: MarkdownEd
             let sample_src = md_sample_source()
             s.title = "Hero OS Architecture Guide"
             s.source = sample_src.clone()
-            s.editor = hero.TextAreaState.new(move sample_src)
+            s.editor = SyntaxEditorState.new(move sample_src, "md")
         }
     }
 }
@@ -650,7 +655,6 @@ priv fn md_draw_block<Msg: std.Storable>(
     body_st: ui.StyleId,
     bold_st: ui.StyleId,
     muted_st: ui.StyleId,
-    mono_st: ui.StyleId,
     quote_bar_st: ui.StyleId,
 ) {
     match block {
@@ -711,7 +715,7 @@ priv fn md_draw_block<Msg: std.Storable>(
                         )
                     }
                 }
-                v.text("${key}_code_body_$bi", code, mono_st)
+                syntax_code_lines(mut v, "${key}_code_body_$bi", code, lang, false, t.font_xs, t)
             }
         }
         .BulletList { items } => {
@@ -802,7 +806,6 @@ pub fn markdown_preview<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, source
     let body_st = md_text_style(mut v, t.font_sm, ui.FACE_REGULAR, t.foreground, t.font_sm * t.line_height)
     let bold_st = md_text_style(mut v, t.font_sm, ui.FACE_SEMIBOLD, t.foreground, t.font_sm * 1.45)
     let muted_st = md_text_style(mut v, t.font_sm, ui.FACE_REGULAR, t.muted, t.font_sm * 1.5)
-    let mono_st = md_text_style(mut v, t.font_xs, ui.FACE_MONO, t.foreground, t.font_xs * 1.5)
     let quote_bar_st = v.style(ui.Style {
         bg: .Some(hero.ink(t.accent))
         radius: 2.0
@@ -813,7 +816,7 @@ pub fn markdown_preview<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, source
             v.text("${key}_empty", "Nothing to preview yet. Start typing Markdown...", muted_st)
         } else {
             for bi in 0..blocks.len() {
-                md_draw_block(mut v, key, blocks[bi], bi, t, body_st, bold_st, muted_st, mono_st, quote_bar_st)
+                md_draw_block(mut v, key, blocks[bi], bi, t, body_st, bold_st, muted_st, quote_bar_st)
             }
         }
     }
@@ -830,7 +833,7 @@ priv fn md_mode_btn_variant(active: bool) -> hero.core.Variant {
 priv fn md_draw_editor_pane<Msg: std.Clone + std.Storable>(
     mut v: ui.View<Msg>,
     key: str,
-    editor: hero.TextAreaState,
+    editor: SyntaxEditorState,
     t: hero.theme.Theme,
     panel_st: ui.StyleId,
     pane_hdr_st: ui.StyleId,
@@ -850,15 +853,14 @@ priv fn md_draw_editor_pane<Msg: std.Clone + std.Storable>(
                 hero.Chip { color: .Success, variant: .Soft, size: .Sm },
             )
         }
-        hero.text_area(
+        syntax_editor_surface(
             mut v,
             "${key}_ta",
-            "${key}_ta_input",
+            "Markdown source editor",
             editor,
-            420.0,
+            460.0,
             t,
-            hero.Input { width: .Fill, secondary: false },
-        ) { move change => send(.FieldChanged { change: move change }) }
+        ) { move stroke, lie => send(.EditorStroke { stroke: move stroke, lie }) }
     }
 }
 

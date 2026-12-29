@@ -1,0 +1,951 @@
+/// Syntax-highlighted code surface and token highlighter powered by `code_color` and `syntax`.
+/// Adapted from `blood_code`'s custom-painted editor (`CodeState` + `code_area`) for reuse
+/// across Blood Navigator (Markdown editor, dev code viewer, and code blocks).
+namespace widgets
+
+pub const SYNTAX_LETTER: f32 = 13.0
+pub const SYNTAX_STEP: f32 = 20.0
+priv const SYNTAX_TOP: f32 = 10.0
+priv const SYNTAX_TAB: u64 = 4
+
+// ============================================================================
+// Syntax color palette (light & dark themes)
+// ============================================================================
+
+/// Map a `syntax.Tone` to a high-contrast theme-aware color (GitHub light/dark palette).
+pub fn syntax_tone_color(t: hero.theme.Theme, tone: syntax.Tone) -> hero.core.RgbaColor {
+    let dark = t.is_dark()
+    match tone {
+        .Keyword => hero.core.rgba32(if dark { 0xff7b72ff } else { 0xcf222eff })
+        .StringLit => hero.core.rgba32(if dark { 0xa5d6ffff } else { 0x0a3069ff })
+        .Comment => t.muted
+        .Number => hero.core.rgba32(if dark { 0x79c0ffff } else { 0x0550aeff })
+        .Constant => hero.core.rgba32(if dark { 0x79c0ffff } else { 0x0550aeff })
+        .Property => hero.core.rgba32(if dark { 0x79c0ffff } else { 0x0550aeff })
+        .Type => hero.core.rgba32(if dark { 0xffa657ff } else { 0x953800ff })
+        .Variable | .Parameter => hero.core.rgba32(if dark { 0xffa657ff } else { 0x953800ff })
+        .Info => hero.core.rgba32(if dark { 0x58a6ffff } else { 0x0969daff })
+        .Addition => t.success
+        .Deletion => t.danger
+        .Function => hero.core.rgba32(if dark { 0xd2a8ffff } else { 0x6639baff })
+        .Punctuation => t.muted
+        _ => t.foreground
+    }
+}
+
+// ============================================================================
+// Highlighted token lines for read-only code blocks
+// ============================================================================
+
+/// A colored run of text on a single line.
+@derive(Eq, Show)
+pub struct SyntaxToken {
+    pub text: str
+    pub tone: syntax.Tone
+}
+
+/// Tokenize multi-line source code into syntax-highlighted token runs per line.
+pub fn syntax_highlight_lines(text: str, language: str) -> Vec<Vec<SyntaxToken>> {
+    let pen = code_color.start(language)
+    let spans: Vec<syntax.Span> = []
+    let out: Vec<Vec<SyntaxToken>> = []
+    let lines = text.split("\n")
+    let count = if lines.len() > 1 && lines[lines.len() - 1] == "" {
+        lines.len() - 1
+    } else {
+        lines.len()
+    }
+    for i in 0..count {
+        let line = std.text.replace(std.text.replace(lines[i], "\r", ""), "\t", "    ")
+        pen.line(line, mut spans)
+        let toks: Vec<SyntaxToken> = []
+        let last: Option<u64> = .None
+        for s in spans {
+            let word = line[s.start..s.end].clone()
+            if last is .Some(k) && (toks[k].tone == s.tone || s.tone == .Space) {
+                toks[k].text.push(word)
+            } else {
+                last = .Some(toks.len())
+                toks.push(SyntaxToken { text: move word, tone: s.tone })
+            }
+        }
+        if toks.is_empty() && !line.is_empty() {
+            toks.push(SyntaxToken { text: move line, tone: .Plain })
+        }
+        out.push(move toks)
+    }
+    move out
+}
+
+/// Render syntax-highlighted code lines inside a container (with optional line numbers).
+pub fn syntax_code_lines<Msg: std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    code: str,
+    language: str,
+    show_line_numbers: bool,
+    font_size: f32,
+    t: hero.theme.Theme,
+) {
+    let lines = syntax_highlight_lines(code, language)
+    let line_h = font_size * 1.55
+    let gutter_w: f32 = if lines.len() >= 100 { 36.0 } else { 28.0 }
+    let num_st = v.style(ui.Style {
+        color: .Some(hero.ink(t.muted))
+        font: ui.Font { size_pt: font_size, face: ui.FACE_MONO, explicit_face: true, align: .Right, line_height: line_h }
+    })
+
+    v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        for i in 0..lines.len() {
+            let toks = lines[i]
+            v.row("${key}_l_$i", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                if show_line_numbers {
+                    v.col("${key}_g_$i", ui.Box { w: .Fixed(gutter_w) }) { mut v =>
+                        v.text("${key}_n_$i", "${i + 1}", num_st)
+                    }
+                }
+                if toks.is_empty() {
+                    let blank_st = v.style(ui.Style {
+                        color: .Some(hero.ink(t.foreground))
+                        font: ui.Font { size_pt: font_size, face: ui.FACE_MONO, explicit_face: true, line_height: line_h }
+                    })
+                    v.text("${key}_b_$i", " ", blank_st)
+                } else {
+                    v.row("${key}_s_$i", ui.Box { w: .Hug, h: .Fixed(line_h), align: .Center, gap: 0.0 }) { mut v =>
+                        for j in 0..toks.len() {
+                            let tok = toks[j]
+                            let st = v.style(ui.Style {
+                                color: .Some(hero.ink(syntax_tone_color(t, tok.tone)))
+                                font: ui.Font { size_pt: font_size, face: ui.FACE_MONO, explicit_face: true }
+                            })
+                            v.text("${key}_t_${i}_$j", tok.text, st)
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// Interactive custom-painted syntax-highlighted editor (from blood_code)
+// ============================================================================
+
+/// User input stroke for [[SyntaxEditorState]].
+pub enum SyntaxEditorStroke {
+    Put { text: str }
+    Compose { text: str }
+    Key { key: ui.KeyIn, mods: ui.Mods }
+    Press { x: f32, y: f32, clicks: u32, more: bool }
+    Pull { x: f32, y: f32 }
+    Free
+    Roll { by: f32 }
+    Focus { on: bool }
+    CutIt
+}
+
+/// Geometry of the editor viewport at the time of an input event or paint pass.
+@derive(Copy)
+pub struct SyntaxEditorLie {
+    pub cols: u64
+    pub high: f32
+    pub wide: f32
+    pub left: f32
+    pub letter: f32
+}
+
+/// State of a syntax-highlighted interactive code/Markdown editor.
+pub struct SyntaxEditorState {
+    priv doc: ui.doc.Document
+    priv anchor: u64 = 0
+    priv caret: u64 = 0
+    pub language: str = ""
+    priv starts: Vec<u64> = []
+    priv pens: Vec<code_color.Pen> = []
+    pub top: f32 = 0.0
+    priv goal: Option<u64> = .None
+    pub focus: bool = false
+    priv high: f32 = 0.0
+    priv held: u8 = 0
+    priv typing: str = ""
+}
+
+pub fn SyntaxEditorState.new(move text: str, language: str) -> SyntaxEditorState {
+    let s = SyntaxEditorState {
+        doc: ui.doc.Document.new(move text, ui.doc.HistoryLimit { edits: 4000, bytes: 16_777_216 })
+        language: language.clone()
+    }
+    s.starts = syntax_starts_of(s.doc.text())
+    s.recolor(0, 0, 0)
+    move s
+}
+
+pub fn SyntaxEditorState.value(s: SyntaxEditorState) -> str {
+    s.doc.to_str()
+}
+
+pub fn SyntaxEditorState.rev(s: SyntaxEditorState) -> u64 {
+    s.doc.rev()
+}
+
+pub fn SyntaxEditorState.line_count(s: SyntaxEditorState) -> u64 {
+    if s.doc.len() == 0 { 0 } else { s.starts.len() }
+}
+
+pub fn SyntaxEditorState.selected(s: SyntaxEditorState) -> str {
+    let (a, b) = s.range()
+    s.doc.text()[a..b].clone()
+}
+
+pub fn SyntaxEditorState.line_at(s: SyntaxEditorState, at: u64) -> u64 {
+    let (lo, hi): (u64, u64) = (0, s.starts.len())
+    while lo + 1 < hi {
+        let mid = (lo + hi) / 2
+        if s.starts[mid] <= at {
+            lo = mid
+        } else {
+            hi = mid
+        }
+    }
+    lo
+}
+
+priv fn syntax_starts_of(text: str) -> Vec<u64> {
+    let out: Vec<u64> = [0]
+    for i in 0..text.len() {
+        if text.byte(i) == 10 {
+            out.push(i + 1)
+        }
+    }
+    move out
+}
+
+priv fn SyntaxEditorState.recolor(mut s: SyntaxEditorState, from_: u64, last: u64, was: u64) {
+    let n = s.starts.len()
+    let old = s.pens.clone()
+    let pens: Vec<code_color.Pen> = []
+    for i in 0..std.num.min(from_, old.len()) {
+        pens.push(old[i])
+    }
+    let pen = if from_ < old.len() { old[from_] } else { code_color.start(s.language) }
+    let spans: Vec<syntax.Span> = []
+    let i = pens.len()
+    while i < n {
+        let back = n - i
+        if i > last && was > 0 && back <= old.len() && old[old.len() - back] == pen {
+            for k in old.len() - back..old.len() {
+                pens.push(old[k])
+            }
+            break
+        }
+        pens.push(pen)
+        pen.line(s.line_text(i), mut spans)
+        i += 1
+    }
+    s.pens = move pens
+}
+
+priv fn SyntaxEditorState.end_of(s: SyntaxEditorState, line: u64) -> u64 {
+    if line + 1 < s.starts.len() { s.starts[line + 1] - 1 } else { s.doc.len() }
+}
+
+priv fn SyntaxEditorState.line_text(s: SyntaxEditorState, line: u64) -> str {
+    s.doc.text()[s.starts[line]..s.end_of(line)].clone()
+}
+
+// ---- Wrapping & coordinate mapping
+
+priv fn syntax_cells(text: str, from_: u64, to: u64) -> u64 {
+    let n: u64 = 0
+    let i = from_
+    while i < to {
+        let b = text.byte(i)
+        if b == 9 {
+            n += SYNTAX_TAB
+            i += 1
+        } else if b == 13 {
+            i += 1
+        } else if b < 128 {
+            n += 1
+            i += 1
+        } else {
+            let next = std.text.next_grapheme(text, i)
+            n += std.text.grapheme_width(text[i..next])
+            i = next
+        }
+    }
+    n
+}
+
+priv fn syntax_parts(line: str, cols: u64) -> Vec<(u64, u64)> {
+    if line.len() <= cols && !line.contains("\t") {
+        return [(0, line.len())]
+    }
+    let out: Vec<(u64, u64)> = []
+    let (start, i, used, space): (u64, u64, u64, u64) = (0, 0, 0, 0)
+    while i < line.len() {
+        let next = std.text.next_grapheme(line, i)
+        let w = syntax_cells(line, i, next)
+        if used + w > cols && i > start {
+            let cut = if space > start { space } else { i }
+            out.push((start, cut))
+            start = cut
+            used = syntax_cells(line, cut, i)
+            space = cut
+        }
+        used += w
+        if line.byte(i) == 32 || line.byte(i) == 9 {
+            space = next
+        }
+        i = next
+    }
+    out.push((start, line.len()))
+    move out
+}
+
+priv fn SyntaxEditorState.rows_of(s: SyntaxEditorState, line: u64, cols: u64) -> u64 {
+    let len = s.end_of(line) - s.starts[line]
+    if len * SYNTAX_TAB <= cols { 1 } else { syntax_parts(s.line_text(line), cols).len() }
+}
+
+priv fn SyntaxEditorState.rows(s: SyntaxEditorState, cols: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..s.starts.len() {
+        n += s.rows_of(i, cols)
+    }
+    n
+}
+
+priv fn SyntaxEditorState.spot(s: SyntaxEditorState, at: u64, cols: u64) -> (u64, u64) {
+    let line = s.line_at(at)
+    let row: u64 = 0
+    for i in 0..line {
+        row += s.rows_of(i, cols)
+    }
+    let text = s.line_text(line)
+    let x = at - s.starts[line]
+    let all_ = syntax_parts(text, cols)
+    for k in 0..all_.len() {
+        if x < all_[k].1 || k + 1 == all_.len() {
+            return (row + k, syntax_cells(text, all_[k].0, x))
+        }
+    }
+    (row, 0)
+}
+
+priv fn SyntaxEditorState.place(s: SyntaxEditorState, row: u64, col: u64, cols: u64) -> u64 {
+    let r: u64 = 0
+    for line in 0..s.starts.len() {
+        let n = s.rows_of(line, cols)
+        if row < r + n {
+            let text = s.line_text(line)
+            let all_ = syntax_parts(text, cols)
+            let (start, end) = all_[row - r]
+            let (i, used) = (start, 0u64)
+            while i < end {
+                let next = std.text.next_grapheme(text, i)
+                let w = syntax_cells(text, i, next)
+                if used * 2 + w > col * 2 {
+                    break
+                }
+                used += w
+                i = next
+            }
+            if i == end && row - r + 1 < n && i > start {
+                i = std.text.prev_grapheme(text, i)
+            }
+            return s.starts[line] + i
+        }
+        r += n
+    }
+    s.doc.len()
+}
+
+// ---- Editing operations
+
+priv fn SyntaxEditorState.range(s: SyntaxEditorState) -> (u64, u64) {
+    (std.num.min(s.anchor, s.caret), std.num.max(s.anchor, s.caret))
+}
+
+priv fn SyntaxEditorState.follow(mut s: SyntaxEditorState, d: ui.doc.EditDelta) {
+    let was = s.starts.len()
+    s.starts = syntax_starts_of(s.doc.text())
+    s.recolor(s.line_at(d.at), s.line_at(d.at + d.inserted_len), was)
+}
+
+/// Replace byte range `[from_, to)` with `text` and place caret after it.
+pub fn SyntaxEditorState.put(mut s: SyntaxEditorState, from_: u64, to: u64, text: str) {
+    let base = s.doc.rev()
+    let .Some(d) = s.doc.apply(base, .Replace {
+        selection: ui.doc.Selection { anchor: from_, caret: to }
+        text: text.clone()
+    }) else { return }
+    s.follow(d)
+    s.caret = d.at + d.inserted_len
+    s.anchor = s.caret
+    s.goal = .None
+}
+
+/// Append `text` at the end of the document, preserving undo history and incremental colors.
+pub fn SyntaxEditorState.append(mut s: SyntaxEditorState, text: str) {
+    let end = s.doc.len()
+    s.put(end, end, text)
+}
+
+/// Apply a standard `ui.FieldChange` (for compatibility with programmatic edits & tests).
+pub fn SyntaxEditorState.apply_field_change(mut s: SyntaxEditorState, change: ui.FieldChange) {
+    let a = std.num.min(change.selection.anchor, change.selection.caret)
+    let b = std.num.max(change.selection.anchor, change.selection.caret)
+    let len = s.doc.len()
+    let from_ = std.num.min(a, len)
+    let to = std.num.min(b, len)
+    s.put(from_, to, change.text)
+}
+
+priv fn SyntaxEditorState.back(mut s: SyntaxEditorState, redo: bool) {
+    let base = s.doc.rev()
+    let .Some(d) = s.doc.apply(base, if redo { .Redo } else { .Undo }) else { return }
+    s.follow(d)
+    s.caret = d.at + d.inserted_len
+    s.anchor = s.caret
+}
+
+priv fn syntax_is_name(b: u8) -> bool {
+    (b >= 48 && b <= 57) || (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95 || b >= 128
+}
+
+priv fn SyntaxEditorState.word(s: SyntaxEditorState, at: u64, right: bool) -> u64 {
+    let text = s.doc.text()
+    let i = at
+    if right {
+        while i < text.len() && !syntax_is_name(text.byte(i)) { i += 1 }
+        while i < text.len() && syntax_is_name(text.byte(i)) { i += 1 }
+    } else {
+        while i > 0 && !syntax_is_name(text.byte(i - 1)) { i -= 1 }
+        while i > 0 && syntax_is_name(text.byte(i - 1)) { i -= 1 }
+    }
+    i
+}
+
+priv fn SyntaxEditorState.each_line(mut s: SyntaxEditorState, change: str -> str) {
+    let (a, b) = s.range()
+    let (first, last) = (
+        s.line_at(a),
+        s.line_at(if b > a && s.starts[s.line_at(b)] == b { b - 1 } else { b }),
+    )
+    let lines = [change(s.line_text(i)) for i in first..last + 1]
+    let start = s.starts[first]
+    let text = std.text.join(lines, "\n")
+    let was = s.end_of(last) - start
+    if text == s.doc.text()[start..start + was] {
+        return
+    }
+    let (one, caret, line) = (a == b, s.caret, s.starts[first])
+    s.put(start, start + was, text)
+    if one {
+        let moved = if text.len() >= was {
+            caret + (text.len() - was)
+        } else {
+            caret - std.num.min(caret - line, was - text.len())
+        }
+        s.caret = std.num.min(moved, start + text.len())
+        s.anchor = s.caret
+    } else {
+        s.anchor = start
+    }
+}
+
+priv fn SyntaxEditorState.toggle_comments(mut s: SyntaxEditorState) {
+    let sign = code_color.note_sign(s.language)
+    if sign == "" {
+        return
+    }
+    let (a, b) = s.range()
+    let all_ = true
+    for i in s.line_at(a)..s.line_at(b) + 1 {
+        let t = s.line_text(i).trim().clone()
+        if t != "" && !t.starts_with(sign) {
+            all_ = false
+        }
+    }
+    s.each_line({ l =>
+        let n = l.len() - l.trim_start().len()
+        if l.trim() == "" {
+            l.clone()
+        } else if all_ {
+            let rest = l[n + sign.len()..]
+            "${l[0..n]}${if rest.starts_with(" ") { rest[1..] } else { rest }}"
+        } else {
+            "${l[0..n]}$sign ${l[n..]}"
+        }
+    })
+}
+
+priv fn SyntaxEditorState.indent(s: SyntaxEditorState, at: u64) -> str {
+    let start = s.starts[s.line_at(at)]
+    let end = start
+    let text = s.doc.text()
+    while end < at && (text.byte(end) == 32 || text.byte(end) == 9) {
+        end += 1
+    }
+    text[start..end].clone()
+}
+
+priv fn SyntaxEditorState.go(mut s: SyntaxEditorState, to: u64, more: bool) {
+    s.caret = to
+    if !more {
+        s.anchor = to
+    }
+}
+
+priv fn SyntaxEditorState.up_down(mut s: SyntaxEditorState, rows: i64, more: bool, cols: u64) {
+    let (row, col) = s.spot(s.caret, cols)
+    let want = s.goal ?? col
+    let last = s.rows(cols) - 1
+    let to = row.to_i64() + rows
+    if to < 0 {
+        s.go(0, more)
+    } else if to > last.to_i64() {
+        s.go(s.doc.len(), more)
+    } else {
+        s.go(s.place(to.to_u64(), want, cols), more)
+    }
+    s.goal = .Some(want)
+}
+
+priv fn SyntaxEditorState.key(mut s: SyntaxEditorState, key: ui.KeyIn, mods: ui.Mods, lie: SyntaxEditorLie) {
+    let (a, b) = s.range()
+    let text = s.doc.text().clone()
+    let big = mods.cmd || mods.ctrl
+    let line = s.line_at(s.caret)
+    let more = mods.shift
+    match key {
+        .Up | .Down | .PageUp | .PageDown => {
+            if big {
+                s.go(if key == .Up || key == .PageUp { 0 } else { text.len() }, more)
+                s.goal = .None
+                return
+            }
+            let rows = if key == .PageUp || key == .PageDown {
+                std.num.max(1, (lie.high / SYNTAX_STEP).to_u64())
+            } else {
+                1
+            }
+            s.up_down(if key == .Up || key == .PageUp { -rows.to_i64() } else { rows.to_i64() }, more, lie.cols)
+            return
+        }
+        .Left => {
+            if a != b && !more && !big && !mods.opt {
+                s.go(a, false)
+            } else {
+                s.go(
+                    if big {
+                        s.starts[line]
+                    } else if mods.opt {
+                        s.word(s.caret, false)
+                    } else if s.caret > 0 {
+                        std.text.prev_grapheme(text, s.caret)
+                    } else {
+                        0
+                    },
+                    more,
+                )
+            }
+        }
+        .Right => {
+            if a != b && !more && !big && !mods.opt {
+                s.go(b, false)
+            } else {
+                s.go(
+                    if big {
+                        s.end_of(line)
+                    } else if mods.opt {
+                        s.word(s.caret, true)
+                    } else if s.caret < text.len() {
+                        std.text.next_grapheme(text, s.caret)
+                    } else {
+                        s.caret
+                    },
+                    more,
+                )
+            }
+        }
+        .Home => {
+            let first = s.starts[line] + s.indent(s.end_of(line)).len()
+            s.go(if big { 0 } else if s.caret == first { s.starts[line] } else { first }, more)
+        }
+        .End => s.go(if big { text.len() } else { s.end_of(line) }, more)
+        .Enter => {
+            let gap_ = s.indent(a)
+            let open = a > 0 && (text.byte(a - 1) == 123 || text.byte(a - 1) == 40 || text.byte(a - 1) == 91)
+            s.put(a, b, "\n$gap_${if open { "    " } else { "" }}")
+        }
+        .Tab => {
+            if more {
+                s.each_line({ l =>
+                    let n: u64 = 0
+                    while n < SYNTAX_TAB && n < l.len() && l.byte(n) == 32 { n += 1 }
+                    if l.starts_with("\t") { l[1..].clone() } else { l[n..].clone() }
+                })
+            } else if s.line_at(a) != s.line_at(b) {
+                s.each_line({ l => if l == "" { "" } else { "    $l" } })
+            } else {
+                s.put(a, b, "    ")
+            }
+        }
+        .Space => s.put(a, b, " ")
+        .Backspace => {
+            if a != b {
+                s.put(a, b, "")
+            } else if a > 0 {
+                let start = s.starts[line]
+                let gap_ = s.indent(a)
+                let from_ = if big {
+                    if a == start { a - 1 } else { start }
+                } else if mods.opt {
+                    s.word(a, false)
+                } else if gap_.len() == a - start && gap_.len() >= SYNTAX_TAB && gap_.len() % SYNTAX_TAB == 0 && !gap_.contains("\t") {
+                    a - SYNTAX_TAB
+                } else {
+                    std.text.prev_grapheme(text, a)
+                }
+                s.put(from_, a, "")
+            }
+        }
+        .Delete => {
+            if a != b {
+                s.put(a, b, "")
+            } else if b < text.len() {
+                s.put(b, if mods.opt { s.word(b, true) } else { std.text.next_grapheme(text, b) }, "")
+            }
+        }
+        .Char { ch } => match ch {
+            97 => { s.anchor = 0; s.caret = text.len() }
+            122 | 90 => s.back(more)
+            121 => s.back(true)
+            47 => s.toggle_comments()
+            _ => ()
+        }
+        _ => ()
+    }
+    s.goal = .None
+}
+
+/// Apply an input stroke to the editor state.
+pub fn SyntaxEditorState.stroke(mut s: SyntaxEditorState, k: SyntaxEditorStroke, lie: SyntaxEditorLie) {
+    s.high = lie.high
+    let (a, b) = s.range()
+    match k {
+        .Put { text } => {
+            s.typing = ""
+            s.put(a, b, text)
+        }
+        .Compose { text } => s.typing = text.clone()
+        .Key { key, mods } => s.key(key, mods, lie)
+        .Press { x, y, clicks, more } => {
+            s.focus = true
+            if x > lie.wide - 14.0 {
+                s.held = 2
+                s.to_bar(y, lie)
+                return
+            }
+            s.held = 1
+            let at_ = s.under(x, y, lie)
+            if clicks == 2 {
+                s.anchor = s.word(std.num.min(at_ + 1, s.doc.len()), false)
+                s.caret = s.word(s.anchor, true)
+            } else if clicks > 2 {
+                let l = s.line_at(at_)
+                s.anchor = s.starts[l]
+                s.caret = if l + 1 < s.starts.len() { s.starts[l + 1] } else { s.doc.len() }
+            } else {
+                s.go(at_, more)
+            }
+            s.goal = .None
+            return
+        }
+        .Pull { x, y } => {
+            if s.held == 2 {
+                s.to_bar(y, lie)
+                return
+            } else if s.held == 1 {
+                s.caret = s.under(x, y, lie)
+            } else {
+                return
+            }
+        }
+        .Free => { s.held = 0; return }
+        .Roll { by } => { s.top += by; s.keep_in(lie); return }
+        .Focus { on } => {
+            s.focus = on
+            if !on { s.typing = "" }
+            return
+        }
+        .CutIt => s.put(a, b, "")
+    }
+    s.show(lie)
+}
+
+priv fn SyntaxEditorState.under(s: SyntaxEditorState, x: f32, y: f32, lie: SyntaxEditorLie) -> u64 {
+    let row = std.f32.max(0.0, (y - SYNTAX_TOP + s.top) / SYNTAX_STEP).to_u64()
+    let col = std.f32.max(0.0, (x - lie.left) / lie.letter + 0.5).to_u64()
+    s.place(row, col, lie.cols)
+}
+
+priv fn SyntaxEditorState.tall(s: SyntaxEditorState, lie: SyntaxEditorLie) -> f32 {
+    s.rows(lie.cols).to_f32() * SYNTAX_STEP + 2.0 * SYNTAX_TOP
+}
+
+priv fn SyntaxEditorState.lowest(s: SyntaxEditorState, lie: SyntaxEditorLie) -> f32 {
+    std.f32.max(0.0, s.tall(lie) - lie.high)
+}
+
+priv fn SyntaxEditorState.keep_in(mut s: SyntaxEditorState, lie: SyntaxEditorLie) {
+    s.top = std.f32.max(0.0, std.f32.min(s.top, s.lowest(lie)))
+}
+
+priv fn SyntaxEditorState.to_bar(mut s: SyntaxEditorState, y: f32, lie: SyntaxEditorLie) {
+    s.top = y / std.f32.max(1.0, lie.high) * s.lowest(lie)
+    s.keep_in(lie)
+}
+
+priv fn SyntaxEditorState.show(mut s: SyntaxEditorState, lie: SyntaxEditorLie) {
+    let y = s.spot(s.caret, lie.cols).0.to_f32() * SYNTAX_STEP + SYNTAX_TOP
+    if y - SYNTAX_TOP < s.top {
+        s.top = y - SYNTAX_TOP
+    }
+    if y + SYNTAX_STEP + SYNTAX_TOP > s.top + lie.high {
+        s.top = y + SYNTAX_STEP + SYNTAX_TOP - lie.high
+    }
+    s.keep_in(lie)
+}
+
+// ---- Drawing
+
+priv fn syntax_mono_font() -> ui.Font {
+    ui.Font { size_pt: SYNTAX_LETTER, face: ui.FACE_MONO, explicit_face: true }
+}
+
+priv fn syntax_stroke_of(e: ui.InputEvent) -> Option<SyntaxEditorStroke> {
+    match e.kind {
+        .Down { button, clicks } => if button == .Left {
+            .Some(.Press { x: e.x, y: e.y, clicks, more: e.mods.shift })
+        } else {
+            .None
+        }
+        .Move => .Some(.Pull { x: e.x, y: e.y })
+        .Up { .. } | .Cancel => .Some(.Free)
+        .Wheel { dy, .. } => .Some(.Roll { by: dy })
+        .Text { text } => .Some(.Put { text: text.clone() })
+        .Composing { text, .. } => .Some(.Compose { text: text.clone() })
+        .Focus => .Some(.Focus { on: true })
+        .Blur => .Some(.Focus { on: false })
+        .Key { key, .. } => {
+            if key is .Char { ch } {
+                if !(e.mods.cmd || e.mods.ctrl) {
+                    return .None
+                }
+                return match ch {
+                    120 => .Some(.CutIt)
+                    97 | 122 | 90 | 121 | 47 => .Some(.Key { key, mods: e.mods })
+                    _ => .None
+                }
+            }
+            if key == .Enter && (e.mods.cmd || e.mods.ctrl) {
+                return .None
+            }
+            match key {
+                .Escape | .Insert | .F { .. } | .Hotkey { .. } => .None
+                _ => .Some(.Key { key, mods: e.mods })
+            }
+        }
+        _ => .None
+    }
+}
+
+/// Compute layout geometry for a syntax editor surface of `wide` x `high` points.
+pub fn syntax_editor_lie<Msg>(
+    mut v: ui.View<Msg>,
+    s: SyntaxEditorState,
+    wide: f32,
+    high: f32,
+) -> SyntaxEditorLie {
+    let ten = v.measure_text("MMMMMMMMMM", syntax_mono_font())
+    let letter = if ten > 0.0 { ten / 10.0 } else { 7.8 }
+    let digits = std.num.max(2, "${s.starts.len()}".len()).to_f32()
+    let left = digits * letter + 28.0
+    SyntaxEditorLie {
+        cols: std.f32.max(12.0, (wide - left - 18.0) / letter).to_u64()
+        high: if s.high > 0.0 { s.high } else { high }
+        wide: wide
+        left: left
+        letter: letter
+    }
+}
+
+/// Draw an interactive syntax-highlighted editor surface with line numbers and scrollbar.
+pub fn syntax_editor_surface<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    name: str,
+    s: SyntaxEditorState,
+    min_height: f32,
+    t: hero.theme.Theme,
+    send: (move SyntaxEditorStroke, SyntaxEditorLie) -> Msg,
+) {
+    let avail_w = hero.available_width(mut v)
+    let wide = if avail_w > 40.0 { avail_w } else { 520.0 }
+    let avail_h = hero.available_height(mut v)
+    let high = if avail_h > min_height { avail_h } else { min_height }
+    let lie = syntax_editor_lie(mut v, s, wide, high)
+    let border_col = if s.focus { t.focus } else { t.field_border }
+    let surf_st = v.style(ui.Style {
+        bg: .Some(hero.ink(t.field))
+        border: .Some(hero.ink(border_col))
+        border_w: t.field_border_width
+        radius: t.field_radius
+        clip_children: true
+    })
+
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed(high), style: surf_st }) { mut v =>
+        syntax_draw_painted(mut v, s, lie, high, syntax_mono_font(), t)
+    }
+    v.describe(0, name)
+    let held = s.held
+    v.on_input { move e =>
+        if syntax_stroke_of(e) is .Some(k) {
+            if (k is .Pull { .. }) && held == 0 {
+                .Pass
+            } else {
+                let rw = if e.rect.w > 40.0 { e.rect.w } else { lie.wide }
+                let rh = if e.rect.h > 40.0 { e.rect.h } else { lie.high }
+                let cols = std.f32.max(12.0, (rw - lie.left - 18.0) / lie.letter).to_u64()
+                .Send(send(move k, SyntaxEditorLie { cols, high: rh, wide: rw, left: lie.left, letter: lie.letter }))
+            }
+        } else {
+            .Pass
+        }
+    }
+}
+
+priv fn syntax_draw_painted<Msg>(
+    mut v: ui.View<Msg>,
+    s: SyntaxEditorState,
+    lie: SyntaxEditorLie,
+    deep: f32,
+    font: ui.Font,
+    t: hero.theme.Theme,
+) {
+    let (a, b) = s.range()
+    let mine = s.line_at(s.caret)
+    let mark = ui.Color.srgb(88, 132, 255, 0.30)
+    let first = (s.top / SYNTAX_STEP).to_u64()
+    let last = first + (deep / SYNTAX_STEP).to_u64() + 2
+    let spans: Vec<syntax.Span> = []
+    let row: u64 = 0
+
+    // Subtle gutter background & divider line
+    let gutter_w = lie.left - 10.0
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(0.0, 0.0, gutter_w, deep)
+        fill: hero.ink(t.surface_secondary)
+    })
+    let _ = v.paint_rect(ui.PaintRect {
+        at: ui.Rect.new(gutter_w, 0.0, 1.0, deep)
+        fill: hero.ink(t.separator)
+    })
+
+    for line in 0..s.starts.len() {
+        if row > last {
+            break
+        }
+        let n = s.rows_of(line, lie.cols)
+        if row + n <= first {
+            row += n
+            continue
+        }
+        let text = s.line_text(line)
+        let from_ = s.starts[line]
+        let pen = s.pens[line]
+        pen.line(text, mut spans)
+        let all_ = syntax_parts(text, lie.cols)
+        for k in 0..all_.len() {
+            let y = (row + k).to_f32() * SYNTAX_STEP + SYNTAX_TOP - s.top
+            if y < -SYNTAX_STEP || y > deep {
+                continue
+            }
+            let (start, end) = all_[k]
+            if line == mine && s.focus && a == b {
+                let _ = v.paint_rect(ui.PaintRect {
+                    at: ui.Rect.new(gutter_w + 1.0, y, lie.wide - gutter_w - 1.0, SYNTAX_STEP)
+                    fill: hero.ink(t.surface_secondary)
+                })
+            }
+            if k == 0 {
+                let _ = v.paint_text(
+                    "${line + 1}",
+                    ui.PaintText {
+                        at: ui.Rect.new(0.0, y, gutter_w - 8.0, SYNTAX_STEP)
+                        color: hero.ink(if line == mine && s.focus { t.foreground } else { t.muted })
+                        font: ui.Font { align: .Right, ..font }
+                    },
+                )
+            }
+            let (lo, hi) = (std.num.max(a, from_ + start), std.num.min(b, from_ + end))
+            if a < b && (lo < hi || (from_ + end >= a && from_ + end < b && k + 1 == all_.len())) {
+                let x0 = syntax_cells(text, start, std.num.max(lo, from_ + start) - from_)
+                let x1 = syntax_cells(text, start, std.num.max(lo, hi) - from_)
+                    + (if b > from_ + end && k + 1 == all_.len() { 1 } else { 0 })
+                if x1 > x0 {
+                    let _ = v.paint_rect(ui.PaintRect {
+                        at: ui.Rect.new(lie.left + x0.to_f32() * lie.letter, y, (x1 - x0).to_f32() * lie.letter, SYNTAX_STEP)
+                        fill: mark
+                    })
+                }
+            }
+            for p in spans {
+                let (x, z) = (std.num.max(p.start, start), std.num.min(p.end, end))
+                if x >= z || p.tone == .Space {
+                    continue
+                }
+                let at_ = syntax_cells(text, start, x)
+                let part = std.text.replace(std.text.replace(text[x..z].clone(), "\t", "    "), "\r", "")
+                let _ = v.paint_text(
+                    part,
+                    ui.PaintText {
+                        at: ui.Rect.new(lie.left + at_.to_f32() * lie.letter, y, (syntax_cells(text, x, z) + 2).to_f32() * lie.letter, SYNTAX_STEP)
+                        color: hero.ink(syntax_tone_color(t, p.tone))
+                        font: font
+                    },
+                )
+            }
+        }
+        row += n
+    }
+
+    if s.focus {
+        let (r, c) = s.spot(s.caret, lie.cols)
+        let (x, y) = (lie.left + c.to_f32() * lie.letter, r.to_f32() * SYNTAX_STEP + SYNTAX_TOP - s.top)
+        if s.typing != "" {
+            let w = syntax_cells(s.typing, 0, s.typing.len()).to_f32() * lie.letter
+            let _ = v.paint_rect(ui.PaintRect { at: ui.Rect.new(x, y, w, SYNTAX_STEP), fill: hero.ink(t.default) })
+            let _ = v.paint_text(s.typing, ui.PaintText { at: ui.Rect.new(x, y, w + 20.0, SYNTAX_STEP), color: hero.ink(t.foreground), font: font })
+            x += w
+        }
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(x - 1.0, y + 2.0, 2.0, SYNTAX_STEP - 4.0)
+            fill: hero.ink(t.accent)
+        })
+    }
+
+    let low = s.lowest(lie)
+    if low > 0.0 {
+        let h = std.f32.max(28.0, deep * deep / (low + deep))
+        let y = s.top / low * (deep - h)
+        let _ = v.paint_rect(ui.PaintRect {
+            at: ui.Rect.new(lie.wide - 9.0, y, 6.0, h)
+            fill: ui.Color.srgb(128, 128, 128, 0.55)
+            radius: 3.0
+        })
+    }
+}

@@ -218,3 +218,45 @@ test "markdown_editor harness renders cleanly in light theme" {
     h.redraw()
     assert h.find("md_root/md/md_body/md_prev_pane").is_some()
 }
+
+test "syntax_editor highlights Markdown and fenced Blood blocks and handles strokes + undo" {
+    let sample = "# Heading\n\nHello **world** and `code`\n\n```blood\npub fn main() -> u8 { 0 }\n```"
+    let lines = syntax_highlight_lines(sample, "md")
+    assert lines.len() == 7
+
+    // Line 0: heading should have .Info tone
+    let has_info = false
+    for tok in lines[0] {
+        if tok.tone == .Info { has_info = true }
+    }
+    assert has_info
+
+    // Line 2: bold (**world**) -> .Type, inline code (`code`) -> .StringLit
+    let has_bold_tone = false
+    let has_code_tone = false
+    for tok in lines[2] {
+        if tok.tone == .Type { has_bold_tone = true }
+        if tok.tone == .StringLit { has_code_tone = true }
+    }
+    assert has_bold_tone
+    assert has_code_tone
+
+    // Line 5: inside ```blood fence, `pub`/`fn` -> .Keyword
+    let has_kw = false
+    for tok in lines[5] {
+        if tok.tone == .Keyword { has_kw = true }
+    }
+    assert has_kw
+
+    // Interactive stroke + undo/redo via MarkdownEditorState
+    let s = MarkdownEditorState.new("Test", "# Title")
+    let lie = SyntaxEditorLie { cols: 80, high: 400.0, wide: 640.0, left: 48.0, letter: 7.8 }
+    s.apply(.EditorStroke { stroke: .Key { key: .End, mods: ui.Mods {} }, lie })
+    s.apply(.EditorStroke { stroke: .Put { text: " Live" }, lie })
+    assert s.source == "# Title Live"
+    assert s.editor.value() == "# Title Live"
+
+    // Cmd+Z undoes the edit
+    s.apply(.EditorStroke { stroke: .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } }, lie })
+    assert s.source == "# Title"
+}

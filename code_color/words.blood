@@ -1,0 +1,236 @@
+/// Languages that are words, strings, numbers and comments: those of Hero, settings, and some more to program in.
+namespace code_color
+
+priv const NOTE_OPEN: u8 = 1
+priv const TRIPLE: u8 = 2
+priv const TRIPLE_ONE: u8 = 3
+priv const RAW: u8 = 4
+priv const BLOCK: u8 = 5
+priv const LUA_NOTE: u8 = 6
+
+/// What is known of a word by the place where it stands.
+priv struct Spot {
+    /// The first word of its line.
+    first: bool
+    /// The line starts at the left side.
+    left: bool
+    prev: u8
+    next: u8
+    after: u8
+    /// The word before it on this line.
+    was: str
+    /// The first word of the line.
+    line: str
+    /// A `:` was seen and no `=` after it.
+    typed: bool
+}
+
+fn Pen.word_line(mut p: Pen, text: str, from_: u64, to: u64, mut out: Vec<syntax.Span>) {
+    let lang = p.lang
+    let i = from_
+    let begin = skip_space(text, from_, to)
+    if p.mode == BLOCK {
+        if begin == to || begin - from_ > p.deep { put(mut out, from_, to, .StringLit); return }
+        p.mode = 0
+    }
+    if p.mode != 0 { i = p.go_on(text, i, to, mut out) }
+    let settings = lang == .Toml || lang == .Otoml || lang == .Ini
+    if p.mode == 0 && i == from_ && begin < to {
+        let b = text.byte(begin)
+        if settings && b == 91 && is_section(text, begin, to) { let k = section_end(text, begin, to); put(mut out, from_, begin, .Space); put(mut out, begin, k, .Type); i = k }
+        // `O:` and `!!` say what kind of record follows.
+        if lang == .Otoml && begin + 1 < to && ((is_big(b) && text.byte(begin + 1) == 58) || stands(text, begin, to, "!!")) { put(mut out, from_, to, .Keyword); return }
+    }
+    let first = true
+    let typed = false
+    let was = ""
+    let line = ""
+    while i < to {
+        let b = text.byte(i)
+        if is_space(b) { let end = skip_space(text, i, to); put(mut out, i, end, .Space); i = end; continue }
+        if starts_note(lang, text, i, from_, to) { put(mut out, i, to, .Comment); break }
+        if slashes(lang) && stands(text, i, to, "/*") { p.mode = NOTE_OPEN; put(mut out, i, i + 2, .Comment); i = p.go_on(text, i + 2, to, mut out); continue }
+        if lang == .Lua && stands(text, i, to, "[[") { p.mode = RAW; i = p.go_on(text, i, to, mut out); continue }
+        if lang == .Lua && stands(text, i, to, "--[[") { p.mode = LUA_NOTE; i = p.go_on(text, i, to, mut out); continue }
+        if lang == .Go && b == 96 { p.mode = RAW; put(mut out, i, i + 1, .StringLit); i = p.go_on(text, i + 1, to, mut out); continue }
+        if triples(lang) && (stands(text, i, to, "\"\"\"") || stands(text, i, to, "'''")) { p.mode = if b == 34 { TRIPLE } else { TRIPLE_ONE }; put(mut out, i, i + 3, .StringLit); i = p.go_on(text, i + 3, to, mut out); continue }
+        // In the plain text of YAML and of a recipe `'` is an apostrophe when it stands in a word.
+        if (b == 34 || b == 39) && !(b == 39 && i > from_ && is_word(text.byte(i - 1))) {
+            let end = string_end(text, i, to)
+            let k = skip_space(text, end, to)
+            put(mut out, i, end, if (lang == .Yaml && k < to && text.byte(k) == 58) || (settings && first && k < to && text.byte(k) == 61) { .Property } else { .StringLit })
+            i = end
+            first = false
+            continue
+        }
+        if b == 36 && i + 1 < to && (lang == .Make || lang == .Docker || lang == .Php || lang == .Yaml || lang == .Ini || lang == .Ruby) {
+            let end = i + 2
+            let open = text.byte(i + 1)
+            if open == 40 || open == 123 { let k = seek(text, i, to, if open == 40 { ")" } else { "}" }); end = if k < to { k + 1 } else { to } } else { end = i + 1; while end < to && is_word(text.byte(end)) { end += 1 }; if end == i + 1 && end < to && text.byte(end) < 128 { end += 1 } }
+            put(mut out, i, end, .Variable)
+            i = end
+            first = false
+            continue
+        }
+        if b == 64 && i + 1 < to && is_letter(text.byte(i + 1)) { let end = i + 1; while end < to && is_word(text.byte(end)) { end += 1 }; put(mut out, i, end, .Constant); i = end; continue }
+        if is_digit(b) || (b == 45 && i + 1 < to && is_digit(text.byte(i + 1)) && (i == from_ || !is_word(text.byte(i - 1)))) {
+            let end = i + 1
+            while end < to && (is_word(text.byte(end)) || (end + 1 < to && is_digit(text.byte(end + 1)) && (text.byte(end) == 46 || ((settings || lang == .Yaml) && (text.byte(end) == 45 || text.byte(end) == 58))))) { end += 1 }
+            put(mut out, i, end, .Number)
+            i = end
+            first = false
+            continue
+        }
+        if is_letter(b) || (lang == .Make && b == 46 && first) {
+            let end = i + 1
+            while end < to && (is_word(text.byte(end)) || (dashes(lang) && (text.byte(end) == 45 || text.byte(end) == 46 || (lang == .Yaml && text.byte(end) == 47))) || (lang == .Make && (text.byte(end) == 45 || text.byte(end) == 46))) { end += 1 }
+            let k = skip_space(text, end, to)
+            let word = text[i..end].clone()
+            if first { line = word.clone() }
+            let spot = Spot { first, left: begin == from_, prev: if i > from_ { text.byte(i - 1) } else { 0 }, next: if k < to { text.byte(k) } else { 0 }, after: if k + 1 < to { text.byte(k + 1) } else { 0 }, was: was.clone(), line: line.clone(), typed }
+            let tone = tone_of(lang, word, spot)
+            put(mut out, i, end, tone)
+            was = word
+            i = end
+            first = false
+            continue
+        }
+        if b == 58 { typed = true }
+        if b == 61 { typed = false }
+        // A key of YAML that ends with `|` or `>` is followed by lines of text.
+        if lang == .Yaml && (b == 124 || b == 62) && i > from_ && is_space(text.byte(i - 1)) && is_block(text, i + 1, to) { p.mode = BLOCK; p.deep = begin - from_; put(mut out, i, to, .Operator); break }
+        put(mut out, i, i + 1, if b == 40 || b == 41 || b == 91 || b == 93 || b == 123 || b == 125 || b == 44 || b == 59 || b == 58 || b == 46 { .Punctuation } else { .Operator })
+        if !(lang == .Yaml && b == 45) { first = false }
+        i += 1
+    }
+}
+
+/// What was open at the end of the line before.
+priv fn Pen.go_on(mut p: Pen, text: str, from_: u64, to: u64, mut out: Vec<syntax.Span>) -> u64 {
+    let close = match p.mode { NOTE_OPEN => "*/", TRIPLE => "\"\"\"", TRIPLE_ONE => "'''", RAW => if p.lang == .Go { "`" } else { "]]" }, _ => "]]" }
+    let tone: syntax.Tone = if p.mode == NOTE_OPEN || p.mode == LUA_NOTE { .Comment } else { .StringLit }
+    let k = seek(text, from_, to, close)
+    let end = if k < to { p.mode = 0; k + close.len() } else { to }
+    put(mut out, from_, end, tone)
+    end
+}
+
+priv fn is_block(text: str, from_: u64, to: u64) -> bool {
+    let i = from_
+    while i < to && (text.byte(i) == 45 || text.byte(i) == 43 || is_digit(text.byte(i))) { i += 1 }
+    i = skip_space(text, i, to)
+    i == to || text.byte(i) == 35
+}
+
+/// `[name]` and `[[name]]`, and not a list that goes on over lines.
+priv fn is_section(text: str, at: u64, to: u64) -> bool {
+    let k = if stands(text, at, to, "[[") { at + 2 } else { at + 1 }
+    let end = section_end(text, at, to)
+    if k >= to || !(is_word(text.byte(k)) || text.byte(k) == 34) || end == at { return false }
+    let rest = skip_space(text, end, to)
+    rest == to || text.byte(rest) == 35 || text.byte(rest) == 59
+}
+
+priv fn section_end(text: str, at: u64, to: u64) -> u64 {
+    let close = if stands(text, at, to, "[[") { "]]" } else { "]" }
+    let k = seek(text, at, to, close)
+    if k == to { at } else { k + close.len() }
+}
+
+priv fn slashes(l: Lang) -> bool { l == .Go || l == .Java || l == .Php }
+
+priv fn triples(l: Lang) -> bool { l == .Hflow || l == .Toml || l == .Otoml || l == .Java || l == .Hview }
+
+priv fn dashes(l: Lang) -> bool { l == .Yaml || l == .Toml || l == .Otoml || l == .Ini || l == .Docker }
+
+priv fn starts_note(l: Lang, text: str, i: u64, from_: u64, to: u64) -> bool {
+    let b = text.byte(i)
+    if slashes(l) && stands(text, i, to, "//") { return true }
+    if l == .Lua { return stands(text, i, to, "--") && !stands(text, i, to, "--[[") }
+    if b == 59 && l == .Ini { return i == from_ || is_space(text.byte(i - 1)) }
+    if b != 35 || l == .Go || l == .Java { return false }
+    // `a#b` is one word there.
+    if l == .Yaml || l == .Ini || l == .Docker { i == from_ || is_space(text.byte(i - 1)) } else { true }
+}
+
+priv fn is_atom(w: str) -> bool { match w { "true" | "false" | "null" | "nil" | "True" | "False" | "None" | "NULL" => true, _ => false } }
+
+priv fn tone_of(l: Lang, w: str, s: Spot) -> syntax.Tone {
+    let call = s.next == 40
+    let names = s.next == 61 && s.after != 61
+    let big = is_big(w.byte(0))
+    match l {
+        .Toml | .Otoml => if names || (s.first && s.next == 46) { .Property } else if is_atom(w) { .Constant } else { .Plain }
+        .Ini => if s.first && (names || s.next == 58) { .Property } else if is_atom(w) { .Constant } else { .Plain }
+        .Yaml => if s.next == 58 && (s.after == 0 || is_space(s.after)) { .Property } else if is_atom(w) || w == "yes" || w == "no" { .Constant } else { .Plain }
+        .Oschema => match w {
+            "service" | "stream" | "error" | "const" if s.first => .Keyword
+            "any" | "include" if s.next != 58 => .Deletion
+            _ => if s.next == 58 || (s.next == 63 && s.after == 58) { .Property } else if is_atom(w) { .Constant } else if call { .Function } else if is_plain_type(w) || big { .Type } else { .Plain }
+        }
+        .Hflow => if is_atom(w) { .Constant }
+            else if s.first && s.left && names { .Variable }
+            else if s.first && s.next == 58 { .Property }
+            else if s.first && s.left && is_flow_head(w) { .Keyword }
+            else if s.first && !s.left && is_flow_more(w) { .Keyword }
+            else if s.was == s.line && (s.was == "flow" || s.was == "dag" || s.was == "fn") { .Function }
+            else if s.was == s.line && (s.was == "input" || s.was == "output") { .Variable }
+            else if s.typed && (s.line == "input" || s.line == "output" || s.line == "fn") && !call { .Type }
+            else if is_flow_word(w) && s.prev != 46 && !names { .Keyword }
+            else if call { .Function } else if names { .Parameter } else { .Plain }
+        .Hview => if is_atom(w) { .Constant }
+            else if s.first && !names && s.next != 58 && is_view_head(w) { .Keyword }
+            else if s.first && w == "else" { .Keyword }
+            else if s.was == s.line && (w != "in") && is_view_named(s.was) { if s.was == "fn" || s.was == "action" || s.was == "view" || s.was == "component" || s.was == "event" { .Function } else { .Variable } }
+            else if s.typed && is_plain_type(w) { .Type }
+            else if s.prev != 46 && !names && (w == "in" || w == "and" || w == "or" || w == "not" || w == "as" || w == "from" || w == "with" || (w == "route" && s.line == "state") || (w == "by" && s.line == "for")) { .Keyword }
+            else if big { .Type } else if call { .Function } else if names { .Parameter } else { .Plain }
+        .Make => if s.first && (w == "ifeq" || w == "ifneq" || w == "ifdef" || w == "ifndef" || w == "else" || w == "endif" || w == "include" || w == "define" || w == "endef" || w == "export" || w == "override" || w == "unexport" || w == "vpath") { .Keyword }
+            else if s.first && s.left && (names || ((s.next == 58 || s.next == 63 || s.next == 43 || s.next == 33) && s.after == 61)) { .Property }
+            else if s.left && s.first && w.byte(0) == 46 { .Keyword } else if s.left && s.next == 58 { .Function } else { .Plain }
+        .Docker => if s.first && w == w.upper() || w == "AS" { .Keyword } else if names { .Property } else { .Plain }
+        _ => if is_atom(w) { .Constant } else if s.prev != 46 && s.prev != 36 && is_code_word(l, w) { .Keyword } else if call { .Function } else if is_plain_type(w) { .Type } else if big { .Type } else { .Plain }
+    }
+}
+
+priv fn is_plain_type(w: str) -> bool {
+    match w {
+        "bool" | "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "f32" | "f64" | "str" | "string" | "int" | "uint" | "double" | "float" | "bytes" | "otime" | "ocur" | "olocation" | "oaddress" | "sid" | "map" | "list" | "timestamp" | "duration" => true
+        "int8" | "int16" | "int32" | "int64" | "uint8" | "uint16" | "uint32" | "uint64" | "byte" | "rune" | "float32" | "float64" | "error" | "any" | "void" | "boolean" | "char" | "short" | "long" | "var" | "object" | "decimal" => true
+        _ => false
+    }
+}
+
+/// The words with which a line of a flow starts. They are those of hero_reflex_lang.
+priv fn is_flow_head(w: str) -> bool {
+    match w { "flow" | "dag" | "input" | "output" | "fn" | "each" | "loop" | "try" | "end" | "until" | "value" | "on" | "finally" | "branch" | "join" | "validate" | "folder" | "tags" | "node" | "version" | "on_failure" | "inflight" | "limits" => true, _ => false }
+}
+
+/// The words under a step.
+priv fn is_flow_more(w: str) -> bool {
+    match w { "label" | "node" | "key" | "expect" | "guard" | "after" | "when" | "timeout" | "retry" | "no" | "max" | "parallel" | "mode" | "delay" | "every" => true, _ => is_flow_head(w) }
+}
+
+priv fn is_flow_word(w: str) -> bool {
+    match w { "as" | "fn" | "branch" | "join" | "each" | "validate" | "loop" | "else" | "until" | "and" | "or" | "not" | "in" | "err" | "item" | "index" | "fail" => true, _ => false }
+}
+
+priv fn is_view_head(w: str) -> bool {
+    match w {
+        "view" | "component" | "widget" | "use" | "import" | "state" | "let" | "fn" | "action" | "event" | "query" | "stream" | "slot" | "if" | "elif" | "else" | "for" | "match" | "case" | "on" | "set" | "do" | "emit" | "reload" | "toast" | "confirm" | "refresh" | "remote" | "when" | "every" | "keep" | "debounce" | "loading" | "empty" | "go" | "nav" | "browse" | "copy" | "menu" | "command" | "prompt" | "bind" | "resume" | "stop" | "wait" | "return" | "call" => true
+        _ => false
+    }
+}
+
+priv fn is_view_named(w: str) -> bool { match w { "view" | "component" | "state" | "let" | "fn" | "action" | "event" | "query" | "stream" | "set" | "for" => true, _ => false } }
+
+priv fn is_code_word(l: Lang, w: str) -> bool {
+    match w { "if" | "else" | "for" | "while" | "return" | "break" | "case" | "switch" | "default" | "continue" | "do" | "goto" => return true, _ => () }
+    match l {
+        .Go => match w { "func" | "package" | "import" | "var" | "const" | "type" | "struct" | "interface" | "map" | "chan" | "go" | "defer" | "range" | "select" | "fallthrough" | "iota" => true, _ => false }
+        .Lua => match w { "function" | "local" | "then" | "elseif" | "end" | "repeat" | "until" | "in" | "and" | "or" | "not" => true, _ => false }
+        .Ruby => match w { "def" | "end" | "class" | "module" | "elsif" | "unless" | "until" | "then" | "begin" | "rescue" | "ensure" | "yield" | "self" | "require" | "require_relative" | "include" | "attr_accessor" | "attr_reader" | "and" | "or" | "not" | "in" | "when" | "next" | "raise" | "super" | "lambda" | "proc" => true, _ => false }
+        .Php => match w { "function" | "class" | "interface" | "trait" | "extends" | "implements" | "public" | "private" | "protected" | "static" | "final" | "abstract" | "const" | "new" | "echo" | "print" | "foreach" | "as" | "elseif" | "try" | "catch" | "finally" | "throw" | "namespace" | "use" | "fn" | "match" | "require" | "require_once" | "include" | "php" | "var" | "array" => true, _ => false }
+        _ => match w { "class" | "interface" | "enum" | "struct" | "record" | "extends" | "implements" | "public" | "private" | "protected" | "internal" | "static" | "final" | "abstract" | "override" | "virtual" | "sealed" | "readonly" | "const" | "new" | "this" | "super" | "base" | "package" | "import" | "using" | "namespace" | "try" | "catch" | "finally" | "throw" | "throws" | "instanceof" | "synchronized" | "volatile" | "async" | "await" | "foreach" | "in" | "is" | "as" | "def" | "val" | "object" | "trait" | "extension" | "yield" | "get" | "set" | "late" | "required" => true, _ => false }
+    }
+}

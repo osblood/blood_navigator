@@ -5,9 +5,9 @@ export PATH := $(dir $(BLOOD)):$(PATH)
 
 include lib.mk
 
-NAME     := blood_navigator
-PROGRAM  := $(CURDIR)/target/blood_navigator
-BIN      ?= $(HOME)/hero/bin
+NAME     := hnav
+PROGRAM  := $(CURDIR)/target/$(NAME)
+BIN      := $(or $(PATH_BIN),$(HOME)/hero/bin)
 UI_HOME  ?= $(HOME)/.local/blood-ui
 M        ?=
 
@@ -20,15 +20,16 @@ help: ## Show available targets
 	  /^[a-z][a-z0-9-]*:.*## / {printf "  make %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 ##@ Build
-build: libs ## Build the native Blood Navigator desktop binary
+build: libs ## Build the native Hero Navigator desktop binary (hnav)
 	@$(BLOOD_LIB)/scripts/build_window.py navigator.main $(PROGRAM)
 
-install: build ## Build and install blood_navigator into ~/hero/bin
+install: build ## Build and install hnav into ~/hero/bin
 	@mkdir -p $(BIN)
 	@cp $(PROGRAM) $(BIN)/$(NAME).new && mv -f $(BIN)/$(NAME).new $(BIN)/$(NAME)
 
 ##@ Check and test
 lint: libs ## Lint all workspace packages
+	@$(BLOOD) lint code_color
 	@$(BLOOD) lint widgets
 	@$(BLOOD) lint hflow_ui
 	@$(BLOOD) lint books
@@ -42,7 +43,7 @@ check: libs ## Type-check, lint, and test all packages
 	@$(MAKE) --no-print-directory test
 
 test: libs ## Run unit & hostless harness tests for all packages
-	@$(BLOOD) test --guard widgets hflow_ui books browser router_client app
+	@$(BLOOD) test --guard code_color widgets hflow_ui books browser router_client app
 
 test-hflow: libs ## Test hflow_ui package
 	@$(BLOOD) test --guard hflow_ui

@@ -40,181 +40,6 @@ pub fn summarize(flow: str, steps: u64) -> RunSummary {
     }
 }
 
-@derive(Copy, Eq)
-priv enum TokenKind {
-    Plain
-    Keyword
-    StringLit
-    Comment
-    NumberLit
-}
-
-priv struct CodeSpan {
-    kind: TokenKind
-    text: str
-}
-
-priv fn is_ident_start(b: u8) -> bool {
-    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
-}
-
-priv fn is_ident_cont(b: u8) -> bool {
-    is_ident_start(b) || (b >= 48 && b <= 57)
-}
-
-priv fn is_digit(b: u8) -> bool {
-    b >= 48 && b <= 57
-}
-
-priv fn is_keyword(word: str) -> bool {
-    word == "namespace" || word == "pub" || word == "priv" || word == "fn"
-        || word == "struct" || word == "enum" || word == "trait" || word == "impl"
-        || word == "let" || word == "mut" || word == "move" || word == "if"
-        || word == "else" || word == "match" || word == "for" || word == "in"
-        || word == "while" || word == "loop" || word == "return" || word == "true"
-        || word == "false" || word == "use" || word == "const" || word == "type"
-        || word == "async" || word == "await" || word == "def" || word == "class"
-}
-
-priv fn tokenize_line(line: str) -> Vec<CodeSpan> {
-    let out: Vec<CodeSpan> = []
-    let n = line.len()
-    let i: u64 = 0
-    let plain_start: u64 = 0
-
-    while i < n {
-        let b = line.byte(i)
-        // Line comment: // or #
-        let is_slash_comment = b == 47 && i + 1 < n && line.byte(i + 1) == 47
-        let is_hash_comment = b == 35
-        if is_slash_comment || is_hash_comment {
-            if i > plain_start {
-                out.push(CodeSpan { kind: .Plain, text: line[plain_start..i].clone() })
-            }
-            out.push(CodeSpan { kind: .Comment, text: line[i..n].clone() })
-            return move out
-        }
-        // String literal: "..."
-        if b == 34 {
-            if i > plain_start {
-                out.push(CodeSpan { kind: .Plain, text: line[plain_start..i].clone() })
-            }
-            let start = i
-            i += 1
-            while i < n {
-                let c = line.byte(i)
-                if c == 92 && i + 1 < n {
-                    i += 2
-                } else if c == 34 {
-                    i += 1
-                    break
-                } else {
-                    i += 1
-                }
-            }
-            out.push(CodeSpan { kind: .StringLit, text: line[start..i].clone() })
-            plain_start = i
-        } else if is_ident_start(b) {
-            let start = i
-            i += 1
-            while i < n && is_ident_cont(line.byte(i)) {
-                i += 1
-            }
-            let word = line[start..i].clone()
-            if is_keyword(word) {
-                if start > plain_start {
-                    out.push(CodeSpan { kind: .Plain, text: line[plain_start..start].clone() })
-                }
-                out.push(CodeSpan { kind: .Keyword, text: move word })
-                plain_start = i
-            }
-        } else if is_digit(b) {
-            let start = i
-            i += 1
-            while i < n && (is_digit(line.byte(i)) || line.byte(i) == 46) {
-                i += 1
-            }
-            if start > plain_start {
-                out.push(CodeSpan { kind: .Plain, text: line[plain_start..start].clone() })
-            }
-            out.push(CodeSpan { kind: .NumberLit, text: line[start..i].clone() })
-            plain_start = i
-        } else {
-            i += 1
-        }
-    }
-
-    if plain_start < n {
-        out.push(CodeSpan { kind: .Plain, text: line[plain_start..n].clone() })
-    }
-    move out
-}
-
-priv fn span_color(kind: TokenKind, t: hero.theme.Theme) -> hero.core.RgbaColor {
-    match kind {
-        .Keyword => t.accent
-        .StringLit => t.success
-        .Comment => t.muted
-        .NumberLit => t.warning
-        .Plain => t.foreground
-    }
-}
-
-priv fn pad_line_no(no: u64) -> str {
-    if no < 10 {
-        "  $no"
-    } else if no < 100 {
-        " $no"
-    } else {
-        "$no"
-    }
-}
-
-priv fn draw_code_line<Msg>(mut v: ui.View<Msg>, idx: u64, line: str, show_line_numbers: bool, wrap: bool, t: hero.theme.Theme) {
-    v.row("line_$idx", ui.Box { w: .Fill, align: .Start, gap: 12.0 }) { mut v =>
-        if show_line_numbers {
-            hero.text(
-                mut v,
-                "ln_$idx",
-                pad_line_no(idx + 1),
-                t,
-                hero.Text { size: 12.0, face: ui.FACE_MONO, muted: true, width: .Fixed(30.0), align: .Right },
-            )
-        }
-        if line.is_empty() {
-            hero.text(mut v, "blank_$idx", " ", t, hero.Text { size: 12.0, face: ui.FACE_MONO })
-        } else if wrap {
-            let trimmed = line.trim()
-            let c = if trimmed.starts_with("//") || trimmed.starts_with("#") {
-                t.muted
-            } else {
-                t.foreground
-            }
-            hero.text(
-                mut v,
-                "wrap_$idx",
-                line,
-                t,
-                hero.Text { size: 12.0, face: ui.FACE_MONO, color: .Some(c), width: .Fill },
-            )
-        } else {
-            v.row("spans_$idx", ui.Box { w: .Fill, align: .Center, gap: 0.0 }) { mut v =>
-                let spans = tokenize_line(line)
-                for j in 0..spans.len() {
-                    let sp = spans[j]
-                    hero.text(
-                        mut v,
-                        "sp_${idx}_${j}",
-                        sp.text,
-                        t,
-                        hero.Text { size: 12.0, face: ui.FACE_MONO, color: .Some(span_color(sp.kind, t)) },
-                    )
-                }
-            }
-        }
-    }
-}
-
 pub fn code_editor<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, s: CodeEditorState, t: hero.theme.Theme) {
     hero.card(mut v, key, t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
         v.row("code_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
@@ -241,12 +66,19 @@ pub fn code_editor<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, s: CodeEdit
             radius: t.corner(.Md)
             pad: ui.Insets.xy(12.0, 10.0)
         })
-        v.col("code_body", ui.Box { w: .Fill, gap: 3.0, style: box_style }) { mut v =>
-            let lines = s.source.lines()
-            for i in 0..lines.len() {
-                draw_code_line(mut v, i, lines[i], s.show_line_numbers, s.wrap, t)
-            }
+        v.col("code_body", ui.Box { w: .Fill, gap: 2.0, style: box_style }) { mut v =>
+            syntax_code_lines(mut v, "code_lines", s.source, s.language, s.show_line_numbers, 12.0, t)
         }
+    }
+}
+
+priv fn pad_line_no(no: u64) -> str {
+    if no < 10 {
+        "  $no"
+    } else if no < 100 {
+        " $no"
+    } else {
+        "$no"
     }
 }
 
