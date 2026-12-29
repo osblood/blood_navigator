@@ -7,10 +7,11 @@ include lib.mk
 
 NAME     := blood_navigator
 PROGRAM  := $(CURDIR)/target/blood_navigator
+BIN      ?= $(HOME)/hero/bin
 UI_HOME  ?= $(HOME)/.local/blood-ui
 M        ?=
 
-.PHONY: help build check lint test test-hflow test-books test-browser test-router test-app snap run run-fg docs-check push
+.PHONY: help build install check lint test test-hflow test-books test-browser test-router test-app snap run run-fg docs-check push
 
 help: ## Show available targets
 	@echo "$(NAME): $$(sed -n 's/^description *= *"\(.*\)"/\1/p' hero_repo.toml | head -1)"
@@ -21,6 +22,10 @@ help: ## Show available targets
 ##@ Build
 build: libs ## Build the native Blood Navigator desktop binary
 	@$(BLOOD_LIB)/scripts/build_window.py navigator.main $(PROGRAM)
+
+install: build ## Build and install blood_navigator into ~/hero/bin
+	@mkdir -p $(BIN)
+	@cp $(PROGRAM) $(BIN)/$(NAME).new && mv -f $(BIN)/$(NAME).new $(BIN)/$(NAME)
 
 ##@ Check and test
 lint: libs ## Lint all workspace packages
