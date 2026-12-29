@@ -36,7 +36,7 @@ def main(hnav):
             for o in ours:
                 name, title = o["happ"]["name"], o["happ"]["title"]
                 if name not in SHOWS: continue
-                s.click(r'^(\w+)\s+\w+ "Find a happ or program"')
+                s.click(r'^(\w+)\s+text field "Find a happ or program"')
                 ui("ui_key", keys=["cmd+a"])
                 ui("ui_type", text=title)
                 s.click(rf'^(\w+)\s+button "Open {title}"')
@@ -47,6 +47,8 @@ def main(hnav):
                     time.sleep(0.3)
                     try: seen = ui("ui_elements", window=f"{NAME}_{name}")
                     except Exception as e: seen = f"({type(e).__name__})"
+                # The tool stays with the window it was asked about last.
+                ui("ui_elements", window=NAME)
         finally:
             ui("ui_stop", window=NAME)
             # hnav started these, so the tool cannot stop them.
