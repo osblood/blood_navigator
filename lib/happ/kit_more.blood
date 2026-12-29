@@ -144,11 +144,14 @@ component MasterDetail(items: [{}], key: string = "id", placeholder: string = "S
         ListColumn search<=>search placeholder=placeholder title=title sub=sub add=add
             on add: emit add()
             for x in items key string(x[key]) max 500
-                Row gap=2.5 pad_x=2.5 pad_y=2 radius=10 width="fill" align=center bg=(string(x[key]) == selected ? "accent" : "") hover_bg="hover"
-                    on click
-                        set selected = string(x[key])
-                        emit select(key=string(x[key]))
-                    slot item (x)
+                ContextMenu key=string(x[key])
+                    Row gap=2.5 pad_x=2.5 pad_y=2 radius=10 width="fill" align=center bg=(string(x[key]) == selected ? "accent" : "") hover_bg="hover"
+                        on click
+                            set selected = string(x[key])
+                            emit select(key=string(x[key]))
+                        slot item (x)
+                    menu
+                        slot menu (x)
             empty
                 slot empty
         Column gap=3 fill=true height="fill" scroll=true padding=5
@@ -852,6 +855,8 @@ component Calendar(events: [{}], key: string = "id", week: string = "", days: in
                     CalendarDay plus(start, w * 7 + i) events=on_day(events, plus(start, w * 7 + i)) key=key across=across month=month today=today selected=selected in_month=(!month || plus(start, w * 7 + i).substring(0, 7) == anchor.substring(0, 7)) name=names[timestamp(plus(start, w * 7 + i) + "T00:00:00Z").getDayOfWeek()]
                         on select: emit select(id=id)
                         on slot: emit slot(day=plus(start, w * 7 + i), hour=from_hour)
+                        menu ev
+                            slot menu (ev)
 
 component CalendarDay(day: string, events: [{}], key: string = "id", across: int = 7, month: bool = false, today: string = "", selected: string = "", in_month: bool = true, name: string = "")
     event select(id: string)
@@ -861,11 +866,14 @@ component CalendarDay(day: string, events: [{}], key: string = "id", across: int
         Row gap=1 align=center width="fill"
             Text (month ? string(int(day.substring(8, 10))) : name + " " + string(int(day.substring(8, 10)))) size=12.5 weight=(day == today ? "bold" : "medium") tone=(!in_month ? "faint" : day == today ? "accent" : "") fill=true
         for e in events key string(e[key]) max (month ? 4 : 60)
-            Column gap=0 pad_x=1.5 pad_y=1 radius=7 width="fill" bg=(string(e[key]) == selected ? "accent" : "default") hover_bg="hover" label=e.title
-                on click: emit select(id=string(e[key]))
-                Text e.title size=12.5 weight=medium nowrap=true
-                if !month && !e.?allday.orValue(false)
-                    Text (string(e.start).substring(11, 16) + " – " + string(e.end).substring(11, 16)) size=11.5 tone=mut nowrap=true
+            ContextMenu key=string(e[key])
+                Column gap=0 pad_x=1.5 pad_y=1 radius=7 width="fill" bg=(string(e[key]) == selected ? "accent" : "default") hover_bg="hover" label=e.title
+                    on click: emit select(id=string(e[key]))
+                    Text e.title size=12.5 weight=medium nowrap=true
+                    if !month && !e.?allday.orValue(false)
+                        Text (string(e.start).substring(11, 16) + " – " + string(e.end).substring(11, 16)) size=11.5 tone=mut nowrap=true
+                menu
+                    slot menu (e)
         if month && size(events) > 4
             Text ("and " + string(size(events) - 4) + " more") size=11.5 tone=mut
 

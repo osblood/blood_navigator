@@ -39,6 +39,27 @@ HAPPS = {
     "terminal": ("hero_proc", "hero_proc/services/hero_proc"),
     "router": ("hero_router", "hero_router/services/hero_router"),
     "vaults": ("hero_router", "hero_router/services/hero_router"),
+    # Of the services in Blood.
+    "business": ("blood_business", "blood_business/services/hero_business"),
+    "code": ("blood_code", "blood_code/services/hero_code"),
+    "files": ("blood_foundry", "blood_foundry/services/blood_foundry"),
+    "foundry": ("blood_foundry", "blood_foundry/services/blood_foundry"),
+    "books": ("blood_doc_generator", "blood_doc_generator/services/blood_doc_generator"),
+    "office": ("blood_office", "blood_office/services/blood_office"),
+    "publisher": ("blood_publisher", "blood_publisher/services/blood_publisher"),
+    # Of the services in Rust.
+    "db": ("hero_db", "hero_db/services/hero_db"),
+    "memory": ("hero_db", "hero_db/services/hero_db"),
+    "embedder": ("hero_provider_embedder", "hero_provider_embedder/services/hero_provider_embedder"),
+    "reflex": ("hero_reflex", "hero_reflex/services/hero_reflex"),
+    "reflex_console": ("hero_reflex", "hero_reflex/services/hero_reflex"),
+    "reflex_lab_tester": ("hero_reflex", "hero_reflex/services/hero_reflex"),
+    "calendar": ("hero_communicator", "hero_communicator/services/hero_communicator"),
+    "contacts": ("hero_communicator", "hero_communicator/services/hero_communicator"),
+    "mail": ("hero_communicator", "hero_communicator/services/hero_communicator"),
+    "messages": ("hero_communicator", "hero_communicator/services/hero_communicator"),
+    "notes": ("hero_communicator", "hero_communicator/services/hero_communicator"),
+    "tasks": ("hero_communicator", "hero_communicator/services/hero_communicator"),
 }
 
 

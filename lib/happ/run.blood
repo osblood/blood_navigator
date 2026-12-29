@@ -89,6 +89,8 @@ priv fn Rt.about(mut rt: Rt) -> Val {
         heroes.push(rt.h.rec([rt.pair("name", name), rt.pair("label", label), rt.pair("selected", .Bool(i == 0))]))
     }
     let heroes = rt.h.list(heroes)
+    // A timestamp, as the language says; `int(ui.now)` are its seconds.
+    let now = rt.str(stamp(s))
     let today = rt.str(iso(rt.today()))
     let date = rt.str(iso(rt.today()))
     let node = rt.str(rt.hero)
@@ -98,7 +100,7 @@ priv fn Rt.about(mut rt: Rt) -> Val {
     // Who answers, and the other apps: this window knows of none.
     let brand = { let hero = rt.str("Hero"); rt.h.rec([rt.pair("name", hero), rt.pair("assistant_name", hero)]) }
     let apps = rt.h.list([])
-    rt.h.rec([rt.pair("brand", brand), rt.pair("apps", apps), rt.pair("dock", apps), rt.pair("now", .Int(s)), rt.pair("ms", .Int(rt.now)), rt.pair("width", .Int(rt.wide)), rt.pair("height", .Int(rt.tall)), rt.pair("form", form), rt.pair("name", node), rt.pair("listening", .Bool(false)), rt.pair("utc_offset", .Int(rt.offset)), rt.pair("today", today), rt.pair("date", date), rt.pair("node", node), rt.pair("node_state", state), rt.pair("embedded", .Bool(true)), rt.pair("dark", .Bool(rt.dark)), rt.pair("view", view), rt.pair("can", can), rt.pair("heroes", heroes)])
+    rt.h.rec([rt.pair("brand", brand), rt.pair("apps", apps), rt.pair("dock", apps), rt.pair("now", now), rt.pair("ms", .Int(rt.now)), rt.pair("width", .Int(rt.wide)), rt.pair("height", .Int(rt.tall)), rt.pair("form", form), rt.pair("name", node), rt.pair("listening", .Bool(false)), rt.pair("utc_offset", .Int(rt.offset)), rt.pair("today", today), rt.pair("date", date), rt.pair("node", node), rt.pair("node_state", state), rt.pair("embedded", .Bool(true)), rt.pair("dark", .Bool(rt.dark)), rt.pair("view", view), rt.pair("can", can), rt.pair("heroes", heroes)])
 }
 
 /// The instance with this key, made when it is new.

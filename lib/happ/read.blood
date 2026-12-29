@@ -800,6 +800,22 @@ pub fn Prog.link(mut p: Prog) {
     }
 }
 
+priv fn Prog.hole_in(p: Prog, s: Span, name: str, deep: u64) -> bool {
+    if deep > 60 { return false }
+    for j in s.at..s.at + s.n {
+        let i = p.kids[j]
+        // `if`, and its `elif` and `else`.
+        while true {
+            let x = p.nodes[i]
+            if x.kind == .Hole && p.syms.names[x.name] == name { return true }
+            if p.hole_in(x.kids, name, deep + 1) || p.hole_in(x.none, name, deep + 1) { return true }
+            if x.other == 0 { break }
+            i = x.other - 1
+        }
+    }
+    false
+}
+
 /// Whether a component takes what an element gives it.
 priv fn Prog.fits(mut p: Prog, file: u64, x: Nd, d: Def) {
     for j in x.props.at..x.props.at + x.props.n {
@@ -814,6 +830,14 @@ priv fn Prog.fits(mut p: Prog, file: u64, x: Nd, d: Def) {
         let known = false
         for k in 0..d.decls.n { let q = p.decls[p.decl_ids[d.decls.at + k]]; if q.name == name && q.kind == .Event { known = true } }
         if !known { let text = "`${p.syms.names[d.name]}` has no event `${p.syms.names[name]}`"; p.trouble(file, x.line, text) }
+    }
+    // A block for a slot that is not there would never show.
+    for j in x.kids.at..x.kids.at + x.kids.n {
+        let a = p.nodes[p.kids[j]]
+        if a.kind != .Arm { continue }
+        let word = p.syms.names[a.name].clone()
+        let name = if word == "slot" || word.starts_with("slot ") { word } else { "slot $word" }
+        if !p.hole_in(d.root, name, 0) { let text = "`${p.syms.names[d.name]}` has no `$name`"; p.trouble(file, a.line, text) }
     }
 }
 

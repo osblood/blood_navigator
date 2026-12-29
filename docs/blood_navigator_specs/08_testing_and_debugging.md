@@ -37,8 +37,13 @@ The tests in `examples/test/` open the happs out of sight and use them on the ru
 - `walk_test.py` looks for things, sorts, and opens forms and shuts them again. It saves nothing.
 - `control_test.py` operates the controls: a job, a run with an order and a schedule from their forms, the log view, the graph, the playground, the benchmark.
 - `use_test.py` filters, sorts and opens rows and menus, and does the whole life of a job and a session of its own.
+- `apps_test.py` uses the happs that came over from Hero Navigator: it reads a book, makes and removes a contact, and opens a deal, a repository and a flow.
 - `terminal_test.py` works in a real shell: typing, colours, a full-screen program, Ctrl+C.
 - `planner_test.py` does with the planner happ what the test of the native planner does.
 - `desktop_test.py` opens a happ from the desktop of `hnav`.
 
 What a test makes is called `test_...`, and is gone after it.
+
+`hnav --check FOLDER...` reads happs without a window or a service, and says what is wrong in them as `file:line what`: an unknown component, property, event or slot, or an `empty` in the wrong place. Run it first; it takes a second for every happ there is.
+
+A test needs the services of its happs to run.

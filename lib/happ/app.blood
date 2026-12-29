@@ -494,7 +494,7 @@ priv fn App.drag(mut a: App, board: u64, lane: u64, place: u64, key: u64, act: u
     let (to, y) = fall(e, lane, place, lanes, card_height(a.rt, at))
     if e.kind == .End {
         // Pressed and not moved: a click.
-        if a.held.take() is .None { if tap > 0 { a.rt.fire(tap, []) }; return }
+        if a.held.take() is .None { if tap > 0 { a.rt.fire_value(tap, a.sid_of(key)) }; return }
         a.place(board, key, act, to.to_i64(), place_at(y, card_height(a.rt, at), 100000))
         return
     }
@@ -503,11 +503,17 @@ priv fn App.drag(mut a: App, board: u64, lane: u64, place: u64, key: u64, act: u
     a.held = .Some(Held { key, x: e.rect.x + e.x - e.start_x, y: e.rect.y + e.y - e.start_y, w: e.rect.w, lane: to })
 }
 
+/// The key of the row that a card shows.
+priv fn App.sid_of(a: App, card: u64) -> Val {
+    for i in 1..a.rt.nodes.len() { if a.rt.nodes[i].key == card { return a.rt.get(i, "sid") } }
+    .Nil
+}
+
 /// Tells the happ that a card goes to lane `to`, before the card that is at `where` now.
 priv fn App.place(mut a: App, board: u64, key: u64, act: u64, to: i64, where: u64) {
-    let (sid, columns): (Val, Val) = (.Nil, .Nil)
+    let sid = a.sid_of(key)
+    let columns: Val = .Nil
     for i in 1..a.rt.nodes.len() {
-        if a.rt.nodes[i].key == key { sid = a.rt.get(i, "sid") }
         if a.rt.nodes[i].key == board && a.rt.nodes[i].el == .Board { columns = a.rt.get(i, "columns") }
     }
     if to < 0 || to >= a.rt.h.span(columns).n.to_i64() { return }

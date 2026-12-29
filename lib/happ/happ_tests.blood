@@ -581,7 +581,16 @@ test "HTML that is broken in any way ends" (seed: u64) {
         let s = ""
         for i in 0..40 { rnd = mix(rnd, i); s.push(["<", ">", "</", "a", " href=", "\"", "'", "&", ";", "#x", "é", "<!--", "script", "<a", "</a", "http://", "li"][rnd % 17]) }
         let _ = html_text(s)
-        let _ = html_links(s)
+        for (address, _) in html_links(s) { assert address.starts_with("http://") || address.starts_with("https://") || address.starts_with("mailto:") }
+    }
+}
+
+test "Markdown that is broken in any way ends, and nothing in it is empty" (seed: u64) {
+    let rnd = seed | 1
+    for _ in 0..200 {
+        let s = ""
+        for i in 0..40 { rnd = mix(rnd, i); s.push(["#", " ", "\n", "- ", "|", "|\n", "---", "`", "```\n", "[", "](", ")", "!", "é", "> ", "1. ", "**", "x"][rnd % 18]) }
+        for b in blocks(s) { match b { .Table { rows } => assert rows.len() > 0 && rows[0].len() > 0, .Head { deep, .. } => assert deep > 0 && deep < 7, _ => {} } }
     }
 }
 
@@ -661,4 +670,25 @@ test "a flow is found, started, followed and read" {
     assert rt.answer("flow_find", "{\"result\":[\"f1\"]}")
     assert rt.answer("run_flow", "{\"result\":{\"started\":false,\"errors\":[\"no such input\"]}}")
     assert rt.shown().contains("no such input")
+}
+
+test "Markdown in blocks" {
+    let b = blocks("# A **b**\none\ntwo [x](http://y) `z`\n\n- p\n  goes on\n  - q\n1. n\n> said\n> more\n\n| a | b |\n|---|:-:|\n| 1 | |\n```sh\nls\n\n-l\n```\n---\n![pic](f.png) #tag\n- [x] done")
+    assert b == [
+        .Head { deep: 1, text: "A b" }, .Text { text: "one two x z" }, .Point { deep: 0, mark: "•", text: "p goes on" }, .Point { deep: 1, mark: "•", text: "q" }, .Point { deep: 0, mark: "1.", text: "n" }
+        .Quote { text: "said more" }, .Table { rows: [["a", "b"], ["1", ""]] }, .Code { text: "ls\n\n-l" }, .Line, .Text { text: "(picture: pic) #tag" }, .Point { deep: 0, mark: "☑", text: "done" }
+    ]
+    assert blocks("```\nnever closed") == [.Code { text: "never closed" }]
+    assert plain_marks("a [b] c [d](e") == "a [b] c [d](e"
+}
+
+test "a block for a slot that a component does not have is said" {
+    let rt = started("component A\n    slot x\nview main \"T\"\nA\n    slot x\n        Text \"1\"\n    slot y\n        Text \"2\"\n")
+    assert rt.troubles().contains("`A` has no `slot y`") && !rt.troubles().contains("`slot x`")
+}
+
+test "ui.now is a timestamp, and a number when asked" {
+    let rt = started("view main \"T\"\nText string(ui.now).substring(0, 10)\nText string(int(ui.now))\nText string(ui.now - duration(\"24h\")).substring(0, 10)\n")
+    let said = [rt.text(i, "pos") for i in 1..rt.nodes.len()]
+    assert said.contains("2027-01-01") && said.contains("1798761600") && said.contains("2026-12-31")
 }

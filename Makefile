@@ -61,6 +61,7 @@ test-live: build ## Use the happs in the running programs of this Hero. HAPPS2=d
 	@python3 examples/test/planner_test.py $(PROGRAM)
 	@python3 examples/test/desktop_test.py $(PROGRAM)
 	@python3 examples/test/books_test.py $(PROGRAM)
+	@python3 examples/test/apps_test.py $(PROGRAM)
 
 test-browser: libs ## Test browser package
 	@$(BLOOD) test --guard lib/browser
