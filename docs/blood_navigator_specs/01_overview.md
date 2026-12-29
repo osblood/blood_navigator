@@ -44,10 +44,16 @@ blood_navigator/
 ├── docs/
 │   ├── .collection_docs     # Collection marker ("blood_navigator")
 │   └── blood_navigator_specs/
-├── hflow_ui/                # Clean-slate hflow UI language & BloodHeroUI renderer
-├── books/                   # Redone native Blood Books library & reader
-├── browser/                 # Redone native Blood Browser library & reader
-├── router_client/           # Client for external Rust hero_router & hero_proc
-├── app/                     # Main Blood Navigator desktop app + harness & capture
-└── lib/                     # Mirror of blood_lib (rpcbin, command_line, ui_debug)
+├── app/                     # Main Blood Navigator desktop app + harness & capture: the program
+├── lib.own                  # Which libraries in lib/ are written here
+└── lib/                     # All libraries
+    ├── hflow_ui/            # Clean-slate hflow UI language & BloodHeroUI renderer
+    ├── happ/                # Runs a happ (hview screens) natively
+    ├── widgets/             # Composite widgets
+    ├── code_color/          # The colors of code
+    ├── books/               # Redone native Blood Books library & reader
+    ├── browser/             # Redone native Blood Browser library & reader
+    ├── router_client/       # Client for external Rust hero_router & hero_proc
+    ├── hero_capture/        # Screenshots without a screen
+    └── ...                  # Shared, from blood_lib with `make libs`: rpcbin, command_line, ui_debug, hero_*
 ```

@@ -1,8 +1,0 @@
-Package {
-    name: "hero.scene"
-    version: "0.2.0"
-    caps: []
-    deps: [
-        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-    ]
-}

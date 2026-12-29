@@ -10,6 +10,8 @@ PROGRAM  := $(CURDIR)/target/$(NAME)
 BIN      := $(or $(PATH_BIN),$(HOME)/hero/bin)
 UI_HOME  ?= $(HOME)/.local/blood-ui
 M        ?=
+# What is written here: the app, and the libraries that lib.own names
+OWN      := app $(addprefix lib/,$(shell cat lib.own))
 
 .PHONY: help build install check lint test test-hflow test-happ test-live test-books test-browser test-router test-app snap run run-fg docs-check push
 
@@ -28,15 +30,8 @@ install: build ## Build and install hnav into ~/hero/bin
 	@cp $(PROGRAM) $(BIN)/$(NAME).new && mv -f $(BIN)/$(NAME).new $(BIN)/$(NAME)
 
 ##@ Check and test
-lint: libs ## Lint all workspace packages
-	@$(BLOOD) lint code_color
-	@$(BLOOD) lint widgets
-	@$(BLOOD) lint hflow_ui
-	@$(BLOOD) lint happ
-	@$(BLOOD) lint books
-	@$(BLOOD) lint browser
-	@$(BLOOD) lint router_client
-	@$(BLOOD) lint app
+lint: libs ## Lint the app and our own libraries
+	@for p in $(OWN); do $(BLOOD) lint $$p || exit 1; done
 
 check: libs ## Type-check, lint, and test all packages
 	@$(BLOOD) --all-errors check
@@ -44,13 +39,13 @@ check: libs ## Type-check, lint, and test all packages
 	@$(MAKE) --no-print-directory test
 
 test: libs ## Run unit & hostless harness tests for all packages
-	@$(BLOOD) test --guard code_color widgets hflow_ui happ books browser router_client app
+	@$(BLOOD) test --guard $(OWN)
 
 test-hflow: libs ## Test hflow_ui package
-	@$(BLOOD) test --guard hflow_ui
+	@$(BLOOD) test --guard lib/hflow_ui
 
 test-happ: libs ## Test the happ engine
-	@$(BLOOD) test --guard happ
+	@$(BLOOD) test --guard lib/happ
 
 test-live: build ## Use the happs in the running programs of this Hero. HAPPS2=disk: from the repos beside this one
 	@python3 examples/test/tour_test.py --hnav $(PROGRAM)
@@ -62,13 +57,13 @@ test-live: build ## Use the happs in the running programs of this Hero. HAPPS2=d
 	@python3 examples/test/desktop_test.py $(PROGRAM)
 
 test-books: libs ## Test books package
-	@$(BLOOD) test --guard books
+	@$(BLOOD) test --guard lib/books
 
 test-browser: libs ## Test browser package
-	@$(BLOOD) test --guard browser
+	@$(BLOOD) test --guard lib/browser
 
 test-router: libs ## Test router_client package
-	@$(BLOOD) test --guard router_client
+	@$(BLOOD) test --guard lib/router_client
 
 test-app: libs ## Test app package (including hostless UI workflows)
 	@$(BLOOD) test --guard app

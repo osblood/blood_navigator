@@ -45,5 +45,14 @@ __pycache__/
 *~
 .DS_Store
 
-# Mirror of blood_lib created by `make libs`
-/lib/
+# The shared libraries: `make libs` brings them from ../blood_lib. lib.rev says which commit.
+/lib/*
+# Our own libraries: lib.own names them, and they are in Git here.
+!/lib/books/
+!/lib/browser/
+!/lib/code_color/
+!/lib/happ/
+!/lib/hero_capture/
+!/lib/hflow_ui/
+!/lib/router_client/
+!/lib/widgets/

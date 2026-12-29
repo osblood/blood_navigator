@@ -12,13 +12,18 @@ A clean-slate native GPU Hero Navigator written in **Blood (`0.0.25`)** and buil
 
 ## Workspace Layout
 
+`app` is the program. All libraries are in `lib/`; `lib.own` names those that are written here.
+
 | Package | Purpose |
 |---|---|
-| `hflow_ui` | Clean-slate hflow UI language parser, reactive runtime, and BloodHeroUI renderer |
-| `happ` | Runs a happ (a folder with `happ.otoml` and `.hview` screens) natively: language, queries, streams, tables, boards, terminal |
-| `books` | Native Blood Books library, Markdown parser, and split reader |
-| `browser` | Native Blood multi-tab Browser, HTML/Markdown cleaner, history, and bookmarks |
-| `router_client` | Socket discovery and JSON-RPC client for external Rust `hero_router` & `hero_proc` |
+| `lib/hflow_ui` | Clean-slate hflow UI language parser, reactive runtime, and BloodHeroUI renderer |
+| `lib/happ` | Runs a happ (a folder with `happ.otoml` and `.hview` screens) natively: language, queries, streams, tables, boards, terminal |
+| `lib/books` | Native Blood Books library, Markdown parser, and split reader |
+| `lib/browser` | Native Blood multi-tab Browser, HTML/Markdown cleaner, history, and bookmarks |
+| `lib/router_client` | Socket discovery and JSON-RPC client for external Rust `hero_router` & `hero_proc` |
+| `lib/widgets`, `lib/code_color` | Composite widgets; the colors of code |
+| `lib/hero_capture` | Screenshots without a screen: BloodHeroUI's own, with our options |
+| `lib/` (the rest) | Shared libraries that `make libs` brings from `blood_lib`; not in Git |
 | `examples` | `planner/`: samples of `.hflow`. `test/`: uses the happs on the live services |
 | `app` | Main `blood_navigator` desktop shell, UI Studio, System Explorer, Settings, capture & harness tests |
 | `docs/blood_navigator_specs/` | 8-chapter ebook specification (`hdocs check docs/blood_navigator_specs`) |

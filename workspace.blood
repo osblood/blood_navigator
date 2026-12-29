@@ -1,22 +1,24 @@
 Workspace {
     toolchain: "0.0.26"
     members: [
-        "vendor/bloodheroui/core",
-        "vendor/bloodheroui/theme",
-        "vendor/bloodheroui/components",
-        "vendor/bloodheroui/scene",
-        "vendor/bloodheroui/headless",
-        "code_color",
-        "widgets",
-        "hflow_ui",
-        "happ",
-        "books",
-        "browser",
-        "router_client",
         "app",
+        // Our own libraries: lib.own names them, and they are in Git here.
+        "lib/books",
+        "lib/browser",
+        "lib/code_color",
+        "lib/happ",
+        "lib/hero_capture",
+        "lib/hflow_ui",
+        "lib/router_client",
+        "lib/widgets",
+        // The shared ones: `make libs` brings them.
         "lib/rpcbin",
         "lib/command_line",
         "lib/ui_debug_api",
         "lib/ui_debug",
+        "lib/hero_core",
+        "lib/hero_theme",
+        "lib/hero",
+        "lib/hero_scene",
     ]
 }
