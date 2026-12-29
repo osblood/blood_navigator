@@ -1,0 +1,1451 @@
+namespace widgets
+
+// =============================================================================
+// 1. CSS Engine
+// =============================================================================
+
+/// Resolved visual and layout CSS properties for an HTML element.
+@derive(Eq, Show)
+pub struct CssStyle {
+    pub color: Option<hero.core.RgbaColor> = .None
+    pub bg: Option<hero.core.RgbaColor> = .None
+    pub font_size: Option<f32> = .None
+    pub bold: bool = false
+    pub italic: bool = false
+    pub pad: Option<f32> = .None
+    pub gap: Option<f32> = .None
+    pub radius: Option<f32> = .None
+    pub border_color: Option<hero.core.RgbaColor> = .None
+    pub flex_row: bool = false
+    pub hidden: bool = false
+    pub width: Option<f32> = .None
+    pub center: bool = false
+}
+
+/// A parsed CSS selector + declaration block rule.
+@derive(Show)
+pub struct CssRule {
+    pub selector: str
+    pub style: CssStyle
+}
+
+/// Cascade `over` on top of `base` (higher-specificity properties win).
+pub fn CssStyle.merge(base: CssStyle, over: CssStyle) -> CssStyle {
+    CssStyle {
+        color: if over.color.is_some() { over.color } else { base.color }
+        bg: if over.bg.is_some() { over.bg } else { base.bg }
+        font_size: if over.font_size.is_some() { over.font_size } else { base.font_size }
+        bold: base.bold || over.bold
+        italic: base.italic || over.italic
+        pad: if over.pad.is_some() { over.pad } else { base.pad }
+        gap: if over.gap.is_some() { over.gap } else { base.gap }
+        radius: if over.radius.is_some() { over.radius } else { base.radius }
+        border_color: if over.border_color.is_some() { over.border_color } else { base.border_color }
+        flex_row: base.flex_row || over.flex_row
+        hidden: base.hidden || over.hidden
+        width: if over.width.is_some() { over.width } else { base.width }
+        center: base.center || over.center
+    }
+}
+
+/// Convert an sRGB 0..255 channel to linear sRGB in [0.0, 1.0].
+priv fn html_srgb_u8_to_linear(v: u8) -> f32 {
+    let c = v.to_f64() / 255.0
+    if c <= 0.0 {
+        return 0.0
+    }
+    if c >= 1.0 {
+        return 1.0
+    }
+    let lin = c * (c * (c * 0.305306011 + 0.682171111) + 0.012522878)
+    lin.to_f32()
+}
+
+/// Construct a linear `hero.core.RgbaColor` from 8-bit sRGB channels and alpha.
+priv fn html_rgba_srgb(r: u8, g: u8, b: u8, a: f32) -> hero.core.RgbaColor {
+    hero.core.RgbaColor {
+        r: html_srgb_u8_to_linear(r)
+        g: html_srgb_u8_to_linear(g)
+        b: html_srgb_u8_to_linear(b)
+        a: a
+    }
+}
+
+/// Lowercase ASCII bytes in a string (UTF-8 safe).
+priv fn html_ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65u8 && b <= 90u8 {
+            out.push_byte(b + 32u8)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+priv fn html_is_ascii_ws(b: u8) -> bool {
+    b == 32u8 || b == 9u8 || b == 10u8 || b == 13u8 || b == 12u8
+}
+
+priv fn html_hex_digit(b: u8) -> Option<u8> {
+    if b >= 48u8 && b <= 57u8 {
+        return .Some(b - 48u8)
+    }
+    if b >= 97u8 && b <= 102u8 {
+        return .Some(b - 87u8)
+    }
+    if b >= 65u8 && b <= 70u8 {
+        return .Some(b - 55u8)
+    }
+    .None
+}
+
+priv fn html_hex_pair(hi: u8, lo: u8) -> Option<u8> {
+    let .Some(h) = html_hex_digit(hi) else { return .None }
+    let .Some(l) = html_hex_digit(lo) else { return .None }
+    .Some(h * 16u8 + l)
+}
+
+/// Parse `#rgb`, `#rrggbb`, `#rrggbbaa`, or common CSS named colors into linear sRGB `RgbaColor`.
+pub fn parse_css_color(raw: str) -> Option<hero.core.RgbaColor> {
+    let s = html_ascii_lower(raw.trim())
+    if s.is_empty() {
+        return .None
+    }
+    if s.byte(0) == 35u8 {
+        // '#'
+        let n = s.len()
+        if n == 4 {
+            let .Some(r) = html_hex_digit(s.byte(1)) else { return .None }
+            let .Some(g) = html_hex_digit(s.byte(2)) else { return .None }
+            let .Some(b) = html_hex_digit(s.byte(3)) else { return .None }
+            return .Some(html_rgba_srgb(r * 17u8, g * 17u8, b * 17u8, 1.0))
+        }
+        if n == 7 {
+            let .Some(r) = html_hex_pair(s.byte(1), s.byte(2)) else { return .None }
+            let .Some(g) = html_hex_pair(s.byte(3), s.byte(4)) else { return .None }
+            let .Some(b) = html_hex_pair(s.byte(5), s.byte(6)) else { return .None }
+            return .Some(html_rgba_srgb(r, g, b, 1.0))
+        }
+        if n == 9 {
+            let .Some(r) = html_hex_pair(s.byte(1), s.byte(2)) else { return .None }
+            let .Some(g) = html_hex_pair(s.byte(3), s.byte(4)) else { return .None }
+            let .Some(b) = html_hex_pair(s.byte(5), s.byte(6)) else { return .None }
+            let .Some(a) = html_hex_pair(s.byte(7), s.byte(8)) else { return .None }
+            return .Some(html_rgba_srgb(r, g, b, (a.to_f64() / 255.0).to_f32()))
+        }
+        return .None
+    }
+    match s {
+        "transparent" => .Some(hero.core.RgbaColor { r: 0.0, g: 0.0, b: 0.0, a: 0.0 })
+        "black" => .Some(html_rgba_srgb(0u8, 0u8, 0u8, 1.0))
+        "white" => .Some(html_rgba_srgb(255u8, 255u8, 255u8, 1.0))
+        "red" => .Some(html_rgba_srgb(239u8, 68u8, 68u8, 1.0))
+        "green" => .Some(html_rgba_srgb(34u8, 197u8, 94u8, 1.0))
+        "blue" => .Some(html_rgba_srgb(59u8, 130u8, 246u8, 1.0))
+        "gray" => .Some(html_rgba_srgb(128u8, 128u8, 128u8, 1.0))
+        "grey" => .Some(html_rgba_srgb(128u8, 128u8, 128u8, 1.0))
+        "orange" => .Some(html_rgba_srgb(249u8, 115u8, 22u8, 1.0))
+        "amber" => .Some(html_rgba_srgb(245u8, 158u8, 11u8, 1.0))
+        "purple" => .Some(html_rgba_srgb(168u8, 85u8, 247u8, 1.0))
+        "cyan" => .Some(html_rgba_srgb(6u8, 182u8, 212u8, 1.0))
+        "crimson" => .Some(html_rgba_srgb(220u8, 20u8, 60u8, 1.0))
+        "yellow" => .Some(html_rgba_srgb(234u8, 179u8, 8u8, 1.0))
+        "teal" => .Some(html_rgba_srgb(20u8, 184u8, 166u8, 1.0))
+        "indigo" => .Some(html_rgba_srgb(99u8, 102u8, 241u8, 1.0))
+        "pink" => .Some(html_rgba_srgb(236u8, 72u8, 153u8, 1.0))
+        "silver" => .Some(html_rgba_srgb(192u8, 192u8, 192u8, 1.0))
+        "gold" => .Some(html_rgba_srgb(255u8, 215u8, 0u8, 1.0))
+        "navy" => .Some(html_rgba_srgb(30u8, 58u8, 138u8, 1.0))
+        "slate" => .Some(html_rgba_srgb(100u8, 116u8, 139u8, 1.0))
+        _ => .None
+    }
+}
+
+/// Split a string by ASCII whitespace into non-empty tokens.
+priv fn html_split_ws(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let n = s.len()
+    let i: u64 = 0
+    while i < n {
+        while i < n && html_is_ascii_ws(s.byte(i)) {
+            i += 1
+        }
+        let start = i
+        while i < n && !html_is_ascii_ws(s.byte(i)) {
+            i += 1
+        }
+        if i > start {
+            out.push(s[start..i].clone())
+        }
+    }
+    out
+}
+
+/// Parse a CSS length such as `16px`, `12.5px`, `14pt`, `1.5rem`, or a bare number.
+priv fn html_parse_px(raw: str) -> Option<f32> {
+    let s = html_ascii_lower(raw.trim())
+    if s.is_empty() {
+        return .None
+    }
+    let mult: f64 = 1.0
+    let num_str = s.clone()
+    if s.ends_with("px") {
+        num_str = s[0..(s.len() - 2)].clone()
+    } else if s.ends_with("pt") {
+        num_str = s[0..(s.len() - 2)].clone()
+    } else if s.ends_with("rem") {
+        num_str = s[0..(s.len() - 3)].clone()
+        mult = 16.0
+    } else if s.ends_with("em") {
+        num_str = s[0..(s.len() - 2)].clone()
+        mult = 16.0
+    }
+    let val = std.num.parse_f64(num_str.trim()) catch { std.Malformed { .. } => return .None }
+    if val < 0.0 {
+        return .None
+    }
+    .Some((val * mult).to_f32())
+}
+
+/// Parse a CSS declaration list (`prop: value; prop2: value2`) into a `CssStyle`.
+pub fn parse_css_declarations(decls: str) -> CssStyle {
+    let st = CssStyle {}
+    let parts = decls.split(";")
+    for part in parts {
+        let trimmed = part.trim()
+        if trimmed.is_empty() {
+            continue
+        }
+        let colon = trimmed.find(":") catch { NotFound { .. } => continue }
+        let prop = html_ascii_lower(trimmed[0..colon].trim())
+        let val = trimmed[(colon + 1)..trimmed.len()].trim()
+        let val_lo = html_ascii_lower(val)
+        if prop == "color" {
+            let c = parse_css_color(val)
+            if c.is_some() {
+                st.color = c
+            }
+        } else if prop == "background" || prop == "background-color" {
+            let c = parse_css_color(val)
+            if c.is_some() {
+                st.bg = c
+            } else {
+                let toks = html_split_ws(val)
+                for tok in toks {
+                    let tc = parse_css_color(tok)
+                    if tc.is_some() {
+                        st.bg = tc
+                        break
+                    }
+                }
+            }
+        } else if prop == "font-size" {
+            let sz = html_parse_px(val)
+            if sz.is_some() {
+                st.font_size = sz
+            }
+        } else if prop == "font-weight" {
+            if val_lo == "bold" || val_lo == "bolder" || val_lo == "600" || val_lo == "700" || val_lo == "800" || val_lo == "900" {
+                st.bold = true
+            } else if val_lo == "normal" || val_lo == "400" {
+                st.bold = false
+            }
+        } else if prop == "font-style" {
+            if val_lo == "italic" || val_lo == "oblique" {
+                st.italic = true
+            } else if val_lo == "normal" {
+                st.italic = false
+            }
+        } else if prop == "padding" {
+            let toks = html_split_ws(val)
+            if !toks.is_empty() {
+                let p = html_parse_px(toks[0])
+                if p.is_some() {
+                    st.pad = p
+                }
+            }
+        } else if prop == "gap" {
+            let toks = html_split_ws(val)
+            if !toks.is_empty() {
+                let g = html_parse_px(toks[0])
+                if g.is_some() {
+                    st.gap = g
+                }
+            }
+        } else if prop == "border-radius" {
+            let toks = html_split_ws(val)
+            if !toks.is_empty() {
+                let r = html_parse_px(toks[0])
+                if r.is_some() {
+                    st.radius = r
+                }
+            }
+        } else if prop == "border-color" {
+            let c = parse_css_color(val)
+            if c.is_some() {
+                st.border_color = c
+            }
+        } else if prop == "border" {
+            let toks = html_split_ws(val)
+            for tok in toks {
+                let tc = parse_css_color(tok)
+                if tc.is_some() {
+                    st.border_color = tc
+                }
+            }
+        } else if prop == "display" {
+            if val_lo == "none" {
+                st.hidden = true
+            } else if val_lo == "flex" {
+                st.flex_row = true
+            }
+        } else if prop == "flex-direction" {
+            if val_lo == "row" || val_lo == "row-reverse" {
+                st.flex_row = true
+            } else if val_lo == "column" || val_lo == "column-reverse" {
+                st.flex_row = false
+            }
+        } else if prop == "text-align" {
+            if val_lo == "center" {
+                st.center = true
+            } else if val_lo == "left" || val_lo == "start" {
+                st.center = false
+            }
+        } else if prop == "width" {
+            let w = html_parse_px(val)
+            if w.is_some() {
+                st.width = w
+            }
+        }
+    }
+    st
+}
+
+/// Strip CSS `/* ... */` comments.
+priv fn html_strip_css_comments(css: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(css.len())
+    let n = css.len()
+    let i: u64 = 0
+    while i < n {
+        if i + 1 < n && css.byte(i) == 47u8 && css.byte(i + 1) == 42u8 {
+            // Skip until '*/'
+            i += 2
+            while i + 1 < n && !(css.byte(i) == 42u8 && css.byte(i + 1) == 47u8) {
+                i += 1
+            }
+            if i + 1 < n {
+                i += 2
+            } else {
+                i = n
+            }
+            out.push_byte(32u8)
+        } else {
+            out.push_byte(css.byte(i))
+            i += 1
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => css.clone() }
+}
+
+/// Parse a CSS stylesheet into ordered `CssRule` entries (supports tag, `.class`, `#id`, and comma-separated selectors).
+pub fn parse_stylesheet(css: str) -> Vec<CssRule> {
+    let clean = html_strip_css_comments(css)
+    let rules: Vec<CssRule> = []
+    let n = clean.len()
+    let i: u64 = 0
+    while i < n {
+        let open_pos = clean.find_from("{", i) catch { NotFound { .. } => break }
+        let close_pos = clean.find_from("}", open_pos + 1) catch { NotFound { .. } => break }
+        let sel_group = clean[i..open_pos].trim()
+        let body = clean[(open_pos + 1)..close_pos].trim()
+        if !sel_group.is_empty() {
+            let st = parse_css_declarations(body)
+            let sels = sel_group.split(",")
+            for raw_sel in sels {
+                let sel = html_ascii_lower(raw_sel.trim())
+                if !sel.is_empty() {
+                    rules.push(CssRule { selector: sel, style: st.clone() })
+                }
+            }
+        }
+        i = close_pos + 1
+    }
+    rules
+}
+
+/// Resolve cascaded `CssStyle` for an element: tag -> `.class` -> `#id` -> inline `style="..."`.
+pub fn resolve_element_style(
+    rules: Vec<CssRule>,
+    tag: str,
+    id: str,
+    classes: Vec<str>,
+    inline_style: str,
+) -> CssStyle {
+    let acc = CssStyle {}
+    let tag_lo = html_ascii_lower(tag)
+    // 1. Tag rules
+    for r in rules {
+        if r.selector == tag_lo {
+            acc = CssStyle.merge(acc, r.style)
+        }
+    }
+    // 2. Class rules (`.cls` or `tag.cls`)
+    for cls in classes {
+        let cls_lo = html_ascii_lower(cls)
+        let dot_sel = ".$cls_lo"
+        let tag_dot_sel = "$tag_lo.$cls_lo"
+        for r in rules {
+            if r.selector == dot_sel || r.selector == tag_dot_sel {
+                acc = CssStyle.merge(acc, r.style)
+            }
+        }
+    }
+    // 3. ID rules (`#id` or `tag#id`)
+    if !id.is_empty() {
+        let id_lo = html_ascii_lower(id)
+        let hash_sel = "#$id_lo"
+        let tag_hash_sel = "$tag_lo#$id_lo"
+        for r in rules {
+            if r.selector == hash_sel || r.selector == tag_hash_sel {
+                acc = CssStyle.merge(acc, r.style)
+            }
+        }
+    }
+    // 4. Inline style
+    if !inline_style.is_empty() {
+        let inl = parse_css_declarations(inline_style)
+        acc = CssStyle.merge(acc, inl)
+    }
+    acc
+}
+
+// =============================================================================
+// 2. HTML Parser
+// =============================================================================
+
+/// A parsed HTML DOM node (text or element).
+@derive(Show)
+pub enum HtmlNode {
+    Text { value: str }
+    Element {
+        tag: str
+        id: str
+        classes: Vec<str>
+        href: str
+        inline_style: str
+        children: Vec<HtmlNode>
+    }
+}
+
+/// A parsed HTML document paired with its extracted and external CSS rules.
+@derive(Show)
+pub struct HtmlDocument {
+    pub rules: Vec<CssRule>
+    pub roots: Vec<HtmlNode>
+}
+
+/// Decode common HTML character entities.
+pub fn decode_html_entities(raw: str) -> str {
+    let s = raw.replace("&nbsp;", " ")
+    let s2 = s.replace("&quot;", "\"")
+    let s3 = s2.replace("&#39;", "'")
+    let s4 = s3.replace("&apos;", "'")
+    let s5 = s4.replace("&lt;", "<")
+    let s6 = s5.replace("&gt;", ">")
+    let s7 = s6.replace("&mdash;", "—")
+    let s8 = s7.replace("&ndash;", "–")
+    let s9 = s8.replace("&bull;", "•")
+    let s10 = s9.replace("&copy;", "©")
+    s10.replace("&amp;", "&")
+}
+
+priv fn html_is_void_tag(tag: str) -> bool {
+    match tag {
+        "br" | "hr" | "img" | "meta" | "link" | "input" | "area" | "base" | "col" | "embed" | "param" | "source" | "track" | "wbr" => true
+        _ => false
+    }
+}
+
+priv struct HtmlParsedAttrs {
+    id: str
+    classes: Vec<str>
+    href: str
+    inline_style: str
+}
+
+priv fn html_parse_attrs(raw: str) -> HtmlParsedAttrs {
+    let id = ""
+    let classes: Vec<str> = []
+    let href = ""
+    let inline_style = ""
+    let n = raw.len()
+    let i: u64 = 0
+    while i < n {
+        while i < n && (html_is_ascii_ws(raw.byte(i)) || raw.byte(i) == 47u8) {
+            i += 1
+        }
+        if i >= n {
+            break
+        }
+        let name_start = i
+        while i < n && !html_is_ascii_ws(raw.byte(i)) && raw.byte(i) != 61u8 && raw.byte(i) != 47u8 {
+            i += 1
+        }
+        let name = html_ascii_lower(raw[name_start..i].clone())
+        while i < n && html_is_ascii_ws(raw.byte(i)) {
+            i += 1
+        }
+        let val = ""
+        if i < n && raw.byte(i) == 61u8 {
+            i += 1
+            while i < n && html_is_ascii_ws(raw.byte(i)) {
+                i += 1
+            }
+            if i < n && (raw.byte(i) == 34u8 || raw.byte(i) == 39u8) {
+                let quote = raw.byte(i)
+                i += 1
+                let v_start = i
+                while i < n && raw.byte(i) != quote {
+                    i += 1
+                }
+                val = decode_html_entities(raw[v_start..i].clone())
+                if i < n {
+                    i += 1
+                }
+            } else {
+                let v_start = i
+                while i < n && !html_is_ascii_ws(raw.byte(i)) && raw.byte(i) != 47u8 {
+                    i += 1
+                }
+                val = decode_html_entities(raw[v_start..i].clone())
+            }
+        }
+        if name == "id" {
+            id = val.trim()
+        } else if name == "class" {
+            classes = html_split_ws(val)
+        } else if name == "href" {
+            href = val.trim()
+        } else if name == "style" {
+            inline_style = val.trim()
+        }
+    }
+    HtmlParsedAttrs { id: id, classes: classes, href: href, inline_style: inline_style }
+}
+
+/// Collapse runs of ASCII whitespace into a single space for normal HTML text.
+priv fn html_collapse_ws(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let in_ws = false
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if html_is_ascii_ws(b) {
+            if !in_ws {
+                out.push_byte(32u8)
+                in_ws = true
+            }
+        } else {
+            out.push_byte(b)
+            in_ws = false
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+/// Find the end index of a closing tag like `</style>` or `</script>` case-insensitively.
+priv fn html_find_closing_raw_tag(html: str, from: u64, tag_lower: str) -> Option<(u64, u64)> {
+    let n = html.len()
+    let tlen = tag_lower.len()
+    let i = from
+    while i < n {
+        let lt = html.find_from("<", i) catch { NotFound { .. } => return .None }
+        if lt + 2 + tlen <= n && html.byte(lt + 1) == 47u8 {
+            let candidate = html_ascii_lower(html[(lt + 2)..(lt + 2 + tlen)].clone())
+            if candidate == tag_lower {
+                let gt = html.find_from(">", lt + 2 + tlen) catch { NotFound { .. } => return .None }
+                return .Some((lt, gt + 1))
+            }
+        }
+        i = lt + 1
+    }
+    .None
+}
+
+priv struct HtmlOpenElem {
+    tag: str
+    id: str
+    classes: Vec<str>
+    href: str
+    inline_style: str
+    children: Vec<HtmlNode>
+}
+
+priv fn html_push_node(mut roots: Vec<HtmlNode>, mut stack: Vec<HtmlOpenElem>, move node: HtmlNode) {
+    if stack.is_empty() {
+        roots.push(move node)
+    } else {
+        let top = stack.len() - 1
+        stack[top].children.push(move node)
+    }
+}
+
+priv fn html_in_pre_context(stack: Vec<HtmlOpenElem>) -> bool {
+    for el in stack {
+        if el.tag == "pre" || el.tag == "code" {
+            return true
+        }
+    }
+    false
+}
+
+/// Parse an HTML document and optional external CSS stylesheet into an `HtmlDocument`.
+/// Extracts `<style>` blocks into `rules` and strips `<script>` blocks completely.
+pub fn parse_html_css(html: str, extra_css: str) -> HtmlDocument {
+    let rules: Vec<CssRule> = []
+    let roots: Vec<HtmlNode> = []
+    let stack: Vec<HtmlOpenElem> = []
+    let n = html.len()
+    let i: u64 = 0
+
+    while i < n {
+        if html.byte(i) == 60u8 {
+            // '<'
+            // HTML comment <!-- ... -->
+            if i + 3 < n && html.byte(i + 1) == 33u8 && html.byte(i + 2) == 45u8 && html.byte(i + 3) == 45u8 {
+                let end_c = html.find_from("-->", i + 4) catch { NotFound { .. } => n }
+                i = if end_c < n { end_c + 3 } else { n }
+                continue
+            }
+            // Doctype / processing instruction <! ... > or <? ... >
+            if i + 1 < n && (html.byte(i + 1) == 33u8 || html.byte(i + 1) == 63u8) {
+                let gt = html.find_from(">", i + 2) catch { NotFound { .. } => n }
+                i = if gt < n { gt + 1 } else { n }
+                continue
+            }
+            // Find matching '>' respecting quotes
+            let j = i + 1
+            let quote: u8 = 0u8
+            while j < n {
+                let b = html.byte(j)
+                if quote != 0u8 {
+                    if b == quote {
+                        quote = 0u8
+                    }
+                } else {
+                    if b == 34u8 || b == 39u8 {
+                        quote = b
+                    } else if b == 62u8 {
+                        break
+                    }
+                }
+                j += 1
+            }
+            if j >= n {
+                break
+            }
+            let inner = html[(i + 1)..j].trim()
+            i = j + 1
+            if inner.is_empty() {
+                continue
+            }
+            // Closing tag </tag>
+            if inner.byte(0) == 47u8 {
+                let close_tag = html_ascii_lower(inner[1..inner.len()].trim())
+                // Find matching open element in stack
+                let found: Option<u64> = .None
+                let k = stack.len()
+                while k > 0 {
+                    k -= 1
+                    if stack[k].tag == close_tag {
+                        found = .Some(k)
+                        break
+                    }
+                }
+                if found is .Some(target) {
+                    while stack.len() > target {
+                        let popped = stack.pop() catch { NotFound { .. } => break }
+                        let node = HtmlNode.Element {
+                            tag: popped.tag
+                            id: popped.id
+                            classes: popped.classes
+                            href: popped.href
+                            inline_style: popped.inline_style
+                            children: popped.children
+                        }
+                        html_push_node(mut roots, mut stack, move node)
+                    }
+                }
+                continue
+            }
+
+            // Opening or self-closing tag
+            let self_closing = inner.ends_with("/")
+            let tag_body = if self_closing { inner[0..(inner.len() - 1)].trim() } else { inner }
+            let t_end: u64 = 0
+            while t_end < tag_body.len() && !html_is_ascii_ws(tag_body.byte(t_end)) {
+                t_end += 1
+            }
+            let tag = html_ascii_lower(tag_body[0..t_end].clone())
+            if tag.is_empty() {
+                continue
+            }
+            let attr_raw = if t_end < tag_body.len() { tag_body[t_end..tag_body.len()].clone() } else { "" }
+
+            // Raw <style> block: extract CSS rules
+            if tag == "style" {
+                if !self_closing {
+                    let .Some((close_start, close_after)) = html_find_closing_raw_tag(html, i, "style") else {
+                        let css_body = html[i..n].clone()
+                        let parsed = parse_stylesheet(css_body)
+                        for r in parsed {
+                            rules.push(r.clone())
+                        }
+                        i = n
+                        continue
+                    }
+                    let css_body = html[i..close_start].clone()
+                    let parsed = parse_stylesheet(css_body)
+                    for r in parsed {
+                        rules.push(r.clone())
+                    }
+                    i = close_after
+                }
+                continue
+            }
+
+            // Raw <script> block: zero JS, skip completely!
+            if tag == "script" {
+                if !self_closing {
+                    let .Some((_, close_after)) = html_find_closing_raw_tag(html, i, "script") else {
+                        i = n
+                        continue
+                    }
+                    i = close_after
+                }
+                continue
+            }
+
+            let attrs = html_parse_attrs(attr_raw)
+            if self_closing || html_is_void_tag(tag) {
+                let node = HtmlNode.Element {
+                    tag: tag
+                    id: attrs.id
+                    classes: attrs.classes
+                    href: attrs.href
+                    inline_style: attrs.inline_style
+                    children: []
+                }
+                html_push_node(mut roots, mut stack, move node)
+            } else {
+                stack.push(HtmlOpenElem {
+                    tag: tag
+                    id: attrs.id
+                    classes: attrs.classes
+                    href: attrs.href
+                    inline_style: attrs.inline_style
+                    children: []
+                })
+            }
+        } else {
+            let next_lt = html.find_from("<", i) catch { NotFound { .. } => n }
+            let raw_text = html[i..next_lt].clone()
+            i = next_lt
+            let decoded = decode_html_entities(raw_text)
+            if html_in_pre_context(stack) {
+                if !decoded.is_empty() {
+                    html_push_node(mut roots, mut stack, HtmlNode.Text { value: decoded })
+                }
+            } else {
+                let collapsed = html_collapse_ws(decoded).trim()
+                if !collapsed.is_empty() {
+                    html_push_node(mut roots, mut stack, HtmlNode.Text { value: collapsed })
+                }
+            }
+        }
+    }
+
+    // Close any unclosed tags gracefully
+    while !stack.is_empty() {
+        let popped = stack.pop() catch { NotFound { .. } => break }
+        let node = HtmlNode.Element {
+            tag: popped.tag
+            id: popped.id
+            classes: popped.classes
+            href: popped.href
+            inline_style: popped.inline_style
+            children: popped.children
+        }
+        html_push_node(mut roots, mut stack, move node)
+    }
+
+    // Append external stylesheet rules
+    if !extra_css.trim().is_empty() {
+        let ext = parse_stylesheet(extra_css)
+        for r in ext {
+            rules.push(r.clone())
+        }
+    }
+
+    HtmlDocument { rules: rules, roots: roots }
+}
+
+// =============================================================================
+// 3. Native GPU Renderer
+// =============================================================================
+
+/// Interactive events emitted by clickable elements inside `html_view`.
+@derive(Eq, Show)
+pub enum HtmlEvent {
+    LinkClicked { href: str }
+    ButtonClicked { label: str }
+}
+
+priv fn html_collect_text(nodes: Vec<HtmlNode>) -> str {
+    let parts: Vec<str> = []
+    for n in nodes {
+        match n {
+            .Text { value } => {
+                if !value.is_empty() {
+                    parts.push(value.clone())
+                }
+            }
+            .Element { tag, children, .. } => {
+                if tag == "br" {
+                    parts.push("\n")
+                } else {
+                    let sub = html_collect_text(children)
+                    if !sub.is_empty() {
+                        parts.push(sub)
+                    }
+                }
+            }
+        }
+    }
+    std.text.join(parts, " ")
+}
+
+priv fn html_has_only_plain_text(nodes: Vec<HtmlNode>) -> bool {
+    for n in nodes {
+        match n {
+            .Text { .. } => {}
+            .Element { tag, id, classes, inline_style, children, .. } => {
+                if tag == "a" || tag == "button" || tag == "br" || tag == "hr" || !id.is_empty() || !classes.is_empty() || !inline_style.is_empty() {
+                    return false
+                }
+                if tag == "b" || tag == "strong" || tag == "i" || tag == "em" || tag == "code" || tag == "small" || tag == "span" {
+                    if !html_has_only_plain_text(children) {
+                        return false
+                    }
+                } else {
+                    return false
+                }
+            }
+        }
+    }
+    true
+}
+
+priv fn html_default_font_size(tag: str, t: hero.theme.Theme) -> f32 {
+    match tag {
+        "h1" => 28.0
+        "h2" => 22.0
+        "h3" => 18.0
+        "h4" => 16.0
+        "h5" => 14.0
+        "h6" => 13.0
+        "small" => t.font_xs
+        "code" | "pre" => 13.0
+        _ => t.font_sm
+    }
+}
+
+priv fn html_default_bold(tag: str) -> bool {
+    match tag {
+        "h1" | "h2" | "h3" | "h4" | "h5" | "h6" | "strong" | "b" | "th" => true
+        _ => false
+    }
+}
+
+priv fn html_is_non_visual_tag(tag: str) -> bool {
+    match tag {
+        "head" | "title" | "meta" | "link" | "style" | "script" | "noscript" => true
+        _ => false
+    }
+}
+
+priv fn html_node_key(tag: str, id: str, idx: u64) -> str {
+    if !id.is_empty() {
+        id.clone()
+    } else {
+        "${tag}_$idx"
+    }
+}
+
+priv fn html_inherit_text_style(parent: CssStyle, own: CssStyle) -> CssStyle {
+    CssStyle {
+        color: if own.color.is_some() { own.color } else { parent.color }
+        bg: own.bg
+        font_size: if own.font_size.is_some() { own.font_size } else { parent.font_size }
+        bold: parent.bold || own.bold
+        italic: parent.italic || own.italic
+        pad: own.pad
+        gap: own.gap
+        radius: own.radius
+        border_color: own.border_color
+        flex_row: own.flex_row
+        hidden: own.hidden
+        width: own.width
+        center: parent.center || own.center
+    }
+}
+
+priv fn html_make_box_style<Msg>(mut v: ui.View<Msg>, st: CssStyle) -> Option<ui.StyleId> {
+    if st.bg.is_none() && st.border_color.is_none() && st.radius.is_none() {
+        return .None
+    }
+    let s = ui.Style.plain()
+    if st.bg is .Some(bg) {
+        s = s.with_bg(hero.ink(bg))
+    }
+    if st.border_color is .Some(bc) {
+        s = s.with_border(1.0, hero.ink(bc))
+    }
+    if st.radius is .Some(r) {
+        s = s.with_radius(r)
+    }
+    .Some(v.style(s))
+}
+
+priv fn html_render_text_leaf<Msg>(
+    mut v: ui.View<Msg>,
+    k: str,
+    text: str,
+    tag: str,
+    st: CssStyle,
+    t: hero.theme.Theme,
+    mono: bool,
+    muted: bool,
+) {
+    let sz = st.font_size ?? html_default_font_size(tag, t)
+    let is_bold = st.bold || html_default_bold(tag)
+    let face = if mono {
+        ui.FACE_MONO
+    } else if is_bold {
+        ui.FACE_BOLD
+    } else if st.italic {
+        ui.FACE_LIGHT
+    } else {
+        ui.FACE_REGULAR
+    }
+    let align: ui.TextAlign = if st.center { .Center } else { .Left }
+    let width: ui.Sizing = if st.width is .Some(w) { .Fixed { pt: w } } else { .Fill }
+    hero.text(
+        mut v,
+        k,
+        text,
+        t,
+        hero.Text {
+            size: sz
+            face: face
+            line_height: sz * 1.45
+            muted: muted && st.color.is_none()
+            color: st.color
+            width: width
+            align: align
+        },
+    )
+}
+
+priv fn html_render_node<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    doc: HtmlDocument,
+    node: HtmlNode,
+    idx: u64,
+    inherited: CssStyle,
+    t: hero.theme.Theme,
+    send: (move HtmlEvent) -> Msg,
+) {
+    match node {
+        .Text { value } => {
+            if !value.is_empty() {
+                html_render_text_leaf(mut v, "txt_$idx", value, "p", inherited, t, false, false)
+            }
+        }
+        .Element { tag, id, classes, href, inline_style, children } => {
+            if html_is_non_visual_tag(tag) {
+                return
+            }
+            let own = resolve_element_style(doc.rules, tag, id, classes, inline_style)
+            if own.hidden {
+                return
+            }
+            let st = html_inherit_text_style(inherited, own)
+            let k = html_node_key(tag, id, idx)
+
+            // Void / divider tags
+            if tag == "hr" {
+                hero.separator(mut v, k, .Horizontal, t)
+                return
+            }
+            if tag == "br" {
+                v.spacer(k, .Fixed { pt: 1.0 }, .Fixed { pt: 6.0 })
+                return
+            }
+
+            // Clickable anchor link
+            if tag == "a" {
+                let label = html_collect_text(children).trim()
+                let shown = if label.is_empty() { href.clone() } else { label }
+                let target = href.clone()
+                hero.link(
+                    mut v,
+                    k,
+                    shown,
+                    .Accent,
+                    false,
+                    t,
+                    send(HtmlEvent.LinkClicked { href: target }),
+                )
+                return
+            }
+
+            // Clickable button
+            if tag == "button" {
+                let label = html_collect_text(children).trim()
+                let shown = if label.is_empty() { "Button" } else { label }
+                let variant: hero.core.Variant = if st.bg.is_some() { .Primary } else { .Secondary }
+                hero.button(
+                    mut v,
+                    k,
+                    shown.clone(),
+                    t,
+                    hero.Button { variant: variant, size: .Sm, radius: .Md },
+                    send(HtmlEvent.ButtonClicked { label: shown }),
+                )
+                return
+            }
+
+            // Preformatted code block
+            if tag == "pre" {
+                let code_text = html_collect_text(children).trim()
+                let code_bg = st.bg ?? t.surface_secondary
+                let code_bc = st.border_color ?? t.border
+                let code_st = v.style(
+                    ui.Style.plain()
+                        .with_bg(hero.ink(code_bg))
+                        .with_border(1.0, hero.ink(code_bc))
+                        .with_radius(st.radius ?? 8.0),
+                )
+                let box = ui.Box.col(4.0)
+                    .with_w(if st.width is .Some(w) { .Fixed { pt: w } } else { .Fill })
+                    .with_pad_all(st.pad ?? 12.0)
+                    .with_style(code_st)
+                v.col(k, box) { mut v =>
+                    html_render_text_leaf(mut v, "${k}_code", code_text, "pre", st, t, true, false)
+                }
+                return
+            }
+
+            // Blockquote
+            if tag == "blockquote" {
+                let bq_bg = st.bg ?? t.surface_secondary
+                let bq_bc = st.border_color ?? t.accent
+                let bq_st = v.style(
+                    ui.Style.plain()
+                        .with_bg(hero.ink(bq_bg))
+                        .with_border(1.0, hero.ink(bq_bc))
+                        .with_radius(st.radius ?? 8.0),
+                )
+                let box = ui.Box.col(st.gap ?? 6.0)
+                    .with_w(if st.width is .Some(w) { .Fixed { pt: w } } else { .Fill })
+                    .with_pad_all(st.pad ?? 12.0)
+                    .with_style(bq_st)
+                v.col(k, box) { mut v =>
+                    let txt = html_collect_text(children).trim()
+                    if !txt.is_empty() && html_has_only_plain_text(children) {
+                        let bq_css = CssStyle {
+                            color: st.color
+                            font_size: st.font_size
+                            bold: st.bold
+                            italic: true
+                            center: st.center
+                        }
+                        html_render_text_leaf(mut v, "${k}_bq", txt, "p", bq_css, t, false, true)
+                    } else {
+                        for ci in 0..children.len() {
+                            html_render_node(mut v, doc, children[ci], ci, st, t, send)
+                        }
+                    }
+                }
+                return
+            }
+
+            // Lists (ul / ol)
+            if tag == "ul" || tag == "ol" {
+                let ordered = tag == "ol"
+                let box = ui.Box.col(st.gap ?? 6.0)
+                    .with_w(.Fill)
+                    .with_pad_xy(st.pad ?? 4.0, 2.0)
+                v.col(k, box) { mut v =>
+                    let item_num: u64 = 1
+                    for ci in 0..children.len() {
+                        match children[ci] {
+                            .Element { tag: ctag, children: cchildren, .. } if ctag == "li" => {
+                                let marker = if ordered { "${item_num}." } else { "•" }
+                                item_num += 1
+                                v.row("${k}_li_$ci", ui.Box.row(8.0).with_w(.Fill).with_align(.Start)) { mut v =>
+                                    hero.text(
+                                        mut v,
+                                        "${k}_m_$ci",
+                                        marker,
+                                        t,
+                                        hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD, color: .Some(t.accent), width: .Hug },
+                                    )
+                                    let txt = html_collect_text(cchildren).trim()
+                                    if !txt.is_empty() && html_has_only_plain_text(cchildren) {
+                                        html_render_text_leaf(mut v, "${k}_t_$ci", txt, "p", st, t, false, false)
+                                    } else {
+                                        v.col("${k}_c_$ci", ui.Box.col(4.0).with_w(.Fill)) { mut v =>
+                                            for gci in 0..cchildren.len() {
+                                                html_render_node(mut v, doc, cchildren[gci], gci, st, t, send)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            _ => html_render_node(mut v, doc, children[ci], ci, st, t, send)
+                        }
+                    }
+                }
+                return
+            }
+
+            // Table
+            if tag == "table" {
+                let tbl_bg = st.bg ?? t.surface
+                let tbl_bc = st.border_color ?? t.border
+                let tbl_st = v.style(
+                    ui.Style.plain()
+                        .with_bg(hero.ink(tbl_bg))
+                        .with_border(1.0, hero.ink(tbl_bc))
+                        .with_radius(st.radius ?? 8.0),
+                )
+                let box = ui.Box.col(0.0).with_w(.Fill).with_style(tbl_st)
+                v.col(k, box) { mut v =>
+                    html_render_table_rows(mut v, doc, children, k, st, t, send)
+                }
+                return
+            }
+
+            // Inline styled badge / span / code / strong / em / headings / paragraphs
+            if tag == "span" || tag == "code" || tag == "strong" || tag == "b" || tag == "em" || tag == "i" || tag == "small" || tag == "label" {
+                let is_mono = tag == "code"
+                let eff = CssStyle {
+                    color: st.color
+                    bg: st.bg
+                    font_size: st.font_size
+                    bold: st.bold || tag == "strong" || tag == "b"
+                    italic: st.italic || tag == "em" || tag == "i"
+                    pad: st.pad
+                    gap: st.gap
+                    radius: st.radius
+                    border_color: st.border_color
+                    flex_row: st.flex_row
+                    hidden: st.hidden
+                    width: st.width
+                    center: st.center
+                }
+                let txt = html_collect_text(children).trim()
+                if eff.bg.is_some() || eff.border_color.is_some() || eff.pad.is_some() {
+                    let pill_bg = eff.bg ?? t.surface_secondary
+                    let s_pill = ui.Style.plain()
+                        .with_bg(hero.ink(pill_bg))
+                        .with_radius(eff.radius ?? 999.0)
+                    if eff.border_color is .Some(bc) {
+                        s_pill = s_pill.with_border(1.0, hero.ink(bc))
+                    }
+                    let sid = v.style(s_pill)
+                    let p = eff.pad ?? 6.0
+                    let box = ui.Box.row(4.0)
+                        .with_w(.Hug)
+                        .with_pad_xy(p + 4.0, if p > 2.0 { p * 0.5 } else { p })
+                        .with_align(.Center)
+                        .with_style(sid)
+                    v.row(k, box) { mut v =>
+                        let sz = eff.font_size ?? t.font_xs
+                        let face = if is_mono { ui.FACE_MONO } else if eff.bold { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }
+                        hero.text(
+                            mut v,
+                            "${k}_lbl",
+                            txt,
+                            t,
+                            hero.Text { size: sz, face: face, color: eff.color, width: .Hug },
+                        )
+                    }
+                } else if !txt.is_empty() {
+                    let sz = eff.font_size ?? html_default_font_size(tag, t)
+                    let face = if is_mono { ui.FACE_MONO } else if eff.bold { ui.FACE_BOLD } else { ui.FACE_REGULAR }
+                    hero.text(
+                        mut v,
+                        k,
+                        txt,
+                        t,
+                        hero.Text { size: sz, face: face, color: eff.color, width: .Hug },
+                    )
+                }
+                return
+            }
+
+            // Headings & simple paragraphs
+            if tag == "h1" || tag == "h2" || tag == "h3" || tag == "h4" || tag == "h5" || tag == "h6" || tag == "p" {
+                if html_has_only_plain_text(children) {
+                    let txt = html_collect_text(children).trim()
+                    if !txt.is_empty() {
+                        if html_make_box_style(mut v, own) is .Some(sid) {
+                            let box = ui.Box.col(4.0)
+                                .with_w(if own.width is .Some(w) { .Fixed { pt: w } } else { .Fill })
+                                .with_pad_all(own.pad ?? 8.0)
+                                .with_style(sid)
+                            v.col(k, box) { mut v =>
+                                html_render_text_leaf(mut v, "${k}_t", txt, tag, st, t, false, false)
+                            }
+                        } else {
+                            html_render_text_leaf(mut v, k, txt, tag, st, t, false, false)
+                        }
+                    }
+                    return
+                }
+            }
+
+            // Generic block / flex container (div, section, article, main, body, html, header, footer, nav, p with mixed children)
+            let gap = own.gap ?? if own.flex_row { 10.0 } else { 8.0 }
+            let box = if own.flex_row { ui.Box.row(gap) } else { ui.Box.col(gap) }
+            let w_sizing: ui.Sizing = if own.width is .Some(w) { .Fixed { pt: w } } else { .Fill }
+            box = box.with_w(w_sizing)
+            if own.pad is .Some(p) {
+                box = box.with_pad_all(p)
+            }
+            if own.center {
+                box = box.with_align(.Center)
+                if own.flex_row {
+                    box = box.with_justify(.Center)
+                }
+            } else if own.flex_row {
+                box = box.with_align(.Center)
+            }
+            if html_make_box_style(mut v, own) is .Some(sid) {
+                box = box.with_style(sid)
+            }
+            if own.flex_row {
+                v.row(k, box) { mut v =>
+                    for ci in 0..children.len() {
+                        html_render_node(mut v, doc, children[ci], ci, st, t, send)
+                    }
+                }
+            } else {
+                v.col(k, box) { mut v =>
+                    for ci in 0..children.len() {
+                        html_render_node(mut v, doc, children[ci], ci, st, t, send)
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn html_render_table_rows<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    doc: HtmlDocument,
+    nodes: Vec<HtmlNode>,
+    prefix: str,
+    inherited: CssStyle,
+    t: hero.theme.Theme,
+    send: (move HtmlEvent) -> Msg,
+) {
+    for ri in 0..nodes.len() {
+        match nodes[ri] {
+            .Element { tag, children, .. } if tag == "thead" || tag == "tbody" || tag == "tfoot" => {
+                html_render_table_rows(mut v, doc, children, "${prefix}_${tag}_$ri", inherited, t, send)
+            }
+            .Element { tag, children, .. } if tag == "tr" => {
+                let is_header = for c in children {
+                    if c is .Element { tag: "th", .. } {
+                        break true
+                    }
+                } else {
+                    false
+                }
+                let row_bg = if is_header { t.surface_secondary } else { t.surface }
+                let row_sid = v.style(ui.Style.plain().with_bg(hero.ink(row_bg)))
+                let row_box = ui.Box.row(8.0)
+                    .with_w(.Fill)
+                    .with_pad_xy(12.0, 8.0)
+                    .with_align(.Center)
+                    .with_style(row_sid)
+                v.row("${prefix}_tr_$ri", row_box) { mut v =>
+                    for ci in 0..children.len() {
+                        match children[ci] {
+                            .Element { tag: ctag, children: cchildren, .. } if ctag == "th" || ctag == "td" => {
+                                let txt = html_collect_text(cchildren).trim()
+                                let cell_css = CssStyle {
+                                    color: inherited.color
+                                    bold: ctag == "th"
+                                    font_size: .Some(t.font_sm)
+                                }
+                                html_render_text_leaf(mut v, "${prefix}_r${ri}_c$ci", txt, ctag, cell_css, t, false, false)
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+/// Render a parsed `HtmlDocument` natively onto the BloodHeroUI GPU scene graph (zero WebView, zero JS).
+pub fn html_view<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    doc: HtmlDocument,
+    t: hero.theme.Theme,
+    send: (move HtmlEvent) -> Msg,
+) {
+    let base = CssStyle {}
+    hero.surface(mut v, key, t, .Transparent, ui.Box.col(12.0).with_w(.Fill)) { mut v =>
+        for i in 0..doc.roots.len() {
+            html_render_node(mut v, doc, doc.roots[i], i, base, t, send)
+        }
+    }
+}
+
+// =============================================================================
+// 4. Rich Built-in Demo
+// =============================================================================
+
+/// Showcase CSS stylesheet designed to look crisp in both Dark and Light themes.
+pub fn sample_css() -> str {
+    """
+/* BloodHeroUI Native HTML+CSS Showcase */
+#hero {
+    border: 1px solid #6366f1;
+    border-radius: 12px;
+    padding: 18px;
+    gap: 10px;
+}
+.title {
+    font-size: 24px;
+    font-weight: bold;
+}
+.subtitle {
+    color: #94a3b8;
+    font-size: 14px;
+}
+.row {
+    display: flex;
+    flex-direction: row;
+    gap: 8px;
+}
+.badge {
+    background-color: #4f46e5;
+    color: white;
+    border-radius: 999px;
+    padding: 6px;
+    font-size: 12px;
+    font-weight: bold;
+}
+.badge-green {
+    background-color: #16a34a;
+}
+.badge-amber {
+    background-color: #d97706;
+}
+.stats {
+    display: flex;
+    flex-direction: row;
+    gap: 12px;
+}
+.stat-card {
+    border: 1px solid #475569;
+    border-radius: 10px;
+    padding: 12px;
+    gap: 4px;
+}
+.stat-num {
+    font-size: 20px;
+    font-weight: bold;
+    color: #38bdf8;
+}
+.stat-lbl {
+    font-size: 12px;
+    color: #94a3b8;
+}
+.actions {
+    display: flex;
+    flex-direction: row;
+    gap: 12px;
+}
+"""
+}
+
+/// Showcase HTML document demonstrating cards, badges, flex stats, blockquote, code, table, list, link, and button.
+pub fn sample_html() -> str {
+    """
+<div id="hero" class="card">
+  <h1 class="title">Native GPU HTML + CSS Renderer</h1>
+  <p class="subtitle">Zero WebView &bull; Zero JavaScript &bull; 100% Pure BloodHeroUI GPU Scene Graph</p>
+
+  <div class="row">
+    <span class="badge">Pure Blood</span>
+    <span class="badge badge-green">Zero JS</span>
+    <span class="badge badge-amber">GPU Native</span>
+  </div>
+
+  <div class="stats">
+    <div class="stat-card">
+      <p class="stat-num">0 ms</p>
+      <p class="stat-lbl">WebView Overhead</p>
+    </div>
+    <div class="stat-card">
+      <p class="stat-num">60 FPS</p>
+      <p class="stat-lbl">Direct Slab Paint</p>
+    </div>
+    <div class="stat-card">
+      <p class="stat-num">100%</p>
+      <p class="stat-lbl">Memory Safe</p>
+    </div>
+  </div>
+
+  <blockquote>HTML &amp; CSS rendered directly to native GPU quads and text runs without a browser engine.</blockquote>
+
+  <pre><code>let doc = widgets.parse_html_css(html, css)
+widgets.html_view(mut v, "demo", doc, theme) { move ev =&gt; move ev }</code></pre>
+
+  <table>
+    <thead>
+      <tr><th>Layer</th><th>Implementation</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>CSS Cascade</td><td>Tag &rarr; .class &rarr; #id &rarr; inline</td></tr>
+      <tr><td>Security</td><td>&lt;script&gt; stripped at parse time</td></tr>
+    </tbody>
+  </table>
+
+  <ul>
+    <li>Flex rows &amp; columns with gap, padding, radius &amp; borders</li>
+    <li>Native clickable links &amp; buttons routed to typed HtmlEvent</li>
+  </ul>
+
+  <hr />
+
+  <div id="demo_actions" class="actions">
+    <a id="demo_link" href="https://hero.ourworld.tf/docs">Read BloodHeroUI Docs</a>
+    <button id="demo_action">Launch Native Demo</button>
+  </div>
+</div>
+"""
+}

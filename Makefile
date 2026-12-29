@@ -1,8 +1,6 @@
 # blood_navigator: native Hero Navigator in Blood on BloodHeroUI (PoraUI)
 .DEFAULT_GOAL := help
-BLOOD_025 := $(firstword $(wildcard $(HOME)/.local/blood-0.0.25-*/blood))
-BLOOD    ?= $(if $(BLOOD_025),$(BLOOD_025),$(HOME)/.local/blood/blood)
-LIB_REV  ?= ed57f96
+BLOOD    ?= $(HOME)/.local/blood/blood
 export PATH := $(dir $(BLOOD)):$(PATH)
 
 include lib.mk
@@ -26,6 +24,7 @@ build: libs ## Build the native Blood Navigator desktop binary
 
 ##@ Check and test
 lint: libs ## Lint all workspace packages
+	@$(BLOOD) lint widgets
 	@$(BLOOD) lint hflow_ui
 	@$(BLOOD) lint books
 	@$(BLOOD) lint browser
@@ -38,7 +37,7 @@ check: libs ## Type-check, lint, and test all packages
 	@$(MAKE) --no-print-directory test
 
 test: libs ## Run unit & hostless harness tests for all packages
-	@$(BLOOD) test --guard hflow_ui books browser router_client app
+	@$(BLOOD) test --guard widgets hflow_ui books browser router_client app
 
 test-hflow: libs ## Test hflow_ui package
 	@$(BLOOD) test --guard hflow_ui

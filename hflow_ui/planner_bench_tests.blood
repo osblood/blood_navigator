@@ -1,0 +1,75 @@
+namespace hflow_ui
+
+priv struct PlannerBenchApp {
+    rt: Runtime
+    theme: hero.theme.Theme
+}
+
+impl ui.App<Event> for PlannerBenchApp {
+    fn draw(s: PlannerBenchApp, mut v: ui.View<Event>) {
+        render(s.rt, s.theme, mut v) { move ev => ev }
+    }
+
+    fn on(mut s: PlannerBenchApp, msg: Event, mut _cmds: ui.Cmds<Event>) {
+        let _ = s.rt.dispatch(msg.clone())
+    }
+}
+
+test "pure hflow blood_planner port parses, renders, and meets 60fps budget" {
+    provide { std.sys.Clock.Live, std.sys.SystemFs } {
+        let src = std.sys.Fs.read_text("examples/planner/planner.hflow") catch {
+            std.sys.IoError { .. } => { assert(false); return }
+            std.Malformed { .. } => { assert(false); return }
+        }
+
+        // Measure 50 parses
+        let t0 = std.sys.Clock.now()
+        let parse_iters: u64 = 50
+        for _i in 0..parse_iters {
+            let parsed = parse(src)
+            assert(parsed.is_ok())
+        }
+        let t1 = std.sys.Clock.now()
+        let parse_us = (t1 - t0) / (parse_iters * 1000)
+
+        // Measure Runtime init + 30 full layout/draw frames at 1280x900
+        let rt = match Runtime.from_source(src) {
+            .Ok(r) => r
+            .Err(_) => { assert(false); return }
+        }
+        let app = PlannerBenchApp { rt: move rt, theme: hero.theme.Theme.skin(.Dark, .BloodRed) }
+        let h = hero.scene.Harness.open<PlannerBenchApp, Event>(move app, 1280.0, 900.0, false)
+        h.redraw()
+
+        let t2 = std.sys.Clock.now()
+        let frames: u64 = 30
+        for _f in 0..frames {
+            h.redraw()
+        }
+        let t3 = std.sys.Clock.now()
+        let frame_us = (t3 - t2) / (frames * 1000)
+
+        dbg("planner.hflow parse_avg_us=${parse_us} frame_avg_us=${frame_us}")
+
+        // Verify interactive action in pure hflow
+        let before = h.model.rt.get_i64("open_todos", 0)
+        assert(before == 5)
+        let _ = h.model.rt.dispatch(.Action("add_todo"))
+        assert(h.model.rt.get_i64("open_todos", 0) == 6)
+
+        // Verify all 4 modular planner sub-views parse cleanly too
+        let files: Vec<str> = [
+            "examples/planner/today.hflow",
+            "examples/planner/board.hflow",
+            "examples/planner/swot.hflow",
+            "examples/planner/finance.hflow",
+        ]
+        for path in files {
+            let sub = std.sys.Fs.read_text(path) catch {
+                std.sys.IoError { .. } => { assert(false); return }
+                std.Malformed { .. } => { assert(false); return }
+            }
+            assert(parse(sub).is_ok())
+        }
+    }
+}

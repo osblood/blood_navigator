@@ -12,6 +12,37 @@ priv fn text_style<Msg>(mut v: ui.View<Msg>, size_pt: f32, face: u8, color: hero
     })
 }
 
+priv fn format_chart_detail(title: str, labels: Vec<str>, values: Vec<f64>) -> str {
+    let lines: Vec<str> = ["Chart: $title", ""]
+    let count = if labels.len() < values.len() { labels.len() } else { values.len() }
+    for i in 0..count {
+        let lbl = labels[i]
+        let val = std.text.show(values[i])
+        lines.push("  $lbl: $val")
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn format_kanban_detail(title: str, columns: Vec<KanbanCol>) -> str {
+    let lines: Vec<str> = ["Kanban: $title", ""]
+    for col in columns {
+        lines.push("[${col.title}] (${col.cards.len()})")
+        for card in col.cards {
+            lines.push("  - $card")
+        }
+        lines.push("")
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn format_mindmap_detail(title: str, map_lines: Vec<str>) -> str {
+    let lines: Vec<str> = ["Mindmap: $title", ""]
+    for l in map_lines {
+        lines.push(l.clone())
+    }
+    std.text.join(lines, "\n")
+}
+
 priv fn draw_search_hits<Msg: std.Clone + std.Storable>(
     lib: Library,
     t: hero.theme.Theme,
@@ -139,7 +170,12 @@ priv fn draw_catalog<Msg: std.Clone + std.Storable>(
     v.row("catalog_header", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
         v.col("catalog_titles", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
             v.text("catalog_title", "Books Library", title_st)
-            v.text("catalog_sub", "Native offline manuals, architecture specs, and interactive guides", sub_st)
+            let subtitle_text = if lib.source_path.is_empty() {
+                "Native offline manuals, architecture specs, and interactive guides"
+            } else {
+                "Collection: ${lib.source_path}"
+            }
+            v.text("catalog_sub", subtitle_text, sub_st)
         }
         hero.chip(mut v, "catalog_count", "${lib.books.len()} books", t, hero.Chip {
             color: .Accent
@@ -230,24 +266,37 @@ priv fn draw_block<Msg: std.Clone + std.Storable>(
     block: Block,
     bi: u64,
     compact: bool,
+    font_scale: f32,
+    active_section: Option<str>,
     chart_state: hero.ChartState,
     t: hero.theme.Theme,
     mut v: ui.View<Msg>,
     send: (move BookEvent) -> Msg,
 ) {
-    let body_size = if compact { t.font_sm } else { t.font_md }
+    let base_body = if compact { t.font_sm } else { t.font_md }
+    let body_size = base_body * font_scale
     let body_lh = body_size * (if compact { 1.4 } else { t.line_height })
     let body_st = text_style(mut v, body_size, ui.FACE_REGULAR, t.foreground, body_lh)
-    let bold_st = text_style(mut v, t.font_sm, ui.FACE_SEMIBOLD, t.foreground, t.font_sm * 1.4)
-    let muted_st = text_style(mut v, t.font_xs, ui.FACE_MEDIUM, t.muted, t.font_xs * 1.4)
-    let mono_st = text_style(mut v, t.font_sm, ui.FACE_MONO, t.foreground, t.font_sm * 1.45)
+    let bold_st = text_style(mut v, t.font_sm * font_scale, ui.FACE_SEMIBOLD, t.foreground, t.font_sm * font_scale * 1.4)
+    let muted_st = text_style(mut v, t.font_xs * font_scale, ui.FACE_MEDIUM, t.muted, t.font_xs * font_scale * 1.4)
+    let mono_st = text_style(mut v, t.font_sm * font_scale, ui.FACE_MONO, t.foreground, t.font_sm * font_scale * 1.45)
 
     match block {
         .Heading { level, text } => {
-            hero.typography(mut v, "blk_h_$bi", t, hero.Typography {
-                title: text.clone()
-                level: heading_level(level)
-            })
+            let is_active = match active_section {
+                .Some(sec) => sec == text
+                .None => false
+            }
+            v.row("blk_h_row_$bi", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                let h_typo = hero.Typography {
+                    title: text.clone()
+                    level: heading_level(level)
+                }
+                hero.typography(mut v, "blk_h_$bi", t, h_typo)
+                if is_active {
+                    hero.chip(mut v, "blk_h_active_$bi", "Active Section", t, hero.Chip { color: .Accent, size: .Sm })
+                }
+            }
         }
         .Paragraph { text } => {
             v.text("blk_p_$bi", text, body_st)
@@ -256,14 +305,17 @@ priv fn draw_block<Msg: std.Clone + std.Storable>(
             let (color, icon) = match kind {
                 .Note => (hero.core.Color.Accent, hero.theme.IconName.Info)
                 .Tip => (hero.core.Color.Success, hero.theme.IconName.Sparkles)
+                .Important => (hero.core.Color.Accent, hero.theme.IconName.Bookmark)
                 .Warning => (hero.core.Color.Warning, hero.theme.IconName.TriangleAlert)
+                .Caution => (hero.core.Color.Danger, hero.theme.IconName.OctagonAlert)
             }
-            hero.alert(mut v, "blk_callout_$bi", t, hero.Alert {
+            let alert_spec = hero.Alert {
                 title: title.clone()
                 description: body.clone()
                 color: color
                 icon: .Some(icon)
-            }, .None)
+            }
+            hero.alert(mut v, "blk_callout_$bi", t, alert_spec, .None)
         }
         .CodeBlock { lang, code } => {
             hero.surface(mut v, "blk_code_$bi", t, .Tertiary, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
@@ -283,6 +335,16 @@ priv fn draw_block<Msg: std.Clone + std.Storable>(
                 }
             }
         }
+        .OrderedList { items } => {
+            v.col("blk_ordered_$bi", ui.Box { w: .Fill, gap: if compact { 4.0 } else { 6.0 } }) { mut v =>
+                for ii in 0..items.len() {
+                    v.row("blk_ord_${bi}_$ii", ui.Box { w: .Fill, align: .Start, gap: 8.0 }) { mut v =>
+                        v.text("blk_ord_num_${bi}_$ii", "${ii + 1}.", bold_st)
+                        v.text("blk_ord_txt_${bi}_$ii", items[ii], body_st)
+                    }
+                }
+            }
+        }
         .TaskList { items } => {
             v.col("blk_tasks_$bi", ui.Box { w: .Fill, gap: if compact { 4.0 } else { 8.0 } }) { mut v =>
                 for ii in 0..items.len() {
@@ -296,6 +358,17 @@ priv fn draw_block<Msg: std.Clone + std.Storable>(
                         hero.Choice { color: .Success, size: if compact { .Sm } else { .Md } },
                         send(BookEvent.ToggleTask { block_index: bi, item_index: ii }),
                     )
+                }
+            }
+        }
+        .DefinitionList { pairs } => {
+            hero.surface(mut v, "blk_def_$bi", t, .Secondary, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+                for pi in 0..pairs.len() {
+                    let pair = pairs[pi]
+                    v.col("blk_def_item_${bi}_$pi", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                        v.text("blk_def_term_${bi}_$pi", pair.key, bold_st)
+                        v.text("blk_def_val_${bi}_$pi", pair.value, body_st)
+                    }
                 }
             }
         }
@@ -337,6 +410,7 @@ priv fn draw_block<Msg: std.Clone + std.Storable>(
             }
         }
         .MetricChart { title, labels, values } => {
+            let detail = format_chart_detail(title, labels, values)
             let cats: Vec<str> = []
             for l in labels {
                 cats.push(l.clone())
@@ -349,25 +423,190 @@ priv fn draw_block<Msg: std.Clone + std.Storable>(
                 hero.ChartSeries { label: title.clone(), values: move vals }
             ]
             let data = hero.ChartData.new(move cats, move series, .Decimal)
-            hero.bar_chart(
-                mut v,
-                "blk_chart_$bi",
-                title,
-                data,
-                chart_state,
-                t,
-                hero.Chart {
-                    stretch: true
-                    height: if compact { 180.0 } else { 220.0 }
-                    legend: false
-                    values: true
-                    animate: false
-                },
-                { ev => send(BookEvent.ChartAction { event: ev }) },
-            )
+            hero.surface(mut v, "blk_chart_wrap_$bi", t, .Secondary, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(12.0, 10.0) }) { mut v =>
+                v.row("blk_chart_hdr_$bi", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                    v.text("blk_chart_title_$bi", title, bold_st)
+                    hero.button(
+                        mut v,
+                        "inspect_blk_$bi",
+                        "Inspect",
+                        t,
+                        hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ZoomIn) },
+                        send(BookEvent.OpenLightbox { title: title.clone(), detail: detail.clone() }),
+                    )
+                }
+                hero.bar_chart(
+                    mut v,
+                    "blk_chart_$bi",
+                    title,
+                    data,
+                    chart_state,
+                    t,
+                    hero.Chart {
+                        stretch: true
+                        height: if compact { 180.0 } else { 220.0 }
+                        legend: false
+                        values: true
+                        animate: false
+                    },
+                    { ev => send(BookEvent.ChartAction { event: ev }) },
+                )
+            }
+        }
+        .KanbanBlock { title, columns } => {
+            let detail = format_kanban_detail(title, columns)
+            hero.surface(mut v, "blk_kanban_$bi", t, .Secondary, ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
+                v.row("blk_kanban_hdr_$bi", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                    v.text("blk_kanban_title_$bi", title, bold_st)
+                    hero.button(
+                        mut v,
+                        "inspect_blk_$bi",
+                        "Inspect",
+                        t,
+                        hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ZoomIn) },
+                        send(BookEvent.OpenLightbox { title: title.clone(), detail: detail.clone() }),
+                    )
+                }
+                v.row("blk_kanban_cols_$bi", ui.Box { w: .Fill, align: .Start, gap: 10.0 }) { mut v =>
+                    for ci in 0..columns.len() {
+                        let col = columns[ci]
+                        hero.surface(mut v, "blk_kcol_${bi}_$ci", t, .Default, ui.Box { w: .Fill, gap: 6.0, pad: ui.Insets.xy(10.0, 8.0) }) { mut v =>
+                            v.text("blk_kcol_t_${bi}_$ci", "${col.title} (${col.cards.len()})", bold_st)
+                            hero.separator(mut v, "blk_kcol_s_${bi}_$ci", .Horizontal, t)
+                            for cdi in 0..col.cards.len() {
+                                v.text("blk_kcard_${bi}_${ci}_$cdi", "• ${col.cards[cdi]}", body_st)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .MindmapBlock { title, lines } => {
+            let detail = format_mindmap_detail(title, lines)
+            hero.surface(mut v, "blk_mindmap_$bi", t, .Secondary, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
+                v.row("blk_mm_hdr_$bi", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                    v.text("blk_mm_title_$bi", title, bold_st)
+                    hero.button(
+                        mut v,
+                        "inspect_blk_$bi",
+                        "Inspect",
+                        t,
+                        hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ZoomIn) },
+                        send(BookEvent.OpenLightbox { title: title.clone(), detail: detail.clone() }),
+                    )
+                }
+                for li in 0..lines.len() {
+                    v.text("blk_mm_line_${bi}_$li", lines[li], mono_st)
+                }
+            }
+        }
+        .FootnoteList { notes } => {
+            v.col("blk_fn_$bi", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                hero.separator(mut v, "blk_fn_sep_$bi", .Horizontal, t)
+                v.text("blk_fn_hdr_$bi", "Footnotes", muted_st)
+                for ni in 0..notes.len() {
+                    v.text("blk_fn_item_${bi}_$ni", notes[ni], muted_st)
+                }
+            }
         }
         .Divider => {
             hero.separator(mut v, "blk_div_$bi", .Horizontal, t)
+        }
+    }
+}
+
+priv fn draw_reader_rail<Msg: std.Clone + std.Storable>(
+    lib: Library,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    send: (move BookEvent) -> Msg,
+) {
+    let book = lib.books[lib.selected_book]
+    let headings = lib.current_headings()
+    let rail_title_st = text_style(mut v, t.font_md, ui.FACE_SEMIBOLD, t.foreground, t.font_md * 1.3)
+    let rail_sub_st = text_style(mut v, t.font_xs, ui.FACE_REGULAR, t.muted, t.font_xs * 1.4)
+    let rail_sec_st = text_style(mut v, t.font_xs, ui.FACE_SEMIBOLD, t.muted, t.font_xs * 1.4)
+
+    hero.surface(mut v, "reader_rail", t, .Secondary, ui.Box { w: .Fixed(260.0), h: .Fill, gap: 10.0, pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
+        hero.button(
+            mut v,
+            "reader_back",
+            "Back to Library",
+            t,
+            hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ArrowLeft), full_width: true },
+            send(BookEvent.BackToCatalog),
+        )
+        hero.separator(mut v, "rail_sep_1", .Horizontal, t)
+        v.col("rail_book_info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+            v.text("rail_book_title", book.title, rail_title_st)
+            v.text("rail_book_meta", "${book.author} · v${book.version}", rail_sub_st)
+        }
+        hero.separator(mut v, "rail_sep_2", .Horizontal, t)
+        v.scroll("rail_chapters_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
+            v.text("rail_ch_hdr", "CHAPTERS (${book.chapters.len()})", rail_sec_st)
+            for ci in 0..book.chapters.len() {
+                let c = book.chapters[ci]
+                let active = ci == lib.selected_chapter
+                let visited = lib.is_chapter_visited(book.id, c.id)
+                let icon: Option<hero.theme.IconName> = if visited { .Some(.Check) } else { .Some(.BookOpen) }
+                hero.button(
+                    mut v,
+                    "chapter_btn_$ci",
+                    "${c.number}. ${c.title}",
+                    t,
+                    hero.Button {
+                        variant: if active { .Primary } else { .Ghost }
+                        size: .Sm
+                        icon: icon
+                        full_width: true
+                    },
+                    send(BookEvent.SelectChapter { chapter_index: ci }),
+                )
+            }
+            if !headings.is_empty() {
+                hero.separator(mut v, "rail_sep_toc", .Horizontal, t)
+                v.text("rail_toc_hdr", "ON THIS PAGE (${headings.len()})", rail_sec_st)
+                for hi in 0..headings.len() {
+                    let htxt = headings[hi]
+                    let sec_active = match lib.active_section {
+                        .Some(cur) => cur == htxt
+                        .None => false
+                    }
+                    hero.button(
+                        mut v,
+                        "toc_sec_$hi",
+                        htxt,
+                        t,
+                        hero.Button {
+                            variant: if sec_active { .Secondary } else { .Ghost }
+                            size: .Sm
+                            full_width: true
+                        },
+                        send(BookEvent.SelectSection { heading: htxt.clone() }),
+                    )
+                }
+            }
+            hero.separator(mut v, "rail_sep_3", .Horizontal, t)
+            v.text("rail_bm_hdr", "BOOKMARKS (${lib.bookmarks.len()})", rail_sec_st)
+            if lib.bookmarks.is_empty() {
+                v.text("rail_bm_empty", "No bookmarks saved yet.", rail_sub_st)
+            } else {
+                for bmi in 0..lib.bookmarks.len() {
+                    let bm = lib.bookmarks[bmi]
+                    let target_book = find_book_index(lib, bm.book_id)
+                    hero.button(
+                        mut v,
+                        "bookmark_btn_$bmi",
+                        bm.chapter_title,
+                        t,
+                        hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Bookmark), full_width: true },
+                        send(BookEvent.JumpToHit {
+                            book_index: target_book
+                            chapter_index: bm.chapter_index
+                        }),
+                    )
+                }
+            }
         }
     }
 }
@@ -390,76 +629,15 @@ priv fn draw_reader<Msg: std.Clone + std.Storable>(
     let ch = book.chapters[lib.selected_chapter]
     let bookmarked = lib.is_bookmarked(book.id, ch.id)
 
-    let rail_title_st = text_style(mut v, t.font_md, ui.FACE_SEMIBOLD, t.foreground, t.font_md * 1.3)
     let rail_sub_st = text_style(mut v, t.font_xs, ui.FACE_REGULAR, t.muted, t.font_xs * 1.4)
-    let rail_sec_st = text_style(mut v, t.font_xs, ui.FACE_SEMIBOLD, t.muted, t.font_xs * 1.4)
     let eyebrow_st = text_style(mut v, t.font_xs, ui.FACE_SEMIBOLD, t.accent, t.font_xs * 1.4)
 
     v.row("reader_split", ui.Box { w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
-        // Left Outline Rail
-        hero.surface(mut v, "reader_rail", t, .Secondary, ui.Box { w: .Fixed(260.0), h: .Fill, gap: 10.0, pad: ui.Insets.xy(12.0, 12.0) }) { mut v =>
-            hero.button(
-                mut v,
-                "reader_back",
-                "Back to Library",
-                t,
-                hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ArrowLeft), full_width: true },
-                send(BookEvent.BackToCatalog),
-            )
-            hero.separator(mut v, "rail_sep_1", .Horizontal, t)
-            v.col("rail_book_info", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                v.text("rail_book_title", book.title, rail_title_st)
-                v.text("rail_book_meta", "${book.author} · v${book.version}", rail_sub_st)
-            }
-            hero.separator(mut v, "rail_sep_2", .Horizontal, t)
-            v.text("rail_ch_hdr", "CHAPTERS (${book.chapters.len()})", rail_sec_st)
-            v.scroll("rail_chapters_scroll", ui.Box { w: .Fill, h: .Fill, gap: 4.0 }) { mut v =>
-                for ci in 0..book.chapters.len() {
-                    let c = book.chapters[ci]
-                    let active = ci == lib.selected_chapter
-                    let visited = lib.is_chapter_visited(book.id, c.id)
-                    let icon: Option<hero.theme.IconName> = if visited { .Some(.Check) } else { .Some(.BookOpen) }
-                    hero.button(
-                        mut v,
-                        "chapter_btn_$ci",
-                        "${c.number}. ${c.title}",
-                        t,
-                        hero.Button {
-                            variant: if active { .Primary } else { .Ghost }
-                            size: .Sm
-                            icon: icon
-                            full_width: true
-                        },
-                        send(BookEvent.SelectChapter { chapter_index: ci }),
-                    )
-                }
-                hero.separator(mut v, "rail_sep_3", .Horizontal, t)
-                v.text("rail_bm_hdr", "BOOKMARKS (${lib.bookmarks.len()})", rail_sec_st)
-                if lib.bookmarks.is_empty() {
-                    v.text("rail_bm_empty", "No bookmarks saved yet.", rail_sub_st)
-                } else {
-                    for bmi in 0..lib.bookmarks.len() {
-                        let bm = lib.bookmarks[bmi]
-                        let target_book = find_book_index(lib, bm.book_id)
-                        hero.button(
-                            mut v,
-                            "bookmark_btn_$bmi",
-                            bm.chapter_title,
-                            t,
-                            hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Bookmark), full_width: true },
-                            send(BookEvent.JumpToHit {
-                                book_index: target_book
-                                chapter_index: bm.chapter_index
-                            }),
-                        )
-                    }
-                }
-            }
-        }
+        draw_reader_rail(lib, t, mut v, send)
 
         // Main Reading Pane
         v.col("reader_main", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
-            // Top bar: breadcrumbs + density + bookmark
+            // Top bar: breadcrumbs + font size + density + bookmark
             v.row("reader_topbar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
                 let crumbs: Vec<hero.Item> = [
                     hero.Item { key: "crumb_lib", label: "Library" }
@@ -474,6 +652,18 @@ priv fn draw_reader<Msg: std.Clone + std.Storable>(
                     }
                 }
                 v.row("reader_actions", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    hero.button(
+                        mut v,
+                        "reader_font_size",
+                        "Text: ${lib.font_size_label()}",
+                        t,
+                        hero.Button {
+                            variant: .Secondary
+                            size: .Sm
+                            icon: .Some(.Type)
+                        },
+                        send(BookEvent.CycleFontScale),
+                    )
                     hero.toggle_button(
                         mut v,
                         "reader_density",
@@ -514,7 +704,17 @@ priv fn draw_reader<Msg: std.Clone + std.Storable>(
                 }
                 hero.typography(mut v, "reader_ch_title", t, ch_typo)
                 for bi in 0..ch.blocks.len() {
-                    draw_block(ch.blocks[bi], bi, lib.compact_density, lib.chart_state, t, mut v, send)
+                    draw_block(
+                        ch.blocks[bi],
+                        bi,
+                        lib.compact_density,
+                        lib.font_scale,
+                        lib.active_section,
+                        lib.chart_state,
+                        t,
+                        mut v,
+                        send,
+                    )
                 }
             }
 
@@ -554,6 +754,37 @@ priv fn draw_reader<Msg: std.Clone + std.Storable>(
     }
 }
 
+priv fn draw_lightbox<Msg: std.Clone + std.Storable>(
+    lb: LightboxState,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    send: (move BookEvent) -> Msg,
+) {
+    let mono_st = text_style(mut v, t.font_sm, ui.FACE_MONO, t.foreground, t.font_sm * 1.5)
+    hero.modal(
+        mut v,
+        "books_lightbox",
+        lb.title,
+        t,
+        hero.Panel { width: 620.0, header_icon: .Some(.ZoomIn) },
+        send(BookEvent.CloseLightbox),
+    ) { mut v =>
+        hero.surface(mut v, "lightbox_body", t, .Tertiary, ui.Box { w: .Fill, pad: ui.Insets.xy(14.0, 12.0) }) { mut v =>
+            v.text("lightbox_detail", lb.detail, mono_st)
+        }
+        v.row("lightbox_footer", ui.Box { w: .Fill, justify: .End }) { mut v =>
+            hero.button(
+                mut v,
+                "lightbox_close",
+                "Close",
+                t,
+                hero.Button { variant: .Primary, size: .Sm },
+                send(BookEvent.CloseLightbox),
+            )
+        }
+    }
+}
+
 priv fn find_book_index(lib: Library, book_id: str) -> u64 {
     for i in 0..lib.books.len() {
         if lib.books[i].id == book_id {
@@ -563,17 +794,22 @@ priv fn find_book_index(lib: Library, book_id: str) -> u64 {
     0
 }
 
-/// Render the Books Library (Catalog or Split Reader) into a BloodHeroUI view.
+/// Render the Books Library (Catalog or Split Reader, plus optional Figure Lightbox modal).
 pub fn draw<Msg: std.Clone + std.Storable>(
     lib: Library,
     t: hero.theme.Theme,
     mut v: ui.View<Msg>,
     send: (move BookEvent) -> Msg,
 ) {
-    v.col("books_root", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
-        match lib.mode {
-            .Catalog => draw_catalog(lib, t, mut v, send)
-            .Reader => draw_reader(lib, t, mut v, send)
+    v.stack("books_layer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("books_root", ui.Box { w: .Fill, h: .Fill, gap: 14.0, pad: ui.Insets.xy(16.0, 14.0) }) { mut v =>
+            match lib.mode {
+                .Catalog => draw_catalog(lib, t, mut v, send)
+                .Reader => draw_reader(lib, t, mut v, send)
+            }
+        }
+        if lib.lightbox is .Some(lb) {
+            draw_lightbox(lb, t, mut v, send)
         }
     }
 }

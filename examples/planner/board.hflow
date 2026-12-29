@@ -1,0 +1,21 @@
+// Blood Planner — Board & Deliverables View
+view "Blood Planner · Board" {
+    state filter = ""
+
+    action refresh_board {
+        toast "Board refreshed from blood_planner"
+        rpc "blood_planner.board.get"
+    }
+
+    page {
+        col(gap: 16) {
+            row(gap: 10) {
+                typography(text: "Project Board", role: "title")
+                chip(label: "Kanban", color: "accent")
+                button(key: "brd_ref", label: "Refresh", icon: "refresh", color: "default", on_press: "refresh_board")
+            }
+            filter_bar(key: "brd_filter")
+            board(key: "brd_kanban")
+        }
+    }
+}

@@ -1,0 +1,215 @@
+/// Desktop capture and replay settings.
+namespace hero.capture
+
+/// Logical viewport in points before backing-scale multiplication.
+@derive(Copy, Eq)
+pub struct Size {
+    /// Width in points, default 1200.
+    pub width: u64 = 1200
+    /// Height in points, default 800.
+    pub height: u64 = 800
+}
+
+/// Common gallery and example arguments. Any output option selects an offscreen surface.
+pub struct Options {
+    /// Registered scene identifier. Initially empty.
+    pub scene: str = ""
+    /// Print names without opening a window. Default false.
+    pub list: bool = false
+    /// Print supported arguments. Default false.
+    pub help: bool = false
+    /// Dark appearance. Default false.
+    pub dark: bool = false
+    /// Requested theme preset. Native apps start on the reference blue unless explicitly overridden.
+    pub accent: hero.theme.Preset = .Default
+    /// Override the default logical size. Absent by default.
+    pub size: Option<Size> = .None
+    /// Backing scale, default 1.
+    pub scale: u64 = 1
+    /// Motion preference. Full unless explicitly overridden.
+    pub motion: ui.MotionPref = .Full
+    /// Final still image. Empty by default.
+    pub snap: str = ""
+    /// Ordered JSON input script. Empty by default.
+    pub script: str = ""
+    /// PNG sequence directory. Empty by default.
+    pub out: str = ""
+    /// Contact strip at 0, 25, 50 and 100 percent. Empty by default.
+    pub strip: str = ""
+    /// MP4 output through FFmpeg. Empty by default.
+    pub video: str = ""
+    /// JSON frame measurements. Empty by default.
+    pub trace: str = ""
+    /// Hash the final RGBA bytes after each timed sample. Requires a trace, default false.
+    pub trace_pixels: bool = false
+    /// Deterministic clock frequency, default 60 Hz.
+    pub fps: u64 = 60
+    /// Number of frames, default 1.
+    pub frames: u64 = 1
+    /// Force a measured redraw on each timestamp. Default false.
+    pub redraw: bool = false
+}
+
+/// Invalid input, missing dependency or failed render with a CLI-safe description.
+@derive(Show)
+pub struct Error {
+    /// What failed and which option or resource was involved.
+    pub message: str
+}
+
+/// Print the portable CLI syntax to standard output.
+pub fn usage() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    std.sys.Stdio.write_out("--list-scenes | --scene NAME [--theme light|dark] [--accent blood-red|default-blue|emerald|rose|amber|violet|cyan] [--size WxH] [--scale 1|2] [--motion full|reduced|instant]\n[--snap FILE.png] [--fps 60|120] [--frames N] [--script FILE.json] [--out DIR] [--strip FILE.png] [--video FILE.mp4] [--trace FILE.json [--trace-pixels]] [--redraw]\n")?
+}
+
+priv fn number(value: str, max: u64) -> u64 fails { Error } {
+    let n = std.num.parse_u64(value) ?? 0
+    if n < 1 || n > max { fail Error { message: "Expected 1..$max, received $value" } }
+    n
+}
+
+priv fn path_at(o: Options, index: u64) -> str {
+    match index {
+        0 => o.snap.clone()
+        1 => o.strip.clone()
+        2 => o.trace.clone()
+        3 => o.video.clone()
+        4 => o.script.clone()
+        _ => o.out.clone()
+    }
+}
+
+priv fn same_output(a: str, b: str) -> bool {
+    if std.path.host_flavor() == .Windows || std.os.target() == .MacOs { std.text.eq_ignore_ascii_case(a, b) }
+    else { a == b }
+}
+
+priv fn frame_output(path: str, directory: str, count: u64) -> bool {
+    if directory.is_empty() || path.is_empty() { return false }
+    let flavor = std.path.host_flavor()
+    let .Some(dir) = std.path.parent_view_in(flavor, path) else { return false }
+    let .Some(name) = std.path.file_name_view_in(flavor, path) else { return false }
+    if !same_output(directory, dir) || name.len() != 16 { return false }
+    for i in 0..name.len() { if name.byte(i) >= 128 { return false } }
+    let index = std.num.parse_u64(name[6..12]) ?? count
+    index < count && same_output(name[0..6], "frame-") && same_output(name[12..16], ".png")
+}
+
+priv fn check_paths(paths: [str], count: u64) fails { Error } {
+    for i in 0..6 {
+        let path = paths[i]
+        if path.is_empty() { continue }
+        for j in i + 1..6 {
+            if same_output(path, paths[j]) { fail Error { message: "Input and output paths must be distinct" } }
+        }
+        if i < 5 && frame_output(path, paths[5], count) {
+            fail Error { message: "A capture path conflicts with the generated frame sequence" }
+        }
+    }
+}
+
+// Resolve existing symlinks before the first write. Compare existing files by
+// filesystem identity as well, so two names for the same file cannot collide.
+priv fn validate_targets(o: Options) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let paths = Vec.with_capacity<str>(6)
+    let ids = Vec.with_capacity<std.sys.FileId>(6)
+    for i in 0..6 {
+        let path = path_at(o, i)
+        if path.is_empty() { paths.push("")
+            continue }
+        let real = std.sys.Fs.resolve(path)?
+        if std.sys.Fs.exists(real)? {
+            let stat = std.sys.Fs.stat(real)?
+            if stat.file_id() is .Some(id) {
+                for other in ids {
+                    if other == id { fail Error { message: "Input and output files must be distinct" } }
+                }
+                ids.push(id)
+            }
+        }
+        paths.push(move real)
+    }
+    check_paths(paths.view_of(), o.frames)?
+}
+
+/// Validate every argument before opening a window or creating files.
+pub fn Options.parse(args: [str], default_scene: str) -> Options fails { Error } {
+    let o = Options { scene: default_scene.clone() }
+    let i: u64 = 0
+    while i < args.len() {
+        let flag = args[i]
+        i += 1
+        if flag == "--list-scenes" { o.list = true
+            continue }
+        if flag == "--help" || flag == "-h" { o.help = true
+            continue }
+        if flag == "--trace-pixels" { o.trace_pixels = true
+            continue }
+        if flag == "--redraw" { o.redraw = true
+            continue }
+        if !flag.starts_with("-") { continue }
+        if i >= args.len() || args[i].is_empty() || args[i].starts_with("--") { fail Error { message: "Missing argument after $flag" } }
+        let value = args[i]
+        i += 1
+        match flag {
+            "--scene" => o.scene = value.clone()
+            "--accent" => {
+                let .Some(skin) = hero.theme.Preset.parse(value) else { fail Error { message: "Unknown accent preset: $value" } }
+                o.accent = skin
+            }
+            "--theme" => {
+                if value != "dark" && value != "light" { fail Error { message: "Expected --theme dark or light" } }
+                o.dark = value == "dark"
+            }
+            "--motion" => o.motion = match value {
+                "full" => .Full, "reduced" => .Reduced, "instant" => .Instant
+                _ => fail Error { message: "Expected --motion full, reduced or instant" }
+            }
+            "--size" => {
+                let dimensions = value.split("x")
+                if dimensions.len() != 2 { fail Error { message: "Expected --size WxH" } }
+                o.size = .Some(Size { width: number(dimensions[0], 8192)?, height: number(dimensions[1], 8192)? })
+            }
+            "--scale" => o.scale = number(value, 2)?
+            "--frames" => o.frames = number(value, 216000)?
+            "--fps" => {
+                o.fps = number(value, 120)?
+                if o.fps != 60 && o.fps != 120 { fail Error { message: "Expected --fps 60 or 120" } }
+            }
+            "--snap" => o.snap = value.clone()
+            "--out" => o.out = value.clone()
+            "--video" => o.video = value.clone()
+            "--strip" => o.strip = value.clone()
+            "--script" => o.script = value.clone()
+            "--trace" => o.trace = value.clone()
+            "--books" | "--book" => ()
+            _ => fail Error { message: "Unknown argument $flag" }
+        }
+    }
+    if o.trace_pixels && o.trace.is_empty() { fail Error { message: "--trace-pixels requires --trace" } }
+    let paths = Vec.with_capacity<str>(6)
+    for i in 0..6 {
+        let value = path_at(o, i)
+        if value.is_empty() { paths.push("") } else { paths.push(std.path.normalize(value)) }
+    }
+    check_paths(paths.view_of(), o.frames)?
+    if o.frames > 1 && !o.offscreen() { fail Error { message: "--frames requires an output option" } }
+    if !o.script.is_empty() && !o.offscreen() { fail Error { message: "--script requires an output option" } }
+    if !o.video.is_empty() && !o.video.ends_with(".mp4") { fail Error { message: "Expected an MP4 file" } }
+    if o.video.starts_with("-") || o.video.contains("://") ||
+        (o.video.contains(":") && !(std.path.host_flavor() == .Windows && std.path.is_fully_qualified_win(o.video))) {
+        fail Error { message: "Video output must be a local MP4 path" }
+    }
+    move o
+}
+
+/// True when a render or measurement target has been selected.
+pub fn Options.offscreen(o: Options) -> bool {
+    !(o.snap.is_empty() && o.out.is_empty() && o.strip.is_empty() && o.video.is_empty() && o.trace.is_empty())
+}
+
+/// Leading titlebar space for Blood's full-content macOS windows. Offscreen surfaces have no window controls.
+pub fn Options.control_area(o: Options) -> ui.Size {
+    if std.os.target() == .MacOs && !o.offscreen() { ui.Size { w: 70.0, h: 30.0 } }
+    else { ui.Size { w: 0.0, h: 0.0 } }
+}

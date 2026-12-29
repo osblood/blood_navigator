@@ -1,0 +1,11 @@
+Package {
+    name: "hero.capture"
+    version: "0.2.0"
+    caps: [.Env, .Fs, .Process, .Stdio]
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "image", source: .Blood }
+        Dep { name: "hero.scene" }
+        Dep { name: "hero.theme" }
+    ]
+}

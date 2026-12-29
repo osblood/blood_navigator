@@ -1,0 +1,204 @@
+namespace widgets
+
+@derive(Eq, Show)
+priv enum FileManagerTestMsg {
+    Fm { ev: FileManagerEvent }
+}
+
+priv struct FileManagerTestModel {
+    theme: hero.theme.Theme
+    fm: FileManagerState
+    effects: Vec<FileManagerEffect>
+}
+
+priv fn FileManagerTestModel.new(dark: bool) -> FileManagerTestModel {
+    FileManagerTestModel {
+        theme: if dark { hero.theme.Theme.dark() } else { hero.theme.Theme.light() }
+        fm: FileManagerState.sample()
+        effects: []
+    }
+}
+
+impl ui.App<FileManagerTestMsg> for FileManagerTestModel {
+    fn draw(s: FileManagerTestModel, mut v: ui.View<FileManagerTestMsg>) {
+        hero.page(mut v, "page", s.theme) { mut v =>
+            v.col("root", ui.Box { w: .Fill, pad: ui.Insets.all(16.0), gap: 12.0 }) { mut v =>
+                file_manager(mut v, "fm", s.fm, s.theme) { move ev => .Fm { ev: move ev } }
+            }
+        }
+    }
+
+    fn on(mut s: FileManagerTestModel, msg: FileManagerTestMsg, mut _cmds: ui.Cmds<FileManagerTestMsg>) {
+        match msg {
+            .Fm { ev } => {
+                let effs = s.fm.apply(ev.clone())
+                for i in 0..effs.len() {
+                    s.effects.push(effs[i].clone())
+                }
+            }
+        }
+    }
+}
+
+priv fn fm_harness(dark: bool) -> hero.scene.Harness<FileManagerTestModel, FileManagerTestMsg> {
+    let model = FileManagerTestModel.new(dark)
+    let h = hero.scene.Harness.open<FileManagerTestModel, FileManagerTestMsg>(move model, 1280.0, 960.0, dark)
+    h.redraw()
+    move h
+}
+
+test "file_manager: classify_file_kind maps extensions and directories" {
+    assert classify_file_kind("docs", true) == .Folder
+    assert classify_file_kind("proposal.docx", false) == .OfficeDoc
+    assert classify_file_kind("BUDGET.XLSX", false) == .OfficeDoc
+    assert classify_file_kind("roadmap.pptx", false) == .OfficeDoc
+    assert classify_file_kind("README.md", false) == .Markdown
+    assert classify_file_kind("business_dashboard.hflow", false) == .Hflow
+    assert classify_file_kind("landing.html", false) == .Html
+    assert classify_file_kind("index.htm", false) == .Html
+    assert classify_file_kind("main.blood", false) == .Code
+    assert classify_file_kind("lib.rs", false) == .Code
+    assert classify_file_kind("hero_repo.toml", false) == .Code
+    assert classify_file_kind("config.json", false) == .Code
+    assert classify_file_kind("archive.tar.gz", false) == .Other
+}
+
+test "file_manager: renders in dark and light themes and switches List/Grid" {
+    let h_dark = fm_harness(true)
+    assert h_dark.find("page/root/fm/fm_toolbar").is_some()
+    assert h_dark.find("page/root/fm/fm_body/fm_items/fm_list_hdr").is_some()
+    assert h_dark.model.fm.view_mode == .List
+
+    assert h_dark.click("page/root/fm/fm_toolbar/fm_actions/fm_view_grid")
+    h_dark.redraw()
+    assert h_dark.model.fm.view_mode == .Grid
+    assert h_dark.find("page/root/fm/fm_body/fm_items/fm_grid_row_0/fm_card_0").is_some()
+
+    assert h_dark.click("page/root/fm/fm_toolbar/fm_actions/fm_view_list")
+    h_dark.redraw()
+    assert h_dark.model.fm.view_mode == .List
+
+    let h_light = fm_harness(false)
+    assert h_light.find("page/root/fm/fm_toolbar").is_some()
+}
+
+test "file_manager: directory navigation enter folder, GoUp, GoBack, GoHome" {
+    let h = fm_harness(true)
+    assert h.model.fm.cwd == "/home/builder/hero/code"
+
+    // Enter docs/
+    let _ = h.model.fm.apply(.OpenItem { path: "/home/builder/hero/code/docs" })
+    h.redraw()
+    assert h.model.fm.cwd == "/home/builder/hero/code/docs"
+    assert h.model.fm.back_stack.len() == 1
+    assert h.model.fm.visible_entries().len() == 3
+
+    // Enter nested docs/diagrams/
+    let _ = h.model.fm.apply(.NavigateDir { path: "/home/builder/hero/code/docs/diagrams" })
+    h.redraw()
+    assert h.model.fm.cwd == "/home/builder/hero/code/docs/diagrams"
+    assert h.model.fm.visible_entries().len() == 1
+
+    // Click Up button -> back to docs/
+    assert h.click("page/root/fm/fm_toolbar/fm_nav/fm_up")
+    h.redraw()
+    assert h.model.fm.cwd == "/home/builder/hero/code/docs"
+
+    // Click Back button -> returns to docs/diagrams/
+    assert h.click("page/root/fm/fm_toolbar/fm_nav/fm_back")
+    h.redraw()
+    assert h.model.fm.cwd == "/home/builder/hero/code/docs/diagrams"
+
+    // Click Home button -> returns to /home/builder/hero/code
+    assert h.click("page/root/fm/fm_toolbar/fm_nav/fm_home")
+    h.redraw()
+    assert h.model.fm.cwd == "/home/builder/hero/code"
+}
+
+test "file_manager: filtering narrows visible items and shows empty state" {
+    let h = fm_harness(true)
+    let _ = h.model.fm.apply(.FilterChanged { query: "proposal" })
+    h.redraw()
+    assert h.model.fm.visible_entries().len() == 1
+    assert h.model.fm.visible_entries()[0].name == "proposal.docx"
+
+    let _ = h.model.fm.apply(.FilterChanged { query: "nonexistent_xyz" })
+    h.redraw()
+    assert h.model.fm.visible_entries().is_empty()
+    assert h.find("page/root/fm/fm_body/fm_items/fm_empty").is_some()
+}
+
+test "file_manager: context menu via button triggers OpenAsBook, OpenInOffice, OpenInMarkdown" {
+    let h = fm_harness(true)
+    // Visible index 0 is docs (BookDir)
+    assert h.click("page/root/fm/fm_body/fm_items/fm_row_0/fm_menu_btn_0")
+    h.redraw()
+    assert h.model.fm.context_menu_path == .Some("/home/builder/hero/code/docs")
+    assert h.find("page/root/fm/fm_body/fm_ctx_menu/fm_ctx_open_book").is_some()
+
+    // Click "Open in Books Reader"
+    assert h.click("page/root/fm/fm_body/fm_ctx_menu/fm_ctx_open_book")
+    h.redraw()
+    assert h.model.fm.context_menu_path.is_none()
+    assert h.model.effects.len() == 1
+    assert h.model.effects[0] == .OpenAsBook { path: "/home/builder/hero/code/docs" }
+
+    // Open context menu for proposal.docx (index 3: docs, blood_navigator_specs, projects, proposal.docx)
+    assert h.click("page/root/fm/fm_body/fm_items/fm_row_3/fm_menu_btn_3")
+    h.redraw()
+    assert h.find("page/root/fm/fm_body/fm_ctx_menu/fm_ctx_open_office").is_some()
+    assert h.click("page/root/fm/fm_body/fm_ctx_menu/fm_ctx_open_office")
+    h.redraw()
+    assert h.model.effects[h.model.effects.len() - 1] == .OpenInOffice { path: "/home/builder/hero/code/proposal.docx" }
+
+    // Open context menu for README.md (index 6)
+    assert h.click("page/root/fm/fm_body/fm_items/fm_row_6/fm_menu_btn_6")
+    h.redraw()
+    assert h.find("page/root/fm/fm_body/fm_ctx_menu/fm_ctx_open_markdown").is_some()
+    assert h.click("page/root/fm/fm_body/fm_ctx_menu/fm_ctx_open_markdown")
+    h.redraw()
+    assert h.model.effects[h.model.effects.len() - 1] == .OpenInMarkdown { path: "/home/builder/hero/code/README.md" }
+}
+
+test "file_manager: rename, duplicate, copy_path, new folder/markdown, and delete" {
+    let h = fm_harness(true)
+    let start_count = h.model.fm.visible_entries().len()
+
+    // New Folder via toolbar button
+    assert h.click("page/root/fm/fm_toolbar/fm_actions/fm_new_folder")
+    h.redraw()
+    assert h.model.fm.visible_entries().len() == start_count + 1
+    assert h.model.fm.selected_path == "/home/builder/hero/code/new_folder"
+
+    // New Markdown via toolbar button
+    assert h.click("page/root/fm/fm_toolbar/fm_actions/fm_new_md")
+    h.redraw()
+    assert h.model.fm.visible_entries().len() == start_count + 2
+    assert h.model.fm.selected_path == "/home/builder/hero/code/untitled.md"
+
+    // Rename untitled.md -> notes_draft.md via inline rename bar
+    let _ = h.model.fm.apply(.StartRename { path: "/home/builder/hero/code/untitled.md" })
+    h.redraw()
+    assert h.find("page/root/fm/fm_rename_bar").is_some()
+    let _ = h.model.fm.apply(.RenameDraftChanged { text: "notes_draft.md" })
+    h.redraw()
+    assert h.click("page/root/fm/fm_rename_bar/fm_rename_save")
+    h.redraw()
+    assert h.model.fm.renaming_path.is_none()
+    assert h.model.fm.selected_path == "/home/builder/hero/code/notes_draft.md"
+
+    // Duplicate notes_draft.md
+    let dup_effs = h.model.fm.apply(.ContextAction { action: "duplicate", path: "/home/builder/hero/code/notes_draft.md" })
+    assert !dup_effs.is_empty()
+    assert h.model.fm.selected_path == "/home/builder/hero/code/notes_draft_copy.md"
+    assert h.model.fm.visible_entries().len() == start_count + 3
+
+    // Copy path
+    let cp_effs = h.model.fm.apply(.ContextAction { action: "copy_path", path: "/home/builder/hero/code/notes_draft_copy.md" })
+    assert cp_effs[0] == .CopyPath { path: "/home/builder/hero/code/notes_draft_copy.md" }
+
+    // Delete duplicated file
+    let del_effs = h.model.fm.apply(.ContextAction { action: "delete", path: "/home/builder/hero/code/notes_draft_copy.md" })
+    assert !del_effs.is_empty()
+    assert h.model.fm.visible_entries().len() == start_count + 2
+}

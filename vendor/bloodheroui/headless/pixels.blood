@@ -1,0 +1,83 @@
+/// Offscreen BGRA8 transport, PNG sequences and contact sheets.
+namespace hero.capture
+
+/// In-place conversion from the native tight BGRA8 readback contract to RGBA8.
+pub fn swizzle(mut pixels: [u8]) requires pixels.len() % 4 == 0 {
+    for i in 0..pixels.len() / 4 {
+        let start = 4 * i
+        let blue = pixels[start]
+        pixels[start] = pixels[start + 2]
+        pixels[start + 2] = blue
+    }
+}
+
+priv fn empty_image(width: u64, height: u64) -> image.Image {
+    image.Image { w: width.to_u32(), h: height.to_u32(), pixels: Vec.filled(width * height * 4, 0) }
+}
+
+priv fn read_pixels(sh: ui.Window, mut dst: image.Image) needs { ui.WindowHost } fails { Error } {
+    let dim = sh.pixel_size()
+    if dim.w != dst.w || dim.h != dst.h { fail Error { message: "Expected ${dst.w}x${dst.h} pixels, received ${dim.w}x${dim.h}" } }
+    let count = dst.pixels.len()
+    let buffer = dst.pixels.items.slice_mut(0, count)
+    let n = sh.read_pixels(mut buffer)
+    if n != count { fail Error { message: "Incomplete native GPU pixel readback ($n of $count bytes)" } }
+    swizzle(mut buffer)
+}
+
+priv fn save_png(frame: image.Image, path: str) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let bytes = image.png_encode(frame) catch { _ => fail Error { message: "PNG encoding failed for $path" } }
+    std.sys.Fs.write_atomic(path, bytes.view_of())?
+}
+
+/// Position of a contact sheet sample in a sequence (0%, 25%, 50%, last).
+pub fn sample_frame(total: u64, slot: u64) -> u64 requires total > 0 {
+    let last = total - 1
+    match slot { 0 => 0, 1 => last / 4, 2 => last / 2, _ => last }
+}
+
+priv fn copy_column(mut strip: image.Image, frame: image.Image, slot: u64) {
+    let width = frame.w.to_u64() * 4
+    for y in 0..frame.h.to_u64() {
+        let start = y * width
+        let to = (y * 4 + slot) * width
+        for i in 0..width { strip.pixels[to + i] = frame.pixels[start + i] }
+    }
+}
+
+priv fn save_frame(o: Options, directory: str, i: u64, frame: image.Image, mut strip: image.Image) needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if !directory.is_empty() {
+        let name = "frame-"
+        name.push_u64_pad_start(i, 6, std.text.Char('0'))
+        name.push(".png")
+        save_png(frame, std.path.join(directory, name))?
+    }
+    if i + 1 == o.frames && !o.snap.is_empty() { save_png(frame, o.snap)? }
+    if !o.strip.is_empty() && o.frames > 0 {
+        for slot in 0..4 {
+            if sample_frame(o.frames, slot) == i { copy_column(mut strip, frame, slot) }
+        }
+        if i + 1 == o.frames { save_png(strip, o.strip)? }
+    }
+}
+
+priv fn encode_video(o: Options, directory: str) needs { std.sys.Process, std.sys.Fs } fails { Error, std.sys.IoError } {
+    if o.video.contains("://") || o.video.starts_with("-") { fail Error { message: "Video output must be a local MP4 path" } }
+    let local = std.sys.Fs.resolve(directory)?
+    let source = std.path.join(local.replace("%", "%%"), "frame-%06d.png")
+    // Keep an existing recording intact on an encoder error. The staging
+    // directory is exclusive and on the same filesystem as its destination.
+    let work = "${o.video}.hero-${std.perf.now_ns()}"
+    std.sys.Fs.create_dir_mode(work, 448u32)?
+    defer { let _ = try std.sys.Fs.remove_tree(work) }
+    let output = std.path.join(work, "recording.mp4")
+    let command = std.sys.argv_command(["ffmpeg", "-nostdin", "-loglevel", "error", "-n", "-threads", "2", "-protocol_whitelist", "file",
+        "-framerate", "${o.fps}", "-start_number", "0", "-i", move source, "-frames:v", "${o.frames}",
+        "-vf", "pad=ceil(iw/2)*2:ceil(ih/2)*2", "-an", "-c:v", "libx264", "-threads", "2", "-crf", "16",
+        "-pix_fmt", "yuv420p", "-movflags", "+faststart", output.clone()])
+    let _ = std.sys.Process.run(command) catch {
+        std.sys.Nonzero { .. } => fail Error { message: "FFmpeg failed to encode ${o.video}" }
+        std.sys.IoError { .. } => fail Error { message: "Could not launch FFmpeg for --video" }
+    }
+    std.sys.Fs.rename(output, o.video)?
+}

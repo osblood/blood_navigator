@@ -1,0 +1,31 @@
+// Blood Planner — Today Triage View
+view "Blood Planner · Today" {
+    state filter = ""
+    state quick_todo = ""
+    state open_count = 5
+
+    action add_task {
+        set open_count = open_count + 1
+        toast "To-do created"
+        rpc "blood_planner.todo.create"
+    }
+
+    page {
+        col(gap: 16) {
+            row(gap: 10) {
+                typography(text: "Today", role: "title")
+                chip(label: "{{open_count}} Open", color: "accent")
+                chip(label: "2 Overdue", color: "danger")
+            }
+            alert(key: "today_risk", title: "2 deliverables need attention", description: "Review overdue milestones before Friday release.", color: "warning")
+            search_field(key: "today_q", hint: "Filter today's items...", bind: "filter")
+            card(key: "today_quick", title: "Quick Capture", description: "Add a personal to-do") {
+                row(gap: 8) {
+                    input(key: "today_in", hint: "What needs to be done?", bind: "quick_todo")
+                    button(key: "today_add", label: "Add", icon: "plus", color: "accent", on_press: "add_task")
+                }
+            }
+            timeline(key: "today_feed")
+        }
+    }
+}

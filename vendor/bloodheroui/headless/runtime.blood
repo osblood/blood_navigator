@@ -1,0 +1,242 @@
+/// A single event path for native windows, repeatable offscreen replay and inspection.
+namespace hero.capture
+
+@derive(Copy, std.Json)
+priv struct RingRect {
+    x: f32
+    y: f32
+    w: f32
+    h: f32
+}
+
+@derive(std.Json)
+priv struct Sample {
+    frame: u64
+    active: bool
+    wants_frame: bool
+    nodes: u64
+    semantics: u64
+    keyboard_focus: bool
+    ring: Option<RingRect>
+    cpu_ns: u64
+    submit_ns: u64
+    host_gpu_us: u64
+    fence_ns: Option<u64>
+    read_ns: u64
+    rgba_digest: Option<str>
+    allocations: u64
+    bytes: u64
+}
+
+// Traces intentionally omit semantic strings and input values. This is the exact
+// logical control rectangle Blood uses for its 3.5 pt outset focus stroke.
+@budget(max_heap_allocs: 0)
+priv fn ring_rect<Msg>(scene: ui.Scene<Msg>) -> Option<RingRect> {
+    let at = scene.slab.shown.focus_anchor.to_u64()
+    if at >= scene.slab.shown.presented.len() { return .None }
+    let box = scene.slab.shown.presented[at]
+    .Some(RingRect { x: box.x, y: box.y, w: box.w, h: box.h })
+}
+
+priv fn wait_fence(sh: ui.Window) -> Option<u64> needs { ui.WindowHost } fails { Error } {
+    let host = sh.host_handle()
+    let start = std.perf.now_ns()
+    let ticket = ui.WindowHost.gpu_fence(host, 0)
+    // Blood's Linux host currently has a stub fence. Keep that measurement absent.
+    if ticket == 0 { return .None }
+    while ui.WindowHost.gpu_fence(host, ticket) != 0 {
+        if std.perf.now_ns() - start > 5000000000 { fail Error { message: "GPU fence did not signal within five seconds" } }
+    }
+    .Some(std.perf.now_ns() - start)
+}
+
+priv fn frames<A: ui.App<Msg>, Msg: std.Clone + std.Storable>(
+    mut sh: ui.Window, mut scene: ui.Scene<Msg>, mut model: A, o: Options, size: Size, directory: str, appearance: (A) -> Option<bool>
+) needs { ui.WindowHost, std.sys.Fs } fails { Error, std.sys.IoError } {
+    let replay = read_script(o)?
+    let width = size.width * o.scale
+    let height = size.height * o.scale
+    let frame = empty_image(width, height)
+    let strip = if o.strip.is_empty() { empty_image(0, 0) } else { empty_image(width * 4, height) }
+    let trace = !o.trace.is_empty()
+    let samples = Vec.with_capacity<Sample>(if trace { o.frames } else { 0 })
+    scene.set_pixel_scale(o.scale.to_f32())
+    // Prime the real native font cache, layout and hit rectangles before t=0 input.
+    let origin: u64 = 1000000000
+    scene.input(mut model, .Tick(origin))
+    // Two warm invalidations before tracing. Keep each at the same clock
+    // value so the first gesture does not lose a single spring step.
+    for _ in 0..(if trace { 2u64 } else { 1u64 }) {
+        scene.invalidate()
+        let initial = scene.step_host_with(model, mut sh) { state, mut v => ui.App.draw(state, mut v) }
+        let _ = sh.present_offscreen(mut scene, initial, scene.wants_frame())
+        if trace { let _ = wait_fence(sh)? }
+    }
+    for i in 0..o.frames {
+        let start = std.perf.now_ns()
+        let allocations = std.perf.heap_allocs()
+        let bytes = std.perf.heap_bytes()
+        let tick = origin + (i * 1000000000) / o.fps
+        scene.input(mut model, .Tick(tick))
+        advance(mut replay, mut scene, mut model, i.to_f64() / o.fps.to_f64())?
+        if appearance(model) is .Some(dark) {
+            sh.core.theme = if dark { .Dark } else { .Light }
+        }
+        if o.redraw { scene.invalidate() }
+        let kind = scene.step_host_with(model, mut sh) { state, mut v => ui.App.draw(state, mut v) }
+        let built = std.perf.now_ns()
+        let active = !(kind is .Idle)
+        let gpu_us = if active { sh.present_offscreen(mut scene, kind, scene.wants_frame()) } else { 0 }
+        let submitted = std.perf.now_ns()
+        let alloc_delta = std.perf.heap_allocs() - allocations
+        let byte_delta = std.perf.heap_bytes() - bytes
+        let fence: Option<u64> = if active && trace { wait_fence(sh)? } else { .None }
+        let read = std.perf.now_ns()
+        let save = !directory.is_empty() || !o.strip.is_empty() || (i + 1 == o.frames && !o.snap.is_empty())
+        let fetch = (active || i == 0 || !o.snap.is_empty()) && (save || trace)
+        if fetch { read_pixels(sh, mut frame)? }
+        let done = std.perf.now_ns()
+        if trace {
+            samples.push(Sample {
+                frame: i, active, wants_frame: scene.wants_frame(), nodes: scene.node_count(), semantics: scene.a11y_count()
+                keyboard_focus: scene.focus_visible(), ring: ring_rect(scene)
+                cpu_ns: built - start, submit_ns: submitted - built, host_gpu_us: gpu_us, fence_ns: fence
+                rgba_digest: if o.trace_pixels { .Some(std.enc.hex_32(std.hash.blake3(frame.pixels.view_of()))) } else { .None }
+                read_ns: if fetch { done - read } else { 0 }, allocations: alloc_delta, bytes: byte_delta
+            })
+        }
+        if save { save_frame(o, directory, i, frame, mut strip)? }
+    }
+    if replay.index != replay.events.len() || replay.release.is_some() { fail Error { message: "Recording ended with unprocessed input" } }
+    if trace { std.sys.Fs.write_atomic(o.trace, std.json.encode(samples))? }
+}
+
+// Use Blood's own polling, input, text measurement and submission interfaces. A model
+// appearance change must update platform chrome and the native ring before painting.
+priv fn interactive<A: ui.App<Msg>, Msg: std.Clone + std.Storable>(
+    mut sh: ui.Window, mut scene: ui.Scene<Msg>, mut model: A, appearance: (A) -> Option<bool>
+) needs { ui.WindowHost } {
+    let events = [ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 }; 32]
+    let armed = false
+    while sh.is_open() {
+        if appearance(model) is .Some(dark) && (sh.core.theme is .Dark) != dark {
+            let _ = sh.set_theme(if dark { .Dark } else { .Light })
+            scene.invalidate()
+        }
+        let kind = scene.step_host(model, mut sh)
+        let active = scene.wants_frame()
+        if !(kind is .Idle) || sh.has_pending_submit() || (armed && !active) {
+            let _ = sh.present(mut scene, kind, active)
+            armed = active
+        }
+        if !sh.poll_inputs(60000, mut events, mut scene, mut model, ui.OutlineText {}) { break }
+    }
+}
+
+priv fn launch<A: ui.App<Msg>, Msg: std.Clone + std.Storable>(
+    title: str, initial: Size, o: Options, mut model: A, appearance: (A) -> Option<bool>
+) needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
+    let size = o.size ?? initial
+    if size.width == 0 || size.height == 0 || size.width > 8192 || size.height > 8192 || (o.scale != 1 && o.scale != 2) ||
+        (o.fps != 60 && o.fps != 120) || o.frames == 0 || o.frames > 216000 {
+        fail Error { message: "Invalid capture parameters" }
+    }
+    let pixels = size.width * size.height * o.scale * o.scale
+    if pixels > 16777216 || (!o.strip.is_empty() && pixels > 8388608) { fail Error { message: "Image exceeds capture pixel budget" } }
+    if o.offscreen() { validate_targets(o)? }
+    let scale: ui.BackingScale = if o.scale == 1 { .Scale1x } else { .Retina2x }
+    let mode: ui.SurfaceMode = if o.offscreen() { .Headless { scale } } else { .Standard {} }
+    let w = size.width.to_f32()
+    let h = size.height.to_f32()
+    let initial_dark = appearance(model) ?? o.dark
+    let sh = ui.Window.open(w, h, title, if initial_dark { .Dark } else { .Light }, mode)
+    if !sh.is_open() { fail Error { message: "Could not open the native Blood GPU surface" } }
+    defer sh.close()
+    let scene = ui.Scene.open<Msg>(512, w, h)
+    defer scene.close()
+    scene.prefer(o.motion)
+    if !(o.motion is .Instant) { hero.scene.reserve_motion(mut scene) }
+    if !o.offscreen() {
+        if appearance(model).is_some() { interactive(mut sh, mut scene, mut model, appearance) }
+        else { sh.run_app(mut scene, mut model, 1000) }
+        return
+    }
+    if !o.out.is_empty() { std.sys.Fs.make_dir_all(o.out)? }
+    if !o.video.is_empty() && o.out.is_empty() {
+        let folder = std.path.join(std.sys.temp_dir(), "bloodheroui-${std.perf.now_ns()}")
+        std.sys.Fs.create_dir_mode(folder, 448u32)?
+        defer { let _ = try std.sys.Fs.remove_tree(folder) }
+        frames(mut sh, mut scene, mut model, o, size, folder, appearance)?
+        encode_video(o, folder)?
+    } else {
+        frames(mut sh, mut scene, mut model, o, size, o.out, appearance)?
+        if !o.video.is_empty() { encode_video(o, o.out)? }
+    }
+}
+
+/// Run an application or capture its current scene. Exit 2 reports a failed render or write.
+pub fn run<A: ui.App<Msg>, Msg: std.Clone + std.Storable>(
+    title: str, initial: Size, o: Options, mut model: A
+) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    execute<A, Msg>(title, initial, o, mut model, { _ => .None })
+}
+
+priv fn execute<A: ui.App<Msg>, Msg: std.Clone + std.Storable>(
+    title: str, initial: Size, o: Options, mut model: A, appearance: (A) -> Option<bool>
+) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    launch<A, Msg>(title, initial, o, mut model, appearance) catch {
+        Error { message } => {
+            std.sys.Stdio.eprintln(message)
+            return 2
+        }
+        std.sys.IoError { path, kind } => {
+            std.sys.Stdio.eprintln("I/O ${kind} at $path")
+            return 2
+        }
+    }
+    0
+}
+
+/// Shared entry point for an application with a finite scene registry. First scene is the default.
+pub fn command<A: ui.App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
+    title: str, initial: Size, scenes: [str], create: (Options) -> A
+) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    command_sized<A, Msg>(title, scenes, { _ => initial }, create)
+}
+
+/// Run a registry with per-scene default dimensions and an optional CLI size override.
+pub fn command_sized<A: ui.App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
+    title: str, scenes: [str], dimensions: (str) -> Size, create: (Options) -> A
+) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    command_themed<A, Msg>(title, scenes, dimensions, { _ => .None }, create)
+}
+
+/// Run a gallery whose native chrome and keyboard focus ink track its model.
+/// Return Some(true) for dark, Some(false) for light, or None to keep the CLI appearance.
+pub fn command_themed<A: ui.App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
+    title: str, scenes: [str], dimensions: (str) -> Size, appearance: (A) -> Option<bool>, create: (Options) -> A
+) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    if scenes.len() == 0 { return 2 }
+    let options = Options.parse(std.os.args(), scenes[0]) catch {
+        Error { message } => {
+            std.sys.Stdio.eprintln(message)
+            return 2
+        }
+    }
+    if options.help {
+        usage() catch { std.sys.IoError { .. } => return 2 }
+        return 0
+    }
+    let found = false
+    for name in scenes {
+        if options.list { std.sys.Stdio.write_out("$name\n") catch { std.sys.IoError { .. } => return 2 } }
+        if name == options.scene { found = true }
+    }
+    if options.list { return 0 }
+    if !found {
+        std.sys.Stdio.eprintln("Unknown scene ${options.scene}. Use --list-scenes.")
+        return 2
+    }
+    let model = create(options)
+    execute<A, Msg>(title, dimensions(options.scene), options, mut model, appearance)
+}

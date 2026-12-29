@@ -1,0 +1,311 @@
+namespace books
+
+priv fn dir_basename(path: str) -> str {
+    let trimmed = path.trim()
+    let end = trimmed.len()
+    while end > 1 && trimmed.byte(end - 1) == 47u8 {
+        end -= 1
+    }
+    let clean = trimmed[0..end].clone()
+    let last_slash: u64 = 0
+    let found = false
+    for i in 0..clean.len() {
+        if clean.byte(i) == 47u8 {
+            last_slash = i
+            found = true
+        }
+    }
+    if found && last_slash + 1 < clean.len() {
+        return clean[(last_slash + 1)..clean.len()].clone()
+    }
+    clean
+}
+
+priv fn humanize_name(raw: str) -> str {
+    let s = if raw.ends_with(".md") && raw.len() > 3 {
+        raw[0..(raw.len() - 3)].clone()
+    } else {
+        raw.clone()
+    }
+    // Strip leading numeric ordering prefix like "01_" or "02-"
+    let start: u64 = 0
+    while start < s.len() && s.byte(start) >= 48u8 && s.byte(start) <= 57u8 {
+        start += 1
+    }
+    if start > 0 && start < s.len() && (s.byte(start) == 95u8 || s.byte(start) == 45u8) {
+        s = s[(start + 1)..s.len()].clone()
+    }
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let cap_next = true
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 95u8 || b == 45u8 {
+            out.push_byte(32u8)
+            cap_next = true
+        } else if cap_next && b >= 97u8 && b <= 122u8 {
+            out.push_byte(b - 32u8)
+            cap_next = false
+        } else {
+            out.push_byte(b)
+            cap_next = b == 32u8
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+priv fn is_visible_entry(name: str) -> bool {
+    !name.is_empty() && !name.starts_with(".") && !name.starts_with("_")
+}
+
+priv fn parse_booklet_toml(text: str) -> (str, str, str, str, str) {
+    let title = ""
+    let subtitle = ""
+    let author = ""
+    let version = ""
+    let summary = ""
+    for raw in text.lines() {
+        let t = raw.trim()
+        if t.is_empty() || t.starts_with("#") || t.starts_with("[") {
+            continue
+        }
+        let eq = t.find("=") catch { NotFound { .. } => continue }
+        let key = ascii_lower(t[0..eq].trim())
+        let val = t[(eq + 1)..t.len()].trim()
+        if val.len() >= 2 && ((val.starts_with("\"") && val.ends_with("\"")) || (val.starts_with("'") && val.ends_with("'"))) {
+            val = val[1..(val.len() - 1)].clone()
+        }
+        if key == "title" || key == "name" {
+            if title.is_empty() || key == "title" {
+                title = move val
+            }
+        } else if key == "subtitle" {
+            subtitle = move val
+        } else if key == "author" {
+            author = move val
+        } else if key == "version" {
+            version = move val
+        } else if key == "summary" || key == "description" {
+            summary = move val
+        }
+    }
+    (move title, move subtitle, move author, move version, move summary)
+}
+
+priv fn list_sorted_names(dir_path: str) -> (Vec<str>, Vec<str>) needs { std.sys.Fs } {
+    let md_files: Vec<str> = []
+    let subdirs: Vec<str> = []
+    let entries = std.sys.Fs.list(dir_path) catch { std.sys.IoError { .. } => return (move md_files, move subdirs) }
+    for entry in entries {
+        if !is_visible_entry(entry.name) {
+            continue
+        }
+        match entry.kind {
+            .File => {
+                if entry.name.ends_with(".md") {
+                    md_files.push(entry.name.clone())
+                }
+            }
+            .Dir => {
+                subdirs.push(entry.name.clone())
+            }
+            _ => {}
+        }
+    }
+    md_files.sort()
+    subdirs.sort()
+    (move md_files, move subdirs)
+}
+
+priv fn chapter_title_from_blocks(ch: Chapter, fallback: str) -> str {
+    for blk in ch.blocks {
+        if blk is .Heading { level: 1u8, text } {
+            return text.clone()
+        }
+    }
+    fallback.clone()
+}
+
+priv fn dir_has_book_content(dir_path: str) -> bool needs { std.sys.Fs } {
+    let toml_path = std.path.join(dir_path, "booklet.toml")
+    let has_toml = std.sys.Fs.exists(toml_path) catch { std.sys.IoError { .. } => false }
+    if has_toml {
+        return true
+    }
+    let (mds, subdirs) = list_sorted_names(dir_path)
+    if !mds.is_empty() {
+        return true
+    }
+    for sub in subdirs {
+        let sub_path = std.path.join(dir_path, sub)
+        let (sub_mds, _) = list_sorted_names(sub_path)
+        if !sub_mds.is_empty() {
+            return true
+        }
+    }
+    false
+}
+
+priv fn read_optional_text(path: str) -> Option<str> needs { std.sys.Fs } {
+    let content = std.sys.Fs.read_text(path) catch {
+        std.sys.IoError { .. } => return .None
+        std.Malformed { .. } => return .None
+    }
+    .Some(move content)
+}
+
+/// Load a single book directory from disk (`booklet.toml` + alphabetical `.md` chapters
+/// and 1-level nested chapter subdirectories).
+pub fn load_book_dir(dir_path: str) -> Book needs { std.sys.Fs } {
+    let base = dir_basename(dir_path)
+    let title = humanize_name(base)
+    let subtitle = "Local Markdown Book"
+    let author = "Local"
+    let version = "1.0"
+    let summary = "Loaded from $dir_path"
+
+    let toml_path = std.path.join(dir_path, "booklet.toml")
+    if read_optional_text(toml_path) is .Some(toml_txt) {
+        let (t, sub, auth, ver, sum) = parse_booklet_toml(toml_txt)
+        if !t.is_empty() { title = move t }
+        if !sub.is_empty() { subtitle = move sub }
+        if !auth.is_empty() { author = move auth }
+        if !ver.is_empty() { version = move ver }
+        if !sum.is_empty() { summary = move sum }
+    }
+
+    let (root_mds, subdirs) = list_sorted_names(dir_path)
+    let chapters: Vec<Chapter> = []
+    let num: u64 = 1
+
+    for fname in root_mds {
+        let fpath = std.path.join(dir_path, fname)
+        let content = std.sys.Fs.read_text(fpath) catch {
+            std.sys.IoError { .. } => continue
+            std.Malformed { .. } => continue
+        }
+        let fallback = humanize_name(fname)
+        let ch = parse_markdown(fname, num, fallback, content)
+        let best_title = chapter_title_from_blocks(ch, fallback)
+        ch.title = move best_title
+        chapters.push(move ch)
+        num += 1
+    }
+
+    for sub in subdirs {
+        let sub_path = std.path.join(dir_path, sub)
+        let (sub_mds, _) = list_sorted_names(sub_path)
+        for fname in sub_mds {
+            let fpath = std.path.join(sub_path, fname)
+            let content = std.sys.Fs.read_text(fpath) catch {
+                std.sys.IoError { .. } => continue
+                std.Malformed { .. } => continue
+            }
+            let ch_id = "$sub/$fname"
+            let fallback = humanize_name(fname)
+            let ch = parse_markdown(ch_id, num, fallback, content)
+            let best_title = chapter_title_from_blocks(ch, fallback)
+            ch.title = move best_title
+            chapters.push(move ch)
+            num += 1
+        }
+    }
+
+    if chapters.is_empty() {
+        chapters.push(Chapter {
+            id: "empty"
+            number: 1
+            title: "Empty Book"
+            blocks: [
+                Block.Callout {
+                    kind: .Warning
+                    title: "No Markdown Chapters Found"
+                    body: "No readable .md files were found in $dir_path."
+                }
+            ]
+        })
+    }
+
+    Book {
+        id: base.clone()
+        title: move title
+        subtitle: move subtitle
+        author: move author
+        version: move version
+        tags: ["local"]
+        summary: move summary
+        chapters: move chapters
+    }
+}
+
+/// Auto-detect and load either a single book directory (opens directly in `.Reader` mode)
+/// or a `.collection_docs` / multi-book collection directory (opens in `.Catalog` mode).
+pub fn load_from_path(path: str) -> Library needs { std.sys.Fs } {
+    let exists = std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+    if !exists {
+        let err_book = Book {
+            id: "load-error"
+            title: "Unable to Open Path"
+            subtitle: path.clone()
+            author: "System"
+            version: "0.0"
+            tags: ["error"]
+            summary: "The requested path does not exist."
+            chapters: [
+                Chapter {
+                    id: "not-found"
+                    number: 1
+                    title: "Path Not Found"
+                    blocks: [
+                        Block.Callout {
+                            kind: .Caution
+                            title: "Directory Not Found"
+                            body: "Could not open '$path'. Verify that the directory exists and is readable."
+                        }
+                    ]
+                }
+            ]
+        }
+        return Library {
+            books: [move err_book]
+            mode: .Reader
+            source_path: path.clone()
+        }
+    }
+
+    let collection_marker = std.path.join(path, ".collection_docs")
+    let is_collection_marker = std.sys.Fs.exists(collection_marker) catch { std.sys.IoError { .. } => false }
+    let toml_path = std.path.join(path, "booklet.toml")
+    let has_booklet_toml = std.sys.Fs.exists(toml_path) catch { std.sys.IoError { .. } => false }
+    let (root_mds, subdirs) = list_sorted_names(path)
+
+    // Single book: has booklet.toml or directly contains .md files (and is not marked as a collection)
+    if !is_collection_marker && (has_booklet_toml || !root_mds.is_empty()) {
+        let book = load_book_dir(path)
+        let lib = Library {
+            books: [move book]
+            mode: .Reader
+            source_path: path.clone()
+            selected_book: 0
+            selected_chapter: 0
+        }
+        if !lib.books[0].chapters.is_empty() {
+            let _ = lib.visited_chapters.insert("${lib.books[0].id}:${lib.books[0].chapters[0].id}")
+        }
+        return lib
+    }
+
+    // Collection of books: load each visible subdirectory with book content
+    let books: Vec<Book> = []
+    for sub in subdirs {
+        let sub_path = std.path.join(path, sub)
+        if dir_has_book_content(sub_path) {
+            books.push(load_book_dir(sub_path))
+        }
+    }
+
+    Library {
+        books: move books
+        mode: .Catalog
+        source_path: path.clone()
+    }
+}

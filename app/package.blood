@@ -3,13 +3,14 @@ Package {
     entry: "navigator.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
-        Dep { name: "hero.core", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.2.0", path: "packages/core" } }
-        Dep { name: "hero.theme", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.2.0", path: "packages/theme" } }
-        Dep { name: "hero", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.2.0", path: "packages/components" } }
-        Dep { name: "hero.scene", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.2.0", path: "packages/scene" } }
-        Dep { name: "hero.capture", source: .Git { url: "https://github.com/Porabuild/PoraUI.git", tag: "v0.2.0", path: "packages/headless" }, allow_ffi: true, caps: [.Env, .Fs, .Process, .Stdio] }
+        Dep { name: "hero.core" }
+        Dep { name: "hero.theme" }
+        Dep { name: "hero" }
+        Dep { name: "hero.scene" }
+        Dep { name: "hero.capture", allow_ffi: true, caps: [.Env, .Fs, .Process, .Stdio] }
+        Dep { name: "widgets", source: .Path { path: "../widgets" } }
         Dep { name: "hflow_ui", source: .Path { path: "../hflow_ui" } }
-        Dep { name: "books", source: .Path { path: "../books" } }
+        Dep { name: "books", source: .Path { path: "../books" }, caps: [.Fs] }
         Dep { name: "browser", source: .Path { path: "../browser" } }
         Dep { name: "router_client", source: .Path { path: "../router_client" }, caps: [.Env, .Fs, .Net] }
         Dep { name: "rpcbin" }

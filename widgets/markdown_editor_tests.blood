@@ -1,0 +1,220 @@
+namespace widgets
+
+// ============================================================================
+// Harness app for end-to-end rendering & interaction tests
+// ============================================================================
+
+priv struct MarkdownHarnessApp {
+    state: MarkdownEditorState
+    theme: hero.theme.Theme
+}
+
+priv fn MarkdownHarnessApp.new(dark: bool) -> MarkdownHarnessApp {
+    MarkdownHarnessApp {
+        state: MarkdownEditorState.sample()
+        theme: if dark { hero.theme.Theme.dark() } else { hero.theme.Theme.light() }
+    }
+}
+
+impl ui.App<MarkdownEditorEvent> for MarkdownHarnessApp {
+    fn draw(s: MarkdownHarnessApp, mut v: ui.View<MarkdownEditorEvent>) {
+        v.scroll("md_root", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 12.0 }) { mut v =>
+            markdown_editor(mut v, "md", s.state, s.theme) { move ev => move ev }
+        }
+    }
+
+    fn on(mut s: MarkdownHarnessApp, msg: MarkdownEditorEvent, mut _cmds: ui.Cmds<MarkdownEditorEvent>) {
+        s.state.apply(msg.clone())
+    }
+}
+
+priv fn open_markdown_harness(dark: bool) -> hero.scene.Harness<MarkdownHarnessApp, MarkdownEditorEvent> {
+    let app = MarkdownHarnessApp.new(dark)
+    let h = hero.scene.Harness.open<MarkdownHarnessApp, MarkdownEditorEvent>(move app, 1200.0, 1400.0, dark)
+    h.redraw()
+    move h
+}
+
+// ============================================================================
+// Unit tests: state, metrics, real-time editing, snippets, TOC
+// ============================================================================
+
+test "markdown_editor word_count and line_count metrics" {
+    let empty = MarkdownEditorState.new("Empty", "")
+    assert empty.word_count() == 0
+    assert empty.line_count() == 0
+
+    let ws = MarkdownEditorState.new("Blank", "   \t  \n  ")
+    assert ws.word_count() == 0
+    assert ws.line_count() == 2
+
+    let doc = MarkdownEditorState.new("Notes", "# Hello World\n\nOne two three\nFour")
+    assert doc.word_count() == 7
+    assert doc.line_count() == 4
+}
+
+test "markdown_editor real-time FieldChanged updates editor and source" {
+    let s = MarkdownEditorState.new("Live", "Hello")
+    assert s.source == "Hello"
+    assert s.editor.value() == "Hello"
+
+    let change = ui.FieldChange {
+        operation: .Type
+        selection: ui.doc.Selection { anchor: 5, caret: 5 }
+        text: " Blood!"
+    }
+    s.apply(.FieldChanged { change: move change })
+
+    assert s.source == "Hello Blood!"
+    assert s.editor.value() == "Hello Blood!"
+    assert s.word_count() == 2
+    assert s.line_count() == 1
+}
+
+test "markdown_editor snippet insertion, mode switching, TOC toggle, and sample load" {
+    let s = MarkdownEditorState.new("Draft", "# Intro")
+    assert s.mode == .Split
+    assert !s.show_toc
+
+    // Insert snippet appends cleanly and syncs editor
+    s.apply(.InsertSnippet { snippet: "## Architecture\n- Item A" })
+    assert s.source.contains("## Architecture")
+    assert s.source.contains("- Item A")
+    assert s.editor.value() == s.source
+
+    // TOC extraction finds H1 and H2
+    let headings = markdown_headings(s.source)
+    assert headings.len() == 2
+    assert headings[0] == MarkdownHeading { level: 1, text: "Intro" }
+    assert headings[1] == MarkdownHeading { level: 2, text: "Architecture" }
+
+    // Mode switching: Split -> EditOnly -> PreviewOnly -> Split
+    s.apply(.SetMode { mode: .EditOnly })
+    assert s.mode == .EditOnly
+    s.apply(.SetMode { mode: .PreviewOnly })
+    assert s.mode == .PreviewOnly
+    s.apply(.SetMode { mode: .Split })
+    assert s.mode == .Split
+
+    // Toggle TOC
+    s.apply(.ToggleToc)
+    assert s.show_toc
+    s.apply(.ToggleToc)
+    assert !s.show_toc
+
+    // LoadSample replaces content with rich sample
+    s.apply(.LoadSample)
+    assert s.source.contains("[!NOTE]")
+    assert s.source.contains("[!TIP]")
+    assert s.source.contains("```blood")
+    assert s.source.contains("- [x]")
+    assert s.source.contains("| Component |")
+    assert s.source.contains("---")
+    assert s.editor.value() == s.source
+}
+
+test "markdown_editor parser covers callouts, lists, tasks, tables, code, blockquotes, and dividers" {
+    let sample = MarkdownEditorState.sample()
+    let blocks = md_parse_blocks(sample.source)
+    assert blocks.len() >= 10
+
+    let saw_heading = false
+    let saw_callout = false
+    let saw_code = false
+    let saw_bullet = false
+    let saw_ordered = false
+    let saw_task = false
+    let saw_table = false
+    let saw_quote = false
+    let saw_divider = false
+
+    for i in 0..blocks.len() {
+        match blocks[i] {
+            .Heading { .. } => { saw_heading = true }
+            .Callout { .. } => { saw_callout = true }
+            .CodeBlock { lang, .. } => {
+                saw_code = true
+                assert lang == "blood"
+            }
+            .BulletList { items } => {
+                saw_bullet = true
+                assert items.len() == 3
+            }
+            .OrderedList { items } => {
+                saw_ordered = true
+                assert items.len() == 3
+            }
+            .TaskList { items } => {
+                saw_task = true
+                assert items.len() == 4
+                assert items[0].done
+                assert !items[3].done
+            }
+            .Table { headers, rows } => {
+                saw_table = true
+                assert headers.len() == 3
+                assert rows.len() == 3
+            }
+            .Blockquote { .. } => { saw_quote = true }
+            .Divider => { saw_divider = true }
+            .Paragraph { .. } => {}
+        }
+    }
+
+    assert saw_heading
+    assert saw_callout
+    assert saw_code
+    assert saw_bullet
+    assert saw_ordered
+    assert saw_task
+    assert saw_table
+    assert saw_quote
+    assert saw_divider
+}
+
+// ============================================================================
+// Harness tests: rendering & interaction in Dark and Light themes
+// ============================================================================
+
+test "markdown_editor harness renders and switches modes in dark theme" {
+    let h = open_markdown_harness(true)
+
+    // Both editor pane and preview pane are present in Split mode
+    assert h.find("md_root/md/md_body/md_edit_pane").is_some()
+    assert h.find("md_root/md/md_body/md_prev_pane").is_some()
+    assert h.find("md_root/md/md_toc").is_none()
+
+    // Click TOC button -> TOC appears
+    assert h.click("md_root/md/md_toolbar/md_tb_top/md_tb_modes/md_btn_toc")
+    h.redraw()
+    assert h.find("md_root/md/md_toc").is_some()
+
+    // Click Edit mode -> only editor pane visible
+    assert h.click("md_root/md/md_toolbar/md_tb_top/md_tb_modes/md_mode_edit")
+    h.redraw()
+    assert h.find("md_root/md/md_body/md_edit_pane").is_some()
+    assert h.find("md_root/md/md_body/md_prev_pane").is_none()
+
+    // Click Preview mode -> only preview pane visible
+    assert h.click("md_root/md/md_toolbar/md_tb_top/md_tb_modes/md_mode_preview")
+    h.redraw()
+    assert h.find("md_root/md/md_body/md_prev_pane").is_some()
+    assert h.find("md_root/md/md_body/md_edit_pane").is_none()
+
+    // Click formatting button H2 -> appends heading snippet
+    assert h.click("md_root/md/md_toolbar/md_tb_fmt/md_fmt_h2")
+    h.redraw()
+    assert h.find("md_root/md/md_body/md_prev_pane").is_some()
+}
+
+test "markdown_editor harness renders cleanly in light theme" {
+    let h = open_markdown_harness(false)
+    assert h.find("md_root/md/md_toolbar").is_some()
+    assert h.find("md_root/md/md_body/md_edit_pane").is_some()
+    assert h.find("md_root/md/md_body/md_prev_pane").is_some()
+
+    // Switch to PreviewOnly in light theme
+    assert h.click("md_root/md/md_toolbar/md_tb_top/md_tb_modes/md_mode_preview")
+    h.redraw()
+    assert h.find("md_root/md/md_body/md_prev_pane").is_some()
+}

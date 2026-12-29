@@ -1,0 +1,25 @@
+// Blood Planner — Plan, Milestones & SWOT View
+view "Blood Planner · Plan & SWOT" {
+    state milestones = 9
+
+    action add_milestone {
+        set milestones = milestones + 1
+        toast "Milestone scheduled"
+        rpc "blood_planner.milestone.create"
+    }
+
+    page {
+        col(gap: 16) {
+            row(gap: 10) {
+                typography(text: "Plan & SWOT", role: "title")
+                chip(label: "{{milestones}} Milestones", color: "success")
+                button(key: "swot_add", label: "New Milestone", icon: "plus", color: "accent", on_press: "add_milestone")
+            }
+            columns(gap: 16) {
+                gantt(key: "swot_gantt", title: "Delivery Timeline")
+                heatmap(key: "swot_heat", title: "Risk Impact vs Likelihood")
+            }
+            master_detail(key: "swot_detail")
+        }
+    }
+}

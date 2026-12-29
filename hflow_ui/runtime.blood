@@ -26,12 +26,83 @@ pub struct Runtime {
     pub state: Map<str, StateVal>
     pub active_toast: Option<str> = .None
     pub revision: u64 = 0
+    priv code_editors: Map<str, widgets.CodeEditorState> = Map.new()
+    priv diffs: Map<str, widgets.DiffState> = Map.new()
+    priv heatmaps: Map<str, widgets.HeatmapData> = Map.new()
+    priv gantts: Map<str, widgets.GanttData> = Map.new()
+    priv default_code_editor: widgets.CodeEditorState = widgets.CodeEditorState.sample()
+    priv default_diff: widgets.DiffState = widgets.DiffState.sample()
+    priv default_flow: widgets.FlowGraphState = widgets.FlowGraphState.sample()
+    priv default_heatmap: widgets.HeatmapData = widgets.HeatmapData.sample()
+    priv default_gantt: widgets.GanttData = widgets.GanttData.sample()
 }
 
 /// Parse an `.hflow` source string and initialize a `Runtime`.
 pub fn Runtime.from_source(source: str) -> Result<Runtime, ParseError> {
     let doc = parse(source)?
     .Ok(Runtime.from_doc(move doc))
+}
+
+priv fn collect_widget_states(
+    nodes: [Node],
+    prefix: str,
+    mut code_editors: Map<str, widgets.CodeEditorState>,
+    mut diffs: Map<str, widgets.DiffState>,
+    mut heatmaps: Map<str, widgets.HeatmapData>,
+    mut gantts: Map<str, widgets.GanttData>
+) {
+    for i in 0..nodes.len() {
+        let node = nodes[i]
+        let explicit = node.prop_str("key", "")
+        let key = if !explicit.is_empty() { explicit } else { "${prefix}_${node.kind.name()}_${i}" }
+        match node.kind {
+            .CodeEditor => {
+                let st = widgets.CodeEditorState.sample()
+                let lang = node.prop_str("lang", node.prop_str("language", ""))
+                let code = node.prop_str("code", node.prop_str("source", ""))
+                if !lang.is_empty() { st.language = move lang }
+                if !code.is_empty() { st.source = move code }
+                if node.prop("line_numbers").is_some() {
+                    st.show_line_numbers = node.prop_bool("line_numbers", true)
+                }
+                if node.prop("wrap").is_some() {
+                    st.wrap = node.prop_bool("wrap", false)
+                }
+                code_editors.insert(key.clone(), move st)
+            }
+            .DiffView => {
+                let st = widgets.DiffState.sample()
+                let title = node.prop_str("title", "")
+                let file_path = node.prop_str("file_path", "")
+                if !title.is_empty() { st.title = move title }
+                if !file_path.is_empty() { st.file_path = move file_path }
+                diffs.insert(key.clone(), move st)
+            }
+            .Heatmap => {
+                let data = widgets.HeatmapData.sample()
+                let title = node.prop_str("title", "")
+                if !title.is_empty() { data.title = move title }
+                heatmaps.insert(key.clone(), move data)
+            }
+            .Gantt => {
+                let data = widgets.GanttData.sample()
+                let title = node.prop_str("title", "")
+                if !title.is_empty() { data.title = move title }
+                gantts.insert(key.clone(), move data)
+            }
+            _ => {}
+        }
+        if !node.children.is_empty() {
+            collect_widget_states(
+                node.children.view_of(),
+                key,
+                mut code_editors,
+                mut diffs,
+                mut heatmaps,
+                mut gantts
+            )
+        }
+    }
 }
 
 /// Initialize a `Runtime` from a parsed `Document`.
@@ -41,11 +112,27 @@ pub fn Runtime.from_doc(move doc: Document) -> Runtime {
         let decl = doc.states[i].clone()
         state.insert(decl.name, decl.initial)
     }
+    let code_editors: Map<str, widgets.CodeEditorState> = Map.new()
+    let diffs: Map<str, widgets.DiffState> = Map.new()
+    let heatmaps: Map<str, widgets.HeatmapData> = Map.new()
+    let gantts: Map<str, widgets.GanttData> = Map.new()
+    collect_widget_states(
+        doc.root.view_of(),
+        "root",
+        mut code_editors,
+        mut diffs,
+        mut heatmaps,
+        mut gantts
+    )
     Runtime {
         doc: move doc
         state: move state
         active_toast: .None
         revision: 0
+        code_editors: move code_editors
+        diffs: move diffs
+        heatmaps: move heatmaps
+        gantts: move gantts
     }
 }
 

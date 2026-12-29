@@ -1,0 +1,1256 @@
+namespace widgets
+
+// ============================================================================
+// Internal helpers
+// ============================================================================
+
+priv fn rich_ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 65 && b <= 90 {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+priv fn rich_contains_ci(haystack: str, needle: str) -> bool {
+    let q = needle.trim()
+    if q.is_empty() {
+        return true
+    }
+    rich_ascii_lower(haystack).contains(rich_ascii_lower(q))
+}
+
+priv fn rich_clamp_unit(x: f32) -> f32 {
+    if x < 0.0 {
+        0.0
+    } else if x > 1.0 {
+        1.0
+    } else {
+        x
+    }
+}
+
+priv fn rich_pct_label(x: f32) -> str {
+    let p = (rich_clamp_unit(x) * 100.0 + 0.5).to_u64()
+    "${p}%"
+}
+
+priv fn rich_color_name(c: hero.core.Color) -> str {
+    match c {
+        .Default => "Neutral"
+        .Accent => "Accent"
+        .Success => "Success"
+        .Warning => "Warning"
+        .Danger => "Danger"
+    }
+}
+
+priv fn rich_sticky_bg(t: hero.theme.Theme, c: hero.core.Color) -> ui.Color {
+    hero.ink(t.soft(c, false))
+}
+
+priv fn rich_sticky_border(t: hero.theme.Theme, c: hero.core.Color) -> ui.Color {
+    hero.ink(hero.core.with_alpha(t.role(c).color, 0.45))
+}
+
+// ============================================================================
+// 1. ChatView
+// ============================================================================
+
+@derive(Eq)
+pub struct ChatMessage {
+    pub sender: str
+    pub text: str
+    pub time: str
+    pub mine: bool
+}
+
+@derive(Eq)
+pub struct ChatState {
+    pub channel: str
+    pub messages: Vec<ChatMessage>
+    pub draft: str
+}
+
+@derive(Eq)
+pub enum ChatEvent {
+    DraftChanged { text: str }
+    Send
+}
+
+pub fn ChatState.sample() -> ChatState {
+    ChatState {
+        channel: "hero-core"
+        messages: [
+            ChatMessage {
+                sender: "Elena Vance"
+                text: "Build farm finished the Linux arm64 and macOS artifacts."
+                time: "09:41"
+                mine: false
+            },
+            ChatMessage {
+                sender: "You"
+                text: "Awesome! Pulling the latest widgets into Navigator now."
+                time: "09:42"
+                mine: true
+            },
+            ChatMessage {
+                sender: "Marcus Sterling"
+                text: "Peer mesh sync is green across all 4 regional nodes."
+                time: "09:44"
+                mine: false
+            },
+        ]
+        draft: ""
+    }
+}
+
+pub fn ChatState.apply(mut s: ChatState, move ev: ChatEvent) {
+    match ev {
+        .DraftChanged { text } => {
+            s.draft = move text
+        }
+        .Send => {
+            let trimmed = s.draft.trim()
+            if !trimmed.is_empty() {
+                s.messages.push(ChatMessage {
+                    sender: "You"
+                    text: move trimmed
+                    time: "Just now"
+                    mine: true
+                })
+                s.draft = ""
+            }
+        }
+    }
+}
+
+pub fn chat_view<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: ChatState,
+    t: hero.theme.Theme,
+    send: (move ChatEvent) -> Msg,
+) {
+    let msg_count = s.messages.len()
+    let can_send = !s.draft.trim().is_empty()
+    let accent_bubble = v.style(ui.Style {
+        bg: .Some(hero.ink(t.soft(.Accent, false)))
+        border: .Some(hero.ink(hero.core.with_alpha(t.accent, 0.35)))
+        border_w: t.border_width
+        radius: t.capped(t.radius * 1.5)
+    })
+    let other_bubble = v.style(ui.Style {
+        bg: .Some(hero.ink(t.surface_secondary))
+        border: .Some(hero.ink(t.border))
+        border_w: t.border_width
+        radius: t.capped(t.radius * 1.5)
+    })
+
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.col("hdr_left", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                hero.card_title(mut v, "#${s.channel}", t)
+                hero.description(mut v, "sub", "Encrypted team channel", t)
+            }
+            hero.chip(
+                mut v,
+                "count",
+                "${msg_count} messages",
+                t,
+                hero.Chip { color: .Accent, size: .Sm, icon: .Some(.MessageSquare) },
+            )
+        }
+
+        hero.separator(mut v, "sep_top", .Horizontal, t)
+
+        v.col("messages", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+            for i in 0..s.messages.len() {
+                let m = s.messages[i]
+                let row_key = "msg_${i}"
+                if m.mine {
+                    v.row(row_key, ui.Box { w: .Fill, justify: .End, align: .End, gap: 8.0 }) { mut v =>
+                        v.col(
+                            "bubble",
+                            ui.Box {
+                                w: .Hug
+                                max_w: 440.0
+                                pad: ui.Insets.xy(12.0, 8.0)
+                                gap: 4.0
+                                style: accent_bubble
+                            },
+                        ) { mut v =>
+                            hero.text(mut v, "body", m.text, t, hero.Text { size: t.font_sm, width: .Fill })
+                            v.row("meta", ui.Box { w: .Fill, justify: .End, gap: 6.0 }) { mut v =>
+                                hero.text(mut v, "time", "${m.sender} · ${m.time}", t, hero.Text { size: t.font_xs, muted: true })
+                            }
+                        }
+                    }
+                } else {
+                    v.row(row_key, ui.Box { w: .Fill, justify: .Start, align: .Start, gap: 8.0 }) { mut v =>
+                        hero.avatar(mut v, "av", m.sender, t, hero.Avatar { size: 30.0, color: .Accent })
+                        v.col(
+                            "bubble",
+                            ui.Box {
+                                w: .Hug
+                                max_w: 440.0
+                                pad: ui.Insets.xy(12.0, 8.0)
+                                gap: 4.0
+                                style: other_bubble
+                            },
+                        ) { mut v =>
+                            v.row("meta", ui.Box { w: .Fill, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                                hero.text(mut v, "sender", m.sender, t, hero.Text { size: t.font_xs, face: ui.FACE_BOLD })
+                                hero.text(mut v, "time", m.time, t, hero.Text { size: t.font_xs, muted: true })
+                            }
+                            hero.text(mut v, "body", m.text, t, hero.Text { size: t.font_sm, width: .Fill })
+                        }
+                    }
+                }
+            }
+        }
+
+        hero.separator(mut v, "sep_bot", .Horizontal, t)
+
+        v.row("composer", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            hero.input(
+                mut v,
+                "draft",
+                "Message #${s.channel}...",
+                s.draft,
+                t,
+                hero.Input { width: .Fill, secondary: true },
+            ) { move text => send(.DraftChanged { text: move text }) }
+            hero.button(
+                mut v,
+                "send",
+                "Send",
+                t,
+                hero.Button {
+                    variant: .Primary
+                    color: .Accent
+                    size: .Md
+                    disabled: !can_send
+                    icon: .Some(.Send)
+                },
+                send(.Send),
+            )
+        }
+    }
+}
+
+// ============================================================================
+// 2. WhiteboardCanvas
+// ============================================================================
+
+@derive(Eq)
+pub struct StickyNote {
+    pub id: u64
+    pub text: str
+    pub color: hero.core.Color
+}
+
+@derive(Eq)
+pub struct WhiteboardState {
+    pub notes: Vec<StickyNote>
+    pub draft: str
+    pub next_id: u64
+    pub active_color: hero.core.Color
+}
+
+@derive(Eq)
+pub enum WhiteboardEvent {
+    DraftChanged { text: str }
+    SetColor { color: hero.core.Color }
+    AddNote
+    RemoveNote { id: u64 }
+    ClearAll
+}
+
+pub fn WhiteboardState.sample() -> WhiteboardState {
+    WhiteboardState {
+        notes: [
+            StickyNote { id: 1, text: "Ship pure-Blood composite widget gallery", color: .Accent },
+            StickyNote { id: 2, text: "Verify dark & light theme contrast ratios", color: .Success },
+            StickyNote { id: 3, text: "Wire peer pairing QR flow to hero_router", color: .Warning },
+        ]
+        draft: ""
+        next_id: 4
+        active_color: .Accent
+    }
+}
+
+pub fn WhiteboardState.apply(mut s: WhiteboardState, move ev: WhiteboardEvent) {
+    match ev {
+        .DraftChanged { text } => {
+            s.draft = move text
+        }
+        .SetColor { color } => {
+            s.active_color = color
+        }
+        .AddNote => {
+            let trimmed = s.draft.trim()
+            if !trimmed.is_empty() {
+                s.notes.push(StickyNote {
+                    id: s.next_id
+                    text: move trimmed
+                    color: s.active_color
+                })
+                s.next_id += 1
+                s.draft = ""
+            }
+        }
+        .RemoveNote { id } => {
+            let kept: Vec<StickyNote> = []
+            for i in 0..s.notes.len() {
+                if s.notes[i].id != id {
+                    kept.push(s.notes[i].clone())
+                }
+            }
+            s.notes = move kept
+        }
+        .ClearAll => {
+            s.notes.clear()
+        }
+    }
+}
+
+pub fn whiteboard_view<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: WhiteboardState,
+    t: hero.theme.Theme,
+    send: (move WhiteboardEvent) -> Msg,
+) {
+    let palette: Vec<hero.core.Color> = [.Accent, .Success, .Warning, .Danger, .Default]
+    let can_add = !s.draft.trim().is_empty()
+    let has_notes = !s.notes.is_empty()
+
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 14.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.col("hdr_l", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                hero.card_title(mut v, "Whiteboard Canvas", t)
+                hero.description(mut v, "sub", "Pin sticky notes by semantic color", t)
+            }
+            v.row("hdr_r", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                hero.chip(mut v, "count", "${s.notes.len()} notes", t, hero.Chip { color: s.active_color, size: .Sm, icon: .Some(.Pin) })
+                hero.button(
+                    mut v,
+                    "clear",
+                    "Clear",
+                    t,
+                    hero.Button { variant: .DangerSoft, size: .Sm, disabled: !has_notes, icon: .Some(.Trash2) },
+                    send(.ClearAll),
+                )
+            }
+        }
+
+        v.row("colors", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            hero.text(mut v, "lbl", "Color:", t, hero.Text { size: t.font_xs, muted: true })
+            for i in 0..palette.len() {
+                let c = palette[i]
+                let active = c == s.active_color
+                hero.button(
+                    mut v,
+                    "color_${i}",
+                    rich_color_name(c),
+                    t,
+                    hero.Button {
+                        variant: if active { .Primary } else { .Outline }
+                        color: c
+                        size: .Sm
+                    },
+                    send(.SetColor { color: c }),
+                )
+            }
+        }
+
+        v.row("add_row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            hero.input(
+                mut v,
+                "draft",
+                "Write a sticky note...",
+                s.draft,
+                t,
+                hero.Input { width: .Fill, secondary: true },
+            ) { move text => send(.DraftChanged { text: move text }) }
+            hero.button(
+                mut v,
+                "add",
+                "Add Note",
+                t,
+                hero.Button {
+                    variant: .Primary
+                    color: s.active_color
+                    size: .Md
+                    disabled: !can_add
+                    icon: .Some(.Plus)
+                },
+                send(.AddNote),
+            )
+        }
+
+        if s.notes.is_empty() {
+            hero.surface(
+                mut v,
+                "empty",
+                t,
+                .Secondary,
+                ui.Box { w: .Fill, pad: ui.Insets.all(20.0), align: .Center, justify: .Center },
+            ) { mut v =>
+                hero.description(mut v, "empty_msg", "Canvas is clear. Add a sticky note above.", t)
+            }
+        } else {
+            hero.columns(mut v, "grid", hero.Columns { min_width: 190.0, gap: 10.0, most: 3 }) { mut v =>
+                for i in 0..s.notes.len() {
+                    let note = s.notes[i]
+                    let note_style = v.style(ui.Style {
+                        bg: .Some(rich_sticky_bg(t, note.color))
+                        border: .Some(rich_sticky_border(t, note.color))
+                        border_w: t.border_width
+                        radius: t.capped(t.radius * 1.5)
+                    })
+                    v.col(
+                        "note_${note.id}",
+                        ui.Box { w: .Fill, pad: ui.Insets.all(12.0), gap: 8.0, style: note_style },
+                    ) { mut v =>
+                        v.row("top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                            hero.chip(mut v, "tag", "#${note.id}", t, hero.Chip { color: note.color, size: .Sm })
+                            hero.button(
+                                mut v,
+                                "rm",
+                                "Remove",
+                                t,
+                                hero.Button {
+                                    variant: .Ghost
+                                    size: .Sm
+                                    icon: .Some(.X)
+                                    icon_only: true
+                                },
+                                send(.RemoveNote { id: note.id }),
+                            )
+                        }
+                        hero.text(mut v, "txt", note.text, t, hero.Text { size: t.font_sm, width: .Fill })
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 3. SlideDeck
+// ============================================================================
+
+@derive(Eq)
+pub struct SlideItem {
+    pub title: str
+    pub subtitle: str
+    pub bullets: Vec<str>
+    pub accent: hero.core.Color
+}
+
+@derive(Eq)
+pub struct SlideDeckState {
+    pub slides: Vec<SlideItem>
+    pub active: u64
+}
+
+@derive(Copy, Eq)
+pub enum SlideEvent {
+    Select { index: u64 }
+    Prev
+    Next
+}
+
+pub fn SlideDeckState.sample() -> SlideDeckState {
+    SlideDeckState {
+        slides: [
+            SlideItem {
+                title: "Blood Navigator"
+                subtitle: "Native desktop shell for Hero OS"
+                bullets: [
+                    "Pure Blood UI with zero browser overhead",
+                    "Unified Books, Browser, Studio, and System explorer",
+                    "Live dark & light semantic themes",
+                ]
+                accent: .Accent
+            },
+            SlideItem {
+                title: "Multi-Node Identity"
+                subtitle: "Encrypted vaults and peer pairing"
+                bullets: [
+                    "Local key vault unlock with zero plaintext leaks",
+                    "Instant peer mesh pairing via URI or QR code",
+                    "Switch workspace profiles in one click",
+                ]
+                accent: .Success
+            },
+            SlideItem {
+                title: "Composable Workflows"
+                subtitle: "Declarative .hflow apps and rich widgets"
+                bullets: [
+                    "Chat, Whiteboard, SlideDeck, and MediaPlayer",
+                    "Deterministic state reducers with Harness tests",
+                    "Instant hot-reloadable studio previews",
+                ]
+                accent: .Warning
+            },
+        ]
+        active: 0
+    }
+}
+
+pub fn SlideDeckState.apply(mut s: SlideDeckState, move ev: SlideEvent) {
+    let count = s.slides.len()
+    if count == 0 {
+        s.active = 0
+        return
+    }
+    match ev {
+        .Select { index } => {
+            if index < count {
+                s.active = index
+            }
+        }
+        .Prev => {
+            if s.active > 0 {
+                s.active -= 1
+            }
+        }
+        .Next => {
+            if s.active + 1 < count {
+                s.active += 1
+            }
+        }
+    }
+}
+
+pub fn slide_deck<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: SlideDeckState,
+    t: hero.theme.Theme,
+    send: (move SlideEvent) -> Msg,
+) {
+    let count = s.slides.len()
+    let active_idx = if count == 0 {
+        0
+    } else if s.active >= count {
+        count - 1
+    } else {
+        s.active
+    }
+    let has_prev = active_idx > 0
+    let has_next = count > 0 && active_idx + 1 < count
+
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 14.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.row("hdr_l", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                hero.card_title(mut v, "Slide Deck", t)
+                let label = if count == 0 { "0 / 0" } else { "${active_idx + 1} / ${count}" }
+                hero.chip(mut v, "counter", label, t, hero.Chip { color: .Accent, size: .Sm, icon: .Some(.Layers) })
+            }
+            v.row("controls", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                hero.button(
+                    mut v,
+                    "prev",
+                    "Prev",
+                    t,
+                    hero.Button { variant: .Outline, size: .Sm, disabled: !has_prev, icon: .Some(.ChevronLeft) },
+                    send(.Prev),
+                )
+                hero.button(
+                    mut v,
+                    "next",
+                    "Next",
+                    t,
+                    hero.Button {
+                        variant: .Primary
+                        color: .Accent
+                        size: .Sm
+                        disabled: !has_next
+                        icon: .Some(.ChevronRight)
+                        trailing: true
+                    },
+                    send(.Next),
+                )
+            }
+        }
+
+        if count == 0 {
+            hero.surface(mut v, "empty", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(24.0) }) { mut v =>
+                hero.description(mut v, "empty_txt", "No slides in deck.", t)
+            }
+        } else {
+            let cur = s.slides[active_idx]
+            let stage_style = v.style(ui.Style {
+                bg: .Some(rich_sticky_bg(t, cur.accent))
+                border: .Some(rich_sticky_border(t, cur.accent))
+                border_w: t.border_width * 1.5
+                radius: t.capped(t.radius * 2.0)
+            })
+            v.col(
+                "stage",
+                ui.Box { w: .Fill, min_h: 170.0, pad: ui.Insets.all(20.0), gap: 10.0, style: stage_style },
+            ) { mut v =>
+                hero.chip(mut v, "slide_num", "Slide ${active_idx + 1}", t, hero.Chip { color: cur.accent, size: .Sm })
+                hero.heading(mut v, "title", cur.title, t, .H2)
+                hero.text(mut v, "subtitle", cur.subtitle, t, hero.Text { size: t.font_md, muted: true, width: .Fill })
+                v.col("bullets", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    for j in 0..cur.bullets.len() {
+                        hero.text(mut v, "b_${j}", "•  ${cur.bullets[j]}", t, hero.Text { size: t.font_sm, width: .Fill })
+                    }
+                }
+            }
+
+            v.row("thumbs", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                for i in 0..count {
+                    let sl = s.slides[i]
+                    let is_active = i == active_idx
+                    hero.button(
+                        mut v,
+                        "thumb_${i}",
+                        "${i + 1}. ${sl.title}",
+                        t,
+                        hero.Button {
+                            variant: if is_active { .Primary } else { .Secondary }
+                            color: sl.accent
+                            size: .Sm
+                        },
+                        send(.Select { index: i }),
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 4. FileUpload
+// ============================================================================
+
+pub struct UploadItem {
+    pub name: str
+    pub size_label: str
+    pub progress: f32
+    pub done: bool
+}
+
+pub struct UploadState {
+    pub items: Vec<UploadItem>
+}
+
+@derive(Copy, Eq)
+pub enum UploadEvent {
+    AddSample
+    AdvanceAll
+    Remove { index: u64 }
+}
+
+pub fn UploadState.sample() -> UploadState {
+    UploadState {
+        items: [
+            UploadItem { name: "navigator-release.tar.zst", size_label: "14.2 MB", progress: 1.0, done: true },
+            UploadItem { name: "hero-docs-bundle.epub", size_label: "3.8 MB", progress: 0.45, done: false },
+        ]
+    }
+}
+
+pub fn UploadState.apply(mut s: UploadState, move ev: UploadEvent) {
+    match ev {
+        .AddSample => {
+            let idx = s.items.len() + 1
+            s.items.push(UploadItem {
+                name: "attachment_${idx}.bin"
+                size_label: "2.4 MB"
+                progress: 0.15
+                done: false
+            })
+        }
+        .AdvanceAll => {
+            for i in 0..s.items.len() {
+                if !s.items[i].done {
+                    let next = rich_clamp_unit(s.items[i].progress + 0.35)
+                    s.items[i].progress = next
+                    if next >= 1.0 {
+                        s.items[i].done = true
+                    }
+                }
+            }
+        }
+        .Remove { index } => {
+            if index < s.items.len() {
+                let kept: Vec<UploadItem> = []
+                for i in 0..s.items.len() {
+                    if i != index {
+                        kept.push(s.items[i].clone())
+                    }
+                }
+                s.items = move kept
+            }
+        }
+    }
+}
+
+pub fn file_upload<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: UploadState,
+    t: hero.theme.Theme,
+    send: (move UploadEvent) -> Msg,
+) {
+    let drop_style = v.style(ui.Style {
+        bg: .Some(hero.ink(t.surface_secondary))
+        border: .Some(hero.ink(t.border))
+        border_w: t.border_width
+        radius: t.capped(t.radius * 1.5)
+    })
+
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 14.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.col("hdr_l", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                hero.card_title(mut v, "File Upload", t)
+                hero.description(mut v, "sub", "Queue artifacts for encrypted vault transfer", t)
+            }
+            hero.chip(mut v, "count", "${s.items.len()} files", t, hero.Chip { color: .Accent, size: .Sm, icon: .Some(.Upload) })
+        }
+
+        v.row(
+            "dropzone",
+            ui.Box { w: .Fill, pad: ui.Insets.all(14.0), align: .Center, justify: .SpaceBetween, gap: 10.0, style: drop_style },
+        ) { mut v =>
+            hero.text(mut v, "hint", "Drop files here or queue a sample package", t, hero.Text { size: t.font_sm, muted: true })
+            v.row("actions", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                hero.button(
+                    mut v,
+                    "add_sample",
+                    "Add Sample",
+                    t,
+                    hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.FilePlus) },
+                    send(.AddSample),
+                )
+                hero.button(
+                    mut v,
+                    "advance",
+                    "Advance All",
+                    t,
+                    hero.Button { variant: .Primary, color: .Accent, size: .Sm, disabled: s.items.is_empty(), icon: .Some(.Upload) },
+                    send(.AdvanceAll),
+                )
+            }
+        }
+
+        v.col("items", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+            for i in 0..s.items.len() {
+                let item = s.items[i]
+                let bar_color: hero.core.Color = if item.done { .Success } else { .Accent }
+                hero.surface(
+                    mut v,
+                    "item_${i}",
+                    t,
+                    .Secondary,
+                    ui.Box { w: .Fill, pad: ui.Insets.all(12.0), gap: 8.0 },
+                ) { mut v =>
+                    v.row("top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                        v.row("info", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                            hero.text(mut v, "name", item.name, t, hero.Text { size: t.font_sm, face: ui.FACE_BOLD })
+                            hero.chip(mut v, "size", item.size_label, t, hero.Chip { size: .Sm })
+                        }
+                        v.row("right", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                            hero.chip(
+                                mut v,
+                                "state",
+                                if item.done { "Done" } else { rich_pct_label(item.progress) },
+                                t,
+                                hero.Chip { color: bar_color, size: .Sm },
+                            )
+                            hero.button(
+                                mut v,
+                                "rm",
+                                "Remove",
+                                t,
+                                hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.X), icon_only: true },
+                                send(.Remove { index: i }),
+                            )
+                        }
+                    }
+                    hero.progress_bar(
+                        mut v,
+                        "bar",
+                        item.name,
+                        .Some(rich_clamp_unit(item.progress)),
+                        t,
+                        hero.Progress { width: 320.0, height: 6.0, color: bar_color, show_value: false },
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 5. PeoplePicker
+// ============================================================================
+
+@derive(Eq)
+pub struct PersonItem {
+    pub id: str
+    pub name: str
+    pub role: str
+    pub selected: bool
+}
+
+@derive(Eq)
+pub struct PeoplePickerState {
+    pub query: str
+    pub people: Vec<PersonItem>
+}
+
+@derive(Eq)
+pub enum PeopleEvent {
+    Filter { query: str }
+    Toggle { id: str }
+}
+
+pub fn PeoplePickerState.sample() -> PeoplePickerState {
+    PeoplePickerState {
+        query: ""
+        people: [
+            PersonItem { id: "elena", name: "Elena Vance", role: "Systems Architect", selected: true },
+            PersonItem { id: "marcus", name: "Marcus Sterling", role: "Mesh Networking", selected: false },
+            PersonItem { id: "aria", name: "Aria Patel", role: "Design Systems", selected: true },
+            PersonItem { id: "liam", name: "Liam O'Connor", role: "Security Lead", selected: false },
+        ]
+    }
+}
+
+pub fn PeoplePickerState.apply(mut s: PeoplePickerState, move ev: PeopleEvent) {
+    match ev {
+        .Filter { query } => {
+            s.query = move query
+        }
+        .Toggle { id } => {
+            for i in 0..s.people.len() {
+                if s.people[i].id == id {
+                    s.people[i].selected = !s.people[i].selected
+                }
+            }
+        }
+    }
+}
+
+pub fn people_picker<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: PeoplePickerState,
+    t: hero.theme.Theme,
+    send: (move PeopleEvent) -> Msg,
+) {
+    let selected_count: u64 = 0
+    for i in 0..s.people.len() {
+        if s.people[i].selected {
+            selected_count += 1
+        }
+    }
+
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.col("hdr_l", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                hero.card_title(mut v, "People Picker", t)
+                hero.description(mut v, "sub", "Assign collaborators and reviewers", t)
+            }
+            hero.chip(mut v, "sel_count", "${selected_count} selected", t, hero.Chip { color: .Accent, size: .Sm, icon: .Some(.Users) })
+        }
+
+        if selected_count > 0 {
+            v.row("selected_bar", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                for i in 0..s.people.len() {
+                    let p = s.people[i]
+                    if p.selected {
+                        hero.chip(mut v, "sel_${p.id}", p.name, t, hero.Chip { color: .Success, size: .Sm, icon: .Some(.UserCheck) })
+                    }
+                }
+            }
+        }
+
+        hero.input(
+            mut v,
+            "search",
+            "Filter by name or role...",
+            s.query,
+            t,
+            hero.Input { width: .Fill, secondary: true, icon: .Some(.Search) },
+        ) { move q => send(.Filter { query: move q }) }
+
+        v.col("list", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            let shown: u64 = 0
+            for i in 0..s.people.len() {
+                let p = s.people[i]
+                if rich_contains_ci(p.name, s.query) || rich_contains_ci(p.role, s.query) {
+                    shown += 1
+                    hero.surface(
+                        mut v,
+                        "person_${p.id}",
+                        t,
+                        .Secondary,
+                        ui.Box { w: .Fill, pad: ui.Insets.xy(12.0, 8.0), align: .Center, justify: .SpaceBetween },
+                    ) { mut v =>
+                        v.row("row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                            v.row("left", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                                hero.avatar(
+                                    mut v,
+                                    "av",
+                                    p.name,
+                                    t,
+                                    hero.Avatar { size: 32.0, color: if p.selected { .Accent } else { .Default } },
+                                )
+                                v.col("meta", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                                    hero.text(mut v, "name", p.name, t, hero.Text { size: t.font_sm, face: ui.FACE_BOLD })
+                                    hero.text(mut v, "role", p.role, t, hero.Text { size: t.font_xs, muted: true })
+                                }
+                            }
+                            hero.button(
+                                mut v,
+                                "toggle",
+                                if p.selected { "Selected" } else { "Select" },
+                                t,
+                                hero.Button {
+                                    variant: if p.selected { .Primary } else { .Outline }
+                                    color: if p.selected { .Success } else { .Accent }
+                                    size: .Sm
+                                    icon: .Some(if p.selected { .Check } else { .UserPlus })
+                                },
+                                send(.Toggle { id: p.id.clone() }),
+                            )
+                        }
+                    }
+                }
+            }
+            if shown == 0 {
+                hero.description(mut v, "none", "No people match \"${s.query}\".", t)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 6. CronInput
+// ============================================================================
+
+@derive(Eq)
+pub struct CronState {
+    pub minute: str
+    pub hour: str
+    pub day: str
+    pub month: str
+    pub weekday: str
+}
+
+@derive(Eq)
+pub enum CronEvent {
+    SetPreset { expr: str }
+}
+
+pub fn CronState.sample() -> CronState {
+    CronState {
+        minute: "0"
+        hour: "9"
+        day: "*"
+        month: "*"
+        weekday: "1-5"
+    }
+}
+
+pub fn CronState.expression(s: CronState) -> str {
+    "${s.minute} ${s.hour} ${s.day} ${s.month} ${s.weekday}"
+}
+
+pub fn CronState.describe(s: CronState) -> str {
+    let expr = s.expression()
+    if expr == "*/5 * * * *" {
+        "Every 5 minutes"
+    } else if expr == "0 * * * *" {
+        "Every hour at minute 0"
+    } else if expr == "0 9 * * 1-5" {
+        "Weekdays at 09:00"
+    } else if expr == "0 0 * * *" {
+        "Daily at midnight"
+    } else if expr == "0 3 * * 0" {
+        "Sundays at 03:00"
+    } else {
+        "At min ${s.minute}, hr ${s.hour}, day ${s.day}, mon ${s.month}, dow ${s.weekday}"
+    }
+}
+
+pub fn CronState.apply(mut s: CronState, move ev: CronEvent) {
+    match ev {
+        .SetPreset { expr } => {
+            let parts = expr.trim().split(" ")
+            if parts.len() == 5 {
+                s.minute = parts[0].clone()
+                s.hour = parts[1].clone()
+                s.day = parts[2].clone()
+                s.month = parts[3].clone()
+                s.weekday = parts[4].clone()
+            }
+        }
+    }
+}
+
+pub fn cron_input<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: CronState,
+    t: hero.theme.Theme,
+    send: (move CronEvent) -> Msg,
+) {
+    let expr = s.expression()
+    let desc = s.describe()
+
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 14.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.col("hdr_l", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                hero.card_title(mut v, "Cron Schedule", t)
+                hero.description(mut v, "desc", desc, t)
+            }
+            hero.chip(mut v, "badge", expr, t, hero.Chip { color: .Accent, size: .Sm, icon: .Some(.Clock) })
+        }
+
+        v.row("fields", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            hero.surface(mut v, "f_min", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 8.0), align: .Center, gap: 4.0 }) { mut v =>
+                hero.text(mut v, "lbl", "MIN", t, hero.Text { size: t.font_xs, muted: true })
+                hero.code(mut v, "val", s.minute, t)
+            }
+            hero.surface(mut v, "f_hr", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 8.0), align: .Center, gap: 4.0 }) { mut v =>
+                hero.text(mut v, "lbl", "HOUR", t, hero.Text { size: t.font_xs, muted: true })
+                hero.code(mut v, "val", s.hour, t)
+            }
+            hero.surface(mut v, "f_day", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 8.0), align: .Center, gap: 4.0 }) { mut v =>
+                hero.text(mut v, "lbl", "DAY", t, hero.Text { size: t.font_xs, muted: true })
+                hero.code(mut v, "val", s.day, t)
+            }
+            hero.surface(mut v, "f_mon", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 8.0), align: .Center, gap: 4.0 }) { mut v =>
+                hero.text(mut v, "lbl", "MON", t, hero.Text { size: t.font_xs, muted: true })
+                hero.code(mut v, "val", s.month, t)
+            }
+            hero.surface(mut v, "f_dow", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.xy(10.0, 8.0), align: .Center, gap: 4.0 }) { mut v =>
+                hero.text(mut v, "lbl", "DOW", t, hero.Text { size: t.font_xs, muted: true })
+                hero.code(mut v, "val", s.weekday, t)
+            }
+        }
+
+        v.row("presets", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            hero.button(
+                mut v,
+                "p_5m",
+                "Every 5m",
+                t,
+                hero.Button { variant: if expr == "*/5 * * * *" { .Primary } else { .Outline }, size: .Sm },
+                send(.SetPreset { expr: "*/5 * * * *" }),
+            )
+            hero.button(
+                mut v,
+                "p_hourly",
+                "Hourly",
+                t,
+                hero.Button { variant: if expr == "0 * * * *" { .Primary } else { .Outline }, size: .Sm },
+                send(.SetPreset { expr: "0 * * * *" }),
+            )
+            hero.button(
+                mut v,
+                "p_daily",
+                "Daily",
+                t,
+                hero.Button { variant: if expr == "0 0 * * *" { .Primary } else { .Outline }, size: .Sm },
+                send(.SetPreset { expr: "0 0 * * *" }),
+            )
+            hero.button(
+                mut v,
+                "p_weekdays",
+                "Weekdays 9am",
+                t,
+                hero.Button { variant: if expr == "0 9 * * 1-5" { .Primary } else { .Outline }, size: .Sm },
+                send(.SetPreset { expr: "0 9 * * 1-5" }),
+            )
+            hero.button(
+                mut v,
+                "p_weekly",
+                "Weekly",
+                t,
+                hero.Button { variant: if expr == "0 3 * * 0" { .Primary } else { .Outline }, size: .Sm },
+                send(.SetPreset { expr: "0 3 * * 0" }),
+            )
+        }
+    }
+}
+
+// ============================================================================
+// 7. MediaPlayer
+// ============================================================================
+
+pub struct MediaPlayerState {
+    pub title: str
+    pub artist: str
+    pub playing: bool
+    pub progress: f32
+    pub volume: f32
+    pub mic_active: bool
+    pub is_video: bool
+}
+
+@derive(Copy)
+pub enum MediaEvent {
+    TogglePlay
+    Seek { pos: f32 }
+    SetVolume { vol: f32 }
+    ToggleMic
+    ToggleMode
+}
+
+pub fn MediaPlayerState.sample() -> MediaPlayerState {
+    MediaPlayerState {
+        title: "Hero OS Keynote Briefing"
+        artist: "Studio Broadcast · 48 kHz"
+        playing: false
+        progress: 0.32
+        volume: 0.75
+        mic_active: false
+        is_video: true
+    }
+}
+
+pub fn MediaPlayerState.apply(mut s: MediaPlayerState, move ev: MediaEvent) {
+    match ev {
+        .TogglePlay => {
+            s.playing = !s.playing
+        }
+        .Seek { pos } => {
+            s.progress = rich_clamp_unit(pos)
+        }
+        .SetVolume { vol } => {
+            s.volume = rich_clamp_unit(vol)
+        }
+        .ToggleMic => {
+            s.mic_active = !s.mic_active
+        }
+        .ToggleMode => {
+            s.is_video = !s.is_video
+        }
+    }
+}
+
+pub fn media_player<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: MediaPlayerState,
+    t: hero.theme.Theme,
+    send: (move MediaEvent) -> Msg,
+) {
+    let stage_style = v.style(ui.Style {
+        bg: .Some(hero.ink(if s.is_video { t.surface_tertiary } else { t.soft(.Accent, false) }))
+        border: .Some(hero.ink(t.border))
+        border_w: t.border_width
+        radius: t.capped(t.radius * 1.5)
+    })
+
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 14.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.row("badges", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                hero.chip(
+                    mut v,
+                    "mode_badge",
+                    if s.is_video { "Video" } else { "Audio" },
+                    t,
+                    hero.Chip { color: .Accent, size: .Sm, icon: .Some(if s.is_video { .Video } else { .Headphones }) },
+                )
+                hero.chip(
+                    mut v,
+                    "qr_badge",
+                    "QR Scanner Ready",
+                    t,
+                    hero.Chip { color: .Success, size: .Sm, icon: .Some(.Camera) },
+                )
+            }
+            v.row("dev_actions", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                hero.button(
+                    mut v,
+                    "toggle_mode",
+                    if s.is_video { "Audio Mode" } else { "Video Mode" },
+                    t,
+                    hero.Button { variant: .Outline, size: .Sm, icon: .Some(if s.is_video { .Headphones } else { .Video }) },
+                    send(.ToggleMode),
+                )
+                hero.button(
+                    mut v,
+                    "toggle_mic",
+                    if s.mic_active { "Mic Live" } else { "Mic Muted" },
+                    t,
+                    hero.Button {
+                        variant: if s.mic_active { .Primary } else { .Secondary }
+                        color: if s.mic_active { .Danger } else { .Default }
+                        size: .Sm
+                        icon: .Some(if s.mic_active { .Mic } else { .MicOff })
+                    },
+                    send(.ToggleMic),
+                )
+            }
+        }
+
+        v.col(
+            "stage",
+            ui.Box { w: .Fill, min_h: if s.is_video { 120.0 } else { 72.0 }, pad: ui.Insets.all(16.0), justify: .Center, gap: 6.0, style: stage_style },
+        ) { mut v =>
+            v.row("stage_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                v.col("track", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                    hero.heading(mut v, "title", s.title, t, .H4)
+                    hero.description(mut v, "artist", s.artist, t)
+                }
+                hero.chip(
+                    mut v,
+                    "play_state",
+                    if s.playing { "Playing · ${rich_pct_label(s.progress)}" } else { "Paused · ${rich_pct_label(s.progress)}" },
+                    t,
+                    hero.Chip { color: if s.playing { .Success } else { .Default }, size: .Sm },
+                )
+            }
+        }
+
+        v.row("transport", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+            hero.button(
+                mut v,
+                "play",
+                if s.playing { "Pause" } else { "Play" },
+                t,
+                hero.Button {
+                    variant: .Primary
+                    color: .Accent
+                    size: .Md
+                    icon: .Some(if s.playing { .Pause } else { .Play })
+                },
+                send(.TogglePlay),
+            )
+            hero.slider(
+                mut v,
+                "seek",
+                "Timeline",
+                s.progress,
+                t,
+                hero.Slider { min: 0.0, max: 1.0, step: 0.01, width: 220.0, color: .Accent, show_label: true },
+            ) { pos => send(.Seek { pos: pos }) }
+            hero.slider(
+                mut v,
+                "volume",
+                "Volume",
+                s.volume,
+                t,
+                hero.Slider { min: 0.0, max: 1.0, step: 0.05, width: 130.0, color: .Success, show_label: true },
+            ) { vol => send(.SetVolume { vol: vol }) }
+        }
+    }
+}

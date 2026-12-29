@@ -4,6 +4,8 @@ namespace navigator
 pub enum Screen {
     Desktop
     Studio
+    Files
+    Markdown
     Books
     Browser
     System
@@ -19,6 +21,11 @@ pub enum StudioTab {
     Overlays
     ColorsDates
     Charts
+    DevReflex
+    BlocksViz
+    RichMedia
+    HtmlCss
+    Identity
 }
 
 @derive(Copy, Eq)
@@ -51,9 +58,12 @@ pub enum Msg {
     ApplyHflowSource
     HflowEvent { event: hflow_ui.Event }
 
-    // Books & Browser
+    // Books, Browser, Files, Markdown & External Apps
     BookEvent { event: books.BookEvent }
     BrowserEvent { event: browser.BrowserEvent }
+    FileManagerEvent { event: widgets.FileManagerEvent }
+    MarkdownEditorEvent { event: widgets.MarkdownEditorEvent }
+    LaunchExternalApp { app: str, file: Option<str> }
 
     // System Explorer RPC builder
     RpcServiceChanged { value: str }
@@ -86,6 +96,34 @@ pub enum Msg {
     // Settings accent color
     SettingsAccentEvent { event: hero.ColorEvent }
     BreadcrumbClicked { index: u64 }
+
+    // Extended widgets (Dev & Reflex, Blocks & Viz, Rich & Media, HTML/CSS, Identity)
+    DevJsonEvent { event: widgets.JsonEvent }
+    DevTermEvent { event: widgets.TerminalEvent }
+    ReflexFlowEvent { event: widgets.FlowGraphEvent }
+    ReflexTraceEvent { event: widgets.TraceEvent }
+    BlocksKanbanEvent { event: widgets.KanbanEvent }
+    BlocksTreeEvent { event: widgets.TreeEvent }
+    BlocksMasterEvent { event: widgets.MasterDetailEvent }
+    BlocksWizardEvent { event: widgets.WizardEvent }
+    BlocksAutoFormEvent { event: widgets.AutoFormEvent }
+    BlocksFilterEvent { event: widgets.FilterBarEvent }
+    VizWaveformEvent { event: widgets.WaveformEvent }
+    RichChatEvent { event: widgets.ChatEvent }
+    RichWhiteboardEvent { event: widgets.WhiteboardEvent }
+    RichSlideEvent { event: widgets.SlideEvent }
+    RichUploadEvent { event: widgets.UploadEvent }
+    RichPeopleEvent { event: widgets.PeopleEvent }
+    RichCronEvent { event: widgets.CronEvent }
+    RichMediaEvent { event: widgets.MediaEvent }
+    HtmlEditorChange { change: ui.FieldChange }
+    CssEditorChange { change: ui.FieldChange }
+    ApplyHtmlCss
+    HtmlPreviewEvent { event: widgets.HtmlEvent }
+    IdentityVaultEvent { event: widgets.VaultEvent }
+    IdentityPairEvent { event: widgets.PairEvent }
+    IdentityProfileEvent { event: widgets.ProfileEvent }
+    IdentityStoreEvent { event: widgets.AppStoreEvent }
 }
 
 pub struct Model {
@@ -112,6 +150,9 @@ pub struct Model {
 
     pub books: books.Library
     pub browser: browser.BrowserState
+    pub file_manager: widgets.FileManagerState
+    pub markdown_editor: widgets.MarkdownEditorState
+    pub last_launch: str
 
     pub router: router_client.RouterSnapshot
     pub rpc_service: str
@@ -149,12 +190,48 @@ pub struct Model {
     pub notify_enabled: bool
     pub compact_rail: bool
     pub accent_color: hero.core.PickerColor
+
+    // Extended widgets states
+    pub dev_code: widgets.CodeEditorState
+    pub dev_diff: widgets.DiffState
+    pub dev_json: widgets.JsonViewState
+    pub dev_term: widgets.TerminalState
+    pub reflex_flow: widgets.FlowGraphState
+    pub reflex_trace: widgets.TraceViewState
+    pub blocks_kanban: widgets.KanbanState
+    pub blocks_tree: widgets.TreeState
+    pub blocks_master: widgets.MasterDetailState
+    pub blocks_wizard: widgets.WizardState
+    pub blocks_form: widgets.AutoFormState
+    pub blocks_filter: widgets.FilterBarState
+    pub blocks_timeline: Vec<widgets.TimelineItem>
+    pub viz_heatmap: widgets.HeatmapData
+    pub viz_gantt: widgets.GanttData
+    pub viz_waveform: widgets.WaveformData
+    pub rich_chat: widgets.ChatState
+    pub rich_whiteboard: widgets.WhiteboardState
+    pub rich_slides: widgets.SlideDeckState
+    pub rich_upload: widgets.UploadState
+    pub rich_people: widgets.PeoplePickerState
+    pub rich_cron: widgets.CronState
+    pub rich_media: widgets.MediaPlayerState
+    pub html_source: str
+    pub html_editor: hero.TextAreaState
+    pub css_source: str
+    pub css_editor: hero.TextAreaState
+    pub html_doc: widgets.HtmlDocument
+    pub id_vault: widgets.VaultState
+    pub id_pair: widgets.PairState
+    pub id_profiles: widgets.ProfilesState
+    pub id_store: widgets.AppStoreState
 }
 
 pub fn screen_title(screen: Screen) -> str {
     match screen {
         .Desktop => "Desktop"
         .Studio => "UI Studio"
+        .Files => "Files"
+        .Markdown => "Markdown Studio"
         .Books => "Books"
         .Browser => "Browser"
         .System => "System Explorer"
@@ -171,6 +248,11 @@ pub fn studio_tab_index(tab: StudioTab) -> u64 {
         .Overlays => 4
         .ColorsDates => 5
         .Charts => 6
+        .DevReflex => 7
+        .BlocksViz => 8
+        .RichMedia => 9
+        .HtmlCss => 10
+        .Identity => 11
     }
 }
 
@@ -182,7 +264,12 @@ pub fn studio_tab_from_index(index: u64) -> StudioTab {
         3 => .Forms
         4 => .Overlays
         5 => .ColorsDates
-        _ => .Charts
+        6 => .Charts
+        7 => .DevReflex
+        8 => .BlocksViz
+        9 => .RichMedia
+        10 => .HtmlCss
+        _ => .Identity
     }
 }
 
@@ -195,7 +282,133 @@ pub fn studio_tab_label(tab: StudioTab) -> str {
         .Overlays => "Overlays"
         .ColorsDates => "Colors & Dates"
         .Charts => "Charts"
+        .DevReflex => "Dev & Reflex"
+        .BlocksViz => "Blocks & Viz"
+        .RichMedia => "Rich & Media"
+        .HtmlCss => "HTML / CSS"
+        .Identity => "Identity"
     }
+}
+
+pub fn sample_business_hflow() -> str {
+    """
+view "Blood Business · Finance & CRM" {
+    state search = ""
+    state active_tab = 0
+    state auto_reconcile = true
+    state quarterly_target = 84
+    state new_deal = ""
+    state open_deals = 14
+
+    action create_deal {
+        set open_deals = open_deals + 1
+        toast "Created new deal in CRM pipeline"
+        rpc "blood_business.deals.create"
+    }
+
+    action sync_ledger {
+        toast "Synced ledger entries with blood_business"
+        rpc "blood_business.accounting.sync"
+    }
+
+    page {
+        col(gap: 16) {
+            row(gap: 12) {
+                typography(text: "Blood Business · Finance & CRM", role: "title")
+                chip(label: "Q4 Active", color: "success")
+                chip(label: "{{open_deals}} Open Deals", color: "accent")
+            }
+            tabs(key: "biz_tabs", items: ["Overview", "Pipeline", "Ledger", "Contacts"], bind: "active_tab")
+            columns(gap: 16) {
+                card(key: "kpi_rev", title: "Monthly Revenue", description: "EUR 142,800 (+18.4% MoM)") {
+                    sparkline(key: "rev_spark", label: "Revenue trend")
+                }
+                card(key: "kpi_target", title: "Quarterly Target", description: "Progress toward Q4 goal") {
+                    progress_bar(key: "target_bar", label: "Q4 Goal ({{quarterly_target}}%)", value: "{{quarterly_target}}")
+                }
+            }
+            columns(gap: 16) {
+                bar_chart(key: "rev_by_region", title: "Revenue by Region")
+                donut_chart(key: "pipeline_mix", title: "Pipeline by Stage")
+            }
+            card(key: "quick_deal", title: "Quick Deal Entry", description: "Create a CRM deal directly via blood_business") {
+                col(gap: 10) {
+                    search_field(key: "biz_search", hint: "Filter deals, invoices, contacts...", bind: "search")
+                    input(key: "deal_name", hint: "New deal title...", bind: "new_deal")
+                    switch(key: "reconcile", label: "Auto-reconcile bank feeds", bind: "auto_reconcile")
+                    row(gap: 8) {
+                        button(key: "btn_create_deal", label: "Add Deal ({{open_deals}})", icon: "plus", color: "accent", on_press: "create_deal")
+                        button(key: "btn_sync", label: "Sync Ledger", icon: "refresh", color: "default", on_press: "sync_ledger")
+                    }
+                }
+            }
+        }
+    }
+}
+"""
+}
+
+pub fn sample_planner_hflow() -> str {
+    """
+view "Blood Planner · Projects & SWOT" {
+    state active_tab = 0
+    state sprint_filter = ""
+    state milestone_pct = 72
+    state milestones_done = 9
+    state lock_scope = false
+
+    action complete_milestone {
+        set milestones_done = milestones_done + 1
+        toast "Milestone marked complete"
+        rpc "blood_planner.project.milestone_done"
+    }
+
+    action export_plan {
+        toast "Exported project roadmap to Books"
+        rpc "blood_planner.project.export"
+    }
+
+    page {
+        col(gap: 16) {
+            row(gap: 12) {
+                typography(text: "Blood Planner · Roadmap & SWOT", role: "title")
+                chip(label: "{{milestones_done}} Milestones Done", color: "success")
+                chip(label: "Sprint 14", color: "accent")
+            }
+            tabs(key: "plan_tabs", items: ["Projects", "Milestones", "SWOT", "Timeline"], bind: "active_tab")
+            search_field(key: "plan_search", hint: "Filter projects, risks, owners...", bind: "sprint_filter")
+            columns(gap: 16) {
+                card(key: "swot_s", title: "Strengths", description: "Native GPU speed & zero-JS security") {
+                    col(gap: 6) {
+                        chip(label: "Blood 0.0.25", color: "success")
+                        chip(label: "82 BloodHeroUI Widgets", color: "accent")
+                    }
+                }
+                card(key: "swot_o", title: "Opportunities", description: "Unified hflow UI across all Hero services") {
+                    col(gap: 6) {
+                        chip(label: "One-Binary Apps", color: "accent")
+                        chip(label: "Live RPC Bindings", color: "warning")
+                    }
+                }
+            }
+            columns(gap: 16) {
+                line_chart(key: "burnup", title: "Sprint Burn-Up")
+                radial_chart(key: "health_gauge", title: "Delivery Confidence")
+            }
+            card(key: "plan_actions", title: "Sprint Controls", description: "Update milestones on blood_planner") {
+                col(gap: 10) {
+                    progress_bar(key: "sprint_bar", label: "Release Readiness ({{milestone_pct}}%)", value: "{{milestone_pct}}")
+                    switch(key: "scope_lock", label: "Freeze sprint scope", bind: "lock_scope")
+                    row(gap: 8) {
+                        button(key: "btn_done", label: "Complete Milestone ({{milestones_done}})", icon: "check", color: "accent", on_press: "complete_milestone")
+                        button(key: "btn_export", label: "Publish Roadmap", icon: "rocket", color: "default", on_press: "export_plan")
+                    }
+                }
+            }
+        }
+    }
+}
+"""
 }
 
 priv fn resolve_theme(dark: bool, blood_red: bool) -> hero.theme.Theme {
@@ -216,6 +429,8 @@ pub fn build_command_items() -> Vec<hero.Item> {
         hero.Item { key: "app_metrics", label: "Load Metrics App", detail: "Open System Metrics .hflow in Playground", icon: .Some(.Activity) }
         hero.Item { key: "app_tasks", label: "Load Tasks App", detail: "Open Task Board .hflow in Playground", icon: .Some(.Check) }
         hero.Item { key: "app_deploy", label: "Load Deploy App", detail: "Open Deploy Checklist .hflow in Playground", icon: .Some(.Rocket) }
+        hero.Item { key: "go_files", label: "Open Files", detail: "Browse files and launch Blood Office or Markdown", icon: .Some(.Folder) }
+        hero.Item { key: "go_markdown", label: "Open Markdown Studio", detail: "Split-pane Markdown editor and live preview", icon: .Some(.FileText) }
     ]
 }
 
@@ -319,6 +534,10 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         initial_notes.push("External hero_router socket not detected; running in Standalone mode.")
     }
 
+    let html_src = widgets.sample_html()
+    let css_src = widgets.sample_css()
+    let html_doc = widgets.parse_html_css(html_src, css_src)
+
     Model {
         theme: resolve_theme(dark, blood_red)
         dark: dark
@@ -343,6 +562,9 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
 
         books: books.Library.new_builtin()
         browser: browser.BrowserState.new()
+        file_manager: widgets.FileManagerState.sample()
+        markdown_editor: widgets.MarkdownEditorState.sample()
+        last_launch: ""
 
         router: router.clone()
         rpc_service: rpc_service
@@ -378,6 +600,39 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         notify_enabled: true
         compact_rail: false
         accent_color: default_color
+
+        dev_code: widgets.CodeEditorState.sample()
+        dev_diff: widgets.DiffState.sample()
+        dev_json: widgets.JsonViewState.sample()
+        dev_term: widgets.TerminalState.sample()
+        reflex_flow: widgets.FlowGraphState.sample()
+        reflex_trace: widgets.TraceViewState.sample()
+        blocks_kanban: widgets.KanbanState.sample()
+        blocks_tree: widgets.TreeState.sample()
+        blocks_master: widgets.MasterDetailState.sample()
+        blocks_wizard: widgets.WizardState.sample()
+        blocks_form: widgets.AutoFormState.sample()
+        blocks_filter: widgets.FilterBarState.sample()
+        blocks_timeline: widgets.sample_timeline()
+        viz_heatmap: widgets.HeatmapData.sample()
+        viz_gantt: widgets.GanttData.sample()
+        viz_waveform: widgets.WaveformData.sample()
+        rich_chat: widgets.ChatState.sample()
+        rich_whiteboard: widgets.WhiteboardState.sample()
+        rich_slides: widgets.SlideDeckState.sample()
+        rich_upload: widgets.UploadState.sample()
+        rich_people: widgets.PeoplePickerState.sample()
+        rich_cron: widgets.CronState.sample()
+        rich_media: widgets.MediaPlayerState.sample()
+        html_source: html_src.clone()
+        html_editor: hero.TextAreaState.new(move html_src)
+        css_source: css_src.clone()
+        css_editor: hero.TextAreaState.new(move css_src)
+        html_doc: move html_doc
+        id_vault: widgets.VaultState.sample()
+        id_pair: widgets.PairState.sample()
+        id_profiles: widgets.ProfilesState.sample()
+        id_store: widgets.AppStoreState.sample()
     }
 }
 
@@ -391,6 +646,32 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
         "studio" => {
             m.screen = .Studio
             m.studio_tab = .Charts
+        }
+        "dev_reflex" => {
+            m.screen = .Studio
+            m.studio_tab = .DevReflex
+        }
+        "blocks_viz" => {
+            m.screen = .Studio
+            m.studio_tab = .BlocksViz
+        }
+        "rich_media" => {
+            m.screen = .Studio
+            m.studio_tab = .RichMedia
+        }
+        "html_css" => {
+            m.screen = .Studio
+            m.studio_tab = .HtmlCss
+        }
+        "identity" => {
+            m.screen = .Studio
+            m.studio_tab = .Identity
+        }
+        "files" => {
+            m.screen = .Files
+        }
+        "markdown" => {
+            m.screen = .Markdown
         }
         "books" => {
             m.screen = .Books
@@ -523,6 +804,8 @@ pub fn execute_command(mut s: Model, index: u64, mut cmds: ui.Cmds<Msg>) {
         7 => load_hflow_app(mut s, "System Metrics", hflow_ui.sample_metrics())
         8 => load_hflow_app(mut s, "Task Board", hflow_ui.sample_tasks())
         9 => load_hflow_app(mut s, "Deploy Checklist", hflow_ui.sample_deploy())
+        10 => s.screen = .Files
+        11 => s.screen = .Markdown
         _ => ()
     }
 }

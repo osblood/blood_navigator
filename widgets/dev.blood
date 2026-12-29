@@ -1,0 +1,927 @@
+namespace widgets
+
+// ============================================================================
+// CodeEditor
+// ============================================================================
+
+@derive(Eq, Show)
+pub struct CodeEditorState {
+    pub language: str
+    pub source: str
+    pub show_line_numbers: bool
+    pub wrap: bool
+}
+
+pub fn CodeEditorState.sample() -> CodeEditorState {
+    let src = """
+// Hero Reflex pipeline handler in Blood
+namespace reflex
+
+pub struct RunSummary {
+    pub flow: str
+    pub steps: u64
+    pub ok: bool
+}
+
+pub fn summarize(flow: str, steps: u64) -> RunSummary {
+    let ok = steps > 0
+    if ok {
+        RunSummary { flow: flow.clone(), steps, ok: true }
+    } else {
+        RunSummary { flow: "empty", steps: 0, ok: false }
+    }
+}
+"""
+    CodeEditorState {
+        language: "blood"
+        source: move src
+        show_line_numbers: true
+        wrap: false
+    }
+}
+
+@derive(Copy, Eq)
+priv enum TokenKind {
+    Plain
+    Keyword
+    StringLit
+    Comment
+    NumberLit
+}
+
+priv struct CodeSpan {
+    kind: TokenKind
+    text: str
+}
+
+priv fn is_ident_start(b: u8) -> bool {
+    (b >= 65 && b <= 90) || (b >= 97 && b <= 122) || b == 95
+}
+
+priv fn is_ident_cont(b: u8) -> bool {
+    is_ident_start(b) || (b >= 48 && b <= 57)
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= 48 && b <= 57
+}
+
+priv fn is_keyword(word: str) -> bool {
+    word == "namespace" || word == "pub" || word == "priv" || word == "fn"
+        || word == "struct" || word == "enum" || word == "trait" || word == "impl"
+        || word == "let" || word == "mut" || word == "move" || word == "if"
+        || word == "else" || word == "match" || word == "for" || word == "in"
+        || word == "while" || word == "loop" || word == "return" || word == "true"
+        || word == "false" || word == "use" || word == "const" || word == "type"
+        || word == "async" || word == "await" || word == "def" || word == "class"
+}
+
+priv fn tokenize_line(line: str) -> Vec<CodeSpan> {
+    let out: Vec<CodeSpan> = []
+    let n = line.len()
+    let i: u64 = 0
+    let plain_start: u64 = 0
+
+    while i < n {
+        let b = line.byte(i)
+        // Line comment: // or #
+        let is_slash_comment = b == 47 && i + 1 < n && line.byte(i + 1) == 47
+        let is_hash_comment = b == 35
+        if is_slash_comment || is_hash_comment {
+            if i > plain_start {
+                out.push(CodeSpan { kind: .Plain, text: line[plain_start..i].clone() })
+            }
+            out.push(CodeSpan { kind: .Comment, text: line[i..n].clone() })
+            return move out
+        }
+        // String literal: "..."
+        if b == 34 {
+            if i > plain_start {
+                out.push(CodeSpan { kind: .Plain, text: line[plain_start..i].clone() })
+            }
+            let start = i
+            i += 1
+            while i < n {
+                let c = line.byte(i)
+                if c == 92 && i + 1 < n {
+                    i += 2
+                } else if c == 34 {
+                    i += 1
+                    break
+                } else {
+                    i += 1
+                }
+            }
+            out.push(CodeSpan { kind: .StringLit, text: line[start..i].clone() })
+            plain_start = i
+        } else if is_ident_start(b) {
+            let start = i
+            i += 1
+            while i < n && is_ident_cont(line.byte(i)) {
+                i += 1
+            }
+            let word = line[start..i].clone()
+            if is_keyword(word) {
+                if start > plain_start {
+                    out.push(CodeSpan { kind: .Plain, text: line[plain_start..start].clone() })
+                }
+                out.push(CodeSpan { kind: .Keyword, text: move word })
+                plain_start = i
+            }
+        } else if is_digit(b) {
+            let start = i
+            i += 1
+            while i < n && (is_digit(line.byte(i)) || line.byte(i) == 46) {
+                i += 1
+            }
+            if start > plain_start {
+                out.push(CodeSpan { kind: .Plain, text: line[plain_start..start].clone() })
+            }
+            out.push(CodeSpan { kind: .NumberLit, text: line[start..i].clone() })
+            plain_start = i
+        } else {
+            i += 1
+        }
+    }
+
+    if plain_start < n {
+        out.push(CodeSpan { kind: .Plain, text: line[plain_start..n].clone() })
+    }
+    move out
+}
+
+priv fn span_color(kind: TokenKind, t: hero.theme.Theme) -> hero.core.RgbaColor {
+    match kind {
+        .Keyword => t.accent
+        .StringLit => t.success
+        .Comment => t.muted
+        .NumberLit => t.warning
+        .Plain => t.foreground
+    }
+}
+
+priv fn pad_line_no(no: u64) -> str {
+    if no < 10 {
+        "  $no"
+    } else if no < 100 {
+        " $no"
+    } else {
+        "$no"
+    }
+}
+
+priv fn draw_code_line<Msg>(mut v: ui.View<Msg>, idx: u64, line: str, show_line_numbers: bool, wrap: bool, t: hero.theme.Theme) {
+    v.row("line_$idx", ui.Box { w: .Fill, align: .Start, gap: 12.0 }) { mut v =>
+        if show_line_numbers {
+            hero.text(
+                mut v,
+                "ln_$idx",
+                pad_line_no(idx + 1),
+                t,
+                hero.Text { size: 12.0, face: ui.FACE_MONO, muted: true, width: .Fixed(30.0), align: .Right },
+            )
+        }
+        if line.is_empty() {
+            hero.text(mut v, "blank_$idx", " ", t, hero.Text { size: 12.0, face: ui.FACE_MONO })
+        } else if wrap {
+            let trimmed = line.trim()
+            let c = if trimmed.starts_with("//") || trimmed.starts_with("#") {
+                t.muted
+            } else {
+                t.foreground
+            }
+            hero.text(
+                mut v,
+                "wrap_$idx",
+                line,
+                t,
+                hero.Text { size: 12.0, face: ui.FACE_MONO, color: .Some(c), width: .Fill },
+            )
+        } else {
+            v.row("spans_$idx", ui.Box { w: .Fill, align: .Center, gap: 0.0 }) { mut v =>
+                let spans = tokenize_line(line)
+                for j in 0..spans.len() {
+                    let sp = spans[j]
+                    hero.text(
+                        mut v,
+                        "sp_${idx}_${j}",
+                        sp.text,
+                        t,
+                        hero.Text { size: 12.0, face: ui.FACE_MONO, color: .Some(span_color(sp.kind, t)) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+pub fn code_editor<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, s: CodeEditorState, t: hero.theme.Theme) {
+    hero.card(mut v, key, t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("code_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.row("code_hdr_left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                let line_count = s.source.lines().len()
+                hero.chip(mut v, "lang_chip", s.language, t, hero.Chip { color: .Accent, size: .Sm, icon: .Some(.Code) })
+                hero.chip(mut v, "lines_chip", "$line_count lines", t, hero.Chip { color: .Default, size: .Sm })
+            }
+            v.row("code_hdr_right", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                if s.show_line_numbers {
+                    hero.chip(mut v, "gutter_chip", "Gutter", t, hero.Chip { color: .Default, variant: .Tertiary, size: .Sm })
+                }
+                if s.wrap {
+                    hero.chip(mut v, "wrap_chip", "Wrap", t, hero.Chip { color: .Accent, variant: .Soft, size: .Sm })
+                }
+            }
+        }
+
+        let code_bg = if t.is_dark() { t.background_secondary() } else { t.surface_secondary }
+        let box_style = v.style(ui.Style {
+            bg: .Some(hero.ink(code_bg))
+            border: .Some(hero.ink(t.edge(false)))
+            border_w: 1.0
+            radius: t.corner(.Md)
+            pad: ui.Insets.xy(12.0, 10.0)
+        })
+        v.col("code_body", ui.Box { w: .Fill, gap: 3.0, style: box_style }) { mut v =>
+            let lines = s.source.lines()
+            for i in 0..lines.len() {
+                draw_code_line(mut v, i, lines[i], s.show_line_numbers, s.wrap, t)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// DiffView
+// ============================================================================
+
+@derive(Copy, Eq, Show)
+pub enum DiffLineKind {
+    Context
+    Added
+    Removed
+}
+
+@derive(Eq, Show)
+pub struct DiffLine {
+    pub old_no: Option<u64>
+    pub new_no: Option<u64>
+    pub kind: DiffLineKind
+    pub text: str
+}
+
+@derive(Eq, Show)
+pub struct DiffState {
+    pub title: str
+    pub file_path: str
+    pub lines: Vec<DiffLine>
+}
+
+pub fn DiffState.sample() -> DiffState {
+    DiffState {
+        title: "Enable streaming trace batching"
+        file_path: "services/reflex/runner.blood"
+        lines: [
+            DiffLine { old_no: .Some(41), new_no: .Some(41), kind: .Context, text: "pub fn flush_traces(mut buf: Vec<TraceEntry>) -> u64 {" }
+            DiffLine { old_no: .Some(42), new_no: .None, kind: .Removed, text: "    let batch_size: u64 = 16" }
+            DiffLine { old_no: .Some(43), new_no: .None, kind: .Removed, text: "    let retry = false" }
+            DiffLine { old_no: .None, new_no: .Some(42), kind: .Added, text: "    let batch_size: u64 = 64" }
+            DiffLine { old_no: .None, new_no: .Some(43), kind: .Added, text: "    let retry = true" }
+            DiffLine { old_no: .None, new_no: .Some(44), kind: .Added, text: "    let compressed = buf.len() >= batch_size" }
+            DiffLine { old_no: .Some(44), new_no: .Some(45), kind: .Context, text: "    emit_batch(mut buf, batch_size, retry)" }
+            DiffLine { old_no: .Some(45), new_no: .Some(46), kind: .Context, text: "}" }
+        ]
+    }
+}
+
+priv fn opt_line_no(n: Option<u64>) -> str {
+    match n {
+        .Some(v) => pad_line_no(v)
+        .None => "   "
+    }
+}
+
+priv fn diff_counts(lines: [DiffLine]) -> (u64, u64) {
+    let added: u64 = 0
+    let removed: u64 = 0
+    for i in 0..lines.len() {
+        match lines[i].kind {
+            .Added => added += 1
+            .Removed => removed += 1
+            .Context => ()
+        }
+    }
+    (added, removed)
+}
+
+priv fn draw_diff_row<Msg>(mut v: ui.View<Msg>, idx: u64, row: DiffLine, row_style: ui.StyleId, t: hero.theme.Theme) {
+    v.row("drow_$idx", ui.Box { w: .Fill, align: .Center, gap: 8.0, style: row_style }) { mut v =>
+        let sign = match row.kind {
+            .Added => "+"
+            .Removed => "-"
+            .Context => " "
+        }
+        let sign_color = match row.kind {
+            .Added => t.success
+            .Removed => t.danger
+            .Context => t.muted
+        }
+        let text_color = match row.kind {
+            .Added => t.soft_foreground(.Success)
+            .Removed => t.soft_foreground(.Danger)
+            .Context => t.foreground
+        }
+        hero.text(mut v, "old_$idx", opt_line_no(row.old_no), t, hero.Text { size: 12.0, face: ui.FACE_MONO, muted: true, width: .Fixed(28.0), align: .Right })
+        hero.text(mut v, "new_$idx", opt_line_no(row.new_no), t, hero.Text { size: 12.0, face: ui.FACE_MONO, muted: true, width: .Fixed(28.0), align: .Right })
+        hero.text(mut v, "sgn_$idx", sign, t, hero.Text { size: 12.0, face: ui.FACE_MONO, color: .Some(sign_color), width: .Fixed(12.0) })
+        hero.text(mut v, "txt_$idx", row.text, t, hero.Text { size: 12.0, face: ui.FACE_MONO, color: .Some(text_color), width: .Fill })
+    }
+}
+
+pub fn diff_view<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, s: DiffState, t: hero.theme.Theme) {
+    hero.card(mut v, key, t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("diff_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+            v.col("diff_hdr_titles", ui.Box { gap: 2.0 }) { mut v =>
+                hero.card_title(mut v, s.title, t)
+                hero.text(mut v, "diff_path", s.file_path, t, hero.Text { size: 12.0, face: ui.FACE_MONO, muted: true })
+            }
+            v.row("diff_counts", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                let (added, removed) = diff_counts(s.lines)
+                hero.chip(mut v, "diff_added", "+$added", t, hero.Chip { color: .Success, size: .Sm })
+                hero.chip(mut v, "diff_removed", "-$removed", t, hero.Chip { color: .Danger, size: .Sm })
+            }
+        }
+
+        let box_bg = if t.is_dark() { t.background_secondary() } else { t.surface_secondary }
+        let frame_style = v.style(ui.Style {
+            bg: .Some(hero.ink(box_bg))
+            border: .Some(hero.ink(t.edge(false)))
+            border_w: 1.0
+            radius: t.corner(.Md)
+            pad: ui.Insets.xy(0.0, 6.0)
+            clip_children: true
+        })
+        v.col("diff_body", ui.Box { w: .Fill, gap: 1.0, style: frame_style }) { mut v =>
+            let added_style = v.style(ui.Style {
+                bg: .Some(hero.ink(t.soft(.Success, false)))
+                pad: ui.Insets.xy(10.0, 3.0)
+            })
+            let removed_style = v.style(ui.Style {
+                bg: .Some(hero.ink(t.soft(.Danger, false)))
+                pad: ui.Insets.xy(10.0, 3.0)
+            })
+            let ctx_style = v.style(ui.Style {
+                pad: ui.Insets.xy(10.0, 3.0)
+            })
+            for i in 0..s.lines.len() {
+                let row = s.lines[i]
+                let row_style = match row.kind {
+                    .Added => added_style
+                    .Removed => removed_style
+                    .Context => ctx_style
+                }
+                draw_diff_row(mut v, i, row, row_style, t)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// JsonView
+// ============================================================================
+
+@derive(Eq, Show)
+pub struct JsonViewState {
+    pub title: str
+    pub raw_json: str
+    pub show_raw: bool
+    pub collapsed_keys: Vec<str>
+}
+
+@derive(Eq, Show)
+pub enum JsonEvent {
+    ToggleRaw
+    ToggleKey { key: str }
+}
+
+pub fn JsonViewState.sample() -> JsonViewState {
+    let raw = """
+{
+  "service": "hero_reflex",
+  "version": "0.4.2",
+  "healthy": true,
+  "workers": 8,
+  "metrics": {
+    "queue_depth": 3,
+    "p99_ms": 14.5,
+    "region": "eu-central"
+  },
+  "tags": ["pure-blood", "openrpc", "reflex"],
+  "last_error": null
+}
+"""
+    JsonViewState {
+        title: "Service Status Payload"
+        raw_json: move raw
+        show_raw: false
+        collapsed_keys: []
+    }
+}
+
+pub fn JsonViewState.apply(mut s: JsonViewState, move ev: JsonEvent) {
+    match ev {
+        .ToggleRaw => {
+            s.show_raw = !s.show_raw
+        }
+        .ToggleKey { key } => {
+            let next: Vec<str> = []
+            let found = false
+            for i in 0..s.collapsed_keys.len() {
+                if s.collapsed_keys[i] == key {
+                    found = true
+                } else {
+                    next.push(s.collapsed_keys[i].clone())
+                }
+            }
+            if !found {
+                next.push(move key)
+            }
+            s.collapsed_keys = move next
+        }
+    }
+}
+
+@derive(Copy, Eq)
+priv enum JsonValKind {
+    Obj
+    Arr
+    Str
+    Num
+    Bool
+    Null
+}
+
+priv struct JsonRow {
+    path: str
+    label: str
+    depth: u64
+    kind: JsonValKind
+    value_text: str
+    child_count: u64
+}
+
+priv struct JsonParser {
+    src: str
+    pos: u64
+}
+
+priv fn JsonParser.skip_ws(mut p: JsonParser) {
+    let n = p.src.len()
+    while p.pos < n {
+        let b = p.src.byte(p.pos)
+        if b == 32 || b == 9 || b == 10 || b == 13 {
+            p.pos += 1
+        } else {
+            break
+        }
+    }
+}
+
+priv fn JsonParser.parse_string(mut p: JsonParser) -> Option<str> {
+    p.skip_ws()
+    let n = p.src.len()
+    if p.pos >= n || p.src.byte(p.pos) != 34 {
+        return .None
+    }
+    p.pos += 1
+    let start = p.pos
+    while p.pos < n {
+        let b = p.src.byte(p.pos)
+        if b == 92 && p.pos + 1 < n {
+            p.pos += 2
+        } else if b == 34 {
+            let out = p.src[start..p.pos].clone()
+            p.pos += 1
+            return .Some(move out)
+        } else {
+            p.pos += 1
+        }
+    }
+    .None
+}
+
+priv fn JsonParser.parse_value(mut p: JsonParser, path: str, label: str, depth: u64, mut rows: Vec<JsonRow>) -> bool {
+    p.skip_ws()
+    let n = p.src.len()
+    if p.pos >= n {
+        return false
+    }
+    let b = p.src.byte(p.pos)
+    if b == 123 {
+        // Object
+        p.pos += 1
+        let row_idx = rows.len()
+        rows.push(JsonRow {
+            path: path.clone()
+            label: label.clone()
+            depth
+            kind: .Obj
+            value_text: "{}"
+            child_count: 0
+        })
+        let count: u64 = 0
+        p.skip_ws()
+        if p.pos < n && p.src.byte(p.pos) == 125 {
+            p.pos += 1
+            return true
+        }
+        while p.pos < n {
+            let .Some(k) = p.parse_string() else { return false }
+            p.skip_ws()
+            if p.pos >= n || p.src.byte(p.pos) != 58 {
+                return false
+            }
+            p.pos += 1
+            let child_path = if path.is_empty() { k.clone() } else { "$path.$k" }
+            if !p.parse_value(child_path, k, depth + 1, mut rows) {
+                return false
+            }
+            count += 1
+            p.skip_ws()
+            if p.pos < n && p.src.byte(p.pos) == 44 {
+                p.pos += 1
+            } else if p.pos < n && p.src.byte(p.pos) == 125 {
+                p.pos += 1
+                break
+            } else {
+                return false
+            }
+        }
+        rows[row_idx].child_count = count
+        rows[row_idx].value_text = "{$count keys}"
+        true
+    } else if b == 91 {
+        // Array
+        p.pos += 1
+        let row_idx = rows.len()
+        rows.push(JsonRow {
+            path: path.clone()
+            label: label.clone()
+            depth
+            kind: .Arr
+            value_text: "[]"
+            child_count: 0
+        })
+        let count: u64 = 0
+        p.skip_ws()
+        if p.pos < n && p.src.byte(p.pos) == 93 {
+            p.pos += 1
+            return true
+        }
+        while p.pos < n {
+            let idx_label = "[$count]"
+            let child_path = if path.is_empty() { idx_label.clone() } else { "$path[$count]" }
+            if !p.parse_value(child_path, idx_label, depth + 1, mut rows) {
+                return false
+            }
+            count += 1
+            p.skip_ws()
+            if p.pos < n && p.src.byte(p.pos) == 44 {
+                p.pos += 1
+            } else if p.pos < n && p.src.byte(p.pos) == 93 {
+                p.pos += 1
+                break
+            } else {
+                return false
+            }
+        }
+        rows[row_idx].child_count = count
+        rows[row_idx].value_text = "[$count items]"
+        true
+    } else if b == 34 {
+        let .Some(sv) = p.parse_string() else { return false }
+        rows.push(JsonRow {
+            path: path.clone()
+            label: label.clone()
+            depth
+            kind: .Str
+            value_text: "\"$sv\""
+            child_count: 0
+        })
+        true
+    } else {
+        let start = p.pos
+        while p.pos < n {
+            let c = p.src.byte(p.pos)
+            if c == 44 || c == 125 || c == 93 || c == 32 || c == 9 || c == 10 || c == 13 {
+                break
+            }
+            p.pos += 1
+        }
+        let lit = p.src[start..p.pos].clone()
+        if lit.is_empty() {
+            return false
+        }
+        let kind: JsonValKind = if lit == "true" || lit == "false" {
+            .Bool
+        } else if lit == "null" {
+            .Null
+        } else {
+            .Num
+        }
+        rows.push(JsonRow {
+            path: path.clone()
+            label: label.clone()
+            depth
+            kind
+            value_text: move lit
+            child_count: 0
+        })
+        true
+    }
+}
+
+priv fn parse_json_rows(raw: str) -> Vec<JsonRow> {
+    let p = JsonParser { src: raw.clone(), pos: 0 }
+    let rows: Vec<JsonRow> = []
+    if p.parse_value("root", "root", 0, mut rows) {
+        move rows
+    } else {
+        []
+    }
+}
+
+priv fn is_collapsed(collapsed: [str], key: str) -> bool {
+    for i in 0..collapsed.len() {
+        if collapsed[i] == key {
+            return true
+        }
+    }
+    false
+}
+
+priv fn json_kind_color(k: JsonValKind) -> hero.core.Color {
+    match k {
+        .Str => .Success
+        .Num => .Accent
+        .Bool => .Warning
+        .Null => .Default
+        .Obj => .Default
+        .Arr => .Default
+    }
+}
+
+pub fn json_view<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: JsonViewState,
+    t: hero.theme.Theme,
+    send: (move JsonEvent) -> Msg,
+) {
+    let body_bg = if t.is_dark() { t.background_secondary() } else { t.surface_secondary }
+    let body_style = v.style(ui.Style {
+        bg: .Some(hero.ink(body_bg))
+        border: .Some(hero.ink(t.edge(false)))
+        border_w: 1.0
+        radius: t.corner(.Md)
+        pad: ui.Insets.xy(12.0, 10.0)
+    })
+
+    hero.card(mut v, key, t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("json_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+            v.row("json_hdr_left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                hero.card_title(mut v, s.title, t)
+                hero.chip(mut v, "json_mode", if s.show_raw { "Raw" } else { "Tree" }, t, hero.Chip { color: .Accent, size: .Sm })
+            }
+            hero.button(
+                mut v,
+                "toggle_raw",
+                if s.show_raw { "Tree View" } else { "Raw JSON" },
+                t,
+                hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Code) },
+                send(.ToggleRaw),
+            )
+        }
+
+        if s.show_raw {
+            let lines = s.raw_json.lines()
+            v.col("json_raw", ui.Box { w: .Fill, gap: 2.0, style: body_style }) { mut v =>
+                for i in 0..lines.len() {
+                    hero.text(mut v, "rline_$i", lines[i], t, hero.Text { size: 12.0, face: ui.FACE_MONO })
+                }
+            }
+        } else {
+            let rows = parse_json_rows(s.raw_json)
+            if rows.is_empty() {
+                v.col("json_fallback", ui.Box { w: .Fill, gap: 4.0, style: body_style }) { mut v =>
+                    hero.text(mut v, "json_err", "Unable to parse JSON tree; showing raw payload:", t, hero.Text { size: 12.0, color: .Some(t.warning) })
+                    hero.text(mut v, "json_raw_fb", s.raw_json, t, hero.Text { size: 12.0, face: ui.FACE_MONO, width: .Fill })
+                }
+            } else {
+                v.col("json_tree", ui.Box { w: .Fill, gap: 4.0, style: body_style }) { mut v =>
+                    let hidden_depth: Option<u64> = .None
+                    for i in 0..rows.len() {
+                        let row = rows[i]
+                        let skip = match hidden_depth {
+                            .Some(d) => {
+                                if row.depth > d {
+                                    true
+                                } else {
+                                    hidden_depth = .None
+                                    false
+                                }
+                            }
+                            .None => false
+                        }
+                        if !skip {
+                            let is_container = row.kind == .Obj || row.kind == .Arr
+                            let collapsed = is_container && is_collapsed(s.collapsed_keys, row.path)
+                            if collapsed {
+                                hidden_depth = .Some(row.depth)
+                            }
+                            let indent = row.depth.to_f32() * 16.0
+                            let row_style = v.style(ui.Style {
+                                pad: ui.Insets { left: indent, right: 4.0, top: 2.0, bottom: 2.0 }
+                                radius: t.corner(.Sm)
+                                hover_bg: if is_container { .Some(hero.ink(t.surface_hover())) } else { .None }
+                            })
+                            v.row("jrow_$i", ui.Box { w: .Fill, align: .Center, gap: 8.0, style: row_style }) { mut v =>
+                                if is_container {
+                                    v.on_click(send(.ToggleKey { key: row.path.clone() }))
+                                    let caret = if collapsed { "▸" } else { "▾" }
+                                    hero.text(mut v, "jcar_$i", caret, t, hero.Text { size: 12.0, face: ui.FACE_MONO, color: .Some(t.accent), width: .Fixed(12.0) })
+                                    hero.text(mut v, "jkey_$i", row.label, t, hero.Text { size: 12.0, face: ui.FACE_MONO })
+                                    hero.chip(mut v, "jcnt_$i", row.value_text, t, hero.Chip { color: .Default, variant: .Tertiary, size: .Sm })
+                                } else {
+                                    hero.text(mut v, "jdot_$i", "·", t, hero.Text { size: 12.0, face: ui.FACE_MONO, muted: true, width: .Fixed(12.0) })
+                                    hero.text(mut v, "jkey_$i", "${row.label}:", t, hero.Text { size: 12.0, face: ui.FACE_MONO, muted: true })
+                                    hero.chip(mut v, "jval_$i", row.value_text, t, hero.Chip { color: json_kind_color(row.kind), variant: .Soft, size: .Sm })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// TerminalView
+// ============================================================================
+
+@derive(Eq, Show)
+pub struct TermLine {
+    pub text: str
+    pub color: hero.core.Color
+}
+
+@derive(Eq, Show)
+pub struct TerminalState {
+    pub title: str
+    pub cwd: str
+    pub lines: Vec<TermLine>
+    pub input: str
+}
+
+@derive(Eq, Show)
+pub enum TerminalEvent {
+    InputChanged { value: str }
+    Submit
+    Clear
+}
+
+pub fn TerminalState.sample() -> TerminalState {
+    TerminalState {
+        title: "Hero Shell"
+        cwd: "~/hero/code/blood_navigator"
+        lines: [
+            TermLine { text: "Blood Navigator Interactive Shell v0.1.0", color: .Accent }
+            TermLine { text: "Type 'help' for built-in demo commands (status, ls, echo, clear).", color: .Default }
+            TermLine { text: "✓ hero_router connected (local/reflex)", color: .Success }
+        ]
+        input: ""
+    }
+}
+
+pub fn TerminalState.apply(mut s: TerminalState, move ev: TerminalEvent) {
+    match ev {
+        .InputChanged { value } => {
+            s.input = move value
+        }
+        .Clear => {
+            s.lines.clear()
+        }
+        .Submit => {
+            let cmd = s.input.trim()
+            if cmd.is_empty() {
+                return
+            }
+            s.lines.push(TermLine { text: "${s.cwd} $ $cmd", color: .Accent })
+            if cmd == "help" {
+                s.lines.push(TermLine { text: "Built-in commands: help, status, ls, clear, echo <text>", color: .Default })
+            } else if cmd == "status" {
+                s.lines.push(TermLine { text: "node: local  router: up  reflex: 1 active run  workers: 8", color: .Success })
+            } else if cmd == "ls" {
+                s.lines.push(TermLine { text: "app/  books/  browser/  hflow_ui/  router_client/  widgets/  workspace.blood", color: .Default })
+            } else if cmd == "clear" {
+                s.lines.clear()
+            } else if cmd == "echo" {
+                s.lines.push(TermLine { text: "", color: .Default })
+            } else if cmd.starts_with("echo ") {
+                let msg = cmd[5..cmd.len()].clone()
+                s.lines.push(TermLine { text: move msg, color: .Default })
+            } else {
+                s.lines.push(TermLine { text: "unknown command: $cmd (try 'help')", color: .Danger })
+            }
+            s.input = ""
+        }
+    }
+}
+
+priv fn term_ink(c: hero.core.Color, t: hero.theme.Theme) -> hero.core.RgbaColor {
+    match c {
+        .Default => hero.core.rgba32(0xE6EDF3FF)
+        .Accent => t.accent
+        .Success => t.success
+        .Warning => t.warning
+        .Danger => t.danger
+    }
+}
+
+pub fn terminal_view<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: TerminalState,
+    t: hero.theme.Theme,
+    send: (move TerminalEvent) -> Msg,
+) {
+    let screen_bg = hero.core.rgba32(0x0F131AFF)
+    let screen_border = hero.core.rgba32(0x273042FF)
+    let screen_style = v.style(ui.Style {
+        bg: .Some(hero.ink(screen_bg))
+        border: .Some(hero.ink(screen_border))
+        border_w: 1.0
+        radius: t.corner(.Md)
+        pad: ui.Insets.xy(12.0, 10.0)
+    })
+
+    hero.card(mut v, key, t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("term_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.row("term_hdr_left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                hero.chip(mut v, "term_badge", s.title, t, hero.Chip { color: .Accent, size: .Sm, icon: .Some(.Terminal) })
+                hero.text(mut v, "term_cwd", s.cwd, t, hero.Text { size: 12.0, face: ui.FACE_MONO, muted: true })
+            }
+            hero.button(
+                mut v,
+                "clear_btn",
+                "Clear",
+                t,
+                hero.Button { variant: .Ghost, size: .Sm },
+                send(.Clear),
+            )
+        }
+
+        v.col("term_screen", ui.Box { w: .Fill, min_h: 110.0, gap: 3.0, style: screen_style }) { mut v =>
+            if s.lines.is_empty() {
+                hero.text(
+                    mut v,
+                    "term_empty",
+                    "(terminal cleared)",
+                    t,
+                    hero.Text { size: 12.0, face: ui.FACE_MONO, color: .Some(hero.core.rgba32(0x7D8590FF)) },
+                )
+            } else {
+                for i in 0..s.lines.len() {
+                    let line = s.lines[i]
+                    hero.text(
+                        mut v,
+                        "tline_$i",
+                        line.text,
+                        t,
+                        hero.Text { size: 12.0, face: ui.FACE_MONO, color: .Some(term_ink(line.color, t)), width: .Fill },
+                    )
+                }
+            }
+        }
+
+        v.row("term_prompt", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            hero.text(mut v, "prompt_sigil", "$", t, hero.Text { size: 13.0, face: ui.FACE_MONO, color: .Some(t.accent) })
+            hero.input(
+                mut v,
+                "prompt_input",
+                "Enter command (help, status, ls, echo ...)",
+                s.input,
+                t,
+                hero.Input { width: .Fill, size: .Sm, secondary: true },
+            ) { move val => send(.InputChanged { value: move val }) }
+            hero.button(
+                mut v,
+                "run_btn",
+                "Run",
+                t,
+                hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Play) },
+                send(.Submit),
+            )
+        }
+    }
+}

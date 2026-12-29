@@ -7,8 +7,13 @@ priv fn studio_tab_items() -> Vec<hero.Item> {
         hero.Item { key: "buttons", label: "Buttons", icon: .Some(.Zap) }
         hero.Item { key: "forms", label: "Forms", icon: .Some(.SlidersHorizontal) }
         hero.Item { key: "overlays", label: "Overlays", icon: .Some(.Layers) }
-        hero.Item { key: "colors_dates", label: "Colors & Dates", icon: .Some(.Palette) }
+        hero.Item { key: "colors_dates", label: "Colors", icon: .Some(.Palette) }
         hero.Item { key: "charts", label: "Charts", icon: .Some(.TrendingUp) }
+        hero.Item { key: "dev_reflex", label: "Dev/Reflex", icon: .Some(.Terminal) }
+        hero.Item { key: "blocks_viz", label: "Blocks/Viz", icon: .Some(.Table) }
+        hero.Item { key: "rich_media", label: "Rich", icon: .Some(.Sparkles) }
+        hero.Item { key: "html_css", label: "HTML/CSS", icon: .Some(.Globe) }
+        hero.Item { key: "identity", label: "Identity", icon: .Some(.ShieldCheck) }
     ]
 }
 
@@ -19,6 +24,8 @@ priv fn draw_playground(s: Model, mut v: ui.View<Msg>) {
             v.row("presets_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
                 v.row("preset_btns", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     hero.card_description(mut v, "Presets:", t)
+                    hero.button(mut v, "preset_business", "Business", t, hero.Button { variant: .Secondary, size: .Sm }, .LaunchHflowApp { name: "Blood Business", source: sample_business_hflow() })
+                    hero.button(mut v, "preset_planner", "Planner", t, hero.Button { variant: .Secondary, size: .Sm }, .LaunchHflowApp { name: "Blood Planner", source: sample_planner_hflow() })
                     hero.button(mut v, "preset_metrics", "Metrics", t, hero.Button { variant: .Secondary, size: .Sm }, .LaunchHflowApp { name: "System Metrics", source: hflow_ui.sample_metrics() })
                     hero.button(mut v, "preset_tasks", "Tasks", t, hero.Button { variant: .Secondary, size: .Sm }, .LaunchHflowApp { name: "Task Board", source: hflow_ui.sample_tasks() })
                     hero.button(mut v, "preset_deploy", "Deploy", t, hero.Button { variant: .Secondary, size: .Sm }, .LaunchHflowApp { name: "Deploy Checklist", source: hflow_ui.sample_deploy() })
@@ -342,7 +349,7 @@ pub fn draw_studio(s: Model, mut v: ui.View<Msg>) {
             }
         }
 
-        hero.tabs(mut v, "studio_tabs", tabs.view_of(), studio_tab_index(s.studio_tab), t, hero.Tabs { secondary: true }) { nav => .SelectStudioTab { nav: nav } }
+        hero.tabs(mut v, "studio_tabs", tabs.view_of(), studio_tab_index(s.studio_tab), t, hero.Tabs { secondary: true, size: .Sm }) { nav => .SelectStudioTab { nav: nav } }
 
         match s.studio_tab {
             .Playground => draw_playground(s, mut v)
@@ -352,6 +359,11 @@ pub fn draw_studio(s: Model, mut v: ui.View<Msg>) {
             .Overlays => draw_overlays_tab(s, mut v)
             .ColorsDates => draw_colors_dates_tab(s, mut v)
             .Charts => draw_charts_tab(s, mut v)
+            .DevReflex => draw_dev_reflex_tab(s, mut v)
+            .BlocksViz => draw_blocks_viz_tab(s, mut v)
+            .RichMedia => draw_rich_media_tab(s, mut v)
+            .HtmlCss => draw_html_css_tab(s, mut v)
+            .Identity => draw_identity_tab(s, mut v)
         }
     }
 }

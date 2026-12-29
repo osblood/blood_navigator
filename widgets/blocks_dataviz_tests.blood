@@ -1,0 +1,307 @@
+namespace widgets
+
+// ============================================================================
+// Scene Harness Test App
+// ============================================================================
+
+priv enum BdMsg {
+    Kanban { ev: KanbanEvent }
+    Tree { ev: TreeEvent }
+    Master { ev: MasterDetailEvent }
+    Wiz { ev: WizardEvent }
+    Form { ev: AutoFormEvent }
+    Filter { ev: FilterBarEvent }
+    Wave { ev: WaveformEvent }
+}
+
+priv struct BdHarnessModel {
+    theme: hero.theme.Theme
+    kanban: KanbanState
+    tree: TreeState
+    master: MasterDetailState
+    wiz: WizardState
+    form: AutoFormState
+    filter: FilterBarState
+    timeline_items: Vec<TimelineItem>
+    heat: HeatmapData
+    gantt: GanttData
+    wave: WaveformData
+}
+
+priv fn BdHarnessModel.new(dark: bool) -> BdHarnessModel {
+    BdHarnessModel {
+        theme: if dark { hero.theme.Theme.dark() } else { hero.theme.Theme.light() }
+        kanban: KanbanState.sample()
+        tree: TreeState.sample()
+        master: MasterDetailState.sample()
+        wiz: WizardState.sample()
+        form: AutoFormState.sample()
+        filter: FilterBarState.sample()
+        timeline_items: sample_timeline()
+        heat: HeatmapData.sample()
+        gantt: GanttData.sample()
+        wave: WaveformData.sample()
+    }
+}
+
+impl ui.App<BdMsg> for BdHarnessModel {
+    fn draw(s: BdHarnessModel, mut v: ui.View<BdMsg>) {
+        hero.page(mut v, "bd_page", s.theme) { mut v =>
+            v.col("bd_root", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+                kanban_board(mut v, "kanban", s.kanban, s.theme) { move ev => .Kanban { ev } }
+                split_pane(
+                    mut v,
+                    "split",
+                    0.4,
+                    s.theme,
+                    { mut v =>
+                        tree_view(mut v, "tree", s.tree, s.theme) { move ev => .Tree { ev } }
+                    },
+                    { mut v =>
+                        timeline(mut v, "timeline", s.timeline_items, s.theme)
+                    },
+                )
+                master_detail(mut v, "master", s.master, s.theme) { move ev => .Master { ev } }
+                wizard(mut v, "wizard", s.wiz, s.theme) { move ev => .Wiz { ev } }
+                auto_form(mut v, "form", s.form, s.theme) { move ev => .Form { ev } }
+                filter_bar(mut v, "filter", s.filter, s.theme) { move ev => .Filter { ev } }
+                heatmap(mut v, "heatmap", s.heat, s.theme)
+                gantt_chart(mut v, "gantt", s.gantt, s.theme)
+                waveform(mut v, "waveform", s.wave, s.theme) { move ev => .Wave { ev } }
+            }
+        }
+    }
+
+    fn on(mut s: BdHarnessModel, msg: BdMsg, mut _cmds: ui.Cmds<BdMsg>) {
+        match msg {
+            .Kanban { ev } => s.kanban.apply(ev.clone())
+            .Tree { ev } => s.tree.apply(ev.clone())
+            .Master { ev } => s.master.apply(ev.clone())
+            .Wiz { ev } => s.wiz.apply(ev)
+            .Form { ev } => s.form.apply(ev.clone())
+            .Filter { ev } => s.filter.apply(ev.clone())
+            .Wave { ev } => {
+                match ev {
+                    .Seek { pos } => s.wave.playhead = pos
+                }
+            }
+        }
+    }
+}
+
+priv fn open_bd_harness(dark: bool) -> hero.scene.Harness<BdHarnessModel, BdMsg> {
+    let model = BdHarnessModel.new(dark)
+    let h = hero.scene.Harness.open<BdHarnessModel, BdMsg>(move model, 1280.0, 2600.0, dark)
+    h.redraw()
+    move h
+}
+
+// ============================================================================
+// Unit Tests
+// ============================================================================
+
+test "blocks_dataviz: kanban state move and add" {
+    let s = KanbanState.sample()
+    assert s.columns.len() == 3
+    let initial = s.cards.len()
+    assert s.cards[0].column == 0
+
+    // Moving left from column 0 is a no-op
+    s.apply(.MoveCard { id: "k1", delta: -1 })
+    assert s.cards[0].column == 0
+
+    // Moving right advances column
+    s.apply(.MoveCard { id: "k1", delta: 1 })
+    assert s.cards[0].column == 1
+
+    // Empty draft does not add a card
+    s.apply(.DraftChanged { text: "   " })
+    s.apply(.AddCard)
+    assert s.cards.len() == initial
+
+    // Non-empty draft adds a card to column 0 and clears draft
+    s.apply(.DraftChanged { text: "Write tests" })
+    s.apply(.AddCard)
+    assert s.cards.len() == initial + 1
+    assert s.cards[initial].title == "Write tests"
+    assert s.cards[initial].column == 0
+    assert s.draft_title.is_empty()
+}
+
+test "blocks_dataviz: tree view toggle and select" {
+    let s = TreeState.sample()
+    assert s.nodes[0].expanded
+    assert s.selected_id == "blocks"
+
+    // Toggle directory collapses it and selects it
+    s.apply(.ToggleOrSelect { id: "widgets" })
+    assert s.selected_id == "widgets"
+    assert !s.nodes[1].expanded
+
+    // Toggling again re-expands
+    s.apply(.ToggleOrSelect { id: "widgets" })
+    assert s.nodes[1].expanded
+
+    // Selecting a leaf file updates selected_id without expanding
+    s.apply(.ToggleOrSelect { id: "dataviz" })
+    assert s.selected_id == "dataviz"
+    assert !s.nodes[3].expanded
+}
+
+test "blocks_dataviz: master detail filter and select" {
+    let s = MasterDetailState.sample()
+    assert s.selected_id == "svc-router"
+
+    s.apply(.Select { id: "svc-proc" })
+    assert s.selected_id == "svc-proc"
+
+    // Filter to match only hero_db -> auto-selects matching item
+    s.apply(.Filter { query: "vector" })
+    assert s.query == "vector"
+    assert s.selected_id == "svc-db"
+}
+
+test "blocks_dataviz: wizard navigation and finish" {
+    let s = WizardState.sample()
+    assert s.current == 0
+    assert !s.completed
+
+    s.apply(.Prev)
+    assert s.current == 0
+
+    s.apply(.Next)
+    assert s.current == 1
+
+    s.apply(.Jump { index: 2 })
+    assert s.current == 2
+
+    s.apply(.Finish)
+    assert s.completed
+
+    s.apply(.Reset)
+    assert s.current == 0
+    assert !s.completed
+}
+
+test "blocks_dataviz: auto form edit and submit" {
+    let s = AutoFormState.sample()
+    assert s.submitted_count == 0
+
+    s.apply(.SetText { key: "name", value: "hero-node-99" })
+    assert s.fields[0].text_val == "hero-node-99"
+
+    s.apply(.ToggleBool { key: "autosync" })
+    assert !s.fields[1].bool_val
+
+    s.apply(.SetNum { key: "workers", value: 64.0 })
+    assert s.fields[2].num_val == 64.0
+
+    s.apply(.Submit)
+    assert s.submitted_count == 1
+}
+
+test "blocks_dataviz: filter bar query facet and clear" {
+    let s = FilterBarState.sample()
+    s.apply(.Query { text: "router" })
+    s.apply(.ToggleFacet { facet: "Active" })
+    assert s.query == "router"
+    assert s.active_facet == "Active"
+
+    // Toggling same facet clears it
+    s.apply(.ToggleFacet { facet: "Active" })
+    assert s.active_facet.is_empty()
+
+    s.apply(.ToggleFacet { facet: "Warnings" })
+    s.apply(.Clear)
+    assert s.query.is_empty()
+    assert s.active_facet.is_empty()
+}
+
+// ============================================================================
+// Scene Harness Interactive Tests
+// ============================================================================
+
+test "blocks_dataviz: harness kanban move and add" {
+    let h = open_bd_harness(true)
+
+    // Move card k1 right from Backlog (0) to In Progress (1)
+    assert h.click("bd_page/bd_root/kanban/cols/col_0/card_k1/meta/moves/right/action")
+    h.redraw()
+    assert h.model.kanban.cards[0].column == 1
+
+    // Set draft title and click Add Card
+    h.model.kanban.apply(.DraftChanged { text: "Ship DataViz" })
+    h.redraw()
+    let before = h.model.kanban.cards.len()
+    assert h.click("bd_page/bd_root/kanban/add_bar/add_btn/action")
+    h.redraw()
+    assert h.model.kanban.cards.len() == before + 1
+}
+
+test "blocks_dataviz: harness tree collapse and master detail select" {
+    let h = open_bd_harness(false)
+
+    // Child blocks.blood is visible while widgets dir is expanded
+    assert h.find("bd_page/bd_root/split/left/tree/node_blocks").is_some()
+
+    // Click widgets dir to collapse
+    assert h.click("bd_page/bd_root/split/left/tree/node_widgets")
+    h.redraw()
+    assert !h.model.tree.nodes[1].expanded
+    assert h.find("bd_page/bd_root/split/left/tree/node_blocks").is_none()
+
+    // Select svc-db in MasterDetail
+    assert h.click("bd_page/bd_root/master/left/master/list/item_svc-db")
+    h.redraw()
+    assert h.model.master.selected_id == "svc-db"
+}
+
+test "blocks_dataviz: harness wizard next finish and reset" {
+    let h = open_bd_harness(true)
+    assert h.model.wiz.current == 0
+
+    assert h.click("bd_page/bd_root/wizard/footer/next/action")
+    h.redraw()
+    assert h.model.wiz.current == 1
+
+    assert h.click("bd_page/bd_root/wizard/footer/next/action")
+    h.redraw()
+    assert h.model.wiz.current == 2
+
+    assert h.click("bd_page/bd_root/wizard/footer/finish/action")
+    h.redraw()
+    assert h.model.wiz.completed
+
+    assert h.click("bd_page/bd_root/wizard/footer/reset/action")
+    h.redraw()
+    assert !h.model.wiz.completed
+    assert h.model.wiz.current == 0
+}
+
+test "blocks_dataviz: harness autoform filterbar timeline and dataviz" {
+    let h = open_bd_harness(true)
+
+    // Submit AutoForm
+    assert h.click("bd_page/bd_root/form/footer/submit/action")
+    h.redraw()
+    assert h.model.form.submitted_count == 1
+
+    // Toggle facet in FilterBar then Clear
+    assert h.click("bd_page/bd_root/filter/facets/facet_1/action")
+    h.redraw()
+    assert h.model.filter.active_facet == "Active"
+    assert h.click("bd_page/bd_root/filter/clear/action")
+    h.redraw()
+    assert h.model.filter.active_facet.is_empty()
+
+    // Verify Timeline, Heatmap, GanttChart rendered nodes exist
+    assert h.find("bd_page/bd_root/split/right/timeline/item_0").is_some()
+    assert h.find("bd_page/bd_root/heatmap/rows/row_0/cell_0_0").is_some()
+    assert h.find("bd_page/bd_root/gantt/tasks/task_0/track/bar").is_some()
+
+    // Scrub Waveform by clicking a later bar
+    let old_pos = h.model.wave.playhead
+    assert h.click("bd_page/bd_root/waveform/bars/bar_20")
+    h.redraw()
+    assert h.model.wave.playhead > old_pos
+}

@@ -150,6 +150,45 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
             )
         }
 
+        // Launch Native Blood Apps row
+        hero.card(mut v, "native_apps_card", t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+            v.row("native_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                v.col("native_titles", ui.Box { gap: 2.0 }) { mut v =>
+                    hero.card_title(mut v, "Launch Native Blood Apps", t)
+                    hero.card_description(mut v, "Open standalone native Blood desktop applications in one click.", t)
+                }
+                if !s.last_launch.is_empty() {
+                    hero.chip(mut v, "last_launch_chip", s.last_launch, t, hero.Chip { color: .Success, size: .Sm })
+                }
+            }
+            v.row("native_btns", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                hero.button(
+                    mut v,
+                    "launch_blood_office",
+                    "Open Blood Office (Doc)",
+                    t,
+                    hero.Button { variant: .Primary, size: .Sm, icon: .Some(.FileText) },
+                    .LaunchExternalApp { app: "blood_office", file: .Some("/home/builder/hero/code/blood_office/docs/welcome.docx") },
+                )
+                hero.button(
+                    mut v,
+                    "launch_blood_business",
+                    "Open Blood Business",
+                    t,
+                    hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Wallet) },
+                    .LaunchExternalApp { app: "blood_business", file: .None },
+                )
+                hero.button(
+                    mut v,
+                    "launch_blood_planner",
+                    "Open Blood Planner",
+                    t,
+                    hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Sparkles) },
+                    .LaunchExternalApp { app: "blood_planner", file: .None },
+                )
+            }
+        }
+
         // Pinned h-apps & surfaces launcher
         v.col("apps_section", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
             v.col("apps_hdr", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
@@ -158,6 +197,32 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
             }
 
             hero.columns(mut v, "apps_grid", hero.Columns { min_width: 260.0, gap: 14.0, most: 3 }) { mut v =>
+                draw_app_tile(
+                    mut v,
+                    TileSpec {
+                        key: "app_business"
+                        title: "Blood Business"
+                        subtitle: "Finance, ledger sync, and CRM deal pipeline in .hflow."
+                        tag: ".hflow"
+                        icon: .Wallet
+                        color: .Success
+                    },
+                    t,
+                    .LaunchHflowApp { name: "Blood Business", source: sample_business_hflow() },
+                )
+                draw_app_tile(
+                    mut v,
+                    TileSpec {
+                        key: "app_planner"
+                        title: "Blood Planner"
+                        subtitle: "Projects, sprint milestones, burn-up, and SWOT in .hflow."
+                        tag: ".hflow"
+                        icon: .Sparkles
+                        color: .Accent
+                    },
+                    t,
+                    .LaunchHflowApp { name: "Blood Planner", source: sample_planner_hflow() },
+                )
                 draw_app_tile(
                     mut v,
                     TileSpec {

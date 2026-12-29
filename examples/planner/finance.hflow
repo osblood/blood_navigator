@@ -1,0 +1,25 @@
+// Blood Planner — People & Money View
+view "Blood Planner · People & Money" {
+    state budget_pct = 68
+
+    action export_csv {
+        toast "Exported budget report"
+        rpc "blood_planner.money.export"
+    }
+
+    page {
+        col(gap: 16) {
+            row(gap: 10) {
+                typography(text: "People & Money", role: "title")
+                chip(label: "EUR 240k Budget", color: "accent")
+                button(key: "fin_exp", label: "Export Report", icon: "download", color: "default", on_press: "export_csv")
+            }
+            progress_bar(key: "fin_bar", label: "Q4 Budget Utilization ({{budget_pct}}%)", value: "{{budget_pct}}")
+            columns(gap: 16) {
+                bar_chart(key: "fin_bar_chart", title: "Cost by Project")
+                donut_chart(key: "fin_donut", title: "Allocation Share")
+            }
+            people_picker(key: "fin_people")
+        }
+    }
+}

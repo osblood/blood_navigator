@@ -115,18 +115,18 @@ test "navigate books inside full navigator shell" {
     assert h.model.books.mode == .Catalog
 
     // Open first book
-    assert h.click("root/shell/workspace/stage_books/books_root/books_catalog_scroll/book_card_0/book_foot_0/open_book_0")
+    assert h.click("root/shell/workspace/stage_books/books_layer/books_root/books_catalog_scroll/book_card_0/book_foot_0/open_book_0")
     h.redraw()
     assert h.model.books.mode == .Reader
     assert h.model.books.selected_chapter == 0
 
     // Advance chapter
-    assert h.click("root/shell/workspace/stage_books/books_root/reader_split/reader_main/reader_footer/reader_next")
+    assert h.click("root/shell/workspace/stage_books/books_layer/books_root/reader_split/reader_main/reader_footer/reader_next")
     h.redraw()
     assert h.model.books.selected_chapter == 1
 
     // Toggle bookmark
-    assert h.click("root/shell/workspace/stage_books/books_root/reader_split/reader_main/reader_topbar/reader_actions/reader_bookmark")
+    assert h.click("root/shell/workspace/stage_books/books_layer/books_root/reader_split/reader_main/reader_topbar/reader_actions/reader_bookmark")
     h.redraw()
     assert h.model.books.bookmarks.len() == 1
 }
@@ -168,4 +168,144 @@ test "system explorer standalone status and json-rpc builder" {
     h.redraw()
     assert h.model.rpc_preview.contains("\"jsonrpc\":\"2.0\"")
     assert h.model.rpc_preview.contains("\"method\":\"status.ping\"")
+}
+
+test "navigate studio extended widget tabs and trigger html/css actions" {
+    let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
+    let model = Model.new(true, true, router)
+    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 1400.0, true)
+    h.redraw()
+    assert h.click("root/shell/nav_rail/nav_studio")
+    h.redraw()
+    assert h.model.screen == .Studio
+
+    // Dev/Reflex tab (#7)
+    assert h.click("root/shell/workspace/stage_scroll/studio_root/studio_tabs/items/#7")
+    h.redraw()
+    assert h.model.studio_tab == .DevReflex
+
+    // Blocks/Viz tab (#8)
+    assert h.click("root/shell/workspace/stage_scroll/studio_root/studio_tabs/items/#8")
+    h.redraw()
+    assert h.model.studio_tab == .BlocksViz
+
+    // Rich/Media tab (#9)
+    assert h.click("root/shell/workspace/stage_scroll/studio_root/studio_tabs/items/#9")
+    h.redraw()
+    assert h.model.studio_tab == .RichMedia
+
+    // Identity tab (#11)
+    assert h.click("root/shell/workspace/stage_scroll/studio_root/studio_tabs/items/#11")
+    h.redraw()
+    assert h.model.studio_tab == .Identity
+
+    // HTML/CSS tab (#10)
+    assert h.click("root/shell/workspace/stage_scroll/studio_root/studio_tabs/items/#10")
+    h.redraw()
+    assert h.model.studio_tab == .HtmlCss
+
+    // Click Render HTML/CSS button and verify toast
+    let before_toasts = h.model.notices.len()
+    assert h.click("root/shell/workspace/stage_scroll/studio_root/html_css_tab/html_css_bar/html_bar_row/render_html_css")
+    h.redraw()
+    assert h.model.notices.len() == before_toasts + 1
+
+    // Click HTML <a id="demo_link"> and <button id="demo_action"> inside html_preview
+    let link_path = "root/shell/workspace/stage_scroll/studio_root/html_css_tab/html_css_split/html_preview_card/html_preview/hero/demo_actions/demo_link"
+    assert h.click(link_path)
+    h.redraw()
+    assert h.model.notices.len() == before_toasts + 2
+
+    let btn_path = "root/shell/workspace/stage_scroll/studio_root/html_css_tab/html_css_split/html_preview_card/html_preview/hero/demo_actions/demo_action"
+    assert h.click(btn_path)
+    h.redraw()
+    assert h.model.notices.len() == 3
+}
+
+test "launch blood business and blood planner happs from desktop" {
+    let h = test_harness()
+    assert h.model.screen == .Desktop
+
+    // Launch Blood Business
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/apps_section/apps_grid/app_business/foot/launch")
+    h.redraw()
+    assert h.model.screen == .Studio
+    assert h.model.studio_tab == .Playground
+    assert h.model.active_app_name == "Blood Business"
+    assert h.model.hflow_error.is_empty()
+
+    // Return to Desktop and launch Blood Planner
+    assert h.click("root/shell/nav_rail/nav_desktop")
+    h.redraw()
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/apps_section/apps_grid/app_planner/foot/launch")
+    h.redraw()
+    assert h.model.screen == .Studio
+    assert h.model.studio_tab == .Playground
+    assert h.model.active_app_name == "Blood Planner"
+    assert h.model.hflow_error.is_empty()
+}
+
+test "files screen context menu opens blood office and markdown studio" {
+    let h = test_harness()
+    assert h.click("root/shell/nav_rail/nav_files")
+    h.redraw()
+    assert h.model.screen == .Files
+
+    // Open context menu on row 3 (proposal.docx) and click Open with Blood Office
+    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_3/fm_menu_btn_3")
+    h.redraw()
+    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_office")
+    h.redraw()
+    assert h.model.last_launch.starts_with("blood_office ")
+    assert h.model.notices.len() >= 1
+
+    // Open context menu on row 6 (README.md) and click Edit in Markdown Studio
+    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_6/fm_menu_btn_6")
+    h.redraw()
+    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_markdown")
+    h.redraw()
+    assert h.model.screen == .Markdown
+}
+
+test "markdown screen switches between split, edit, and preview modes" {
+    let h = test_harness()
+    assert h.click("root/shell/nav_rail/nav_markdown")
+    h.redraw()
+    assert h.model.screen == .Markdown
+
+    // Starts in Split mode: both edit and preview panes exist
+    assert h.find("root/shell/workspace/stage_markdown/md_studio/md_studio_body/md_studio_edit_pane").is_some()
+    assert h.find("root/shell/workspace/stage_markdown/md_studio/md_studio_body/md_studio_prev_pane").is_some()
+
+    // Switch to Edit mode
+    assert h.click("root/shell/workspace/stage_markdown/md_studio/md_studio_toolbar/md_studio_tb_top/md_studio_tb_modes/md_studio_mode_edit")
+    h.redraw()
+    assert h.find("root/shell/workspace/stage_markdown/md_studio/md_studio_body/md_studio_edit_pane").is_some()
+    assert h.find("root/shell/workspace/stage_markdown/md_studio/md_studio_body/md_studio_prev_pane").is_none()
+
+    // Switch to Preview mode
+    assert h.click("root/shell/workspace/stage_markdown/md_studio/md_studio_toolbar/md_studio_tb_top/md_studio_tb_modes/md_studio_mode_preview")
+    h.redraw()
+    assert h.find("root/shell/workspace/stage_markdown/md_studio/md_studio_body/md_studio_prev_pane").is_some()
+    assert h.find("root/shell/workspace/stage_markdown/md_studio/md_studio_body/md_studio_edit_pane").is_none()
+}
+
+test "desktop native blood app launcher buttons record launch requests" {
+    let h = test_harness()
+    assert h.model.screen == .Desktop
+
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_office")
+    h.redraw()
+    assert h.model.last_launch.starts_with("blood_office ")
+    assert h.model.notices.len() == 1
+
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_business")
+    h.redraw()
+    assert h.model.last_launch == "blood_business"
+    assert h.model.notices.len() == 2
+
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_planner")
+    h.redraw()
+    assert h.model.last_launch == "blood_planner"
+    assert h.model.notices.len() == 3
 }

@@ -72,6 +72,43 @@ Because UI packages declare `caps: []`, the compiler guarantees that `draw` and 
 - State updates happen strictly inside `apply` / `on`.
 - `draw` is a pure projection from model + theme into `ui.View<Msg>`.
 - Interactive flows can be asserted step-by-step in `hero.scene.Harness`.
+
+1. Parse Markdown into typed `Block` variants.
+2. Render each block with native BloodHeroUI widgets.
+3. Inspect figures full-size in the lightbox modal.
+
+> [!IMPORTANT] Zero-Capability Core
+> Pure UI views stay testable without OS handles, while `books.load_from_path` adds explicit `needs { std.sys.Fs }` for disk loading.
+
+> [!CAUTION] Never Mutate Inside Draw
+> Keep `draw` pure; emit `BookEvent` values and handle all state mutations inside `Library.apply`.
+
+BloodHeroUI
+: Native GPU component library for Blood 0.0.25.
+Hero Reflex
+: Declarative `.hflow` workflow engine for Hero OS.
+
+```kanban
+# Navigator Milestone Board
+## Done
+- Structured Markdown parser
+- Split-pane reader
+## In Progress
+- Disk collection loader
+- Lightbox figure inspector
+```
+
+```mindmap
+Blood Navigator
+  Books
+    Catalog
+    Split Reader
+    Disk Loader
+  hflow UI
+  Browser
+```
+
+[^1]: All built-in books are embedded for instant offline reading.
 """
     let ch3 = parse_markdown("arch-purity", 3, "Zero-Capability UI Purity", ch3_md)
 

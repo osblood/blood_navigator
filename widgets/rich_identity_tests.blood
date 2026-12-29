@@ -1,0 +1,380 @@
+namespace widgets
+
+priv enum RichIdentityMsg {
+    Chat { ev: ChatEvent }
+    Whiteboard { ev: WhiteboardEvent }
+    Slide { ev: SlideEvent }
+    Upload { ev: UploadEvent }
+    People { ev: PeopleEvent }
+    Cron { ev: CronEvent }
+    Media { ev: MediaEvent }
+    Vault { ev: VaultEvent }
+    Pair { ev: PairEvent }
+    Profile { ev: ProfileEvent }
+    Store { ev: AppStoreEvent }
+}
+
+priv struct RichIdentityHarnessApp {
+    theme: hero.theme.Theme
+    chat: ChatState
+    whiteboard: WhiteboardState
+    slides: SlideDeckState
+    upload: UploadState
+    people: PeoplePickerState
+    cron: CronState
+    media: MediaPlayerState
+    vault: VaultState
+    pair: PairState
+    profiles: ProfilesState
+    store: AppStoreState
+}
+
+priv fn RichIdentityHarnessApp.new(dark: bool) -> RichIdentityHarnessApp {
+    RichIdentityHarnessApp {
+        theme: if dark { hero.theme.Theme.dark() } else { hero.theme.Theme.light() }
+        chat: ChatState.sample()
+        whiteboard: WhiteboardState.sample()
+        slides: SlideDeckState.sample()
+        upload: UploadState.sample()
+        people: PeoplePickerState.sample()
+        cron: CronState.sample()
+        media: MediaPlayerState.sample()
+        vault: VaultState.sample()
+        pair: PairState.sample()
+        profiles: ProfilesState.sample()
+        store: AppStoreState.sample()
+    }
+}
+
+impl ui.App<RichIdentityMsg> for RichIdentityHarnessApp {
+    fn draw(s: RichIdentityHarnessApp, mut v: ui.View<RichIdentityMsg>) {
+        let t = s.theme
+        v.scroll("root", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), gap: 16.0 }) { mut v =>
+            chat_view(mut v, "chat", s.chat, t) { move ev => .Chat { ev: move ev } }
+            whiteboard_view(mut v, "wb", s.whiteboard, t) { move ev => .Whiteboard { ev: move ev } }
+            slide_deck(mut v, "deck", s.slides, t) { move ev => .Slide { ev: move ev } }
+            file_upload(mut v, "upload", s.upload, t) { move ev => .Upload { ev: move ev } }
+            people_picker(mut v, "people", s.people, t) { move ev => .People { ev: move ev } }
+            cron_input(mut v, "cron", s.cron, t) { move ev => .Cron { ev: move ev } }
+            media_player(mut v, "media", s.media, t) { move ev => .Media { ev: move ev } }
+            unlock_vault(mut v, "vault", s.vault, t) { move ev => .Vault { ev: move ev } }
+            connect_pair(mut v, "pair", s.pair, t) { move ev => .Pair { ev: move ev } }
+            profile_switcher(mut v, "profiles", s.profiles, t) { move ev => .Profile { ev: move ev } }
+            app_store(mut v, "store", s.store, t) { move ev => .Store { ev: move ev } }
+        }
+    }
+
+    fn on(mut s: RichIdentityHarnessApp, msg: RichIdentityMsg, mut _cmds: ui.Cmds<RichIdentityMsg>) {
+        match msg {
+            .Chat { ev } => s.chat.apply(ev.clone())
+            .Whiteboard { ev } => s.whiteboard.apply(ev.clone())
+            .Slide { ev } => s.slides.apply(ev)
+            .Upload { ev } => s.upload.apply(ev)
+            .People { ev } => s.people.apply(ev.clone())
+            .Cron { ev } => s.cron.apply(ev.clone())
+            .Media { ev } => s.media.apply(ev)
+            .Vault { ev } => s.vault.apply(ev.clone())
+            .Pair { ev } => s.pair.apply(ev.clone())
+            .Profile { ev } => s.profiles.apply(ev.clone())
+            .Store { ev } => s.store.apply(ev.clone())
+        }
+    }
+}
+
+priv fn open_rich_identity_harness(dark: bool) -> hero.scene.Harness<RichIdentityHarnessApp, RichIdentityMsg> {
+    let app = RichIdentityHarnessApp.new(dark)
+    let h = hero.scene.Harness.open<RichIdentityHarnessApp, RichIdentityMsg>(move app, 1100.0, 4200.0, dark)
+    h.redraw()
+    move h
+}
+
+// ============================================================================
+// Unit reducer tests
+// ============================================================================
+
+test "rich_identity chat reducer sends and ignores blank drafts" {
+    let s = ChatState.sample()
+    let initial = s.messages.len()
+
+    s.apply(.DraftChanged { text: "   " })
+    s.apply(.Send)
+    assert s.messages.len() == initial
+
+    s.apply(.DraftChanged { text: "Deploy ready!" })
+    s.apply(.Send)
+    assert s.messages.len() == initial + 1
+    assert s.messages[initial].mine
+    assert s.messages[initial].text == "Deploy ready!"
+    assert s.draft.is_empty()
+}
+
+test "rich_identity whiteboard reducer adds removes and clears notes" {
+    let s = WhiteboardState.sample()
+    let start_len = s.notes.len()
+    let next_id = s.next_id
+
+    s.apply(.SetColor { color: .Danger })
+    assert s.active_color == .Danger
+    s.apply(.DraftChanged { text: "Audit firewall rules" })
+    s.apply(.AddNote)
+    assert s.notes.len() == start_len + 1
+    assert s.notes[start_len].id == next_id
+    assert s.notes[start_len].color == .Danger
+    assert s.draft.is_empty()
+
+    s.apply(.RemoveNote { id: next_id })
+    assert s.notes.len() == start_len
+
+    s.apply(.ClearAll)
+    assert s.notes.is_empty()
+}
+
+test "rich_identity slide deck reducer navigates bounds cleanly" {
+    let s = SlideDeckState.sample()
+    assert s.active == 0
+
+    s.apply(.Prev)
+    assert s.active == 0
+
+    s.apply(.Next)
+    assert s.active == 1
+
+    s.apply(.Select { index: 2 })
+    assert s.active == 2
+
+    s.apply(.Next)
+    assert s.active == 2
+
+    s.apply(.Select { index: 99 })
+    assert s.active == 2
+}
+
+test "rich_identity file upload reducer adds advances and removes" {
+    let s = UploadState.sample()
+    let start_len = s.items.len()
+
+    s.apply(.AddSample)
+    assert s.items.len() == start_len + 1
+    assert !s.items[start_len].done
+
+    s.apply(.AdvanceAll)
+    s.apply(.AdvanceAll)
+    s.apply(.AdvanceAll)
+    assert s.items[start_len].done
+    assert s.items[start_len].progress >= 1.0
+
+    s.apply(.Remove { index: 0 })
+    assert s.items.len() == start_len
+}
+
+test "rich_identity people picker reducer filters and toggles" {
+    let s = PeoplePickerState.sample()
+    assert s.people[0].selected
+    assert !s.people[1].selected
+
+    s.apply(.Filter { query: "marcus" })
+    assert s.query == "marcus"
+
+    s.apply(.Toggle { id: "marcus" })
+    assert s.people[1].selected
+
+    s.apply(.Toggle { id: "elena" })
+    assert !s.people[0].selected
+}
+
+test "rich_identity cron input reducer parses presets and describes" {
+    let s = CronState.sample()
+    assert s.expression() == "0 9 * * 1-5"
+    assert s.describe() == "Weekdays at 09:00"
+
+    s.apply(.SetPreset { expr: "*/5 * * * *" })
+    assert s.expression() == "*/5 * * * *"
+    assert s.describe() == "Every 5 minutes"
+
+    s.apply(.SetPreset { expr: "invalid" })
+    assert s.expression() == "*/5 * * * *"
+}
+
+test "rich_identity media player reducer toggles and clamps" {
+    let s = MediaPlayerState.sample()
+    assert !s.playing
+    assert !s.mic_active
+    assert s.is_video
+
+    s.apply(.TogglePlay)
+    assert s.playing
+
+    s.apply(.Seek { pos: 1.5 })
+    assert s.progress == 1.0
+
+    s.apply(.SetVolume { vol: -0.2 })
+    assert s.volume == 0.0
+
+    s.apply(.ToggleMic)
+    assert s.mic_active
+
+    s.apply(.ToggleMode)
+    assert !s.is_video
+}
+
+test "rich_identity unlock vault reducer validates passphrase and locks" {
+    let s = VaultState.sample()
+    assert !s.unlocked
+
+    s.apply(.PassphraseChanged { text: "12" })
+    s.apply(.Unlock)
+    assert !s.unlocked
+    assert !s.error.is_empty()
+
+    s.apply(.PassphraseChanged { text: "hero-secret-key" })
+    s.apply(.Unlock)
+    assert s.unlocked
+    assert s.error.is_empty()
+    assert s.passphrase.is_empty()
+
+    s.apply(.Lock)
+    assert !s.unlocked
+}
+
+test "rich_identity connect pair reducer pairs uri and toggles qr" {
+    let s = PairState.sample()
+    let start_peers = s.peers.len()
+    assert !s.qr_active
+
+    s.apply(.ToggleQr)
+    assert s.qr_active
+
+    s.apply(.UriChanged { uri: "hero://tokyo-edge-01" })
+    s.apply(.PairPeer)
+    assert s.peers.len() == start_peers + 1
+    assert s.peers[start_peers].name == "tokyo-edge-01"
+    assert s.pair_uri.is_empty()
+}
+
+test "rich_identity profile switcher and app store reducers" {
+    let ps = ProfilesState.sample()
+    assert ps.active_id == "local-dev"
+    ps.apply(.Select { id: "eu-staging" })
+    assert ps.active_id == "eu-staging"
+    ps.apply(.Select { id: "nonexistent" })
+    assert ps.active_id == "eu-staging"
+
+    let st = AppStoreState.sample()
+    assert !st.apps[1].installed
+    st.apply(.Filter { query: "data" })
+    assert st.query == "data"
+    st.apply(.ToggleInstall { id: "hero_db" })
+    assert st.apps[1].installed
+}
+
+// ============================================================================
+// Harness UI interaction tests (dark & light themes)
+// ============================================================================
+
+test "rich_identity harness renders all 11 widgets and handles clicks" {
+    let h = open_rich_identity_harness(true)
+
+    // Chat: set draft, redraw, click send
+    h.model.chat.apply(.DraftChanged { text: "Hello from Harness" })
+    h.redraw()
+    assert h.click("root/chat/composer/send")
+    h.redraw()
+    assert h.model.chat.messages.len() == 4
+    assert h.model.chat.messages[3].text == "Hello from Harness"
+
+    // Whiteboard: pick Success color, add note, remove it
+    assert h.click("root/wb/colors/color_1")
+    h.redraw()
+    assert h.model.whiteboard.active_color == .Success
+    h.model.whiteboard.apply(.DraftChanged { text: "Harness sticky" })
+    h.redraw()
+    assert h.click("root/wb/add_row/add")
+    h.redraw()
+    assert h.model.whiteboard.notes.len() == 4
+    assert h.click("root/wb/grid/note_4/top/rm")
+    h.redraw()
+    assert h.model.whiteboard.notes.len() == 3
+
+    // SlideDeck: click Next and thumbnail 2
+    assert h.click("root/deck/hdr/controls/next")
+    h.redraw()
+    assert h.model.slides.active == 1
+    assert h.click("root/deck/thumbs/thumb_2")
+    h.redraw()
+    assert h.model.slides.active == 2
+
+    // FileUpload: Add Sample and Advance All
+    assert h.click("root/upload/dropzone/actions/add_sample")
+    h.redraw()
+    assert h.model.upload.items.len() == 3
+    assert h.click("root/upload/dropzone/actions/advance")
+    h.redraw()
+    assert h.model.upload.items[2].progress > 0.4
+
+    // PeoplePicker: toggle marcus
+    assert h.click("root/people/list/person_marcus/row/toggle")
+    h.redraw()
+    assert h.model.people.people[1].selected
+
+    // CronInput: click Every 5m preset
+    assert h.click("root/cron/presets/p_5m")
+    h.redraw()
+    assert h.model.cron.expression() == "*/5 * * * *"
+
+    // MediaPlayer: toggle play, mic, and mode
+    assert h.click("root/media/transport/play")
+    h.redraw()
+    assert h.model.media.playing
+    assert h.click("root/media/hdr/dev_actions/toggle_mic")
+    h.redraw()
+    assert h.model.media.mic_active
+    assert h.click("root/media/hdr/dev_actions/toggle_mode")
+    h.redraw()
+    assert !h.model.media.is_video
+
+    // UnlockVault: click unlock with valid passphrase, then lock
+    h.model.vault.apply(.PassphraseChanged { text: "super-pass" })
+    h.redraw()
+    assert h.click("root/vault/unlock_row/unlock")
+    h.redraw()
+    assert h.model.vault.unlocked
+    assert h.click("root/vault/unlocked_box/row/lock")
+    h.redraw()
+    assert !h.model.vault.unlocked
+
+    // ConnectPair: toggle QR and pair a peer
+    assert h.click("root/pair/hdr/hdr_r/toggle_qr")
+    h.redraw()
+    assert h.model.pair.qr_active
+    h.model.pair.apply(.UriChanged { uri: "hero://us-east-relay" })
+    h.redraw()
+    assert h.click("root/pair/pair_row/pair")
+    h.redraw()
+    assert h.model.pair.peers.len() == 3
+
+    // ProfileSwitcher: switch to eu-staging
+    assert h.click("root/profiles/list/prof_eu-staging/select")
+    h.redraw()
+    assert h.model.profiles.active_id == "eu-staging"
+
+    // AppStore: install hero_db
+    assert h.click("root/store/catalog/app_hero_db/foot/toggle")
+    h.redraw()
+    assert h.model.store.apps[1].installed
+}
+
+test "rich_identity harness renders cleanly in light theme" {
+    let h = open_rich_identity_harness(false)
+    assert !h.model.theme.is_dark()
+    assert h.find("root/chat").is_some()
+    assert h.find("root/wb").is_some()
+    assert h.find("root/deck").is_some()
+    assert h.find("root/upload").is_some()
+    assert h.find("root/people").is_some()
+    assert h.find("root/cron").is_some()
+    assert h.find("root/media").is_some()
+    assert h.find("root/vault").is_some()
+    assert h.find("root/pair").is_some()
+    assert h.find("root/profiles").is_some()
+    assert h.find("root/store").is_some()
+}

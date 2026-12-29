@@ -1,0 +1,198 @@
+namespace widgets
+
+priv struct HtmlHarnessModel {
+    doc: HtmlDocument
+    theme: hero.theme.Theme
+    last_link: Option<str> = .None
+    last_button: Option<str> = .None
+}
+
+impl ui.App<HtmlEvent> for HtmlHarnessModel {
+    fn draw(s: HtmlHarnessModel, mut v: ui.View<HtmlEvent>) {
+        hero.page(mut v, "html_test_page", s.theme) { mut v =>
+            html_view(mut v, "html_root", s.doc, s.theme) { move ev => move ev }
+        }
+    }
+
+    fn on(mut s: HtmlHarnessModel, msg: HtmlEvent, mut _cmds: ui.Cmds<HtmlEvent>) {
+        match msg {
+            .LinkClicked { href } => {
+                s.last_link = .Some(href.clone())
+            }
+            .ButtonClicked { label } => {
+                s.last_button = .Some(label.clone())
+            }
+        }
+    }
+}
+
+test "html_view parse_css_color supports hex and named colors" {
+    let .Some(white) = parse_css_color("#fff") else { assert false }
+    assert white.r > 0.99 && white.g > 0.99 && white.b > 0.99 && white.a > 0.99
+
+    let .Some(black) = parse_css_color("#000000") else { assert false }
+    assert black.r < 0.001 && black.g < 0.001 && black.b < 0.001 && black.a > 0.99
+
+    let .Some(red) = parse_css_color("RED") else { assert false }
+    assert red.r > 0.8 && red.g < 0.1 && red.b < 0.1
+
+    let .Some(tr) = parse_css_color("transparent") else { assert false }
+    assert tr.a < 0.001
+
+    assert parse_css_color("grey").is_some()
+    assert parse_css_color("gray").is_some()
+    assert parse_css_color("amber").is_some()
+    assert parse_css_color("crimson").is_some()
+    assert parse_css_color("cyan").is_some()
+    assert parse_css_color("purple").is_some()
+    assert parse_css_color("#38bdf8").is_some()
+    assert parse_css_color("not-a-color").is_none()
+    assert parse_css_color("#12").is_none()
+}
+
+test "html_view parse_css_declarations parses all supported properties" {
+    let st = parse_css_declarations(
+        "color: #fff; background-color: #1e293b; font-size: 18px; font-weight: 700; font-style: italic; padding: 14px; gap: 8px; border-radius: 10px; border: 1px solid cyan; display: flex; flex-direction: row; text-align: center; width: 320px;"
+    )
+    assert st.color.is_some()
+    assert st.bg.is_some()
+    assert st.font_size == .Some(18.0)
+    assert st.bold
+    assert st.italic
+    assert st.pad == .Some(14.0)
+    assert st.gap == .Some(8.0)
+    assert st.radius == .Some(10.0)
+    assert st.border_color.is_some()
+    assert st.flex_row
+    assert !st.hidden
+    assert st.center
+    assert st.width == .Some(320.0)
+
+    let hidden_st = parse_css_declarations("display: none;")
+    assert hidden_st.hidden
+
+    let col_st = parse_css_declarations("display: flex; flex-direction: column;")
+    assert !col_st.flex_row
+}
+
+test "html_view stylesheet comment stripping and cascade precedence" {
+    let css = """
+/* Leading comment */
+div { color: red; padding: 8px; font-size: 14px; }
+/* Class overrides tag */
+.card { color: blue; border-radius: 12px; }
+/* ID overrides class */
+#hero { color: green; padding: 20px; }
+"""
+    let rules = parse_stylesheet(css)
+    assert rules.len() == 3
+
+    let resolved = resolve_element_style(rules, "div", "hero", ["card"], "color: white; font-weight: bold;")
+    let .Some(c) = resolved.color else { assert false }
+    // Inline white wins over #hero green, .card blue, div red
+    assert c.r > 0.99 && c.g > 0.99 && c.b > 0.99
+    // #hero padding 20px wins over div padding 8px
+    assert resolved.pad == .Some(20.0)
+    // .card radius 12px preserved
+    assert resolved.radius == .Some(12.0)
+    // div font-size 14px preserved
+    assert resolved.font_size == .Some(14.0)
+    // inline bold applied
+    assert resolved.bold
+}
+
+test "html_view parse_html_css handles nesting, style extraction, script stripping, voids, and entities" {
+    let html = """
+<style>.hi { color: crimson; }</style>
+<script>alert("xss &amp; bad")</script>
+<div id="wrap" class="box hi" style="padding: 12px">
+  <h1>Hello &amp; Welcome &lt;Hero&gt;</h1>
+  <br>
+  <hr/>
+  <p>Quote: &quot;Pure&#39;Blood&quot;&nbsp;Engine</p>
+  <a id="go" href="https://example.org">Visit</a>
+</div>
+"""
+    let doc = parse_html_css(html, "h1 { font-size: 26px; }")
+    assert doc.rules.len() == 2
+    assert doc.rules[0].selector == ".hi"
+    assert doc.rules[1].selector == "h1"
+
+    assert doc.roots.len() == 1
+    match doc.roots[0] {
+        .Element { tag, id, classes, inline_style, children, .. } => {
+            assert tag == "div"
+            assert id == "wrap"
+            assert classes.len() == 2
+            assert classes[0] == "box"
+            assert classes[1] == "hi"
+            assert inline_style == "padding: 12px"
+            // h1, br, hr, p, a (no script!)
+            assert children.len() == 5
+            match children[0] {
+                .Element { tag: htag, children: hkids, .. } => {
+                    assert htag == "h1"
+                    assert hkids.len() == 1
+                    assert hkids[0] is .Text { value: "Hello & Welcome <Hero>" }
+                }
+                _ => assert false
+            }
+            assert children[1] is .Element { tag: "br", .. }
+            assert children[2] is .Element { tag: "hr", .. }
+            match children[3] {
+                .Element { tag: ptag, children: pkids, .. } => {
+                    assert ptag == "p"
+                    assert pkids[0] is .Text { value: "Quote: \"Pure'Blood\" Engine" }
+                }
+                _ => assert false
+            }
+            match children[4] {
+                .Element { tag: atag, id: aid, href, .. } => {
+                    assert atag == "a"
+                    assert aid == "go"
+                    assert href == "https://example.org"
+                }
+                _ => assert false
+            }
+        }
+        _ => assert false
+    }
+}
+
+test "html_view harness renders sample_html and handles link and button clicks" {
+    let doc = parse_html_css(sample_html(), sample_css())
+    let model = HtmlHarnessModel {
+        doc: doc
+        theme: hero.theme.Theme.skin(.Dark, .BloodRed)
+    }
+    let h = hero.scene.Harness.open<HtmlHarnessModel, HtmlEvent>(move model, 1280.0, 900.0, true)
+    h.redraw()
+
+    let link_path = "html_test_page/html_root/hero/demo_actions/demo_link"
+    assert h.find(link_path).is_some()
+    assert h.click(link_path)
+    h.redraw()
+    assert h.model.last_link is .Some("https://hero.ourworld.tf/docs")
+
+    let btn_path = "html_test_page/html_root/hero/demo_actions/demo_action"
+    assert h.find(btn_path).is_some()
+    assert h.click(btn_path)
+    h.redraw()
+    assert h.model.last_button is .Some("Launch Native Demo")
+}
+
+test "html_view harness renders cleanly in light theme" {
+    let doc = parse_html_css(sample_html(), sample_css())
+    let model = HtmlHarnessModel {
+        doc: doc
+        theme: hero.theme.Theme.light()
+    }
+    let h = hero.scene.Harness.open<HtmlHarnessModel, HtmlEvent>(move model, 1280.0, 900.0, false)
+    h.redraw()
+
+    let btn_path = "html_test_page/html_root/hero/demo_actions/demo_action"
+    assert h.find(btn_path).is_some()
+    assert h.click(btn_path)
+    h.redraw()
+    assert h.model.last_button is .Some("Launch Native Demo")
+}

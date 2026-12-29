@@ -1,0 +1,120 @@
+/// Scripted input follows the exact same Scene routing as user input.
+namespace hero.capture
+
+@derive(std.Json)
+priv struct Event {
+    t: f64
+    @std.Json(rename: "type") kind: str
+    key: str = ""
+    name: str = ""
+    text: str = ""
+    x: f32 = 0.0
+    y: f32 = 0.0
+    dx: f32 = 0.0
+    dy: f32 = 0.0
+    hold: f64 = 0.0
+    shift: bool = false
+    ctrl: bool = false
+    cmd: bool = false
+}
+
+@derive(std.Json)
+priv struct Script { events: Vec<Event> }
+
+priv struct Replay {
+    events: Vec<Event>
+    index: u64 = 0
+    release: Option<f64> = .None
+    x: f32 = 0.0
+    y: f32 = 0.0
+}
+
+priv fn named_key(name: str) -> ui.KeyIn fails { Error } {
+    match name {
+        "Tab" => .Tab, "Enter" => .Enter, "Space" => .Space, "Escape" => .Escape
+        "Home" => .Home, "End" => .End, "PageUp" => .PageUp, "PageDown" => .PageDown
+        "ArrowUp" => .Up, "ArrowDown" => .Down, "ArrowLeft" => .Left, "ArrowRight" => .Right
+        "Delete" => .Delete, "Backspace" => .Backspace
+        _ => {
+            if name.char_count() != 1 { fail Error { message: "Invalid key $name" } }
+            .Char(std.text.scalar_at(name, 0))
+        }
+    }
+}
+
+priv fn read_script(o: Options) -> Replay needs { std.sys.Fs } fails { Error } {
+    if o.script.is_empty() { return Replay { events: [] } }
+    let bytes = std.sys.Fs.read_regular_bounded(o.script, 1048576) catch {
+        std.sys.IoError { .. } => fail Error { message: "Cannot read ${o.script} within 1 MiB" }
+    }
+    let plan = std.json.decode_bytes<Script>(bytes.view_of()) catch {
+        std.json.Bad { at, .. } => fail Error { message: "Bad script at byte $at" }
+    }
+    let last: f64 = 0.0
+    let finish = (o.frames - 1).to_f64() / o.fps.to_f64()
+    for e in plan.events {
+        if !e.t.is_finite() || !e.hold.is_finite() || e.t < last || e.hold < 0.0 || e.t + e.hold > finish {
+            fail Error { message: "Script events must be ordered and fit inside the recording" }
+        }
+        if e.kind == "key" { let _ = named_key(e.name)? }
+        else if e.kind != "tap" && e.kind != "move" && e.kind != "down" && e.kind != "up" && e.kind != "scroll" && e.kind != "focus" && e.kind != "activate" && e.kind != "type" && e.kind != "cancel" {
+            fail Error { message: "Unknown input ${e.kind}" }
+        }
+        last = e.t
+    }
+    Replay { events: move plan.events }
+}
+
+priv fn position<Msg>(scene: ui.Scene<Msg>, e: Event) -> (f32, f32) fails { Error } {
+    if e.key.is_empty() { return (e.x, e.y) }
+    let .Some(box) = scene.rect_of(hero.scene.id(e.key)) else { fail Error { message: "No presented control at ${e.key}" } }
+    (box.x + box.w * 0.5 + e.x, box.y + box.h * 0.5 + e.y)
+}
+
+priv fn advance<A: ui.App<Msg>, Msg: std.Clone>(mut r: Replay, mut scene: ui.Scene<Msg>, mut model: A, seconds: f64) fails { Error } {
+    if r.release is .Some(at) {
+        if at <= seconds {
+            scene.input(mut model, .Up { x: r.x, y: r.y })
+            r.release = .None
+        }
+    }
+    while r.index < r.events.len() && r.events[r.index].t <= seconds {
+        let e = r.events[r.index]
+        match e.kind {
+            "key" => scene.input(mut model, .Key { key: named_key(e.name)?, mods: ui.Mods { cmd: e.cmd, ctrl: e.ctrl, shift: e.shift } })
+            "type" => scene.input(mut model, .Commit { text: e.text.clone() })
+            "focus" => {
+                let _ = position(scene, e)?
+                scene.input(mut model, .Focus(hero.scene.id(e.key)))
+            }
+            "activate" => {
+                let _ = position(scene, e)?
+                scene.input(mut model, .Activate(hero.scene.id(e.key)))
+            }
+            "cancel" => {
+                scene.input(mut model, .Cancel)
+                r.release = .None
+            }
+            _ => {
+                let (x, y) = position(scene, e)?
+                match e.kind {
+                    "move" => scene.input(mut model, .Move { x, y })
+                    "down" => scene.input(mut model, .Down { x, y })
+                    "up" => scene.input(mut model, .Up { x, y })
+                    "scroll" => scene.input(mut model, .Wheel { x, y, dx: e.dx, dy: e.dy, precise: true })
+                    _ => {
+                        if r.release.is_some() { fail Error { message: "A second tap overlaps the first hold" } }
+                        scene.input(mut model, .Move { x, y })
+                        scene.input(mut model, .Down { x, y })
+                        if e.hold > 0.0 {
+                            r.x = x
+                            r.y = y
+                            r.release = .Some(e.t + e.hold)
+                        } else { scene.input(mut model, .Up { x, y }) }
+                    }
+                }
+            }
+        }
+        r.index += 1
+    }
+}

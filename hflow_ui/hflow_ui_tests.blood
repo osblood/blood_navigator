@@ -149,8 +149,8 @@ test "harness renders sample_metrics and handles button clicks" {
     let _ = h.frame(16666667)
     let _ = h.settle(30)
 
-    let inc_path = "root_page_0/root_page_0_col_0/root_page_0_col_0_row_2/inc"
-    let rst_path = "root_page_0/root_page_0_col_0/root_page_0_col_0_row_2/rst"
+    let inc_path = "hflow_root/root_page_0/root_page_0_col_0/root_page_0_col_0_row_2/inc"
+    let rst_path = "hflow_root/root_page_0/root_page_0_col_0/root_page_0_col_0_row_2/rst"
 
     assert h.find(inc_path).is_some()
     assert h.click(inc_path)
@@ -181,7 +181,7 @@ test "harness renders full 7-category showcase" {
     let _ = h.frame(16666667)
     let _ = h.frame(16666667)
 
-    let ping_path = "root_page_0/root_page_0_col_0/tb/ping_btn"
+    let ping_path = "hflow_root/root_page_0/root_page_0_col_0/tb/ping_btn"
     assert h.find(ping_path).is_some()
     assert h.click(ping_path)
     let _ = h.frame(16666667)
@@ -224,4 +224,83 @@ test "all 82 BloodHeroUI component node kinds parse cleanly" {
             assert k.name() == all_names[i]
         }
     }
+}
+
+test "all 30 composite widget and html_view node kinds parse and render in harness" {
+    let composite_names = [
+        // Dev & Reflex (8)
+        "code_editor", "diff_view", "json_view", "terminal",
+        "flow_graph", "step_inspector", "trace_view", "run_progress",
+        // Blocks & DataViz (10)
+        "board", "tree", "master_detail", "wizard", "auto_form",
+        "filter_bar", "timeline", "heatmap", "gantt", "waveform",
+        // Rich, Media & Identity (11)
+        "chat", "whiteboard", "slides", "upload", "people_picker",
+        "cron_input", "media_player", "unlock_vault", "connect_pair",
+        "profile_switcher", "app_store",
+        // Native HTML + CSS (1)
+        "html_view",
+    ]
+    assert composite_names.len() == 30
+    for i in 0..composite_names.len() {
+        let kind = NodeKind.parse(composite_names[i])
+        assert kind.is_some()
+        if kind is .Some(k) {
+            assert k.name() == composite_names[i]
+        }
+    }
+
+    let src = """
+    view "All 30 Composite Widgets" {
+        page {
+            col(gap: 12) {
+                code_editor(key: "w_code", lang: "blood", code: "pub fn hi() -> u64 { 42 }")
+                diff_view(key: "w_diff", title: "Patch")
+                json_view(key: "w_json", title: "Config", json: "{\\"ok\\": true}")
+                terminal(key: "w_term")
+                flow_graph(key: "w_flow", flow_name: "deploy")
+                step_inspector(key: "w_step")
+                trace_view(key: "w_trace")
+                run_progress(key: "w_prog")
+                board(key: "w_board")
+                tree(key: "w_tree")
+                master_detail(key: "w_md")
+                wizard(key: "w_wiz")
+                auto_form(key: "w_af", title: "Settings")
+                filter_bar(key: "w_fb")
+                timeline(key: "w_tl")
+                heatmap(key: "w_hm", title: "Load")
+                gantt(key: "w_gantt", title: "Plan")
+                waveform(key: "w_wf", title: "Audio")
+                chat(key: "w_chat", channel: "#general")
+                whiteboard(key: "w_wb")
+                slides(key: "w_slides")
+                upload(key: "w_up")
+                people_picker(key: "w_pp")
+                cron_input(key: "w_cron")
+                media_player(key: "w_mp", title: "Track 1", artist: "Hero")
+                unlock_vault(key: "w_vault")
+                connect_pair(key: "w_pair")
+                profile_switcher(key: "w_prof")
+                app_store(key: "w_store")
+                html_view(key: "w_html", html: "<h1>Hello</h1><p>Native HTML</p>", css: "h1 { color: #dc2626; }")
+                html_view(key: "w_html_default")
+            }
+        }
+    }
+    """
+    let .Ok(rt) = Runtime.from_source(src) else {
+        assert false
+        return
+    }
+    let app = TestApp {
+        theme: hero.theme.Theme.skin(.Dark, .BloodRed)
+        rt: move rt
+    }
+    let h = hero.scene.Harness.open<TestApp, Event>(move app, 1200.0, 900.0, true)
+    let _ = h.frame(16666667)
+    let _ = h.frame(16666667)
+    assert h.find("hflow_root/root_page_0/root_page_0_col_0/w_code").is_some()
+    assert h.find("hflow_root/root_page_0/root_page_0_col_0/w_html").is_some()
+    assert h.find("hflow_root/root_page_0/root_page_0_col_0/w_html_default").is_some()
 }

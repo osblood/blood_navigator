@@ -1,0 +1,169 @@
+namespace widgets
+
+@derive(Eq, Show)
+priv enum DevReflexMsg {
+    Json { ev: JsonEvent }
+    Term { ev: TerminalEvent }
+    Flow { ev: FlowGraphEvent }
+    Trace { ev: TraceEvent }
+}
+
+priv struct DevReflexTestModel {
+    theme: hero.theme.Theme
+    code: CodeEditorState
+    diff: DiffState
+    json: JsonViewState
+    term: TerminalState
+    flow: FlowGraphState
+    trace: TraceViewState
+}
+
+priv fn DevReflexTestModel.new(dark: bool) -> DevReflexTestModel {
+    DevReflexTestModel {
+        theme: if dark { hero.theme.Theme.dark() } else { hero.theme.Theme.light() }
+        code: CodeEditorState.sample()
+        diff: DiffState.sample()
+        json: JsonViewState.sample()
+        term: TerminalState.sample()
+        flow: FlowGraphState.sample()
+        trace: TraceViewState.sample()
+    }
+}
+
+impl ui.App<DevReflexMsg> for DevReflexTestModel {
+    fn draw(s: DevReflexTestModel, mut v: ui.View<DevReflexMsg>) {
+        hero.page(mut v, "page", s.theme) { mut v =>
+            v.col("root", ui.Box { w: .Fill, pad: ui.Insets.all(16.0), gap: 16.0 }) { mut v =>
+                code_editor(mut v, "code_ed", s.code, s.theme)
+                diff_view(mut v, "diff_v", s.diff, s.theme)
+                json_view(mut v, "json_v", s.json, s.theme) { move ev => .Json { ev: move ev } }
+                terminal_view(mut v, "term_v", s.term, s.theme) { move ev => .Term { ev: move ev } }
+                flow_graph(mut v, "flow_g", s.flow, s.theme) { move ev => .Flow { ev: move ev } }
+                step_inspector(mut v, "step_insp", s.flow, s.theme)
+                trace_view(mut v, "trace_v", s.trace, s.theme) { move ev => .Trace { ev: move ev } }
+                run_progress(mut v, "run_prog", s.flow, s.theme)
+            }
+        }
+    }
+
+    fn on(mut s: DevReflexTestModel, msg: DevReflexMsg, mut _cmds: ui.Cmds<DevReflexMsg>) {
+        match msg {
+            .Json { ev } => s.json.apply(ev.clone())
+            .Term { ev } => s.term.apply(ev.clone())
+            .Flow { ev } => s.flow.apply(ev.clone())
+            .Trace { ev } => s.trace.apply(ev.clone())
+        }
+    }
+}
+
+priv fn dev_reflex_harness(dark: bool) -> hero.scene.Harness<DevReflexTestModel, DevReflexMsg> {
+    let model = DevReflexTestModel.new(dark)
+    let h = hero.scene.Harness.open<DevReflexTestModel, DevReflexMsg>(move model, 1280.0, 2400.0, dark)
+    h.redraw()
+    move h
+}
+
+test "dev_reflex: code editor and diff view render in dark and light themes" {
+    let h_dark = dev_reflex_harness(true)
+    assert h_dark.find("page/root/code_ed").is_some()
+    assert h_dark.find("page/root/diff_v").is_some()
+
+    let h_light = dev_reflex_harness(false)
+    assert h_light.find("page/root/code_ed").is_some()
+    assert h_light.find("page/root/diff_v").is_some()
+}
+
+test "dev_reflex: json view toggles raw and tree and collapses keys" {
+    let h = dev_reflex_harness(true)
+    assert !h.model.json.show_raw
+    assert h.model.json.collapsed_keys.is_empty()
+
+    // Toggle to Raw JSON via button click
+    assert h.click("page/root/json_v/json_hdr/toggle_raw")
+    h.redraw()
+    assert h.model.json.show_raw
+
+    // Toggle back to Tree View
+    assert h.click("page/root/json_v/json_hdr/toggle_raw")
+    h.redraw()
+    assert !h.model.json.show_raw
+
+    // Collapse 'root.metrics' container row via click and verify toggle back
+    assert h.click("page/root/json_v/json_tree/jrow_5")
+    h.redraw()
+    assert h.model.json.collapsed_keys.len() == 1
+    assert h.model.json.collapsed_keys[0] == "root.metrics"
+    assert h.find("page/root/json_v/json_tree").is_some()
+
+    assert h.click("page/root/json_v/json_tree/jrow_5")
+    h.redraw()
+    assert h.model.json.collapsed_keys.is_empty()
+}
+
+test "dev_reflex: terminal view submits demo commands and clears" {
+    let h = dev_reflex_harness(true)
+    let initial_lines = h.model.term.lines.len()
+    assert initial_lines > 0
+
+    // Type and submit 'status' via Run button
+    h.model.term.apply(.InputChanged { value: "status" })
+    h.redraw()
+    assert h.click("page/root/term_v/term_prompt/run_btn")
+    h.redraw()
+    assert h.model.term.input.is_empty()
+    assert h.model.term.lines.len() == initial_lines + 2
+
+    // Test echo, help, ls, and unknown commands
+    h.model.term.apply(.InputChanged { value: "echo hello blood" })
+    h.model.term.apply(.Submit)
+    assert h.model.term.lines[h.model.term.lines.len() - 1].text == "hello blood"
+
+    h.model.term.apply(.InputChanged { value: "help" })
+    h.model.term.apply(.Submit)
+    assert h.model.term.lines[h.model.term.lines.len() - 1].text.contains("Built-in commands")
+
+    h.model.term.apply(.InputChanged { value: "ls" })
+    h.model.term.apply(.Submit)
+    assert h.model.term.lines[h.model.term.lines.len() - 1].text.contains("widgets/")
+
+    h.model.term.apply(.InputChanged { value: "bogus" })
+    h.model.term.apply(.Submit)
+    assert h.model.term.lines[h.model.term.lines.len() - 1].color == .Danger
+
+    // Click Clear button
+    h.redraw()
+    assert h.click("page/root/term_v/term_hdr/clear_btn")
+    h.redraw()
+    assert h.model.term.lines.is_empty()
+}
+
+test "dev_reflex: flow graph selects step and updates step inspector" {
+    let h = dev_reflex_harness(true)
+    assert h.model.flow.selected_id == "fetch_repo"
+    assert h.find("page/root/flow_g").is_some()
+    assert h.find("page/root/step_insp").is_some()
+
+    // Click the 'build_bundle' step card in stage 2
+    assert h.click("page/root/flow_g/fg_board/stage_2/node_build_bundle")
+    h.redraw()
+    assert h.model.flow.selected_id == "build_bundle"
+    assert h.find("page/root/step_insp/insp_payloads/insp_in_box").is_some()
+    assert h.find("page/root/step_insp/insp_payloads/insp_out_box").is_some()
+}
+
+test "dev_reflex: trace view filters entries and run progress renders" {
+    let h = dev_reflex_harness(true)
+    assert h.find("page/root/trace_v").is_some()
+    assert h.find("page/root/run_prog").is_some()
+    assert h.find("page/root/run_prog/rp_bar").is_some()
+
+    h.model.trace.apply(.FilterChanged { query: "LTO" })
+    h.redraw()
+    assert h.model.trace.filter == "LTO"
+    assert h.find("page/root/trace_v/trace_list/trow_4").is_some()
+    assert h.find("page/root/trace_v/trace_list/trow_0").is_none()
+
+    h.model.trace.apply(.FilterChanged { query: "nonexistent_token" })
+    h.redraw()
+    assert h.find("page/root/trace_v/trace_list/trace_none").is_some()
+}

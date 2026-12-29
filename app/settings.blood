@@ -76,6 +76,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
             )
             v.row("about_chips", ui.Box { gap: 8.0 }) { mut v =>
                 hero.chip(mut v, "about_hflow", "hflow_ui ${hflow_ui.version()}", t, hero.Chip { size: .Sm })
+                hero.chip(mut v, "about_widgets", "widgets ${widgets.version()}", t, hero.Chip { size: .Sm })
                 hero.chip(mut v, "about_books", "books ${books.version()}", t, hero.Chip { size: .Sm })
                 hero.chip(mut v, "about_browser", "browser ${browser.version()}", t, hero.Chip { size: .Sm })
                 hero.chip(mut v, "about_router", "router_client ${router_client.version()}", t, hero.Chip { size: .Sm })

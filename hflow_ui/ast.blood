@@ -228,6 +228,40 @@ pub enum NodeKind {
     RadarChart
     RadialChart
     Sparkline
+    // Dev & Reflex Composite Widgets (8)
+    CodeEditor
+    DiffView
+    JsonView
+    Terminal
+    FlowGraph
+    StepInspector
+    TraceView
+    RunProgress
+    // Blocks & DataViz Composite Widgets (10)
+    Board
+    Tree
+    MasterDetail
+    Wizard
+    AutoForm
+    FilterBar
+    Timeline
+    Heatmap
+    Gantt
+    Waveform
+    // Rich, Media & Identity Composite Widgets (11)
+    Chat
+    Whiteboard
+    Slides
+    Upload
+    PeoplePicker
+    CronInput
+    MediaPlayer
+    UnlockVault
+    ConnectPair
+    ProfileSwitcher
+    AppStore
+    // Native HTML + CSS (1)
+    HtmlView
 }
 
 /// Parse a snake_case node identifier into a `NodeKind`.
@@ -325,6 +359,40 @@ pub fn NodeKind.parse(name: str) -> Option<NodeKind> {
     if name == "radial_chart" { return .Some(.RadialChart) }
     if name == "sparkline" { return .Some(.Sparkline) }
 
+    if name == "code_editor" { return .Some(.CodeEditor) }
+    if name == "diff_view" { return .Some(.DiffView) }
+    if name == "json_view" { return .Some(.JsonView) }
+    if name == "terminal" { return .Some(.Terminal) }
+    if name == "flow_graph" { return .Some(.FlowGraph) }
+    if name == "step_inspector" { return .Some(.StepInspector) }
+    if name == "trace_view" { return .Some(.TraceView) }
+    if name == "run_progress" { return .Some(.RunProgress) }
+
+    if name == "board" { return .Some(.Board) }
+    if name == "tree" { return .Some(.Tree) }
+    if name == "master_detail" { return .Some(.MasterDetail) }
+    if name == "wizard" { return .Some(.Wizard) }
+    if name == "auto_form" { return .Some(.AutoForm) }
+    if name == "filter_bar" { return .Some(.FilterBar) }
+    if name == "timeline" { return .Some(.Timeline) }
+    if name == "heatmap" { return .Some(.Heatmap) }
+    if name == "gantt" { return .Some(.Gantt) }
+    if name == "waveform" { return .Some(.Waveform) }
+
+    if name == "chat" { return .Some(.Chat) }
+    if name == "whiteboard" { return .Some(.Whiteboard) }
+    if name == "slides" { return .Some(.Slides) }
+    if name == "upload" { return .Some(.Upload) }
+    if name == "people_picker" { return .Some(.PeoplePicker) }
+    if name == "cron_input" { return .Some(.CronInput) }
+    if name == "media_player" { return .Some(.MediaPlayer) }
+    if name == "unlock_vault" { return .Some(.UnlockVault) }
+    if name == "connect_pair" { return .Some(.ConnectPair) }
+    if name == "profile_switcher" { return .Some(.ProfileSwitcher) }
+    if name == "app_store" { return .Some(.AppStore) }
+
+    if name == "html_view" { return .Some(.HtmlView) }
+
     .None
 }
 
@@ -417,6 +485,36 @@ pub fn NodeKind.name(k: NodeKind) -> str {
         .RadarChart => "radar_chart"
         .RadialChart => "radial_chart"
         .Sparkline => "sparkline"
+        .CodeEditor => "code_editor"
+        .DiffView => "diff_view"
+        .JsonView => "json_view"
+        .Terminal => "terminal"
+        .FlowGraph => "flow_graph"
+        .StepInspector => "step_inspector"
+        .TraceView => "trace_view"
+        .RunProgress => "run_progress"
+        .Board => "board"
+        .Tree => "tree"
+        .MasterDetail => "master_detail"
+        .Wizard => "wizard"
+        .AutoForm => "auto_form"
+        .FilterBar => "filter_bar"
+        .Timeline => "timeline"
+        .Heatmap => "heatmap"
+        .Gantt => "gantt"
+        .Waveform => "waveform"
+        .Chat => "chat"
+        .Whiteboard => "whiteboard"
+        .Slides => "slides"
+        .Upload => "upload"
+        .PeoplePicker => "people_picker"
+        .CronInput => "cron_input"
+        .MediaPlayer => "media_player"
+        .UnlockVault => "unlock_vault"
+        .ConnectPair => "connect_pair"
+        .ProfileSwitcher => "profile_switcher"
+        .AppStore => "app_store"
+        .HtmlView => "html_view"
     }
 }
 

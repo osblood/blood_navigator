@@ -981,6 +981,164 @@ priv fn render_node<Msg: std.Clone + std.Storable>(
             let height = node.prop_f64("height", 32.0).to_f32()
             hero.sparkline(mut v, key, label, data, t, hero.Sparkline { width, height })
         }
+
+        // --- Dev & Reflex Composite Widgets ---
+        .CodeEditor => {
+            if rt.code_editors.get_view(key) is .Some(st) {
+                widgets.code_editor(mut v, key, st, t)
+            } else {
+                widgets.code_editor(mut v, key, rt.default_code_editor, t)
+            }
+        }
+        .DiffView => {
+            if rt.diffs.get_view(key) is .Some(st) {
+                widgets.diff_view(mut v, key, st, t)
+            } else {
+                widgets.diff_view(mut v, key, rt.default_diff, t)
+            }
+        }
+        .JsonView => {
+            let st = widgets.JsonViewState.sample()
+            let title = rt.interpolate(node.prop_str("title", ""))
+            let raw = rt.interpolate(node.prop_str("json", node.prop_str("raw_json", "")))
+            if !title.is_empty() { st.title = move title }
+            if !raw.is_empty() { st.raw_json = move raw }
+            widgets.json_view(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .Terminal => {
+            let st = widgets.TerminalState.sample()
+            widgets.terminal_view(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .FlowGraph => {
+            let st = widgets.FlowGraphState.sample()
+            let flow_name = rt.interpolate(node.prop_str("flow_name", ""))
+            if !flow_name.is_empty() { st.flow_name = move flow_name }
+            widgets.flow_graph(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .StepInspector => {
+            widgets.step_inspector(mut v, key, rt.default_flow, t)
+        }
+        .TraceView => {
+            let st = widgets.TraceViewState.sample()
+            widgets.trace_view(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .RunProgress => {
+            widgets.run_progress(mut v, key, rt.default_flow, t)
+        }
+
+        // --- Blocks & DataViz Composite Widgets ---
+        .Board => {
+            let st = widgets.KanbanState.sample()
+            widgets.kanban_board(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .Tree => {
+            let st = widgets.TreeState.sample()
+            widgets.tree_view(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .MasterDetail => {
+            let st = widgets.MasterDetailState.sample()
+            widgets.master_detail(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .Wizard => {
+            let st = widgets.WizardState.sample()
+            widgets.wizard(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .AutoForm => {
+            let st = widgets.AutoFormState.sample()
+            let title = rt.interpolate(node.prop_str("title", ""))
+            if !title.is_empty() { st.title = move title }
+            widgets.auto_form(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .FilterBar => {
+            let st = widgets.FilterBarState.sample()
+            widgets.filter_bar(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .Timeline => {
+            let items = widgets.sample_timeline()
+            widgets.timeline(mut v, key, items.view_of(), t)
+        }
+        .Heatmap => {
+            if rt.heatmaps.get_view(key) is .Some(data) {
+                widgets.heatmap(mut v, key, data, t)
+            } else {
+                widgets.heatmap(mut v, key, rt.default_heatmap, t)
+            }
+        }
+        .Gantt => {
+            if rt.gantts.get_view(key) is .Some(data) {
+                widgets.gantt_chart(mut v, key, data, t)
+            } else {
+                widgets.gantt_chart(mut v, key, rt.default_gantt, t)
+            }
+        }
+        .Waveform => {
+            let data = widgets.WaveformData.sample()
+            let title = rt.interpolate(node.prop_str("title", ""))
+            if !title.is_empty() { data.title = move title }
+            widgets.waveform(mut v, key, data, t) { move _ => send(.NoOp) }
+        }
+
+        // --- Rich, Media & Identity Composite Widgets ---
+        .Chat => {
+            let st = widgets.ChatState.sample()
+            let channel = rt.interpolate(node.prop_str("channel", ""))
+            if !channel.is_empty() { st.channel = move channel }
+            widgets.chat_view(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .Whiteboard => {
+            let st = widgets.WhiteboardState.sample()
+            widgets.whiteboard_view(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .Slides => {
+            let st = widgets.SlideDeckState.sample()
+            widgets.slide_deck(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .Upload => {
+            let st = widgets.UploadState.sample()
+            widgets.file_upload(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .PeoplePicker => {
+            let st = widgets.PeoplePickerState.sample()
+            widgets.people_picker(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .CronInput => {
+            let st = widgets.CronState.sample()
+            widgets.cron_input(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .MediaPlayer => {
+            let st = widgets.MediaPlayerState.sample()
+            let title = rt.interpolate(node.prop_str("title", ""))
+            let artist = rt.interpolate(node.prop_str("artist", ""))
+            if !title.is_empty() { st.title = move title }
+            if !artist.is_empty() { st.artist = move artist }
+            widgets.media_player(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .UnlockVault => {
+            let st = widgets.VaultState.sample()
+            widgets.unlock_vault(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .ConnectPair => {
+            let st = widgets.PairState.sample()
+            widgets.connect_pair(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .ProfileSwitcher => {
+            let st = widgets.ProfilesState.sample()
+            widgets.profile_switcher(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+        .AppStore => {
+            let st = widgets.AppStoreState.sample()
+            widgets.app_store(mut v, key, st, t) { move _ => send(.NoOp) }
+        }
+
+        // --- Native HTML + CSS ---
+        .HtmlView => {
+            let html_prop = rt.interpolate(node.prop_str("html", ""))
+            let css_prop = rt.interpolate(node.prop_str("css", ""))
+            let html = if html_prop.is_empty() { widgets.sample_html() } else { move html_prop }
+            let css = if css_prop.is_empty() { widgets.sample_css() } else { move css_prop }
+            let doc = widgets.parse_html_css(html, css)
+            widgets.html_view(mut v, key, doc, t) { move _ => send(.NoOp) }
+        }
     }
 }
 
@@ -991,14 +1149,16 @@ pub fn render<Msg: std.Clone + std.Storable>(
     mut v: ui.View<Msg>,
     send: (move Event) -> Msg
 ) {
-    render_children(rt, t, mut v, rt.doc.root.view_of(), "root", send)
-    render_overlays(rt, t, mut v, rt.doc.root.view_of(), "root", send)
-    if rt.active_toast is .Some(msg) {
-        hero.toast(
-            mut v,
-            hero.Toast { key: "hflow_active_toast_${rt.revision}", title: msg.clone(), color: .Success },
-            t,
-            send(.DismissToast)
-        )
+    v.col("hflow_root", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        render_children(rt, t, mut v, rt.doc.root.view_of(), "root", send)
+        render_overlays(rt, t, mut v, rt.doc.root.view_of(), "root", send)
+        if rt.active_toast is .Some(msg) {
+            hero.toast(
+                mut v,
+                hero.Toast { key: "hflow_active_toast_${rt.revision}", title: msg.clone(), color: .Success },
+                t,
+                send(.DismissToast)
+            )
+        }
     }
 }

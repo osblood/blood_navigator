@@ -5,7 +5,9 @@ namespace books
 pub enum CalloutKind {
     Note
     Tip
+    Important
     Warning
+    Caution
 }
 
 /// Interactive checklist item inside a `TaskList` block.
@@ -15,11 +17,25 @@ pub struct TaskItem {
     pub done: bool = false
 }
 
-/// Key-value metadata pair inside a `KeyValue` block.
+/// Key-value metadata pair inside `KeyValue` and `DefinitionList` blocks.
 @derive(Eq)
 pub struct KvPair {
     pub key: str
     pub value: str
+}
+
+/// A single column inside a `KanbanBlock`.
+@derive(Eq)
+pub struct KanbanCol {
+    pub title: str
+    pub cards: Vec<str>
+}
+
+/// Active figure lightbox modal state.
+@derive(Eq)
+pub struct LightboxState {
+    pub title: str
+    pub detail: str
 }
 
 /// Structured native document block rendered with BloodHeroUI widgets.
@@ -29,10 +45,15 @@ pub enum Block {
     Callout { kind: CalloutKind, title: str, body: str }
     CodeBlock { lang: str, code: str }
     BulletList { items: Vec<str> }
+    OrderedList { items: Vec<str> }
     TaskList { items: Vec<TaskItem> }
+    DefinitionList { pairs: Vec<KvPair> }
     Table { headers: Vec<str>, rows: Vec<Vec<str>> }
     KeyValue { pairs: Vec<KvPair> }
     MetricChart { title: str, labels: Vec<str>, values: Vec<f64> }
+    KanbanBlock { title: str, columns: Vec<KanbanCol> }
+    MindmapBlock { title: str, lines: Vec<str> }
+    FootnoteList { notes: Vec<str> }
     Divider
 }
 
@@ -90,6 +111,7 @@ pub enum BookEvent {
     ClearFilters
     OpenBook { book_index: u64 }
     SelectChapter { chapter_index: u64 }
+    SelectSection { heading: str }
     PrevChapter
     NextChapter
     BackToCatalog
@@ -97,6 +119,10 @@ pub enum BookEvent {
     ToggleTask { block_index: u64, item_index: u64 }
     JumpToHit { book_index: u64, chapter_index: u64 }
     ToggleCompact
+    SetFontScale { scale: f32 }
+    CycleFontScale
+    OpenLightbox { title: str, detail: str }
+    CloseLightbox
     ChartAction { event: hero.ChartEvent }
 }
 
@@ -104,13 +130,17 @@ pub enum BookEvent {
 pub struct Library {
     pub books: Vec<Book>
     pub mode: ReaderMode = .Catalog
+    pub source_path: str = ""
     pub search_query: str = ""
     pub active_tag: Option<str> = .None
     pub selected_book: u64 = 0
     pub selected_chapter: u64 = 0
+    pub active_section: Option<str> = .None
     pub bookmarks: Vec<Bookmark> = []
     pub visited_chapters: Set<str> = Set.new()
     pub compact_density: bool = false
+    pub font_scale: f32 = 1.0
+    pub lightbox: Option<LightboxState> = .None
     pub chart_state: hero.ChartState = hero.ChartState.new()
 }
 
@@ -184,10 +214,24 @@ priv fn chapter_match_snippet(ch: Chapter, query: str) -> Option<str> {
                     }
                 }
             }
+            .OrderedList { items } => {
+                for item in items {
+                    if contains_ci(item, query) {
+                        return .Some(clip_snippet(item, 96))
+                    }
+                }
+            }
             .TaskList { items } => {
                 for item in items {
                     if contains_ci(item.text, query) {
                         return .Some(clip_snippet(item.text, 96))
+                    }
+                }
+            }
+            .DefinitionList { pairs } => {
+                for pair in pairs {
+                    if contains_ci(pair.key, query) || contains_ci(pair.value, query) {
+                        return .Some(clip_snippet("${pair.key}: ${pair.value}", 96))
                     }
                 }
             }
@@ -222,6 +266,38 @@ priv fn chapter_match_snippet(ch: Chapter, query: str) -> Option<str> {
                     }
                 }
             }
+            .KanbanBlock { title, columns } => {
+                if contains_ci(title, query) {
+                    return .Some(clip_snippet(title, 96))
+                }
+                for col in columns {
+                    if contains_ci(col.title, query) {
+                        return .Some(clip_snippet("$title — ${col.title}", 96))
+                    }
+                    for card in col.cards {
+                        if contains_ci(card, query) {
+                            return .Some(clip_snippet(card, 96))
+                        }
+                    }
+                }
+            }
+            .MindmapBlock { title, lines } => {
+                if contains_ci(title, query) {
+                    return .Some(clip_snippet(title, 96))
+                }
+                for line in lines {
+                    if contains_ci(line, query) {
+                        return .Some(clip_snippet(line, 96))
+                    }
+                }
+            }
+            .FootnoteList { notes } => {
+                for note in notes {
+                    if contains_ci(note, query) {
+                        return .Some(clip_snippet(note, 96))
+                    }
+                }
+            }
             .Divider => {}
         }
     }
@@ -244,6 +320,35 @@ pub fn Library.all_tags(lib: Library) -> Vec<str> {
         }
     }
     tags
+}
+
+/// Return all section headings in the currently selected chapter.
+pub fn Library.current_headings(lib: Library) -> Vec<str> {
+    let out: Vec<str> = []
+    if lib.selected_book >= lib.books.len() {
+        return out
+    }
+    let book = lib.books[lib.selected_book]
+    if lib.selected_chapter >= book.chapters.len() {
+        return out
+    }
+    for blk in book.chapters[lib.selected_chapter].blocks {
+        if blk is .Heading { text, .. } {
+            out.push(text.clone())
+        }
+    }
+    out
+}
+
+/// Return a human-readable label for the current font scale.
+pub fn Library.font_size_label(lib: Library) -> str {
+    if lib.font_scale < 0.94 {
+        "Small"
+    } else if lib.font_scale > 1.08 {
+        "Large"
+    } else {
+        "Normal"
+    }
 }
 
 /// Return indices of books matching the active tag and search query.
@@ -406,6 +511,8 @@ pub fn Library.apply(mut lib: Library, move ev: BookEvent) -> Option<str> {
             lib.selected_book = book_index
             lib.selected_chapter = 0
             lib.mode = .Reader
+            lib.active_section = .None
+            lib.lightbox = .None
             lib.chart_state = hero.ChartState.new()
             mark_current_visited(mut lib)
             let title = lib.books[book_index].title.clone()
@@ -419,13 +526,21 @@ pub fn Library.apply(mut lib: Library, move ev: BookEvent) -> Option<str> {
                 return .None
             }
             lib.selected_chapter = chapter_index
+            lib.active_section = .None
+            lib.lightbox = .None
             lib.chart_state = hero.ChartState.new()
             mark_current_visited(mut lib)
+            .None
+        }
+        .SelectSection { heading } => {
+            lib.active_section = .Some(move heading)
             .None
         }
         .PrevChapter => {
             if lib.selected_chapter > 0 {
                 lib.selected_chapter -= 1
+                lib.active_section = .None
+                lib.lightbox = .None
                 lib.chart_state = hero.ChartState.new()
                 mark_current_visited(mut lib)
             }
@@ -436,6 +551,8 @@ pub fn Library.apply(mut lib: Library, move ev: BookEvent) -> Option<str> {
                 let count = lib.books[lib.selected_book].chapters.len()
                 if lib.selected_chapter + 1 < count {
                     lib.selected_chapter += 1
+                    lib.active_section = .None
+                    lib.lightbox = .None
                     lib.chart_state = hero.ChartState.new()
                     mark_current_visited(mut lib)
                 }
@@ -444,6 +561,8 @@ pub fn Library.apply(mut lib: Library, move ev: BookEvent) -> Option<str> {
         }
         .BackToCatalog => {
             lib.mode = .Catalog
+            lib.active_section = .None
+            lib.lightbox = .None
             .None
         }
         .ToggleBookmark => {
@@ -538,6 +657,8 @@ pub fn Library.apply(mut lib: Library, move ev: BookEvent) -> Option<str> {
             lib.selected_book = book_index
             lib.selected_chapter = chapter_index
             lib.mode = .Reader
+            lib.active_section = .None
+            lib.lightbox = .None
             lib.chart_state = hero.ChartState.new()
             mark_current_visited(mut lib)
             let title = lib.books[book_index].chapters[chapter_index].title.clone()
@@ -550,6 +671,31 @@ pub fn Library.apply(mut lib: Library, move ev: BookEvent) -> Option<str> {
             } else {
                 .Some("Comfortable reading density")
             }
+        }
+        .SetFontScale { scale } => {
+            lib.font_scale = std.num.clamp(scale, 0.75, 1.5)
+            .Some("Font size: ${lib.font_size_label()}")
+        }
+        .CycleFontScale => {
+            if lib.font_scale < 0.94 {
+                lib.font_scale = 1.0
+            } else if lib.font_scale > 1.08 {
+                lib.font_scale = 0.88
+            } else {
+                lib.font_scale = 1.15
+            }
+            .Some("Font size: ${lib.font_size_label()}")
+        }
+        .OpenLightbox { title, detail } => {
+            lib.lightbox = .Some(LightboxState {
+                title: move title
+                detail: move detail
+            })
+            .None
+        }
+        .CloseLightbox => {
+            lib.lightbox = .None
+            .None
         }
         .ChartAction { event } => {
             lib.chart_state.apply(event)
@@ -571,12 +717,26 @@ priv fn clone_block(b: Block) -> Block {
             }
             Block.BulletList { items: move out }
         }
+        .OrderedList { items } => {
+            let out: Vec<str> = []
+            for s in items {
+                out.push(s.clone())
+            }
+            Block.OrderedList { items: move out }
+        }
         .TaskList { items } => {
             let out: Vec<TaskItem> = []
             for it in items {
                 out.push(TaskItem { text: it.text.clone(), done: it.done })
             }
             Block.TaskList { items: move out }
+        }
+        .DefinitionList { pairs } => {
+            let out: Vec<KvPair> = []
+            for p in pairs {
+                out.push(KvPair { key: p.key.clone(), value: p.value.clone() })
+            }
+            Block.DefinitionList { pairs: move out }
         }
         .Table { headers, rows } => {
             let h_out: Vec<str> = []
@@ -610,6 +770,31 @@ priv fn clone_block(b: Block) -> Block {
                 v_out.push(v)
             }
             Block.MetricChart { title: title.clone(), labels: move l_out, values: move v_out }
+        }
+        .KanbanBlock { title, columns } => {
+            let cols: Vec<KanbanCol> = []
+            for c in columns {
+                let cs: Vec<str> = []
+                for card in c.cards {
+                    cs.push(card.clone())
+                }
+                cols.push(KanbanCol { title: c.title.clone(), cards: move cs })
+            }
+            Block.KanbanBlock { title: title.clone(), columns: move cols }
+        }
+        .MindmapBlock { title, lines } => {
+            let ls: Vec<str> = []
+            for l in lines {
+                ls.push(l.clone())
+            }
+            Block.MindmapBlock { title: title.clone(), lines: move ls }
+        }
+        .FootnoteList { notes } => {
+            let ns: Vec<str> = []
+            for n in notes {
+                ns.push(n.clone())
+            }
+            Block.FootnoteList { notes: move ns }
         }
         .Divider => Block.Divider
     }

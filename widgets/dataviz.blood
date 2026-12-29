@@ -1,0 +1,486 @@
+namespace widgets
+
+// ============================================================================
+// 1. Heatmap
+// ============================================================================
+
+@derive(Eq)
+pub struct HeatmapData {
+    pub title: str
+    pub rows: Vec<str>
+    pub cols: Vec<str>
+    pub values: Vec<f32>
+}
+
+pub fn HeatmapData.sample() -> HeatmapData {
+    HeatmapData {
+        title: "RPC Latency Intensity"
+        rows: ["Mon", "Tue", "Wed", "Thu"]
+        cols: ["00h", "06h", "12h", "18h", "24h"]
+        values: [
+            0.12, 0.25, 0.78, 0.64, 0.20,
+            0.08, 0.32, 0.91, 0.72, 0.28,
+            0.15, 0.45, 0.85, 0.58, 0.18,
+            0.10, 0.22, 0.62, 0.95, 0.40,
+        ]
+    }
+}
+
+priv fn heatmap_clamp01(v: f32) -> f32 {
+    if v < 0.0 {
+        0.0
+    } else if v > 1.0 {
+        1.0
+    } else {
+        v
+    }
+}
+
+priv fn heatmap_cell_color(t: hero.theme.Theme, value: f32) -> hero.core.RgbaColor {
+    let clamped = heatmap_clamp01(value)
+    let low = t.surface_secondary
+    let high = t.accent
+    hero.core.mix(low, high, clamped)
+}
+
+pub fn heatmap<Msg: std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    data: HeatmapData,
+    t: hero.theme.Theme,
+) {
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+        let n_rows = data.rows.len()
+        let n_cols = data.cols.len()
+        // Header + Low..High legend
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            hero.text(
+                mut v,
+                "title",
+                data.title,
+                t,
+                hero.Text { size: t.font_md, face: ui.FACE_SEMIBOLD },
+            )
+            v.row("legend", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                hero.text(mut v, "low_lbl", "Low", t, hero.Text { size: t.font_xs, muted: true })
+                let stops: [f32; 5] = [0.0, 0.25, 0.5, 0.75, 1.0]
+                for s_idx in 0..5 {
+                    let c = heatmap_cell_color(t, stops[s_idx])
+                    v.rect(
+                        "swatch_$s_idx",
+                        ui.Box {
+                            w: .Fixed(12.0)
+                            h: .Fixed(12.0)
+                            style: v.style(ui.Style {
+                                bg: .Some(hero.ink(c))
+                                border: .Some(hero.ink(t.border))
+                                border_w: 0.5
+                                radius: 3.0
+                            })
+                        },
+                    )
+                }
+                hero.text(mut v, "high_lbl", "High", t, hero.Text { size: t.font_xs, muted: true })
+            }
+        }
+
+        if n_rows == 0 || n_cols == 0 {
+            hero.text(
+                mut v,
+                "empty",
+                "No heatmap data",
+                t,
+                hero.Text { size: t.font_sm, muted: true },
+            )
+            return
+        }
+
+        // Build grid tracks: fixed row label column + equal Fr columns
+        let tracks: Vec<ui.GridTrack> = [ui.GridTrack.Fixed { pt: 48.0 }]
+        for _c in 0..n_cols {
+            tracks.push(ui.GridTrack.Fr { n: 1.0 })
+        }
+
+        // Column headers
+        v.grid("col_hdr", ui.Box { w: .Fill, gap: 4.0 }, tracks) { mut v =>
+            v.rect("corner", ui.Box { w: .Fixed(48.0), h: .Fixed(16.0) })
+            for c_idx in 0..n_cols {
+                v.row("ch_$c_idx", ui.Box { w: .Fill, justify: .Center }) { mut v =>
+                    hero.text(
+                        mut v,
+                        "lbl",
+                        data.cols[c_idx],
+                        t,
+                        hero.Text { size: t.font_xs, muted: true },
+                    )
+                }
+            }
+        }
+
+        // Data rows
+        v.col("rows", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            for r_idx in 0..n_rows {
+                v.grid("row_$r_idx", ui.Box { w: .Fill, gap: 4.0, align: .Center }, tracks) { mut v =>
+                    hero.text(
+                        mut v,
+                        "rlbl",
+                        data.rows[r_idx],
+                        t,
+                        hero.Text { size: t.font_xs, muted: true },
+                    )
+                    for c_idx in 0..n_cols {
+                        let flat = r_idx * n_cols + c_idx
+                        let raw = if flat < data.values.len() { data.values[flat] } else { 0.0 }
+                        let clamped = heatmap_clamp01(raw)
+                        let pct = (clamped * 100.0).to_u64()
+                        let fill = heatmap_cell_color(t, clamped)
+                        let fg = hero.core.readable_color(fill)
+                        v.row(
+                            "cell_${r_idx}_${c_idx}",
+                            ui.Box {
+                                w: .Fill
+                                h: .Fixed(28.0)
+                                align: .Center
+                                justify: .Center
+                                style: v.style(ui.Style {
+                                    bg: .Some(hero.ink(fill))
+                                    radius: 4.0
+                                })
+                            },
+                        ) { mut v =>
+                            hero.text(
+                                mut v,
+                                "v",
+                                "$pct",
+                                t,
+                                hero.Text { size: t.font_xs, color: .Some(fg) },
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 2. GanttChart
+// ============================================================================
+
+@derive(Eq)
+pub struct GanttTask {
+    pub name: str
+    pub owner: str
+    pub start_pct: f32
+    pub width_pct: f32
+    pub progress: f32
+    pub color: hero.core.Color
+}
+
+@derive(Eq)
+pub struct GanttData {
+    pub title: str
+    pub period_labels: Vec<str>
+    pub tasks: Vec<GanttTask>
+}
+
+pub fn GanttData.sample() -> GanttData {
+    GanttData {
+        title: "Sprint Roadmap"
+        period_labels: ["Week 1", "Week 2", "Week 3", "Week 4"]
+        tasks: [
+            GanttTask {
+                name: "Schema & RPC"
+                owner: "Ada"
+                start_pct: 0.0
+                width_pct: 0.35
+                progress: 1.0
+                color: .Success
+            },
+            GanttTask {
+                name: "Workspace Widgets"
+                owner: "Grace"
+                start_pct: 0.20
+                width_pct: 0.45
+                progress: 0.65
+                color: .Accent
+            },
+            GanttTask {
+                name: "Perf & QA Pass"
+                owner: "Linus"
+                start_pct: 0.55
+                width_pct: 0.40
+                progress: 0.25
+                color: .Warning
+            },
+        ]
+    }
+}
+
+pub fn gantt_chart<Msg: std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    data: GanttData,
+    t: hero.theme.Theme,
+) {
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+        hero.text(
+            mut v,
+            "title",
+            data.title,
+            t,
+            hero.Text { size: t.font_md, face: ui.FACE_SEMIBOLD },
+        )
+
+        let row_tracks: [ui.GridTrack; 2] = [
+            ui.GridTrack.Fixed { pt: 160.0 },
+            ui.GridTrack.Fr { n: 1.0 },
+        ]
+
+        // Period header
+        if !data.period_labels.is_empty() {
+            let p_tracks: Vec<ui.GridTrack> = []
+            for _p in 0..data.period_labels.len() {
+                p_tracks.push(ui.GridTrack.Fr { n: 1.0 })
+            }
+            v.grid("periods", ui.Box { w: .Fill, gap: 10.0, align: .Center }, row_tracks) { mut v =>
+                hero.text(mut v, "task_hdr", "Task", t, hero.Text { size: t.font_xs, muted: true })
+                v.grid("p_cols", ui.Box { w: .Fill, gap: 4.0 }, p_tracks) { mut v =>
+                    for i in 0..data.period_labels.len() {
+                        hero.text(
+                            mut v,
+                            "p_$i",
+                            data.period_labels[i],
+                            t,
+                            hero.Text { size: t.font_xs, muted: true },
+                        )
+                    }
+                }
+            }
+            hero.separator(mut v, "sep", .Horizontal, t)
+        }
+
+        // Task rows
+        v.col("tasks", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+            for i in 0..data.tasks.len() {
+                let task = data.tasks[i]
+                let start = heatmap_clamp01(task.start_pct)
+                let width = heatmap_clamp01(task.width_pct)
+                let clamped_w = if start + width > 1.0 { 1.0 - start } else { width }
+                let safe_w = if clamped_w < 0.04 { 0.04 } else { clamped_w }
+                let rest = if start + safe_w < 1.0 { 1.0 - start - safe_w } else { 0.001 }
+                let lead = if start < 0.001 { 0.001 } else { start }
+                let prog = heatmap_clamp01(task.progress)
+                let prog_w = if prog < 0.001 { 0.001 } else { prog }
+                let prog_rem = if prog < 0.999 { 1.0 - prog } else { 0.001 }
+                let base_color = t.role(task.color).color
+                let track_tint = hero.core.with_alpha(base_color, 0.22)
+
+                v.grid("task_$i", ui.Box { w: .Fill, gap: 10.0, align: .Center }, row_tracks) { mut v =>
+                    v.col("meta", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                        hero.text(
+                            mut v,
+                            "name",
+                            task.name,
+                            t,
+                            hero.Text { size: t.font_sm, face: ui.FACE_MEDIUM },
+                        )
+                        hero.text(
+                            mut v,
+                            "owner",
+                            task.owner,
+                            t,
+                            hero.Text { size: t.font_xs, muted: true },
+                        )
+                    }
+
+                    // Timeline bar track
+                    let bar_tracks: [ui.GridTrack; 3] = [
+                        ui.GridTrack.Fr { n: lead },
+                        ui.GridTrack.Fr { n: safe_w },
+                        ui.GridTrack.Fr { n: rest },
+                    ]
+                    v.grid(
+                        "track",
+                        ui.Box {
+                            w: .Fill
+                            h: .Fixed(22.0)
+                            align: .Center
+                            style: v.style(ui.Style {
+                                bg: .Some(hero.ink(t.surface_secondary))
+                                radius: 6.0
+                            })
+                        },
+                        bar_tracks,
+                    ) { mut v =>
+                        v.rect("lead", ui.Box { w: .Fill, h: .Fixed(1.0) })
+                        let prog_tracks: [ui.GridTrack; 2] = [
+                            ui.GridTrack.Fr { n: prog_w },
+                            ui.GridTrack.Fr { n: prog_rem },
+                        ]
+                        v.grid(
+                            "bar",
+                            ui.Box {
+                                w: .Fill
+                                h: .Fixed(18.0)
+                                style: v.style(ui.Style {
+                                    bg: .Some(hero.ink(track_tint))
+                                    border: .Some(hero.ink(base_color))
+                                    border_w: 1.0
+                                    radius: 5.0
+                                })
+                            },
+                            prog_tracks,
+                        ) { mut v =>
+                            v.rect(
+                                "fill",
+                                ui.Box {
+                                    w: .Fill
+                                    h: .Fill
+                                    style: v.style(ui.Style {
+                                        bg: .Some(hero.ink(base_color))
+                                        radius: 4.0
+                                    })
+                                },
+                            )
+                            v.rect("rem", ui.Box { w: .Fill, h: .Fill })
+                        }
+                        v.rect("tail", ui.Box { w: .Fill, h: .Fixed(1.0) })
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 3. Waveform
+// ============================================================================
+
+@derive(Eq)
+pub struct WaveformData {
+    pub title: str
+    pub samples: Vec<f32>
+    pub playhead: f32
+}
+
+@derive(Copy, Eq)
+pub enum WaveformEvent {
+    Seek { pos: f32 }
+}
+
+pub fn WaveformData.sample() -> WaveformData {
+    WaveformData {
+        title: "Voice Memo · 00:42"
+        samples: [
+            0.18, 0.35, 0.52, 0.76, 0.90, 0.64, 0.42, 0.28,
+            0.55, 0.82, 0.95, 0.70, 0.48, 0.30, 0.62, 0.88,
+            0.74, 0.50, 0.36, 0.22, 0.44, 0.68, 0.58, 0.34,
+        ]
+        playhead: 0.35
+    }
+}
+
+pub fn waveform<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    data: WaveformData,
+    t: hero.theme.Theme,
+    send: (move WaveformEvent) -> Msg,
+) {
+    let n = data.samples.len()
+    let playhead = heatmap_clamp01(data.playhead)
+    let pct = (playhead * 100.0).to_u64()
+
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            hero.text(
+                mut v,
+                "title",
+                data.title,
+                t,
+                hero.Text { size: t.font_md, face: ui.FACE_SEMIBOLD },
+            )
+            hero.chip(
+                mut v,
+                "pos",
+                "$pct%",
+                t,
+                hero.Chip { color: .Accent, size: .Sm },
+            )
+        }
+
+        if n == 0 {
+            hero.text(
+                mut v,
+                "empty",
+                "No audio samples",
+                t,
+                hero.Text { size: t.font_sm, muted: true },
+            )
+            return
+        }
+
+        let bar_tracks: Vec<ui.GridTrack> = []
+        for _i in 0..n {
+            bar_tracks.push(ui.GridTrack.Fr { n: 1.0 })
+        }
+
+        v.grid(
+            "bars",
+            ui.Box {
+                w: .Fill
+                h: .Fixed(64.0)
+                gap: 3.0
+                align: .Center
+                pad: ui.Insets { left: 6.0, right: 6.0, top: 4.0, bottom: 4.0 }
+                style: v.style(ui.Style {
+                    bg: .Some(hero.ink(t.surface_secondary))
+                    radius: t.radius
+                })
+            },
+            bar_tracks,
+        ) { mut v =>
+            let denom = if n > 1 { (n - 1).to_f32() } else { 1.0 }
+            for i in 0..n {
+                let amp = heatmap_clamp01(data.samples[i])
+                let bar_h = 8.0 + amp * 44.0
+                let pos = i.to_f32() / denom
+                let played = pos <= playhead
+                let fill = if played {
+                    t.accent
+                } else {
+                    hero.core.with_alpha(t.muted, 0.45)
+                }
+                let hover_fill = if played {
+                    t.hover(.Accent)
+                } else {
+                    hero.core.with_alpha(t.accent, 0.65)
+                }
+                v.row(
+                    "bar_$i",
+                    ui.Box {
+                        w: .Fill
+                        h: .Fixed(56.0)
+                        align: .Center
+                        justify: .Center
+                    },
+                ) { mut v =>
+                    v.rect(
+                        "pill",
+                        ui.Box {
+                            w: .Fill
+                            h: .Fixed(bar_h)
+                            style: v.style(ui.Style {
+                                bg: .Some(hero.ink(fill))
+                                hover_bg: .Some(hero.ink(hover_fill))
+                                radius: 3.0
+                            })
+                        },
+                    )
+                }
+                v.on_click(send(.Seek { pos }))
+            }
+        }
+    }
+}

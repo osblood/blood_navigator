@@ -30,11 +30,13 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
 
         v.spacer("brand_sp", .Hug, .Fixed(10.0))
 
-        let nav_keys = ["nav_desktop", "nav_studio", "nav_books", "nav_browser", "nav_system", "nav_settings"]
-        let nav_labels = ["Desktop", "UI Studio", "Books", "Browser", "System", "Settings"]
+        let nav_keys = ["nav_desktop", "nav_studio", "nav_files", "nav_markdown", "nav_books", "nav_browser", "nav_system", "nav_settings"]
+        let nav_labels = ["Desktop", "UI Studio", "Files", "Markdown", "Books", "Browser", "System", "Settings"]
         let nav_icons = [
             hero.theme.IconName.LayoutDashboard,
             .Sparkles,
+            .Folder,
+            .FileText,
             .BookOpen,
             .Globe,
             .Server,
@@ -43,13 +45,15 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
         let nav_screens = [
             Screen.Desktop,
             .Studio,
+            .Files,
+            .Markdown,
             .Books,
             .Browser,
             .System,
             .Settings,
         ]
 
-        for i in 0..6 {
+        for i in 0..8 {
             let active = s.screen == nav_screens[i]
             let spec = hero.Button {
                 variant: if active { .Secondary } else { .Ghost }
@@ -149,6 +153,16 @@ priv fn draw_stage(s: Model, mut v: ui.View<Msg>) {
         .Browser => {
             v.col("stage_browser", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 browser.draw(s.browser, s.theme, mut v) { move ev => .BrowserEvent { event: move ev } }
+            }
+        }
+        .Files => {
+            v.col("stage_files", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v =>
+                widgets.file_manager(mut v, "files_mgr", s.file_manager, s.theme) { move ev => .FileManagerEvent { event: move ev } }
+            }
+        }
+        .Markdown => {
+            v.col("stage_markdown", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v =>
+                widgets.markdown_editor(mut v, "md_studio", s.markdown_editor, s.theme) { move ev => .MarkdownEditorEvent { event: move ev } }
             }
         }
         _ => {
@@ -363,6 +377,56 @@ impl ui.App<Msg> for Model {
                     }
                 }
             }
+            .FileManagerEvent { event } => {
+                let effects = s.file_manager.apply(event.clone())
+                for eff in effects {
+                    match eff {
+                        .OpenInOffice { path } => {
+                            s.last_launch = "blood_office $path"
+                            push_toast(mut s, "Blood Office", "Opening in Blood Office: $path", .Accent)
+                            push_notification(mut s, "[Files] Opening in Blood Office: $path")
+                        }
+                        .OpenInMarkdown { path } => {
+                            s.markdown_editor = widgets.MarkdownEditorState.new(path, "# $path\n\nOpened from Blood Navigator Files.\n")
+                            s.screen = .Markdown
+                            push_toast(mut s, "Markdown Studio", "Editing $path", .Success)
+                            push_notification(mut s, "[Files] Opened in Markdown Studio: $path")
+                        }
+                        .OpenAsBook { path } => {
+                            s.screen = .Books
+                            push_toast(mut s, "Books", "Opened book: $path", .Success)
+                            push_notification(mut s, "[Files] Opened book: $path")
+                        }
+                        .OpenInHflow { path } => {
+                            s.screen = .Studio
+                            s.studio_tab = .Playground
+                            push_toast(mut s, "UI Studio", "Opened .hflow: $path", .Accent)
+                            push_notification(mut s, "[Files] Opened .hflow: $path")
+                        }
+                        .OpenInHtml { path } => {
+                            s.screen = .Studio
+                            s.studio_tab = .HtmlCss
+                            push_toast(mut s, "HTML / CSS Studio", "Opened HTML: $path", .Accent)
+                            push_notification(mut s, "[Files] Opened HTML: $path")
+                        }
+                        .CopyPath { path } => {
+                            push_toast(mut s, "Path Copied", "Copied path: $path", .Default)
+                        }
+                        .Toast { message } => {
+                            push_toast(mut s, "Files", message.clone(), .Accent)
+                        }
+                    }
+                }
+            }
+            .MarkdownEditorEvent { event } => {
+                s.markdown_editor.apply(event.clone())
+            }
+            .LaunchExternalApp { app, file } => {
+                let desc = if file is .Some(f) { "$app $f" } else { app.clone() }
+                s.last_launch = desc.clone()
+                push_toast(mut s, "External App", "Launch requested: $desc", .Success)
+                push_notification(mut s, "[Launcher] $desc")
+            }
 
             .RpcServiceChanged { value } => s.rpc_service = value.clone()
             .RpcDomainChanged { value } => s.rpc_domain = value.clone()
@@ -434,19 +498,159 @@ impl ui.App<Msg> for Model {
                     s.screen = .Desktop
                 }
             }
+
+            .DevJsonEvent { event } => s.dev_json.apply(event.clone())
+            .DevTermEvent { event } => s.dev_term.apply(event.clone())
+            .ReflexFlowEvent { event } => s.reflex_flow.apply(event.clone())
+            .ReflexTraceEvent { event } => s.reflex_trace.apply(event.clone())
+            .BlocksKanbanEvent { event } => s.blocks_kanban.apply(event.clone())
+            .BlocksTreeEvent { event } => s.blocks_tree.apply(event.clone())
+            .BlocksMasterEvent { event } => s.blocks_master.apply(event.clone())
+            .BlocksWizardEvent { event } => s.blocks_wizard.apply(event)
+            .BlocksAutoFormEvent { event } => s.blocks_form.apply(event.clone())
+            .BlocksFilterEvent { event } => s.blocks_filter.apply(event.clone())
+            .VizWaveformEvent { event } => {
+                match event {
+                    .Seek { pos } => s.viz_waveform.playhead = pos
+                }
+            }
+            .RichChatEvent { event } => s.rich_chat.apply(event.clone())
+            .RichWhiteboardEvent { event } => s.rich_whiteboard.apply(event.clone())
+            .RichSlideEvent { event } => s.rich_slides.apply(event)
+            .RichUploadEvent { event } => s.rich_upload.apply(event)
+            .RichPeopleEvent { event } => s.rich_people.apply(event.clone())
+            .RichCronEvent { event } => s.rich_cron.apply(event.clone())
+            .RichMediaEvent { event } => s.rich_media.apply(event)
+            .HtmlEditorChange { change } => {
+                let _ = s.html_editor.apply(change)
+                s.html_source = s.html_editor.value().to_owned()
+            }
+            .CssEditorChange { change } => {
+                let _ = s.css_editor.apply(change)
+                s.css_source = s.css_editor.value().to_owned()
+            }
+            .ApplyHtmlCss => {
+                s.html_doc = widgets.parse_html_css(s.html_source, s.css_source)
+                push_toast(mut s, "HTML/CSS Rendered", "Updated live GPU scene graph.", .Success)
+            }
+            .HtmlPreviewEvent { event } => {
+                match event {
+                    .LinkClicked { href } => {
+                        push_toast(mut s, "HTML Link", href.clone(), .Accent)
+                        push_notification(mut s, "[HTML/CSS] Link clicked: $href")
+                    }
+                    .ButtonClicked { label } => {
+                        push_toast(mut s, "HTML Button", label.clone(), .Success)
+                        push_notification(mut s, "[HTML/CSS] Button clicked: $label")
+                    }
+                }
+            }
+            .IdentityVaultEvent { event } => s.id_vault.apply(event.clone())
+            .IdentityPairEvent { event } => s.id_pair.apply(event.clone())
+            .IdentityProfileEvent { event } => s.id_profiles.apply(event.clone())
+            .IdentityStoreEvent { event } => s.id_store.apply(event.clone())
         }
     }
+}
+
+priv fn parse_books_cli_arg(args: [str]) -> Option<str> {
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--books" || a == "--book" {
+            if i + 1 < args.len() {
+                return .Some(args[i + 1].clone())
+            }
+            return .None
+        }
+        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" {
+            i += 2
+            continue
+        }
+        if !a.starts_with("-") {
+            return .Some(a.clone())
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn write_cli_line(msg: str) -> u8 needs { std.sys.Stdio } {
+    try {
+        std.sys.Stdio.write_out("$msg\n")?
+        0u8
+    } catch {
+        std.sys.IoError { .. } => 1u8
+    }
+}
+
+priv fn maybe_handle_external_launch_cli(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let i: u64 = 1
+    while i < args.len() {
+        let a = args[i]
+        if a == "--open-office" {
+            let file_arg: Option<str> = if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None }
+            let msg = launch_external("blood_office", file_arg)
+            return .Some(write_cli_line(msg))
+        }
+        if a == "--open-business" {
+            let msg = launch_external("blood_business", .None)
+            return .Some(write_cli_line(msg))
+        }
+        if a == "--open-planner" {
+            let msg = launch_external("blood_planner", .None)
+            return .Some(write_cli_line(msg))
+        }
+        i += 1
+    }
+    .None
 }
 
 /// Launch Blood Navigator in interactive desktop mode or headless capture mode.
 pub fn main() -> u8 {
     provide { std.sys.Host, ui.WindowHost } {
+        let args = std.os.args()
+        if maybe_handle_external_launch_cli(args.view_of()) is .Some(code) {
+            return code
+        }
+        let cli_books_path = parse_books_cli_arg(args.view_of())
+        let cli_books: Option<books.Library> = if cli_books_path is .Some(p) {
+            .Some(books.load_from_path(p))
+        } else {
+            .None
+        }
+
         let router = router_client.probe_system()
-        let scenes = ["desktop", "studio", "books", "browser", "system", "settings", "palette", "notifications"]
+        let scenes = [
+            "desktop",
+            "studio",
+            "dev_reflex",
+            "blocks_viz",
+            "rich_media",
+            "html_css",
+            "identity",
+            "files",
+            "markdown",
+            "books",
+            "browser",
+            "system",
+            "settings",
+            "palette",
+            "notifications",
+        ]
         hero.capture.command<Model, Msg>(
             "Blood Navigator",
             hero.capture.Size { width: 1280, height: 820 },
             scenes,
-        ) { o => Model.for_scene(o, router.clone()) }
+        ) { o =>
+            let m = Model.for_scene(o, router.clone())
+            if cli_books is .Some(lib) {
+                m.books = lib.clone()
+                if o.scene.is_empty() || o.scene == "desktop" {
+                    m.screen = .Books
+                }
+            }
+            move m
+        }
     }
 }

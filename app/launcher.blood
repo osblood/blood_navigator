@@ -1,0 +1,89 @@
+namespace navigator
+
+priv fn path_exists(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let _ = std.sys.Fs.lstat(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn user_home() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("HOME") is .Some(raw) {
+        let trimmed = raw.trim()
+        if !trimmed.is_empty() {
+            return trimmed
+        }
+    }
+    "/home/builder"
+}
+
+/// Resolve the local executable path for an external Blood desktop app.
+pub fn resolve_external_binary(app_name: str) -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    let home = user_home()
+    match app_name {
+        "blood_office" => {
+            let ui_bin = std.path.join(home, "hero/code/blood_office/target/bloodoffice-ui")
+            if path_exists(ui_bin) {
+                return .Some(ui_bin)
+            }
+            let fallback = std.path.join(home, "hero/code/blood_office/target/bloodoffice")
+            if path_exists(fallback) {
+                return .Some(fallback)
+            }
+            .None
+        }
+        "blood_business" => {
+            let bin = std.path.join(home, "hero/code/blood_business/target/business_app")
+            if path_exists(bin) { .Some(bin) } else { .None }
+        }
+        "blood_planner" => {
+            let bin = std.path.join(home, "hero/code/blood_planner/target/planner_app")
+            if path_exists(bin) { .Some(bin) } else { .None }
+        }
+        _ => .None
+    }
+}
+
+/// Spawn an external Blood desktop app non-blocking and return a human-readable status message.
+pub fn launch_external(
+    app_name: str,
+    file_arg: Option<str>,
+) -> str needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let bin = match resolve_external_binary(app_name) {
+        .Some(p) => p
+        .None => return "External app '$app_name' binary not found."
+    }
+
+    let cmd = std.sys.command(bin)
+    if file_arg is .Some(f) {
+        let trimmed = f.trim()
+        if !trimmed.is_empty() {
+            cmd.args.push("--window")
+            cmd.args.push(trimmed)
+        }
+    }
+
+    let opts = std.sys.SpawnOptions {
+        stdin: .Null
+        stdout: .Null
+        stderr: .Null
+        own_group: true
+        reset_sigpipe: false
+        detached: true
+    }
+
+    try {
+        let child = std.sys.spawn_io(cmd, opts)?
+        match std.sys.IoChild.detach(move child) {
+            .Ok(pid) => "Launched $app_name (pid $pid)"
+            .Err(std.sys.IoDetachError { child: rem, error }) => {
+                std.sys.IoChild.abort(move rem)
+                "Failed to detach $app_name: $error"
+            }
+        }
+    } catch {
+        err => "Failed to launch $app_name ($bin): $err"
+    }
+}

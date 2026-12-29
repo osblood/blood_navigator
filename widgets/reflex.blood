@@ -1,0 +1,476 @@
+namespace widgets
+
+// ============================================================================
+// FlowGraph
+// ============================================================================
+
+@derive(Copy, Eq, Show)
+pub enum StepStatus {
+    Pending
+    Running
+    Done
+    Failed
+}
+
+@derive(Eq, Show)
+pub struct FlowNode {
+    pub id: str
+    pub label: str
+    pub stage: u64
+    pub status: StepStatus
+    pub duration_ms: u64
+    pub input_json: str
+    pub output_json: str
+}
+
+@derive(Eq, Show)
+pub struct FlowGraphState {
+    pub flow_name: str
+    pub nodes: Vec<FlowNode>
+    pub selected_id: str
+}
+
+@derive(Eq, Show)
+pub enum FlowGraphEvent {
+    SelectNode { id: str }
+}
+
+pub fn FlowGraphState.sample() -> FlowGraphState {
+    FlowGraphState {
+        flow_name: "release_verify_pipeline"
+        selected_id: "fetch_repo"
+        nodes: [
+            FlowNode {
+                id: "fetch_repo"
+                label: "Fetch Repo"
+                stage: 0
+                status: .Done
+                duration_ms: 142
+                input_json: "{\"repo\":\"blood_navigator\",\"branch\":\"development\"}"
+                output_json: "{\"commit\":\"9f3a1c4\",\"files\":128}"
+            }
+            FlowNode {
+                id: "check_types"
+                label: "Type Check"
+                stage: 1
+                status: .Done
+                duration_ms: 318
+                input_json: "{\"packages\":[\"widgets\",\"app\"]}"
+                output_json: "{\"errors\":0,\"warnings\":0}"
+            }
+            FlowNode {
+                id: "run_tests"
+                label: "Run Tests"
+                stage: 1
+                status: .Done
+                duration_ms: 486
+                input_json: "{\"guard\":true,\"filter\":\"dev_reflex\"}"
+                output_json: "{\"passed\":12,\"failed\":0}"
+            }
+            FlowNode {
+                id: "build_bundle"
+                label: "Build Bundle"
+                stage: 2
+                status: .Running
+                duration_ms: 610
+                input_json: "{\"target\":\"linux-x86_64\",\"profile\":\"release\"}"
+                output_json: "{\"status\":\"compiling\"}"
+            }
+            FlowNode {
+                id: "publish_node"
+                label: "Publish Node"
+                stage: 3
+                status: .Pending
+                duration_ms: 0
+                input_json: "{\"channel\":\"staging\"}"
+                output_json: "{}"
+            }
+        ]
+    }
+}
+
+pub fn FlowGraphState.apply(mut s: FlowGraphState, move ev: FlowGraphEvent) {
+    match ev {
+        .SelectNode { id } => {
+            s.selected_id = move id
+        }
+    }
+}
+
+priv fn step_status_label(st: StepStatus) -> str {
+    match st {
+        .Pending => "Pending"
+        .Running => "Running"
+        .Done => "Done"
+        .Failed => "Failed"
+    }
+}
+
+priv fn step_status_color(st: StepStatus) -> hero.core.Color {
+    match st {
+        .Pending => .Default
+        .Running => .Accent
+        .Done => .Success
+        .Failed => .Danger
+    }
+}
+
+priv fn collect_stages(nodes: [FlowNode]) -> Vec<u64> {
+    let stages: Vec<u64> = []
+    for i in 0..nodes.len() {
+        let st = nodes[i].stage
+        let exists = for j in 0..stages.len() {
+            if stages[j] == st {
+                break true
+            }
+        } else {
+            false
+        }
+        if !exists {
+            stages.push(st)
+        }
+    }
+    stages.sort()
+    move stages
+}
+
+pub fn flow_graph<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: FlowGraphState,
+    t: hero.theme.Theme,
+    send: (move FlowGraphEvent) -> Msg,
+) {
+    let stages = collect_stages(s.nodes)
+
+    hero.card(mut v, key, t, hero.Card { padding: 14.0, gap: 12.0 }) { mut v =>
+        v.row("fg_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.row("fg_hdr_left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                hero.card_title(mut v, s.flow_name, t)
+                hero.chip(mut v, "fg_steps", "${s.nodes.len()} steps", t, hero.Chip { color: .Default, size: .Sm })
+                hero.chip(mut v, "fg_stages", "${stages.len()} stages", t, hero.Chip { color: .Accent, size: .Sm })
+            }
+            hero.text(mut v, "fg_hint", "Click any step to inspect", t, hero.Text { size: 12.0, muted: true })
+        }
+
+        v.row("fg_board", ui.Box { w: .Fill, align: .Start, gap: 10.0 }) { mut v =>
+            for si in 0..stages.len() {
+                let st = stages[si]
+                if si > 0 {
+                    v.col("fg_arrow_$si", ui.Box { w: .Fixed(22.0), align: .Center, pad: ui.Insets { left: 0.0, right: 0.0, top: 34.0, bottom: 0.0 } }) { mut v =>
+                        hero.text(mut v, "arr_sym_$si", "→", t, hero.Text { size: 16.0, muted: true })
+                    }
+                }
+                v.col("stage_$st", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    hero.text(mut v, "st_lbl_$st", "Stage ${st + 1}", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true })
+                    for ni in 0..s.nodes.len() {
+                        let node = s.nodes[ni]
+                        if node.stage == st {
+                            let selected = node.id == s.selected_id
+                            let card_bg = if selected { t.soft(.Accent, false) } else { t.surface_secondary }
+                            let border_c = if selected { t.accent } else { t.edge(false) }
+                            let node_style = v.style(ui.Style {
+                                bg: .Some(hero.ink(card_bg))
+                                hover_bg: .Some(hero.ink(if selected { t.soft(.Accent, true) } else { t.surface_hover() }))
+                                border: .Some(hero.ink(border_c))
+                                border_w: if selected { 2.0 } else { 1.0 }
+                                radius: t.corner(.Md)
+                                pad: ui.Insets.all(10.0)
+                            })
+                            v.col("node_${node.id}", ui.Box { w: .Fill, gap: 6.0, style: node_style }) { mut v =>
+                                v.on_click(send(.SelectNode { id: node.id.clone() }))
+                                v.row("node_top_${node.id}", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 6.0 }) { mut v =>
+                                    hero.text(mut v, "nlbl_${node.id}", node.label, t, hero.Text { size: 13.0, face: ui.FACE_MEDIUM })
+                                    hero.chip(
+                                        mut v,
+                                        "nst_${node.id}",
+                                        step_status_label(node.status),
+                                        t,
+                                        hero.Chip { color: step_status_color(node.status), size: .Sm },
+                                    )
+                                }
+                                v.row("node_meta_${node.id}", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 6.0 }) { mut v =>
+                                    hero.text(mut v, "nid_${node.id}", node.id, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true })
+                                    let dur_text = if node.duration_ms > 0 { "${node.duration_ms}ms" } else { "—" }
+                                    hero.text(mut v, "ndur_${node.id}", dur_text, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true })
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// StepInspector
+// ============================================================================
+
+priv fn find_node_index(nodes: [FlowNode], selected_id: str) -> Option<u64> {
+    for i in 0..nodes.len() {
+        if nodes[i].id == selected_id {
+            return .Some(i)
+        }
+    }
+    .None
+}
+
+priv fn draw_inspector_node<Msg>(mut v: ui.View<Msg>, node: FlowNode, t: hero.theme.Theme) {
+    v.row("insp_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+        v.row("insp_titles", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            hero.card_title(mut v, node.label, t)
+            hero.code(mut v, "insp_id", node.id, t)
+        }
+        v.row("insp_badges", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            hero.chip(mut v, "insp_status", step_status_label(node.status), t, hero.Chip { color: step_status_color(node.status), size: .Sm })
+            hero.chip(mut v, "insp_stage", "Stage ${node.stage + 1}", t, hero.Chip { color: .Default, size: .Sm })
+            hero.chip(mut v, "insp_dur", "${node.duration_ms} ms", t, hero.Chip { color: .Default, variant: .Tertiary, size: .Sm, icon: .Some(.Clock) })
+        }
+    }
+
+    v.row("insp_payloads", ui.Box { w: .Fill, align: .Start, gap: 12.0 }) { mut v =>
+        hero.surface(mut v, "insp_in_box", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(10.0), gap: 6.0 }) { mut v =>
+            hero.text(mut v, "insp_in_lbl", "Input JSON", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true })
+            hero.text(mut v, "insp_in_val", node.input_json, t, hero.Text { size: 12.0, face: ui.FACE_MONO, width: .Fill })
+        }
+        hero.surface(mut v, "insp_out_box", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(10.0), gap: 6.0 }) { mut v =>
+            hero.text(mut v, "insp_out_lbl", "Output JSON", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true })
+            hero.text(mut v, "insp_out_val", node.output_json, t, hero.Text { size: 12.0, face: ui.FACE_MONO, width: .Fill })
+        }
+    }
+}
+
+pub fn step_inspector<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, s: FlowGraphState, t: hero.theme.Theme) {
+    hero.card(mut v, key, t, hero.Card { padding: 14.0, gap: 12.0 }) { mut v =>
+        match find_node_index(s.nodes, s.selected_id) {
+            .None => {
+                hero.card_title(mut v, "Step Inspector", t)
+                hero.text(mut v, "insp_empty", "Select a step in the flow graph to inspect its status, timing, and JSON payloads.", t, hero.Text { size: 13.0, muted: true, width: .Fill })
+            }
+            .Some(idx) => {
+                draw_inspector_node(mut v, s.nodes[idx], t)
+            }
+        }
+    }
+}
+
+// ============================================================================
+// TraceView
+// ============================================================================
+
+@derive(Eq, Show)
+pub struct TraceEntry {
+    pub ts: str
+    pub step: str
+    pub level: hero.core.Color
+    pub message: str
+    pub duration_ms: u64
+}
+
+@derive(Eq, Show)
+pub struct TraceViewState {
+    pub filter: str
+    pub entries: Vec<TraceEntry>
+}
+
+@derive(Eq, Show)
+pub enum TraceEvent {
+    FilterChanged { query: str }
+}
+
+pub fn TraceViewState.sample() -> TraceViewState {
+    TraceViewState {
+        filter: ""
+        entries: [
+            TraceEntry { ts: "04:01:02.110", step: "fetch_repo", level: .Success, message: "Checked out commit 9f3a1c4 (128 files)", duration_ms: 142 }
+            TraceEntry { ts: "04:01:02.430", step: "check_types", level: .Success, message: "Verified widgets & app packages with 0 errors", duration_ms: 318 }
+            TraceEntry { ts: "04:01:02.920", step: "run_tests", level: .Success, message: "12/12 widget & harness tests passed", duration_ms: 486 }
+            TraceEntry { ts: "04:01:03.210", step: "build_bundle", level: .Accent, message: "Compiling release binary for linux-x86_64", duration_ms: 610 }
+            TraceEntry { ts: "04:01:03.540", step: "build_bundle", level: .Warning, message: "Cache miss on incremental LTO shard #2", duration_ms: 19 }
+            TraceEntry { ts: "04:01:03.560", step: "publish_node", level: .Default, message: "Waiting on upstream stage 2 completion", duration_ms: 0 }
+        ]
+    }
+}
+
+pub fn TraceViewState.apply(mut s: TraceViewState, move ev: TraceEvent) {
+    match ev {
+        .FilterChanged { query } => {
+            s.filter = move query
+        }
+    }
+}
+
+priv fn reflex_ascii_lower(s: str) -> str {
+    let b = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c >= 65 && c <= 90 {
+            b.push_byte(c + 32)
+        } else {
+            b.push_byte(c)
+        }
+    }
+    b.to_str() catch { std.Malformed { .. } => s.clone() }
+}
+
+priv fn trace_matches(e: TraceEntry, needle: str) -> bool {
+    if needle.is_empty() {
+        return true
+    }
+    let q = reflex_ascii_lower(needle)
+    reflex_ascii_lower(e.step).contains(q) || reflex_ascii_lower(e.message).contains(q) || reflex_ascii_lower(e.ts).contains(q)
+}
+
+priv fn level_badge(c: hero.core.Color) -> str {
+    match c {
+        .Success => "OK"
+        .Accent => "RUN"
+        .Warning => "WARN"
+        .Danger => "ERR"
+        .Default => "INFO"
+    }
+}
+
+pub fn trace_view<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: TraceViewState,
+    t: hero.theme.Theme,
+    send: (move TraceEvent) -> Msg,
+) {
+    let matched: Vec<u64> = []
+    for i in 0..s.entries.len() {
+        if trace_matches(s.entries[i], s.filter) {
+            matched.push(i)
+        }
+    }
+
+    let list_bg = if t.is_dark() { t.background_secondary() } else { t.surface_secondary }
+    let list_style = v.style(ui.Style {
+        bg: .Some(hero.ink(list_bg))
+        border: .Some(hero.ink(t.edge(false)))
+        border_w: 1.0
+        radius: t.corner(.Md)
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+
+    hero.card(mut v, key, t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("trace_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+            v.row("trace_hdr_left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                hero.card_title(mut v, "Execution Trace", t)
+                hero.chip(mut v, "trace_cnt", "${matched.len()}/${s.entries.len()}", t, hero.Chip { color: .Default, size: .Sm })
+            }
+            hero.search_field(
+                mut v,
+                "trace_filter",
+                "Filter step or message...",
+                s.filter,
+                t,
+                hero.Input { width: .Fixed(240.0), size: .Sm, clearable: true },
+            ) { move q => send(.FilterChanged { query: move q }) }
+        }
+
+        v.col("trace_list", ui.Box { w: .Fill, gap: 6.0, style: list_style }) { mut v =>
+            if matched.is_empty() {
+                hero.text(mut v, "trace_none", "No trace entries match '${s.filter}'.", t, hero.Text { size: 12.0, muted: true })
+            } else {
+                for m in 0..matched.len() {
+                    let idx = matched[m]
+                    let entry = s.entries[idx]
+                    v.row("trow_$idx", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                        hero.text(mut v, "tts_$idx", entry.ts, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true, width: .Fixed(86.0) })
+                        hero.chip(mut v, "tlvl_$idx", level_badge(entry.level), t, hero.Chip { color: entry.level, size: .Sm })
+                        hero.chip(mut v, "tstp_$idx", entry.step, t, hero.Chip { color: .Default, variant: .Tertiary, size: .Sm })
+                        hero.text(mut v, "tmsg_$idx", entry.message, t, hero.Text { size: 12.0, width: .Fill })
+                        let dur = if entry.duration_ms > 0 { "${entry.duration_ms}ms" } else { "—" }
+                        hero.text(mut v, "tdur_$idx", dur, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true, width: .Fixed(48.0), align: .Right })
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// RunProgress
+// ============================================================================
+
+priv fn draw_run_progress_body<Msg>(
+    mut v: ui.View<Msg>,
+    s: FlowGraphState,
+    t: hero.theme.Theme,
+    total: u64,
+    done: u64,
+    running: u64,
+    failed: u64,
+    pending: u64,
+    ratio: f32,
+    bar_color: hero.core.Color,
+) {
+    v.row("rp_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+        hero.card_title(mut v, "Run Progress · ${s.flow_name}", t)
+        hero.chip(mut v, "rp_ratio", "$done/$total completed", t, hero.Chip { color: bar_color, size: .Sm })
+    }
+
+    hero.progress_bar(
+        mut v,
+        "rp_bar",
+        "Overall Completion",
+        .Some(ratio),
+        t,
+        hero.Progress { width: 320.0, height: 10.0, color: bar_color, show_value: true },
+    )
+
+    v.row("rp_summary_pills", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+        hero.chip(mut v, "rp_done", "Done: $done", t, hero.Chip { color: .Success, size: .Sm })
+        hero.chip(mut v, "rp_running", "Running: $running", t, hero.Chip { color: .Accent, size: .Sm })
+        hero.chip(mut v, "rp_pending", "Pending: $pending", t, hero.Chip { color: .Default, size: .Sm })
+        if failed > 0 {
+            hero.chip(mut v, "rp_failed", "Failed: $failed", t, hero.Chip { color: .Danger, size: .Sm })
+        }
+    }
+
+    v.row("rp_step_pills", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+        for i in 0..total {
+            let node = s.nodes[i]
+            hero.chip(
+                mut v,
+                "rp_step_${node.id}",
+                node.label,
+                t,
+                hero.Chip { color: step_status_color(node.status), variant: .Soft, size: .Sm },
+            )
+        }
+    }
+}
+
+pub fn run_progress<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, s: FlowGraphState, t: hero.theme.Theme) {
+    hero.card(mut v, key, t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        let total = s.nodes.len()
+        let done: u64 = 0
+        let running: u64 = 0
+        let failed: u64 = 0
+        let pending: u64 = 0
+
+        for i in 0..total {
+            match s.nodes[i].status {
+                .Done => done += 1
+                .Running => running += 1
+                .Failed => failed += 1
+                .Pending => pending += 1
+            }
+        }
+
+        let ratio: f32 = if total == 0 { 0.0 } else { done.to_f32() / total.to_f32() }
+        let bar_color: hero.core.Color = if failed > 0 {
+            .Danger
+        } else if total > 0 && done == total {
+            .Success
+        } else {
+            .Accent
+        }
+
+        draw_run_progress_body(mut v, s, t, total, done, running, failed, pending, ratio, bar_color)
+    }
+}

@@ -1,0 +1,151 @@
+namespace navigator
+
+pub fn draw_dev_reflex_tab(s: Model, mut v: ui.View<Msg>) {
+    v.col("dev_reflex_tab", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+        hero.columns(mut v, "dev_row_1", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            widgets.code_editor(mut v, "w_code", s.dev_code, s.theme)
+            widgets.diff_view(mut v, "w_diff", s.dev_diff, s.theme)
+        }
+
+        hero.columns(mut v, "dev_row_2", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            widgets.json_view(mut v, "w_json", s.dev_json, s.theme) { move ev => .DevJsonEvent { event: move ev } }
+            widgets.terminal_view(mut v, "w_term", s.dev_term, s.theme) { move ev => .DevTermEvent { event: move ev } }
+        }
+
+        widgets.run_progress(mut v, "w_run_prog", s.reflex_flow, s.theme)
+
+        hero.columns(mut v, "reflex_row_1", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            widgets.flow_graph(mut v, "w_flow_graph", s.reflex_flow, s.theme) { move ev => .ReflexFlowEvent { event: move ev } }
+            widgets.step_inspector(mut v, "w_step_insp", s.reflex_flow, s.theme)
+        }
+
+        widgets.trace_view(mut v, "w_trace", s.reflex_trace, s.theme) { move ev => .ReflexTraceEvent { event: move ev } }
+    }
+}
+
+pub fn draw_blocks_viz_tab(s: Model, mut v: ui.View<Msg>) {
+    v.col("blocks_viz_tab", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+        widgets.filter_bar(mut v, "w_filter", s.blocks_filter, s.theme) { move ev => .BlocksFilterEvent { event: move ev } }
+        widgets.kanban_board(mut v, "w_kanban", s.blocks_kanban, s.theme) { move ev => .BlocksKanbanEvent { event: move ev } }
+
+        hero.columns(mut v, "blocks_row_1", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            widgets.tree_view(mut v, "w_tree", s.blocks_tree, s.theme) { move ev => .BlocksTreeEvent { event: move ev } }
+            widgets.master_detail(mut v, "w_master", s.blocks_master, s.theme) { move ev => .BlocksMasterEvent { event: move ev } }
+        }
+
+        hero.columns(mut v, "blocks_row_2", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            widgets.wizard(mut v, "w_wizard", s.blocks_wizard, s.theme) { move ev => .BlocksWizardEvent { event: move ev } }
+            widgets.auto_form(mut v, "w_auto_form", s.blocks_form, s.theme) { move ev => .BlocksAutoFormEvent { event: move ev } }
+        }
+
+        hero.columns(mut v, "viz_row_1", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            widgets.timeline(mut v, "w_timeline", s.blocks_timeline.view_of(), s.theme)
+            widgets.heatmap(mut v, "w_heatmap", s.viz_heatmap, s.theme)
+        }
+
+        hero.columns(mut v, "viz_row_2", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            widgets.gantt_chart(mut v, "w_gantt", s.viz_gantt, s.theme)
+            widgets.waveform(mut v, "w_waveform", s.viz_waveform, s.theme) { move ev => .VizWaveformEvent { event: move ev } }
+        }
+    }
+}
+
+pub fn draw_rich_media_tab(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.col("rich_media_tab", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+        hero.columns(mut v, "rich_row_1", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            widgets.chat_view(mut v, "w_chat", s.rich_chat, t) { move ev => .RichChatEvent { event: move ev } }
+            widgets.whiteboard_view(mut v, "w_whiteboard", s.rich_whiteboard, t) { move ev => .RichWhiteboardEvent { event: move ev } }
+        }
+
+        hero.columns(mut v, "rich_row_2", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            widgets.slide_deck(mut v, "w_slides", s.rich_slides, t) { move ev => .RichSlideEvent { event: move ev } }
+            widgets.media_player(mut v, "w_media", s.rich_media, t) { move ev => .RichMediaEvent { event: move ev } }
+        }
+
+        hero.columns(mut v, "rich_row_3", hero.Columns { min_width: 280.0, gap: 16.0, most: 3 }) { mut v =>
+            widgets.file_upload(mut v, "w_upload", s.rich_upload, t) { move ev => .RichUploadEvent { event: move ev } }
+            widgets.people_picker(mut v, "w_people", s.rich_people, t) { move ev => .RichPeopleEvent { event: move ev } }
+            widgets.cron_input(mut v, "w_cron", s.rich_cron, t) { move ev => .RichCronEvent { event: move ev } }
+        }
+    }
+}
+
+pub fn draw_html_css_tab(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.col("html_css_tab", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+        hero.surface(
+            mut v,
+            "html_css_bar",
+            t,
+            .Secondary,
+            ui.Box { w: .Fill, pad: ui.Insets.xy(14.0, 10.0) },
+        ) { mut v =>
+            v.row("html_bar_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                v.col("html_bar_txt", ui.Box { gap: 2.0 }) { mut v =>
+                    hero.card_title(mut v, "Live Native GPU HTML + CSS Studio", t)
+                    hero.card_description(mut v, "Zero WebView, zero JavaScript — pure Blood CSS cascade rendered to BloodHeroUI.", t)
+                }
+                hero.button(
+                    mut v,
+                    "render_html_css",
+                    "Render HTML/CSS",
+                    t,
+                    hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Play) },
+                    .ApplyHtmlCss,
+                )
+            }
+        }
+
+        hero.columns(mut v, "html_css_split", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            v.col("html_css_editors", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+                hero.card(mut v, "html_ed_card", t, hero.Card { padding: 14.0, gap: 8.0 }) { mut v =>
+                    hero.card_title(mut v, "HTML Source", t)
+                    hero.text_area(
+                        mut v,
+                        "html_source_area",
+                        "HTML source",
+                        s.html_editor,
+                        210.0,
+                        t,
+                        hero.Input { width: .Fill, secondary: true },
+                    ) { move change => .HtmlEditorChange { change: move change } }
+                }
+
+                hero.card(mut v, "css_ed_card", t, hero.Card { padding: 14.0, gap: 8.0 }) { mut v =>
+                    hero.card_title(mut v, "CSS Stylesheet", t)
+                    hero.text_area(
+                        mut v,
+                        "css_source_area",
+                        "CSS source",
+                        s.css_editor,
+                        180.0,
+                        t,
+                        hero.Input { width: .Fill, secondary: true },
+                    ) { move change => .CssEditorChange { change: move change } }
+                }
+            }
+
+            hero.card(mut v, "html_preview_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+                hero.card_title(mut v, "Live Rendered Output", t)
+                hero.separator(mut v, "html_prev_sep", .Horizontal, t)
+                widgets.html_view(mut v, "html_preview", s.html_doc, t) { move ev => .HtmlPreviewEvent { event: move ev } }
+            }
+        }
+    }
+}
+
+pub fn draw_identity_tab(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.col("identity_tab", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+        hero.columns(mut v, "id_row_1", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            widgets.unlock_vault(mut v, "w_vault", s.id_vault, t) { move ev => .IdentityVaultEvent { event: move ev } }
+            widgets.connect_pair(mut v, "w_pair", s.id_pair, t) { move ev => .IdentityPairEvent { event: move ev } }
+        }
+
+        hero.columns(mut v, "id_row_2", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            widgets.profile_switcher(mut v, "w_profiles", s.id_profiles, t) { move ev => .IdentityProfileEvent { event: move ev } }
+            widgets.app_store(mut v, "w_store", s.id_store, t) { move ev => .IdentityStoreEvent { event: move ev } }
+        }
+    }
+}

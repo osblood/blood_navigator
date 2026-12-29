@@ -1,6 +1,12 @@
 Workspace {
-    toolchain: "0.0.25"
+    toolchain: "0.0.26"
     members: [
+        "vendor/bloodheroui/core",
+        "vendor/bloodheroui/theme",
+        "vendor/bloodheroui/components",
+        "vendor/bloodheroui/scene",
+        "vendor/bloodheroui/headless",
+        "widgets",
         "hflow_ui",
         "books",
         "browser",

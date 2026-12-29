@@ -1,0 +1,111 @@
+// Blood Planner — Complete Pure .hflow Port (mirrors blood_planner/desktop/)
+view "Blood Planner · Pure hflow" {
+    state active_tab = 0
+    state query = ""
+    state new_todo = ""
+    state open_todos = 5
+    state completed_milestones = 9
+    state active_projects = 4
+    state lock_sprint = false
+    state budget_used = 68
+
+    action add_todo {
+        set open_todos = open_todos + 1
+        toast "Added to-do in blood_planner"
+        rpc "blood_planner.todo.create"
+    }
+
+    action complete_milestone {
+        set completed_milestones = completed_milestones + 1
+        toast "Milestone completed and synced"
+        rpc "blood_planner.milestone.complete"
+    }
+
+    action sync_planner {
+        toast "Synced projects, milestones, SWOT, and budgets from blood_planner"
+        rpc "blood_planner.project.list"
+    }
+
+    page {
+        col(gap: 16) {
+            // Header & Navigation
+            row(gap: 12) {
+                typography(text: "Blood Planner", role: "title")
+                chip(label: "{{active_projects}} Projects", color: "accent")
+                chip(label: "{{open_todos}} Open To-dos", color: "warning")
+                chip(label: "{{completed_milestones}} Milestones Done", color: "success")
+                button(key: "pl_sync", label: "Sync Service", icon: "refresh", color: "default", on_press: "sync_planner")
+            }
+
+            tabs(key: "pl_tabs", items: ["Today", "Projects", "Board", "Plan & SWOT", "People & Money"], bind: "active_tab")
+            search_field(key: "pl_search", hint: "Search projects, deliverables, risks, people...", bind: "query")
+
+            // Today & KPIs
+            columns(gap: 14) {
+                card(key: "pl_kpi_today", title: "Today Triage", description: "2 overdue · 3 waiting for answer") {
+                    progress_bar(key: "pl_today_bar", label: "Daily Focus ({{budget_used}}%)", value: "{{budget_used}}")
+                }
+                card(key: "pl_kpi_vel", title: "Delivery Velocity", description: "9 / 12 Q4 deliverables shipped") {
+                    sparkline(key: "pl_vel_spark", label: "Velocity")
+                }
+                card(key: "pl_kpi_todo", title: "Quick To-do", description: "Type and save straight to blood_planner") {
+                    col(gap: 8) {
+                        input(key: "pl_todo_in", hint: "Next action item...", bind: "new_todo")
+                        button(key: "pl_todo_add", label: "Add To-do ({{open_todos}})", icon: "plus", color: "accent", on_press: "add_todo")
+                    }
+                }
+            }
+
+            // Interactive Kanban Board
+            board(key: "pl_board")
+
+            // Milestones Gantt + Risk Heatmap
+            columns(gap: 16) {
+                gantt(key: "pl_gantt", title: "Milestone Roadmap")
+                heatmap(key: "pl_risk_map", title: "SWOT Risk Matrix")
+            }
+
+            // 4-Quadrant SWOT
+            columns(gap: 14) {
+                card(key: "pl_swot_s", title: "Strengths", description: "Native Blood GPU rendering & zero-JS security") {
+                    col(gap: 6) {
+                        chip(label: "Sub-ms hflow render", color: "success")
+                        chip(label: "Single binary", color: "accent")
+                    }
+                }
+                card(key: "pl_swot_w", title: "Weaknesses", description: "External upstream PoraUI 0.0.26 cadence") {
+                    col(gap: 6) {
+                        chip(label: "Track upstream tags", color: "warning")
+                    }
+                }
+                card(key: "pl_swot_o", title: "Opportunities", description: "Dynamic .hflow happs across every Hero service") {
+                    col(gap: 6) {
+                        chip(label: "Live RPC catalog", color: "accent")
+                    }
+                }
+                card(key: "pl_swot_t", title: "Threats", description: "Scope creep across multi-node deployments") {
+                    col(gap: 6) {
+                        chip(label: "Strict milestone gates", color: "danger")
+                    }
+                }
+            }
+
+            // People & Money
+            columns(gap: 16) {
+                bar_chart(key: "pl_budget_bar", title: "Budget vs Actual by Project")
+                line_chart(key: "pl_rev_line", title: "Revenue & Cost Forecast")
+            }
+
+            // People Picker & Sprint Controls
+            columns(gap: 16) {
+                people_picker(key: "pl_people")
+                card(key: "pl_controls", title: "Sprint & Release Controls", description: "Manage active sprint state") {
+                    col(gap: 10) {
+                        switch(key: "pl_lock", label: "Lock current sprint scope", bind: "lock_sprint")
+                        button(key: "pl_done", label: "Complete Milestone ({{completed_milestones}})", icon: "check", color: "accent", on_press: "complete_milestone")
+                    }
+                }
+            }
+        }
+    }
+}

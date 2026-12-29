@@ -1,0 +1,565 @@
+namespace widgets
+
+// ============================================================================
+// 1. UnlockVault
+// ============================================================================
+
+@derive(Eq)
+pub struct VaultState {
+    pub unlocked: bool
+    pub passphrase: str
+    pub error: str
+}
+
+@derive(Eq)
+pub enum VaultEvent {
+    PassphraseChanged { text: str }
+    Unlock
+    Lock
+}
+
+pub fn VaultState.sample() -> VaultState {
+    VaultState {
+        unlocked: false
+        passphrase: ""
+        error: ""
+    }
+}
+
+pub fn VaultState.apply(mut s: VaultState, move ev: VaultEvent) {
+    match ev {
+        .PassphraseChanged { text } => {
+            s.passphrase = move text
+            s.error = ""
+        }
+        .Unlock => {
+            let trimmed = s.passphrase.trim()
+            if trimmed.len() < 4 {
+                s.unlocked = false
+                s.error = "Passphrase must be at least 4 characters."
+            } else {
+                s.unlocked = true
+                s.error = ""
+                s.passphrase = ""
+            }
+        }
+        .Lock => {
+            s.unlocked = false
+            s.passphrase = ""
+            s.error = ""
+        }
+    }
+}
+
+pub fn unlock_vault<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: VaultState,
+    t: hero.theme.Theme,
+    send: (move VaultEvent) -> Msg,
+) {
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 14.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.col("hdr_l", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                hero.card_title(mut v, "Identity Vault", t)
+                hero.description(mut v, "sub", "Unlock local encryption keys for Hero services", t)
+            }
+            hero.chip(
+                mut v,
+                "status",
+                if s.unlocked { "Unlocked" } else { "Locked" },
+                t,
+                hero.Chip {
+                    color: if s.unlocked { .Success } else { .Warning }
+                    size: .Sm
+                    icon: .Some(if s.unlocked { .LockOpen } else { .Lock })
+                },
+            )
+        }
+
+        if s.unlocked {
+            hero.surface(
+                mut v,
+                "unlocked_box",
+                t,
+                .Secondary,
+                ui.Box { w: .Fill, pad: ui.Insets.all(14.0), gap: 10.0 },
+            ) { mut v =>
+                v.row("row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                    v.col("msg", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                        hero.text(mut v, "ok_t", "Vault session active", t, hero.Text { size: t.font_sm, face: ui.FACE_BOLD })
+                        hero.description(mut v, "ok_d", "Secrets and signing keys are unlocked in memory.", t)
+                    }
+                    hero.button(
+                        mut v,
+                        "lock",
+                        "Lock Vault",
+                        t,
+                        hero.Button { variant: .DangerSoft, size: .Sm, icon: .Some(.Lock) },
+                        send(.Lock),
+                    )
+                }
+            }
+        } else {
+            if !s.error.is_empty() {
+                hero.alert(
+                    mut v,
+                    "err",
+                    t,
+                    hero.Alert { title: "Unlock failed", description: s.error.clone(), color: .Danger, icon: .Some(.Shield) },
+                    .None,
+                )
+            }
+            v.row("unlock_row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                hero.input(
+                    mut v,
+                    "passphrase",
+                    "Enter vault passphrase...",
+                    s.passphrase,
+                    t,
+                    hero.Input { width: .Fill, secondary: true, invalid: !s.error.is_empty(), icon: .Some(.Key) },
+                ) { move text => send(.PassphraseChanged { text: move text }) }
+                hero.button(
+                    mut v,
+                    "unlock",
+                    "Unlock",
+                    t,
+                    hero.Button { variant: .Primary, color: .Accent, size: .Md, icon: .Some(.LockOpen) },
+                    send(.Unlock),
+                )
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 2. ConnectPair
+// ============================================================================
+
+@derive(Eq)
+pub struct PeerInfo {
+    pub name: str
+    pub key_short: str
+    pub status: str
+}
+
+@derive(Eq)
+pub struct PairState {
+    pub pair_uri: str
+    pub peers: Vec<PeerInfo>
+    pub qr_active: bool
+}
+
+@derive(Eq)
+pub enum PairEvent {
+    UriChanged { uri: str }
+    PairPeer
+    ToggleQr
+}
+
+pub fn PairState.sample() -> PairState {
+    PairState {
+        pair_uri: ""
+        peers: [
+            PeerInfo { name: "eu-west-broker", key_short: "7f4a..92c1", status: "Connected" },
+            PeerInfo { name: "studio-workstation", key_short: "3b8e..04d7", status: "Standby" },
+        ]
+        qr_active: false
+    }
+}
+
+priv fn id_short_key_from_uri(uri: str) -> str {
+    let n = uri.len()
+    if n <= 10 {
+        uri.clone()
+    } else {
+        let head = uri[0..uri.floor_char_boundary(4)]
+        let tail_start = uri.floor_char_boundary(n - 4)
+        let tail = uri[tail_start..n]
+        "${head}..${tail}"
+    }
+}
+
+pub fn PairState.apply(mut s: PairState, move ev: PairEvent) {
+    match ev {
+        .UriChanged { uri } => {
+            s.pair_uri = move uri
+        }
+        .PairPeer => {
+            let trimmed = s.pair_uri.trim()
+            if !trimmed.is_empty() {
+                let idx = s.peers.len() + 1
+                let label = if trimmed.starts_with("hero://") {
+                    trimmed.replace("hero://", "")
+                } else {
+                    "peer-node-${idx}"
+                }
+                s.peers.push(PeerInfo {
+                    name: move label
+                    key_short: id_short_key_from_uri(trimmed)
+                    status: "Connected"
+                })
+                s.pair_uri = ""
+            }
+        }
+        .ToggleQr => {
+            s.qr_active = !s.qr_active
+        }
+    }
+}
+
+pub fn connect_pair<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: PairState,
+    t: hero.theme.Theme,
+    send: (move PairEvent) -> Msg,
+) {
+    let can_pair = !s.pair_uri.trim().is_empty()
+
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 14.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.col("hdr_l", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                hero.card_title(mut v, "Connect & Pair Nodes", t)
+                hero.description(mut v, "sub", "Link remote Hero routers over Mycelium mesh", t)
+            }
+            v.row("hdr_r", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                hero.chip(mut v, "count", "${s.peers.len()} peers", t, hero.Chip { color: .Accent, size: .Sm, icon: .Some(.Wifi) })
+                hero.button(
+                    mut v,
+                    "toggle_qr",
+                    if s.qr_active { "Hide QR" } else { "Show QR" },
+                    t,
+                    hero.Button { variant: if s.qr_active { .Primary } else { .Outline }, size: .Sm, icon: .Some(.Camera) },
+                    send(.ToggleQr),
+                )
+            }
+        }
+
+        if s.qr_active {
+            hero.surface(
+                mut v,
+                "qr_panel",
+                t,
+                .Tertiary,
+                ui.Box { w: .Fill, pad: ui.Insets.all(14.0), align: .Center, gap: 6.0 },
+            ) { mut v =>
+                hero.text(mut v, "qr_title", "Scan from another Hero Navigator", t, hero.Text { size: t.font_sm, face: ui.FACE_BOLD })
+                hero.code(mut v, "qr_code", "hero://pair/local-9a4f8c12e7b3", t)
+            }
+        }
+
+        v.row("pair_row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            hero.input(
+                mut v,
+                "uri",
+                "Paste peer URI or 64-hex router key...",
+                s.pair_uri,
+                t,
+                hero.Input { width: .Fill, secondary: true, icon: .Some(.Link2) },
+            ) { move uri => send(.UriChanged { uri: move uri }) }
+            hero.button(
+                mut v,
+                "pair",
+                "Pair Peer",
+                t,
+                hero.Button { variant: .Primary, color: .Accent, size: .Md, disabled: !can_pair, icon: .Some(.Plus) },
+                send(.PairPeer),
+            )
+        }
+
+        v.col("peers", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            for i in 0..s.peers.len() {
+                let peer = s.peers[i]
+                let ok = peer.status == "Connected"
+                hero.surface(
+                    mut v,
+                    "peer_${i}",
+                    t,
+                    .Secondary,
+                    ui.Box { w: .Fill, pad: ui.Insets.xy(12.0, 8.0) },
+                ) { mut v =>
+                    v.row("row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                        v.row("left", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                            hero.text(mut v, "name", peer.name, t, hero.Text { size: t.font_sm, face: ui.FACE_BOLD })
+                            hero.code(mut v, "key", peer.key_short, t)
+                        }
+                        hero.chip(
+                            mut v,
+                            "status",
+                            peer.status,
+                            t,
+                            hero.Chip { color: if ok { .Success } else { .Default }, size: .Sm },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 3. ProfileSwitcher
+// ============================================================================
+
+@derive(Eq)
+pub struct ProfileInfo {
+    pub id: str
+    pub name: str
+    pub node: str
+    pub role: str
+}
+
+@derive(Eq)
+pub struct ProfilesState {
+    pub profiles: Vec<ProfileInfo>
+    pub active_id: str
+}
+
+@derive(Eq)
+pub enum ProfileEvent {
+    Select { id: str }
+}
+
+pub fn ProfilesState.sample() -> ProfilesState {
+    ProfilesState {
+        profiles: [
+            ProfileInfo { id: "local-dev", name: "Builder Local", node: "local", role: "Owner" },
+            ProfileInfo { id: "eu-staging", name: "EU Staging Fleet", node: "eu-west-1", role: "Operator" },
+            ProfileInfo { id: "audit-ro", name: "Security Audit", node: "vault-01", role: "Viewer" },
+        ]
+        active_id: "local-dev"
+    }
+}
+
+pub fn ProfilesState.apply(mut s: ProfilesState, move ev: ProfileEvent) {
+    match ev {
+        .Select { id } => {
+            for i in 0..s.profiles.len() {
+                if s.profiles[i].id == id {
+                    s.active_id = id.clone()
+                    return
+                }
+            }
+        }
+    }
+}
+
+pub fn profile_switcher<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: ProfilesState,
+    t: hero.theme.Theme,
+    send: (move ProfileEvent) -> Msg,
+) {
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.col("hdr_l", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                hero.card_title(mut v, "Profile Switcher", t)
+                hero.description(mut v, "sub", "Switch active Hero identity and target node", t)
+            }
+            hero.chip(mut v, "active", s.active_id, t, hero.Chip { color: .Accent, size: .Sm, icon: .Some(.User) })
+        }
+
+        v.col("list", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            for i in 0..s.profiles.len() {
+                let p = s.profiles[i]
+                let is_active = p.id == s.active_id
+                let item_style = v.style(ui.Style {
+                    bg: .Some(hero.ink(if is_active { t.soft(.Accent, false) } else { t.surface_secondary }))
+                    border: .Some(hero.ink(if is_active { t.accent } else { t.border }))
+                    border_w: t.border_width
+                    radius: t.capped(t.radius * 1.25)
+                })
+                v.row(
+                    "prof_${p.id}",
+                    ui.Box { w: .Fill, pad: ui.Insets.xy(12.0, 10.0), align: .Center, justify: .SpaceBetween, gap: 10.0, style: item_style },
+                ) { mut v =>
+                    v.row("left", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                        hero.avatar(mut v, "av", p.name, t, hero.Avatar { size: 34.0, color: if is_active { .Accent } else { .Default } })
+                        v.col("meta", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                            hero.text(mut v, "name", p.name, t, hero.Text { size: t.font_sm, face: ui.FACE_BOLD })
+                            v.row("sub_row", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                                hero.code(mut v, "node", p.node, t)
+                                hero.text(mut v, "role", p.role, t, hero.Text { size: t.font_xs, muted: true })
+                            }
+                        }
+                    }
+                    hero.button(
+                        mut v,
+                        "select",
+                        if is_active { "Active" } else { "Switch" },
+                        t,
+                        hero.Button {
+                            variant: if is_active { .Primary } else { .Outline }
+                            color: if is_active { .Success } else { .Accent }
+                            size: .Sm
+                            disabled: is_active
+                            icon: .Some(if is_active { .Check } else { .Server })
+                        },
+                        send(.Select { id: p.id.clone() }),
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 4. AppStore
+// ============================================================================
+
+@derive(Eq)
+pub struct StoreApp {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub description: str
+    pub installed: bool
+}
+
+@derive(Eq)
+pub struct AppStoreState {
+    pub query: str
+    pub apps: Vec<StoreApp>
+}
+
+@derive(Eq)
+pub enum AppStoreEvent {
+    Filter { query: str }
+    ToggleInstall { id: str }
+}
+
+pub fn AppStoreState.sample() -> AppStoreState {
+    AppStoreState {
+        query: ""
+        apps: [
+            StoreApp {
+                id: "hero_code"
+                name: "Hero Code"
+                category: "Developer"
+                description: "Workspace IDE and terminal connected to local Hero repos."
+                installed: true
+            },
+            StoreApp {
+                id: "hero_db"
+                name: "Hero DB"
+                category: "Data"
+                description: "Encrypted graph, vector, and stream memory store explorer."
+                installed: false
+            },
+            StoreApp {
+                id: "hero_slides"
+                name: "Hero Slides"
+                category: "Creative"
+                description: "Declarative deck composer and SVG diagram generator."
+                installed: true
+            },
+            StoreApp {
+                id: "hero_indexer"
+                name: "Hero Indexer"
+                category: "Search"
+                description: "Full-text Tantivy search across docs, vaults, and logs."
+                installed: false
+            },
+        ]
+    }
+}
+
+pub fn AppStoreState.apply(mut s: AppStoreState, move ev: AppStoreEvent) {
+    match ev {
+        .Filter { query } => {
+            s.query = move query
+        }
+        .ToggleInstall { id } => {
+            for i in 0..s.apps.len() {
+                if s.apps[i].id == id {
+                    s.apps[i].installed = !s.apps[i].installed
+                }
+            }
+        }
+    }
+}
+
+pub fn app_store<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: AppStoreState,
+    t: hero.theme.Theme,
+    send: (move AppStoreEvent) -> Msg,
+) {
+    let installed_count: u64 = 0
+    for i in 0..s.apps.len() {
+        if s.apps[i].installed {
+            installed_count += 1
+        }
+    }
+
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 14.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.col("hdr_l", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
+                hero.card_title(mut v, "Hero App Store", t)
+                hero.description(mut v, "sub", "Discover and manage embedded one-binary Hero apps", t)
+            }
+            hero.chip(
+                mut v,
+                "installed",
+                "${installed_count} / ${s.apps.len()} installed",
+                t,
+                hero.Chip { color: .Success, size: .Sm, icon: .Some(.Package) },
+            )
+        }
+
+        hero.input(
+            mut v,
+            "search",
+            "Search apps or categories...",
+            s.query,
+            t,
+            hero.Input { width: .Fill, secondary: true, icon: .Some(.Search) },
+        ) { move q => send(.Filter { query: move q }) }
+
+        hero.columns(mut v, "catalog", hero.Columns { min_width: 240.0, gap: 12.0, most: 2 }) { mut v =>
+            for i in 0..s.apps.len() {
+                let app = s.apps[i]
+                if rich_contains_ci(app.name, s.query) || rich_contains_ci(app.category, s.query) || rich_contains_ci(app.description, s.query) {
+                    hero.surface(
+                        mut v,
+                        "app_${app.id}",
+                        t,
+                        .Secondary,
+                        ui.Box { w: .Fill, pad: ui.Insets.all(14.0), gap: 10.0 },
+                    ) { mut v =>
+                        v.row("top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                            hero.text(mut v, "name", app.name, t, hero.Text { size: t.font_md, face: ui.FACE_BOLD })
+                            hero.chip(mut v, "cat", app.category, t, hero.Chip { color: .Accent, size: .Sm })
+                        }
+                        hero.description(mut v, "desc", app.description, t)
+                        v.row("foot", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                            hero.chip(
+                                mut v,
+                                "state",
+                                if app.installed { "Installed" } else { "Available" },
+                                t,
+                                hero.Chip { color: if app.installed { .Success } else { .Default }, size: .Sm },
+                            )
+                            hero.button(
+                                mut v,
+                                "toggle",
+                                if app.installed { "Remove" } else { "Install" },
+                                t,
+                                hero.Button {
+                                    variant: if app.installed { .DangerSoft } else { .Primary }
+                                    color: if app.installed { .Danger } else { .Accent }
+                                    size: .Sm
+                                    icon: .Some(if app.installed { .Trash2 } else { .Download })
+                                },
+                                send(.ToggleInstall { id: app.id.clone() }),
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

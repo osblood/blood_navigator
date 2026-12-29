@@ -1,0 +1,1488 @@
+namespace widgets
+
+// ============================================================================
+// Helpers
+// ============================================================================
+
+priv fn bd_clamp_f32(x: f32, lo: f32, hi: f32) -> f32 {
+    if x < lo {
+        lo
+    } else if x > hi {
+        hi
+    } else {
+        x
+    }
+}
+
+priv fn bd_card_surface_style(t: hero.theme.Theme, radius: f32) -> ui.Style {
+    ui.Style {
+        bg: .Some(hero.ink(t.surface))
+        border: .Some(hero.ink(t.border))
+        border_w: t.border_width
+        radius
+    }
+}
+
+priv fn bd_soft_panel_style(t: hero.theme.Theme, radius: f32) -> ui.Style {
+    ui.Style {
+        bg: .Some(hero.ink(t.surface_secondary))
+        border: .Some(hero.ink(t.border))
+        border_w: t.border_width
+        radius
+    }
+}
+
+priv fn bd_role_dot_color(t: hero.theme.Theme, color: hero.core.Color) -> hero.core.RgbaColor {
+    t.role(color).color
+}
+
+// ============================================================================
+// 1. KanbanBoard
+// ============================================================================
+
+@derive(Eq)
+pub struct KanbanCard {
+    pub id: str
+    pub title: str
+    pub owner: str
+    pub tag: str
+    pub color: hero.core.Color
+    pub column: u64
+}
+
+@derive(Eq)
+pub struct KanbanState {
+    pub columns: Vec<str>
+    pub cards: Vec<KanbanCard>
+    pub draft_title: str
+}
+
+@derive(Eq)
+pub enum KanbanEvent {
+    MoveCard { id: str, delta: i64 }
+    DraftChanged { text: str }
+    AddCard
+}
+
+pub fn KanbanState.sample() -> KanbanState {
+    KanbanState {
+        columns: ["Backlog", "In Progress", "Done"]
+        cards: [
+            KanbanCard {
+                id: "k1"
+                title: "Design workspace blocks"
+                owner: "Ada"
+                tag: "UI"
+                color: .Accent
+                column: 0
+            },
+            KanbanCard {
+                id: "k2"
+                title: "Wire router sockets"
+                owner: "Linus"
+                tag: "Core"
+                color: .Warning
+                column: 1
+            },
+            KanbanCard {
+                id: "k3"
+                title: "Theme token contrast audit"
+                owner: "Grace"
+                tag: "A11y"
+                color: .Success
+                column: 1
+            },
+            KanbanCard {
+                id: "k4"
+                title: "Ship BloodHeroUI v0.2"
+                owner: "Ken"
+                tag: "Release"
+                color: .Success
+                column: 2
+            },
+        ]
+        draft_title: ""
+    }
+}
+
+pub fn KanbanState.apply(mut s: KanbanState, move ev: KanbanEvent) {
+    let col_count = s.columns.len()
+    match ev {
+        .MoveCard { id, delta } => {
+            if col_count == 0 {
+                return
+            }
+            for i in 0..s.cards.len() {
+                if s.cards[i].id == id {
+                    let cur = s.cards[i].column.to_i64()
+                    let next = cur + delta
+                    if next >= 0 && next < col_count.to_i64() {
+                        s.cards[i].column = next.to_u64()
+                    }
+                    return
+                }
+            }
+        }
+        .DraftChanged { text } => {
+            s.draft_title = text
+        }
+        .AddCard => {
+            let trimmed = s.draft_title.trim()
+            if trimmed.is_empty() {
+                return
+            }
+            let next_num = s.cards.len() + 1
+            s.cards.push(KanbanCard {
+                id: "k$next_num"
+                title: trimmed
+                owner: "You"
+                tag: "Task"
+                color: .Accent
+                column: 0
+            })
+            s.draft_title = ""
+        }
+    }
+}
+
+priv fn kanban_column_count(cards: [KanbanCard], col_idx: u64) -> u64 {
+    let count: u64 = 0
+    for c in cards {
+        if c.column == col_idx {
+            count += 1
+        }
+    }
+    count
+}
+
+pub fn kanban_board<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: KanbanState,
+    t: hero.theme.Theme,
+    send: (move KanbanEvent) -> Msg,
+) {
+    let col_count = s.columns.len()
+    let most_cols = if col_count == 0 { 1 } else if col_count > 6 { 6 } else { col_count }
+
+    v.col(key, ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+        // Quick-add card bar
+        v.row(
+            "add_bar",
+            ui.Box {
+                w: .Fill
+                gap: 8.0
+                align: .Center
+                pad: ui.Insets.all(10.0)
+                style: v.style(bd_soft_panel_style(t, t.radius))
+            },
+        ) { mut v =>
+            hero.input(
+                mut v,
+                "draft",
+                "New task title...",
+                s.draft_title,
+                t,
+                hero.Input { width: .Fill, size: .Sm, clearable: true },
+            ) { move text =>
+                send(.DraftChanged { text })
+            }
+            hero.button(
+                mut v,
+                "add_btn",
+                "Add Card",
+                t,
+                hero.Button {
+                    variant: .Primary
+                    color: .Accent
+                    size: .Sm
+                    icon: .Some(.Plus)
+                    disabled: s.draft_title.trim().is_empty()
+                },
+                send(.AddCard),
+            )
+        }
+
+        // Columns side by side
+        hero.columns(
+            mut v,
+            "cols",
+            hero.Columns { min_width: 240.0, gap: 12.0, most: most_cols },
+        ) { mut v =>
+            for col_idx in 0..col_count {
+                let col_name = s.columns[col_idx]
+                let n_cards = kanban_column_count(s.cards, col_idx)
+                v.col(
+                    "col_$col_idx",
+                    ui.Box {
+                        w: .Fill
+                        gap: 10.0
+                        pad: ui.Insets.all(12.0)
+                        style: v.style(bd_soft_panel_style(t, t.radius))
+                    },
+                ) { mut v =>
+                    v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                        hero.text(
+                            mut v,
+                            "title",
+                            col_name,
+                            t,
+                            hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD },
+                        )
+                        hero.chip(
+                            mut v,
+                            "count",
+                            "$n_cards",
+                            t,
+                            hero.Chip { color: .Default, size: .Sm },
+                        )
+                    }
+                    hero.separator(mut v, "sep", .Horizontal, t)
+
+                    if n_cards == 0 {
+                        hero.text(
+                            mut v,
+                            "empty",
+                            "No cards",
+                            t,
+                            hero.Text { size: t.font_xs, muted: true },
+                        )
+                    } else {
+                        for i in 0..s.cards.len() {
+                            if s.cards[i].column == col_idx {
+                                let card = s.cards[i]
+                                let card_id = card.id
+                                let can_left = col_idx > 0
+                                let can_right = col_idx + 1 < col_count
+                                v.col(
+                                    "card_$card_id",
+                                    ui.Box {
+                                        w: .Fill
+                                        gap: 8.0
+                                        pad: ui.Insets.all(12.0)
+                                        style: v.style(bd_card_surface_style(t, t.radius))
+                                    },
+                                ) { mut v =>
+                                    hero.text(
+                                        mut v,
+                                        "title",
+                                        card.title,
+                                        t,
+                                        hero.Text { size: t.font_sm, face: ui.FACE_MEDIUM, width: .Fill },
+                                    )
+                                    v.row("meta", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 6.0 }) { mut v =>
+                                        v.row("chips", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                                            hero.chip(
+                                                mut v,
+                                                "tag",
+                                                card.tag,
+                                                t,
+                                                hero.Chip { color: card.color, size: .Sm },
+                                            )
+                                            hero.chip(
+                                                mut v,
+                                                "owner",
+                                                card.owner,
+                                                t,
+                                                hero.Chip { color: .Default, size: .Sm },
+                                            )
+                                        }
+                                        v.row("moves", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                                            hero.button(
+                                                mut v,
+                                                "left",
+                                                "<",
+                                                t,
+                                                hero.Button {
+                                                    variant: .Ghost
+                                                    size: .Sm
+                                                    disabled: !can_left
+                                                },
+                                                send(.MoveCard { id: card_id.clone(), delta: -1 }),
+                                            )
+                                            hero.button(
+                                                mut v,
+                                                "right",
+                                                ">",
+                                                t,
+                                                hero.Button {
+                                                    variant: .Ghost
+                                                    size: .Sm
+                                                    disabled: !can_right
+                                                },
+                                                send(.MoveCard { id: card_id.clone(), delta: 1 }),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 2. SplitPane
+// ============================================================================
+
+@derive(Copy, Eq)
+pub struct SplitState {
+    pub ratio: f32
+}
+
+@derive(Copy, Eq)
+pub enum SplitEvent {
+    SetRatio { ratio: f32 }
+}
+
+pub fn split_pane<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    ratio: f32,
+    t: hero.theme.Theme,
+    left: (mut ui.View<Msg>) -> (),
+    right: (mut ui.View<Msg>) -> (),
+) {
+    let r = bd_clamp_f32(ratio, 0.15, 0.85)
+    let tracks: [ui.GridTrack; 3] = [
+        ui.GridTrack.Fr { n: r },
+        ui.GridTrack.Fixed { pt: 1.0 },
+        ui.GridTrack.Fr { n: 1.0 - r },
+    ]
+    v.grid(key, ui.Box { w: .Fill, h: .Fill, gap: 0.0 }, tracks) { mut v =>
+        v.col("left", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { right: 10.0 } }) { mut v =>
+            left(mut v)
+        }
+        v.rect(
+            "divider",
+            ui.Box {
+                w: .Fixed(1.0)
+                h: .Fill
+                min_h: 24.0
+                style: v.style(ui.Style { bg: .Some(hero.ink(t.separator)) })
+            },
+        )
+        v.col("right", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 10.0 } }) { mut v =>
+            right(mut v)
+        }
+    }
+}
+
+// ============================================================================
+// 3. TreeView
+// ============================================================================
+
+@derive(Eq)
+pub struct TreeNode {
+    pub id: str
+    pub label: str
+    pub depth: u64
+    pub is_dir: bool
+    pub expanded: bool
+}
+
+@derive(Eq)
+pub struct TreeState {
+    pub nodes: Vec<TreeNode>
+    pub selected_id: str
+}
+
+@derive(Eq)
+pub enum TreeEvent {
+    ToggleOrSelect { id: str }
+}
+
+pub fn TreeState.sample() -> TreeState {
+    TreeState {
+        nodes: [
+            TreeNode { id: "src", label: "src", depth: 0, is_dir: true, expanded: true },
+            TreeNode { id: "widgets", label: "widgets", depth: 1, is_dir: true, expanded: true },
+            TreeNode { id: "blocks", label: "blocks.blood", depth: 2, is_dir: false, expanded: false },
+            TreeNode { id: "dataviz", label: "dataviz.blood", depth: 2, is_dir: false, expanded: false },
+            TreeNode { id: "docs", label: "docs", depth: 0, is_dir: true, expanded: false },
+            TreeNode { id: "guide", label: "guide.md", depth: 1, is_dir: false, expanded: false },
+        ]
+        selected_id: "blocks"
+    }
+}
+
+pub fn TreeState.apply(mut s: TreeState, move ev: TreeEvent) {
+    match ev {
+        .ToggleOrSelect { id } => {
+            s.selected_id = id.clone()
+            for i in 0..s.nodes.len() {
+                if s.nodes[i].id == id {
+                    if s.nodes[i].is_dir {
+                        s.nodes[i].expanded = !s.nodes[i].expanded
+                    }
+                    return
+                }
+            }
+        }
+    }
+}
+
+pub fn tree_view<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: TreeState,
+    t: hero.theme.Theme,
+    send: (move TreeEvent) -> Msg,
+) {
+    v.col(
+        key,
+        ui.Box {
+            w: .Fill
+            gap: 2.0
+            pad: ui.Insets.all(8.0)
+            style: v.style(bd_card_surface_style(t, t.radius))
+        },
+    ) { mut v =>
+        let collapsed_depth: Option<u64> = .None
+        for i in 0..s.nodes.len() {
+            let node = s.nodes[i]
+            let hidden = match collapsed_depth {
+                .Some(d) => {
+                    if node.depth > d {
+                        true
+                    } else {
+                        collapsed_depth = .None
+                        false
+                    }
+                }
+                .None => false
+            }
+            if !hidden {
+                if node.is_dir && !node.expanded {
+                    collapsed_depth = .Some(node.depth)
+                }
+                let node_id = node.id
+                let selected = s.selected_id == node_id
+                let indent = node.depth.to_f32() * 16.0 + 8.0
+                let row_bg: Option<ui.Color> = if selected {
+                    .Some(hero.ink(t.soft(.Accent, false)))
+                } else {
+                    .None
+                }
+                let row_hover: Option<ui.Color> = .Some(hero.ink(if selected { t.soft(.Accent, true) } else { t.surface_hover() }))
+                let icon_color = if selected {
+                    t.soft_foreground(.Accent)
+                } else if node.is_dir {
+                    t.accent
+                } else {
+                    t.muted
+                }
+                let label_color: Option<hero.core.RgbaColor> = if selected {
+                    .Some(t.soft_foreground(.Accent))
+                } else {
+                    .None
+                }
+                v.row(
+                    "node_$node_id",
+                    ui.Box {
+                        w: .Fill
+                        h: .Fixed(30.0)
+                        align: .Center
+                        gap: 6.0
+                        pad: ui.Insets { left: indent, right: 8.0, top: 4.0, bottom: 4.0 }
+                        style: v.style(ui.Style {
+                            bg: row_bg
+                            hover_bg: row_hover
+                            radius: t.radius * 0.75
+                        })
+                    },
+                ) { mut v =>
+                    if node.is_dir {
+                        let chev: hero.theme.IconName = if node.expanded { .ChevronDown } else { .ChevronRight }
+                        hero.hero_icon(mut v, "chev", chev, 14.0, t.muted, "")
+                        let folder_ico: hero.theme.IconName = if node.expanded { .FolderOpen } else { .Folder }
+                        hero.hero_icon(mut v, "ico", folder_ico, 15.0, icon_color, "")
+                    } else {
+                        v.rect("spacer", ui.Box { w: .Fixed(14.0), h: .Fixed(1.0) })
+                        hero.hero_icon(mut v, "ico", .FileText, 15.0, icon_color, "")
+                    }
+                    hero.text(
+                        mut v,
+                        "label",
+                        node.label,
+                        t,
+                        hero.Text {
+                            size: t.font_sm
+                            face: if selected || node.is_dir { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+                            color: label_color
+                        },
+                    )
+                }
+                v.on_click(send(.ToggleOrSelect { id: node_id.clone() }))
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 4. MasterDetail
+// ============================================================================
+
+@derive(Eq)
+pub struct MasterItem {
+    pub id: str
+    pub title: str
+    pub subtitle: str
+    pub badge: str
+    pub color: hero.core.Color
+    pub body: str
+}
+
+@derive(Eq)
+pub struct MasterDetailState {
+    pub query: str
+    pub items: Vec<MasterItem>
+    pub selected_id: str
+}
+
+@derive(Eq)
+pub enum MasterDetailEvent {
+    Filter { query: str }
+    Select { id: str }
+}
+
+pub fn MasterDetailState.sample() -> MasterDetailState {
+    MasterDetailState {
+        query: ""
+        items: [
+            MasterItem {
+                id: "svc-router"
+                title: "hero_router"
+                subtitle: "Local & peer RPC gateway"
+                badge: "Healthy"
+                color: .Success
+                body: "Routes local Unix sockets and peer Mycelium tunnels on port 9988 with zero-copy framing."
+            },
+            MasterItem {
+                id: "svc-db"
+                title: "hero_db"
+                subtitle: "Encrypted graph & vector store"
+                badge: "Indexing"
+                color: .Accent
+                body: "Serves ontology entities, semantic embeddings, and append-only event streams over binary RPC."
+            },
+            MasterItem {
+                id: "svc-proc"
+                title: "hero_proc"
+                subtitle: "Supervisor & job runner"
+                badge: "Warning"
+                color: .Warning
+                body: "Manages service lifecycles, one-shot build jobs, and structured log tailing across the node."
+            },
+        ]
+        selected_id: "svc-router"
+    }
+}
+
+priv fn master_item_matches(item: MasterItem, flt: hero.core.Filter) -> bool {
+    if flt.is_empty() {
+        return true
+    }
+    flt.matches(item.title) || flt.matches(item.subtitle) || flt.matches(item.badge)
+}
+
+pub fn MasterDetailState.apply(mut s: MasterDetailState, move ev: MasterDetailEvent) {
+    match ev {
+        .Filter { query } => {
+            s.query = query
+            let flt = hero.core.Filter.query(s.query, .Base)
+            let cur_visible = false
+            let first_match = ""
+            for item in s.items {
+                if master_item_matches(item, flt) {
+                    if first_match.is_empty() {
+                        first_match = item.id.clone()
+                    }
+                    if item.id == s.selected_id {
+                        cur_visible = true
+                    }
+                }
+            }
+            if !cur_visible && !first_match.is_empty() {
+                s.selected_id = first_match
+            }
+        }
+        .Select { id } => {
+            s.selected_id = id
+        }
+    }
+}
+
+pub fn master_detail<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: MasterDetailState,
+    t: hero.theme.Theme,
+    send: (move MasterDetailEvent) -> Msg,
+) {
+    let flt = hero.core.Filter.query(s.query, .Base)
+    let matched_indices: Vec<u64> = []
+    for i in 0..s.items.len() {
+        if master_item_matches(s.items[i], flt) {
+            matched_indices.push(i)
+        }
+    }
+
+    split_pane(
+        mut v,
+        key,
+        0.36,
+        t,
+        { mut v =>
+            v.col("master", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                hero.input(
+                    mut v,
+                    "search",
+                    "Filter items...",
+                    s.query,
+                    t,
+                    hero.Input { width: .Fill, size: .Sm, icon: .Some(.Search), clearable: true },
+                ) { move text =>
+                    send(.Filter { query: text })
+                }
+
+                v.col("list", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    if matched_indices.is_empty() {
+                        hero.text(
+                            mut v,
+                            "empty",
+                            "No matching items",
+                            t,
+                            hero.Text { size: t.font_sm, muted: true },
+                        )
+                    } else {
+                        for idx in matched_indices {
+                            let item = s.items[idx]
+                            let item_id = item.id
+                            let active = item_id == s.selected_id
+                            let bg = if active { t.soft(.Accent, false) } else { t.surface }
+                            let hover = if active { t.soft(.Accent, true) } else { t.surface_hover() }
+                            let border_c = if active { t.accent } else { t.border }
+                            v.col(
+                                "item_$item_id",
+                                ui.Box {
+                                    w: .Fill
+                                    gap: 4.0
+                                    pad: ui.Insets.all(10.0)
+                                    style: v.style(ui.Style {
+                                        bg: .Some(hero.ink(bg))
+                                        hover_bg: .Some(hero.ink(hover))
+                                        border: .Some(hero.ink(border_c))
+                                        border_w: t.border_width
+                                        radius: t.radius
+                                    })
+                                },
+                            ) { mut v =>
+                                v.row("top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 6.0 }) { mut v =>
+                                    hero.text(
+                                        mut v,
+                                        "title",
+                                        item.title,
+                                        t,
+                                        hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD },
+                                    )
+                                    hero.chip(
+                                        mut v,
+                                        "badge",
+                                        item.badge,
+                                        t,
+                                        hero.Chip { color: item.color, size: .Sm },
+                                    )
+                                }
+                                hero.text(
+                                    mut v,
+                                    "sub",
+                                    item.subtitle,
+                                    t,
+                                    hero.Text { size: t.font_xs, muted: true, width: .Fill },
+                                )
+                            }
+                            v.on_click(send(.Select { id: item_id.clone() }))
+                        }
+                    }
+                }
+            }
+        },
+        { mut v =>
+            let selected_idx: Option<u64> = .None
+            for i in 0..s.items.len() {
+                if s.items[i].id == s.selected_id {
+                    selected_idx = .Some(i)
+                }
+            }
+            hero.card(mut v, "detail_card", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
+                if selected_idx is .Some(i) {
+                    let item = s.items[i]
+                    v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                        v.col("titles", ui.Box { gap: 2.0 }) { mut v =>
+                            hero.heading(mut v, "title", item.title, t, .H3)
+                            hero.text(
+                                mut v,
+                                "sub",
+                                item.subtitle,
+                                t,
+                                hero.Text { size: t.font_sm, muted: true },
+                            )
+                        }
+                        hero.chip(
+                            mut v,
+                            "badge",
+                            item.badge,
+                            t,
+                            hero.Chip { color: item.color, size: .Md },
+                        )
+                    }
+                    hero.separator(mut v, "sep", .Horizontal, t)
+                    hero.text(
+                        mut v,
+                        "body",
+                        item.body,
+                        t,
+                        hero.Text { size: t.font_md, width: .Fill },
+                    )
+                } else {
+                    hero.text(
+                        mut v,
+                        "none",
+                        "Select an item to view details.",
+                        t,
+                        hero.Text { size: t.font_sm, muted: true },
+                    )
+                }
+            }
+        },
+    )
+}
+
+// ============================================================================
+// 5. Wizard
+// ============================================================================
+
+@derive(Eq)
+pub struct WizardStepInfo {
+    pub title: str
+    pub subtitle: str
+    pub body: str
+}
+
+@derive(Eq)
+pub struct WizardState {
+    pub steps: Vec<WizardStepInfo>
+    pub current: u64
+    pub completed: bool
+}
+
+@derive(Copy, Eq)
+pub enum WizardEvent {
+    Prev
+    Next
+    Jump { index: u64 }
+    Finish
+    Reset
+}
+
+pub fn WizardState.sample() -> WizardState {
+    WizardState {
+        steps: [
+            WizardStepInfo {
+                title: "Connect Node"
+                subtitle: "Choose local or peer router"
+                body: "Verify the Unix socket path or remote Mycelium peer key for your Hero workspace."
+            },
+            WizardStepInfo {
+                title: "Select Vault"
+                subtitle: "Bind repositories & secrets"
+                body: "Pick the active vault so services resolve Git and Foundry repositories consistently."
+            },
+            WizardStepInfo {
+                title: "Review & Launch"
+                subtitle: "Confirm configuration"
+                body: "All checks passed. Click Finish to initialize your workspace session."
+            },
+        ]
+        current: 0
+        completed: false
+    }
+}
+
+pub fn WizardState.apply(mut s: WizardState, move ev: WizardEvent) {
+    let n = s.steps.len()
+    match ev {
+        .Prev => {
+            s.completed = false
+            if s.current > 0 {
+                s.current -= 1
+            }
+        }
+        .Next => {
+            if n > 0 && s.current + 1 < n {
+                s.current += 1
+            }
+        }
+        .Jump { index } => {
+            if index < n {
+                s.current = index
+                s.completed = false
+            }
+        }
+        .Finish => {
+            if n > 0 {
+                s.current = n - 1
+            }
+            s.completed = true
+        }
+        .Reset => {
+            s.current = 0
+            s.completed = false
+        }
+    }
+}
+
+pub fn wizard<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: WizardState,
+    t: hero.theme.Theme,
+    send: (move WizardEvent) -> Msg,
+) {
+    let n = s.steps.len()
+    hero.card(mut v, key, t, hero.Card { padding: 18.0, gap: 16.0 }) { mut v =>
+        // Stepper header
+        v.row("steps", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            for i in 0..n {
+                let step = s.steps[i]
+                let is_done = s.completed || i < s.current
+                let is_active = !s.completed && i == s.current
+                let badge_bg = if is_done {
+                    t.success
+                } else if is_active {
+                    t.accent
+                } else {
+                    t.surface_secondary
+                }
+                let badge_fg = if is_done {
+                    t.success_foreground
+                } else if is_active {
+                    t.accent_foreground
+                } else {
+                    t.muted
+                }
+                let step_num = i + 1
+                v.row(
+                    "step_$i",
+                    ui.Box {
+                        w: .Fill
+                        align: .Center
+                        gap: 8.0
+                        pad: ui.Insets.all(8.0)
+                        style: v.style(ui.Style {
+                            bg: if is_active { .Some(hero.ink(t.soft(.Accent, false))) } else { .None }
+                            hover_bg: .Some(hero.ink(t.surface_hover()))
+                            radius: t.radius
+                        })
+                    },
+                ) { mut v =>
+                    v.row(
+                        "num",
+                        ui.Box {
+                            w: .Fixed(24.0)
+                            h: .Fixed(24.0)
+                            align: .Center
+                            justify: .Center
+                            style: v.style(ui.Style {
+                                bg: .Some(hero.ink(badge_bg))
+                                radius: 12.0
+                            })
+                        },
+                    ) { mut v =>
+                        if is_done {
+                            hero.hero_icon(mut v, "ok", .Check, 14.0, badge_fg, "")
+                        } else {
+                            hero.text(
+                                mut v,
+                                "n",
+                                "$step_num",
+                                t,
+                                hero.Text { size: t.font_xs, face: ui.FACE_SEMIBOLD, color: .Some(badge_fg) },
+                            )
+                        }
+                    }
+                    v.col("txt", ui.Box { gap: 1.0 }) { mut v =>
+                        hero.text(
+                            mut v,
+                            "title",
+                            step.title,
+                            t,
+                            hero.Text {
+                                size: t.font_sm
+                                face: if is_active { ui.FACE_SEMIBOLD } else { ui.FACE_MEDIUM }
+                            },
+                        )
+                        hero.text(
+                            mut v,
+                            "sub",
+                            step.subtitle,
+                            t,
+                            hero.Text { size: t.font_xs, muted: true },
+                        )
+                    }
+                }
+                v.on_click(send(.Jump { index: i }))
+            }
+        }
+
+        hero.separator(mut v, "sep", .Horizontal, t)
+
+        // Body
+        if s.completed {
+            v.col(
+                "done_panel",
+                ui.Box {
+                    w: .Fill
+                    gap: 10.0
+                    pad: ui.Insets.all(16.0)
+                    style: v.style(ui.Style {
+                        bg: .Some(hero.ink(t.soft(.Success, false)))
+                        border: .Some(hero.ink(t.success))
+                        border_w: t.border_width
+                        radius: t.radius
+                    })
+                },
+            ) { mut v =>
+                v.row("done_hdr", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    hero.hero_icon(mut v, "ico", .CircleCheck, 20.0, t.success, "")
+                    hero.heading(mut v, "h", "Setup Complete", t, .H3)
+                }
+                hero.text(
+                    mut v,
+                    "desc",
+                    "All $n steps have been completed.",
+                    t,
+                    hero.Text { size: t.font_sm, muted: true },
+                )
+            }
+            v.row("footer", ui.Box { w: .Fill, justify: .End }) { mut v =>
+                hero.button(
+                    mut v,
+                    "reset",
+                    "Start Over",
+                    t,
+                    hero.Button { variant: .Secondary, size: .Sm },
+                    send(.Reset),
+                )
+            }
+        } else if n > 0 && s.current < n {
+            let cur = s.steps[s.current]
+            let is_first = s.current == 0
+            let is_last = s.current + 1 == n
+            v.col("body", ui.Box { w: .Fill, gap: 8.0, min_h: 72.0 }) { mut v =>
+                hero.heading(mut v, "h", cur.title, t, .H3)
+                hero.text(
+                    mut v,
+                    "sub",
+                    cur.subtitle,
+                    t,
+                    hero.Text { size: t.font_sm, muted: true },
+                )
+                hero.text(
+                    mut v,
+                    "text",
+                    cur.body,
+                    t,
+                    hero.Text { size: t.font_md, width: .Fill },
+                )
+            }
+            v.row("footer", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                hero.button(
+                    mut v,
+                    "prev",
+                    "Back",
+                    t,
+                    hero.Button {
+                        variant: .Secondary
+                        size: .Sm
+                        icon: .Some(.ArrowLeft)
+                        disabled: is_first
+                    },
+                    send(.Prev),
+                )
+                if is_last {
+                    hero.button(
+                        mut v,
+                        "finish",
+                        "Finish",
+                        t,
+                        hero.Button {
+                            variant: .Primary
+                            color: .Success
+                            size: .Sm
+                            icon: .Some(.Check)
+                            trailing: true
+                        },
+                        send(.Finish),
+                    )
+                } else {
+                    hero.button(
+                        mut v,
+                        "next",
+                        "Next",
+                        t,
+                        hero.Button {
+                            variant: .Primary
+                            color: .Accent
+                            size: .Sm
+                            icon: .Some(.ArrowRight)
+                            trailing: true
+                        },
+                        send(.Next),
+                    )
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
+// 6. AutoForm
+// ============================================================================
+
+@derive(Copy, Eq)
+pub enum AutoFieldKind {
+    Text
+    Toggle
+    Range
+}
+
+@derive(Eq)
+pub struct AutoField {
+    pub key: str
+    pub label: str
+    pub kind: AutoFieldKind
+    pub text_val: str
+    pub bool_val: bool
+    pub num_val: f32
+}
+
+@derive(Eq)
+pub struct AutoFormState {
+    pub title: str
+    pub fields: Vec<AutoField>
+    pub submitted_count: u64
+}
+
+@derive(Eq)
+pub enum AutoFormEvent {
+    SetText { key: str, value: str }
+    ToggleBool { key: str }
+    SetNum { key: str, value: f32 }
+    Submit
+}
+
+pub fn AutoFormState.sample() -> AutoFormState {
+    AutoFormState {
+        title: "Service Configuration"
+        fields: [
+            AutoField {
+                key: "name"
+                label: "Workspace Name"
+                kind: .Text
+                text_val: "hero-node-01"
+                bool_val: false
+                num_val: 0.0
+            },
+            AutoField {
+                key: "autosync"
+                label: "Enable Background Sync"
+                kind: .Toggle
+                text_val: ""
+                bool_val: true
+                num_val: 0.0
+            },
+            AutoField {
+                key: "workers"
+                label: "Worker Concurrency"
+                kind: .Range
+                text_val: ""
+                bool_val: false
+                num_val: 32.0
+            },
+        ]
+        submitted_count: 0
+    }
+}
+
+pub fn AutoFormState.apply(mut s: AutoFormState, move ev: AutoFormEvent) {
+    match ev {
+        .SetText { key, value } => {
+            for i in 0..s.fields.len() {
+                if s.fields[i].key == key {
+                    s.fields[i].text_val = value
+                    return
+                }
+            }
+        }
+        .ToggleBool { key } => {
+            for i in 0..s.fields.len() {
+                if s.fields[i].key == key {
+                    s.fields[i].bool_val = !s.fields[i].bool_val
+                    return
+                }
+            }
+        }
+        .SetNum { key, value } => {
+            for i in 0..s.fields.len() {
+                if s.fields[i].key == key {
+                    s.fields[i].num_val = bd_clamp_f32(value, 0.0, 100.0)
+                    return
+                }
+            }
+        }
+        .Submit => {
+            s.submitted_count += 1
+        }
+    }
+}
+
+priv fn bd_auto_field<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    f: AutoField,
+    t: hero.theme.Theme,
+    send: (move AutoFormEvent) -> Msg,
+) {
+    let fkey = f.key
+    match f.kind {
+        .Text => {
+            v.col("field_$fkey", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                hero.label(mut v, "lbl", f.label, false, t)
+                hero.input(
+                    mut v,
+                    "in",
+                    f.label,
+                    f.text_val,
+                    t,
+                    hero.Input { width: .Fill, size: .Sm },
+                ) { move text =>
+                    send(.SetText { key: fkey.clone(), value: text })
+                }
+            }
+        }
+        .Toggle => {
+            v.row("field_$fkey", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                hero.switch(
+                    mut v,
+                    "sw",
+                    f.label,
+                    f.bool_val,
+                    t,
+                    hero.Choice { color: .Accent, size: .Sm },
+                    send(.ToggleBool { key: fkey.clone() }),
+                )
+            }
+        }
+        .Range => {
+            v.col("field_$fkey", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                hero.slider(
+                    mut v,
+                    "sl",
+                    f.label,
+                    f.num_val,
+                    t,
+                    hero.Slider { min: 0.0, max: 100.0, step: 1.0, width: 280.0, color: .Accent },
+                ) { val =>
+                    send(.SetNum { key: fkey.clone(), value: val })
+                }
+            }
+        }
+    }
+}
+
+pub fn auto_form<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: AutoFormState,
+    t: hero.theme.Theme,
+    send: (move AutoFormEvent) -> Msg,
+) {
+    let submit_msg = send(.Submit)
+    hero.card(mut v, key, t, hero.Card { padding: 18.0, gap: 14.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            hero.heading(mut v, "title", s.title, t, .H3)
+            if s.submitted_count > 0 {
+                hero.chip(
+                    mut v,
+                    "saved",
+                    "Saved ${s.submitted_count}x",
+                    t,
+                    hero.Chip { color: .Success, size: .Sm },
+                )
+            }
+        }
+        hero.separator(mut v, "sep", .Horizontal, t)
+
+        v.col("fields", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+            for i in 0..s.fields.len() {
+                bd_auto_field(mut v, s.fields[i], t, send)
+            }
+        }
+
+        v.row("footer", ui.Box { w: .Fill, justify: .End }) { mut v =>
+            hero.button(
+                mut v,
+                "submit",
+                "Save Changes",
+                t,
+                hero.Button { variant: .Primary, color: .Accent, size: .Sm, icon: .Some(.Check) },
+                submit_msg.clone(),
+            )
+        }
+    }
+}
+
+// ============================================================================
+// 7. FilterBar
+// ============================================================================
+
+@derive(Eq)
+pub struct FilterBarState {
+    pub query: str
+    pub facets: Vec<str>
+    pub active_facet: str
+}
+
+@derive(Eq)
+pub enum FilterBarEvent {
+    Query { text: str }
+    ToggleFacet { facet: str }
+    Clear
+}
+
+pub fn FilterBarState.sample() -> FilterBarState {
+    FilterBarState {
+        query: ""
+        facets: ["All", "Active", "Warnings", "Archived"]
+        active_facet: ""
+    }
+}
+
+pub fn FilterBarState.apply(mut s: FilterBarState, move ev: FilterBarEvent) {
+    match ev {
+        .Query { text } => {
+            s.query = text
+        }
+        .ToggleFacet { facet } => {
+            if s.active_facet == facet {
+                s.active_facet = ""
+            } else {
+                s.active_facet = facet
+            }
+        }
+        .Clear => {
+            s.query = ""
+            s.active_facet = ""
+        }
+    }
+}
+
+pub fn filter_bar<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: FilterBarState,
+    t: hero.theme.Theme,
+    send: (move FilterBarEvent) -> Msg,
+) {
+    let has_filter = !s.query.is_empty() || !s.active_facet.is_empty()
+    v.row(
+        key,
+        ui.Box {
+            w: .Fill
+            gap: 10.0
+            align: .Center
+            pad: ui.Insets.all(10.0)
+            style: v.style(bd_soft_panel_style(t, t.radius))
+        },
+    ) { mut v =>
+        hero.input(
+            mut v,
+            "query",
+            "Search...",
+            s.query,
+            t,
+            hero.Input { width: .Fixed(220.0), size: .Sm, icon: .Some(.Search), clearable: true },
+        ) { move text =>
+            send(.Query { text })
+        }
+
+        v.row("facets", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            for i in 0..s.facets.len() {
+                let facet = s.facets[i]
+                let active = s.active_facet == facet
+                hero.button(
+                    mut v,
+                    "facet_$i",
+                    facet,
+                    t,
+                    hero.Button {
+                        variant: if active { .Primary } else { .Secondary }
+                        color: if active { .Accent } else { .Default }
+                        size: .Sm
+                    },
+                    send(.ToggleFacet { facet: facet.clone() }),
+                )
+            }
+        }
+
+        if has_filter {
+            hero.button(
+                mut v,
+                "clear",
+                "Clear",
+                t,
+                hero.Button { variant: .Ghost, size: .Sm },
+                send(.Clear),
+            )
+        }
+    }
+}
+
+// ============================================================================
+// 8. Timeline / ActivityFeed
+// ============================================================================
+
+@derive(Eq)
+pub struct TimelineItem {
+    pub actor: str
+    pub action: str
+    pub detail: str
+    pub time_ago: str
+    pub color: hero.core.Color
+}
+
+pub fn sample_timeline() -> Vec<TimelineItem> {
+    [
+        TimelineItem {
+            actor: "Ada"
+            action: "deployed hero_router"
+            detail: "Node local-01 updated to v0.4.2 with zero downtime."
+            time_ago: "2m ago"
+            color: .Success
+        },
+        TimelineItem {
+            actor: "Build Farm"
+            action: "compiled blood_navigator"
+            detail: "All 42 unit and scene harness checks passed."
+            time_ago: "18m ago"
+            color: .Accent
+        },
+        TimelineItem {
+            actor: "Monitor"
+            action: "flagged high memory"
+            detail: "hero_indexer reached 82% of soft budget during full reindex."
+            time_ago: "1h ago"
+            color: .Warning
+        },
+    ]
+}
+
+pub fn timeline<Msg: std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    items: [TimelineItem],
+    t: hero.theme.Theme,
+) {
+    hero.card(mut v, key, t, hero.Card { padding: 16.0, gap: 0.0 }) { mut v =>
+        let n = items.len()
+        if n == 0 {
+            hero.text(
+                mut v,
+                "empty",
+                "No recent activity.",
+                t,
+                hero.Text { size: t.font_sm, muted: true },
+            )
+            return
+        }
+        for i in 0..n {
+            let item = items[i]
+            let is_last = i + 1 == n
+            let dot_c = bd_role_dot_color(t, item.color)
+            v.row("item_$i", ui.Box { w: .Fill, gap: 12.0, align: .Start }) { mut v =>
+                // Left rail: dot + vertical connector
+                v.col("rail", ui.Box { w: .Fixed(16.0), align: .Center, gap: 0.0 }) { mut v =>
+                    v.rect(
+                        "dot",
+                        ui.Box {
+                            w: .Fixed(10.0)
+                            h: .Fixed(10.0)
+                            style: v.style(ui.Style {
+                                bg: .Some(hero.ink(dot_c))
+                                radius: 5.0
+                            })
+                        },
+                    )
+                    if !is_last {
+                        v.rect(
+                            "line",
+                            ui.Box {
+                                w: .Fixed(2.0)
+                                h: .Fixed(38.0)
+                                style: v.style(ui.Style {
+                                    bg: .Some(hero.ink(t.separator))
+                                })
+                            },
+                        )
+                    }
+                }
+                // Right content
+                v.col(
+                    "content",
+                    ui.Box {
+                        w: .Fill
+                        gap: 3.0
+                        pad: ui.Insets { bottom: if is_last { 0.0 } else { 14.0 } }
+                    },
+                ) { mut v =>
+                    v.row("top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                        v.row("headline", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                            hero.text(
+                                mut v,
+                                "actor",
+                                item.actor,
+                                t,
+                                hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD },
+                            )
+                            hero.text(
+                                mut v,
+                                "action",
+                                item.action,
+                                t,
+                                hero.Text { size: t.font_sm },
+                            )
+                        }
+                        hero.text(
+                            mut v,
+                            "time",
+                            item.time_ago,
+                            t,
+                            hero.Text { size: t.font_xs, muted: true },
+                        )
+                    }
+                    hero.text(
+                        mut v,
+                        "detail",
+                        item.detail,
+                        t,
+                        hero.Text { size: t.font_xs, muted: true, width: .Fill },
+                    )
+                }
+            }
+        }
+    }
+}
