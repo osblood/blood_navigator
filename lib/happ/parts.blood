@@ -19,7 +19,7 @@ priv fn table(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
         let q = v.open_row("bar", ui.Box { gap: 10.0, align: .Center })
         if search {
             let hint = a.rt.text(i, "placeholder")
-            hero.search_field(mut v, "find", if hint == "" { "Find" } else { hint }, a.rt.text(i, "find"), t, hero.Input { width: .Fixed(std.f32.min(260.0, w)), size: .Sm, secondary: true, clearable: true }) { move text => .Say { act: a.rt.does(i, "@find"), text: move text } }
+            hero.search_field(mut v, "find", if hint == "" { "Find" } else { hint }, a.rt.text(i, "find"), t, hero.Input { width: .Fixed(std.f32.min(260.0, std.f32.max(80.0, w - 90.0))), size: .Sm, secondary: true, clearable: true }) { move text => .Say { act: a.rt.does(i, "@find"), text: move text } }
         }
         if tools > 0 { one(a, n, tools, std.f32.max(80.0, w - (if search { 270.0 } else { 0.0 }) - 110.0), false, mut v) }
         // How many there are, and how many of them were found.
@@ -101,6 +101,12 @@ priv fn columns_of(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) -> 
         }
         c = a.rt.nodes[c].next
     }
+    settle(out, fixed, like, least, w)
+}
+
+/// The width of each column out of what they want (`wish`) and the least they can do with. `fixed` ones asked for a width themselves.
+priv fn settle(wish: Vec<f32>, fixed: Vec<bool>, like: Vec<f32>, least: Vec<f32>, w: f32) -> Vec<f32> {
+    let out = wish.clone()
     for j in 0..out.len() { if fixed[j] { out[j] = std.f32.max(out[j], least[j]) } }
     // It gets that, up to twice what was asked, from what the free ones can miss.
     let spare = w
@@ -120,9 +126,69 @@ priv fn columns_of(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) -> 
             let part = if give > 0.0 { std.f32.clamp((sum - w) / give, 0.0, 1.0) } else { 0.0 }
             for j in 0..out.len() { if fixed[j] == (turn == 1) { let less = std.f32.max(0.0, out[j] - least[j]) * part; out[j] -= less; sum -= less } }
         }
+        // A long word is broken before a label or a number is cut.
+        let give: f32 = 0.0
+        for x in out { give += std.f32.max(0.0, x - LONG) }
+        let part = if give > 0.0 { std.f32.clamp((sum - w) / give, 0.0, 1.0) } else { 0.0 }
+        for j in 0..out.len() { let less = std.f32.max(0.0, out[j] - LONG) * part; out[j] -= less; sum -= less }
         if sum > w + 0.5 { for j in 0..out.len() { out[j] = out[j] * w / sum } }
     }
     move out
+}
+
+const LONG: f32 = 110.0
+
+// ---- a table written with the tags of HTML ----
+
+pub fn tagged(rt: Rt, i: u64, tag: str) -> bool { rt.nodes[i].el == .Box && rt.text(i, "tag") == tag }
+
+/// The rows under `i`, also those in a `thead`, a `tbody` or a loop.
+priv fn tag_rows(a: App, i: u64, mut out: Vec<u64>) {
+    let c = a.rt.nodes[i].first
+    while c > 0 {
+        if !a.looks[c].hidden { if tagged(a.rt, c, "tr") { out.push(c) } else { tag_rows(a, c, mut out) } }
+        c = a.rt.nodes[c].next
+    }
+}
+
+/// Its cells stand under each other in columns, as those of a `Table` do.
+priv fn tag_table(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let k = a.looks[i]
+    let inner = std.f32.max(1.0, w - k.left - k.right)
+    let rows: Vec<u64> = []
+    tag_rows(a, i, mut rows)
+    let (wish, fixed, like, least): (Vec<f32>, Vec<bool>, Vec<f32>, Vec<f32>) = ([], [], [], [])
+    for r in 0..std.num.min(rows.len(), 60) {
+        let q = cells(a, rows[r])
+        for j in 0..q.len() {
+            if j >= wish.len() { wish.push(24.0); fixed.push(false); like.push(0.0); least.push(24.0) }
+            if a.looks[q[j]].w > 0.0 { fixed[j] = true; wish[j] = a.looks[q[j]].w }
+            if !fixed[j] { wish[j] = std.f32.max(wish[j], std.f32.min(420.0, n[q[j]] + 2.0)) }
+            least[j] = std.f32.max(least[j], least_of(a, n, q[j], mut v) + 2.0)
+        }
+    }
+    let widths = settle(wish, fixed, like, least, inner)
+    let line = v.style(ui.Style { bg: .Some(hero.ink(a.theme.separator)) })
+    let g = v.open_col_ix(a.rt.nodes[i].key, box_of(k, w, false, a.theme, mut v))
+    for r in 0..rows.len() {
+        let c = rows[r]
+        if r > 0 { v.rect("l$r", ui.Box { w: .Fixed(inner), h: .Fixed(1.0), style: line }) }
+        let look = a.looks[c]
+        // The line between two rows is drawn above.
+        look.border = .None
+        let q = v.open_row_ix(a.rt.nodes[c].key, box_of(look, inner, false, a.theme, mut v))
+        let x = cells(a, c)
+        for j in 0..x.len() {
+            if j >= widths.len() { break }
+            let to = a.looks[x[j]].align
+            let cell = v.open_row_ix(j, ui.Box { w: .Fixed(widths[j]), align: .Center, justify: justify_of(to) })
+            one(a, n, x[j], if to == 0u8 || a.rt.nodes[x[j]].first > 0 && stretches(a, a.rt.nodes[x[j]].first) { widths[j] } else { std.f32.min(widths[j], n[x[j]] + 1.0) }, false, mut v)
+            v.end(move cell)
+        }
+        v.end(move q)
+        presses(a, c, mut v)
+    }
+    v.end(move g)
 }
 
 /// How narrow a node can be before a word of it breaks.

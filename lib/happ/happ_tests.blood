@@ -694,3 +694,8 @@ test "ui.now is a timestamp, and a number when asked" {
     let said = [rt.text(i, "pos") for i in 1..rt.nodes.len()]
     assert said.contains("2027-01-01") && said.contains("1798761600") && said.contains("2026-12-31")
 }
+
+test "a table that is too wide breaks long words before it cuts labels" {
+    let w = settle([300.0, 60.0, 400.0], [false, true, false], [0.0, 60.0, 0.0], [250.0, 60.0, 280.0], 400.0)
+    assert w[1] == 60.0 && std.f32.abs(w[0] + w[1] + w[2] - 400.0) < 1.0 && w[0] >= 110.0 && w[2] >= 110.0
+}

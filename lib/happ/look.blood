@@ -206,6 +206,7 @@ priv fn css_color(v: str, t: hero.theme.Theme) -> Option<hero.core.RgbaColor> {
 priv fn Look.css(mut k: Look, name: str, v: str, t: hero.theme.Theme) {
     let (px, part) = size_of(v)
     match name {
+        "text-align" => match v { "right" | "end" => k.align = 3u8, "center" => { k.align = 2u8; k.center = true }, _ => {} }
         "display" => { if v == "none" { k.hidden = true }; if v.contains("flex") && k.sideways == false { k.sideways = true } }
         "flex-direction" => if v == "column" { k.sideways = false }
         "flex" => { if v.starts_with("1") { k.fill = true; k.grow = true }; let w = v.split(" "); if w.len() == 3 { let (b, _) = size_of(w[2]); k.w = b } }

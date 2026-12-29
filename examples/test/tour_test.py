@@ -17,6 +17,8 @@ WINDOWS = 4  # at the same time
 REFUSED = re.compile(r"(?:invalid params|unknown method|method not found|there is no (?:element|function|service)|not understood|missing field|not in this version)", re.I)
 # The page is there, but what it asks is not: that says nothing about the page.
 ABSENT = re.compile(r"socket_absent|surface_not_declared|does not run|is not running|no such service", re.I)
+# What the agents happ says of an agent in its list, not of its own service.
+OTHER = "It is not running on your Hero right now"
 
 
 class Router(http.client.HTTPConnection):
@@ -60,6 +62,13 @@ HAPPS = {
     "messages": ("hero_communicator", "hero_communicator/services/hero_communicator"),
     "notes": ("hero_communicator", "hero_communicator/services/hero_communicator"),
     "tasks": ("hero_communicator", "hero_communicator/services/hero_communicator"),
+    "base_builder": ("hero_builder", "hero_rust_builder/services/hero_builder"),
+    "acp_agents": ("hero_acp", "hero_acp/services/hero_acp"),
+    "indexer": ("hero_indexer", "hero_indexer/services/hero_indexer"),
+    "researcher": ("hero_researcher", "hero_researcher/services/hero_researcher"),
+    "system_sal": ("hero_system_sal", "hero_system_sal/services/hero_system_sal"),
+    "translate": ("hero_translate", "hero_translate/services/hero_translate"),
+    "voice": ("hero_voice", "hero_voice/services/hero_voice"),
 }
 
 
@@ -130,7 +139,7 @@ def visit(happ, page, query, a):
             if a.pictures: open(f"{a.pictures}/{name}_{page}.png", "wb").write(ui.picture("ui_screenshot"))
             if len(was.splitlines()) < 5: out.append("the page is empty")
             out += sorted({l.strip()[:220] for l in was.splitlines() if REFUSED.search(l)})
-            out += sorted({"SERVICE " + l.strip()[:220] for l in was.splitlines() if ABSENT.search(l)})
+            out += sorted({"SERVICE " + l.strip()[:220] for l in was.splitlines() if ABSENT.search(l) and OTHER not in l})
             found = ui("ui_check")
             if "no faults" not in found: out += [l[:150] for l in found.splitlines() if not hidden(l, was)]
         finally: ui("ui_stop", window=window)
