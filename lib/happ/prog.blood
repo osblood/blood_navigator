@@ -59,6 +59,8 @@ pub struct Decl {
     pub local: bool = false
     /// `rpc(service=, domain=, method=, params=TEXT)`: a call that is known only when it runs.
     pub raw: bool = false
+    /// `run flow(...)`: a flow of hero_reflex.
+    pub flow: u64 = 0
     pub line: u64 = 0
 }
 
@@ -100,7 +102,7 @@ pub struct Nd {
 }
 
 @derive(Copy, Eq)
-pub enum SK { Set, Toast, Call, Reload, Emit, Go, Back, Browse, Close, Copy, Save, Pick, If, Focus, Nop }
+pub enum SK { Set, Toast, Call, Reload, Emit, Go, Back, Browse, Launch, Web, Book, Close, Copy, Save, Pick, If, Focus, Nop }
 
 @derive(Copy)
 pub struct St {
@@ -126,7 +128,7 @@ pub struct Def {
     pub file: u64 = 0
 }
 
-pub struct File { pub name: str, pub imports: Vec<str> = [], pub exs: Span = Span {}, pub nodes: Span = Span {}, pub fns: Vec<u64> = [], pub defs: Vec<u64> = [] }
+pub struct File { pub name: str, pub imports: Vec<str> = [], pub uses: Vec<str> = [], pub exs: Span = Span {}, pub nodes: Span = Span {}, pub fns: Vec<u64> = [], pub defs: Vec<u64> = [] }
 
 @derive(Eq)
 pub struct Problem { pub file: str, pub line: u64, pub text: str }
@@ -188,7 +190,7 @@ pub enum F {
     None, Str, Size, Int, Double, Bool, Has, OrValue, HasValue, Value, Map, Filter, All, Exists, ExistsOne, SortBy, CountBy, Reduce, TransformList, TransformEntry
     Trim, Join, Contains, Lower, Upper, Substring, StartsWith, EndsWith, Split, Slice, Last, First, Matches, IndexOf, LastIndexOf, Replace, Flatten, Distinct
     Format, Sort, CharAt, Reverse, Merge, Keys, Sum, Greatest, Least, Round, Floor, Ceil, Abs, Range, Decode, Encode, B64Text, B64Of, Middle, End, Bind
-    Date, Days, Money, Compact, Ago, Bytes, Span, Lines, Moment, Millis, Count, CronError, CronWords, CronNext
+    Date, Days, Money, Compact, Ago, Bytes, Span, Lines, Moment, Millis, Count, CronError, CronWords, CronNext, Duration, Weekday, HtmlText, HtmlLinks
 }
 
 pub fn method_of(name: str) -> F {
@@ -198,7 +200,7 @@ pub fn method_of(name: str) -> F {
         "size" => .Size, "trim" => .Trim, "join" => .Join, "contains" => .Contains, "lowerAscii" => .Lower, "upperAscii" => .Upper, "substring" => .Substring
         "startsWith" => .StartsWith, "endsWith" => .EndsWith, "split" => .Split, "slice" => .Slice, "last" => .Last, "first" => .First, "matches" => .Matches
         "indexOf" => .IndexOf, "lastIndexOf" => .LastIndexOf, "replace" => .Replace, "flatten" => .Flatten, "distinct" => .Distinct, "format" => .Format
-        "sort" => .Sort, "charAt" => .CharAt, "reverse" => .Reverse, "merge" => .Merge, "keys" => .Keys, "sum" => .Sum, "lines" => .Lines, "getMilliseconds" => .Millis, "count" => .Count
+        "sort" => .Sort, "charAt" => .CharAt, "reverse" => .Reverse, "merge" => .Merge, "keys" => .Keys, "sum" => .Sum, "lines" => .Lines, "getMilliseconds" => .Millis, "getDayOfWeek" => .Weekday, "count" => .Count
         _ => .None
     }
 }
@@ -208,7 +210,7 @@ pub fn call_of(name: str) -> F {
         "string" => .Str, "size" => .Size, "int" => .Int, "uint" => .Int, "double" => .Double, "bool" => .Bool, "has" => .Has, "math.sum" => .Sum, "math.greatest" => .Greatest, "math.least" => .Least
         "math.round" => .Round, "math.floor" => .Floor, "math.ceil" => .Ceil, "math.abs" => .Abs, "lists.range" => .Range, "json.decode" => .Decode, "json.encode" => .Encode
         "base64.text" => .B64Text, "base64.of" => .B64Of, "text.middle" => .Middle, "text.end" => .End, "cel.bind" => .Bind
-        "date.nice" => .Date, "date.days" => .Days, "money" => .Money, "compact" => .Compact, "ago" => .Ago, "bytes" => .Bytes, "span" => .Span, "timestamp" => .Moment, "cron.error" => .CronError, "cron.words" => .CronWords, "cron.next" => .CronNext
+        "date.nice" => .Date, "date.days" => .Days, "money" => .Money, "compact" => .Compact, "ago" => .Ago, "bytes" => .Bytes, "span" => .Span, "timestamp" => .Moment, "duration" => .Duration, "html.text" => .HtmlText, "html.links" => .HtmlLinks, "cron.error" => .CronError, "cron.words" => .CronWords, "cron.next" => .CronNext
         _ => .None
     }
 }

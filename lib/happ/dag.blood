@@ -6,6 +6,8 @@ pub const DAG_H: f32 = 54.0
 priv const RANK_GAP: f32 = 72.0
 priv const ROW_GAP: f32 = 16.0
 priv const SMALLEST: f32 = 0.35
+/// Of a graph that was not touched yet: its words can still be read. What does not fit is dragged into sight.
+priv const READABLE: f32 = 0.55
 priv const LARGEST: f32 = 2.0
 
 /// Where each node lies, and how large the whole is.
@@ -84,7 +86,7 @@ priv fn dag(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
     let on = spot(ids, a.rt.text(i, "selected"))
     let focus = spot(ids, a.rt.text(i, "focus"))
     let m = a.rt.mem_of.lookup(key) ?? 0
-    let whole = std.f32.clamp(std.f32.min((w - 32.0) / p.w, (box_h - 32.0) / p.h), SMALLEST, 1.0)
+    let whole = std.f32.clamp(std.f32.min((w - 32.0) / p.w, (box_h - 32.0) / p.h), READABLE, 1.0)
     let sight = Sight { zoom: whole, x: p.w * 0.5, y: p.h * 0.5 }
     // One that is looked for is shown large enough to read, in the middle.
     if focus is .Some(f) { if whole < 0.8 { sight = Sight { zoom: 0.8, x: p.at[f].0 + DAG_W * 0.5, y: p.at[f].1 + DAG_H * 0.5 } } }
@@ -139,13 +141,13 @@ priv fn dag(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
             v.col("in", ui.Box { w: .Fixed((DAG_W - 4.0) * f), h: .Fill, pad: sides(9.0 * f, 4.0 * f), justify: .Center, gap: 2.0 * f }) { mut v =>
                 let font = ui.Font { size_pt: 13.0 * f, face: ui.FACE_MEDIUM, explicit_face: true }
                 let room = (DAG_W - 24.0) * f
-                hero.text(mut v, "l", fit(mut v, label, font, room), t, hero.Text { size: 13.0 * f, face: ui.FACE_MEDIUM })
-                v.row("u", ui.Box { gap: 6.0 * f, align: .Center }) { mut v =>
+                if 13.0 * f >= 6.0 { hero.text(mut v, "l", fit(mut v, label, font, room), t, hero.Text { size: 13.0 * f, face: ui.FACE_MEDIUM }) }
+                if 11.5 * f >= 6.0 { v.row("u", ui.Box { gap: 6.0 * f, align: .Center }) { mut v =>
                     let small = ui.Font { size_pt: 11.5 * f, face: ui.FACE_MEDIUM, explicit_face: true }
                     if state != "" { hero.text(mut v, "state", fit(mut v, state, small, room), t, hero.Text { size: 11.5 * f, face: ui.FACE_MEDIUM, color: .Some(if c == .Default { t.muted } else { t.soft_foreground(c) }) }) }
                     let left = room - (if state == "" { 0.0 } else { v.measure_text(state, small) + 8.0 * f })
                     if sub != "" && left > 20.0 * f { hero.text(mut v, "sub", fit(mut v, sub, ui.Font { size_pt: 11.5 * f, explicit_face: true }, left), t, hero.Text { size: 11.5 * f, muted: true }) }
-                }
+                } }
             }
         }
         v.on_click(.Say { act, text: ids[j].clone() })

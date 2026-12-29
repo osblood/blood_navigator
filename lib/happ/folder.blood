@@ -23,7 +23,7 @@ pub fn open_texts(texts: Vec<Text>) -> Folder {
     let about = About {}
     for x in texts { if x.path == "happ.otoml" { about = About.read(x.text) } }
     let p = Prog.new()
-    p.read("kit", KIT)
+    p.read("kit", "$KIT$KIT_MORE")
     for part in ["widgets/", "views/"] {
         let mine = [x.clone() for x in texts if x.path.starts_with(part) && x.path.ends_with(".hview")]
         mine.sort_by() { a, b => std.text.cmp(a.path, b.path) }

@@ -9,6 +9,23 @@ priv enum Came { Reply { id: u64, body: std.Result<str, str> }, Open { id: u64 }
 priv const CALLERS: u64 = 6
 priv const FOLLOWERS: u64 = 8
 
+/// The service that a happ belongs to: `hero_proc` of `hero_proc/proc` and of `.../services/hero_proc/happs2/proc`.
+pub fn carrier(dir: str) -> str {
+    let parts = [p.clone() for p in dir.split("/") if p != ""]
+    if parts.len() == 2 && of_program(dir) is .Some((service, _)) { return service }
+    if parts.len() >= 3 && parts[parts.len() - 2].starts_with("happs") { parts[parts.len() - 3].clone() } else { "" }
+}
+
+/// Opens the happ with this id in a window of its own: `hero.files/?file=a`, `hero.router/ai_models`.
+priv fn open_other(address: str, socket: str, at: Places, dark: bool) -> str needs { std.sys.Net, std.sys.Process } {
+    let cut = address.find("/") ?? address.len()
+    let id: str = address[0..cut].clone()
+    let page: str = if cut < address.len() { address[cut + 1..address.len()].clone() } else { "" }
+    let offers = match ask_offers(socket) { .Ok(all) => all, .Err(why) => return why }
+    for o in offers { if o.happ.id == id || o.happ.name == id { return launch_happ("${o.service}/${o.happ.name}", at, dark, if page.starts_with("?") { "main$page" } else { page }) } }
+    "No running program carries $id for this Navigator"
+}
+
 /// The folder of a happ, when that is what `--app` names.
 pub fn is_happ(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("$path/happ.otoml") catch { std.sys.IoError { .. } => false } }
 
@@ -39,6 +56,8 @@ pub fn run_happ(dir: str, address: str, dark: bool, watch: std.sys.SignalWatcher
     let home = std.sys.Env.var("HOME") ?? "."
     let app = happ.App.new(move folder, address, millis(), dark)
     app.rt.offset = ahead_of_utc()
+    app.rt.service = carrier(dir)
+    let at = places()
     let jobs = std.sync.Channel.unbounded<Job>()
     let follows = std.sync.Channel.unbounded<Job>()
     let news = std.sync.Channel.unbounded<Came>()
@@ -57,7 +76,10 @@ pub fn run_happ(dir: str, address: str, dark: bool, watch: std.sys.SignalWatcher
                 while news.try_recv() is .Ok(c) { heard = true; take(mut a, c) }
                 let changed = a.tick(millis())
                 if heard && a.rt.dirty { a.renew(); changed = true }
-                for w in move std.mem.take(mut a.rt.want) { if !send(w, jobs, follows, left) { machine(w, home, mut a) } }
+                for w in move std.mem.take(mut a.rt.want) {
+                    if w is .Launch { address } { a.rt.notify(open_other(address, socket, at, a.rt.dark), "info") }
+                    else if !send(w, jobs, follows, left) { machine(w, home, mut a) }
+                }
                 ui_debug.Turn { changed: changed || heard }
             })
         left.with { mut l => l.push(0) }
@@ -168,6 +190,27 @@ pub fn happ_from_args(args: [str]) -> Option<u8> needs { ui.WindowHost, std.sys.
     let code = run_happ(dir, after(args, "--page") ?? "", !has_flag(args, "--light"), watch)
     std.sys.Signals.close(move watch) ?? ()
     .Some(code)
+}
+
+priv fn say_line(s: str) needs { std.sys.Stdio } { let _ = write_cli_line(s) }
+
+/// `hnav --check FOLDER...`: reads happs without a window, and says what is wrong in them: `file:line what`.
+pub fn check_from_args(args: [str]) -> Option<u8> needs { std.sys.Fs, std.sys.Stdio } {
+    let at: u64 = 0
+    while at < args.len() && args[at] != "--check" { at += 1 }
+    if at >= args.len() { return .None }
+    if at + 1 == args.len() { std.sys.Stdio.eprintln("hnav --check FOLDER...: the folder of a happ, with happ.otoml in it"); return .Some(2) }
+    let bad: u64 = 0
+    for dir in args[at + 1..args.len()] {
+        let f = happ.open_folder(dir) catch {
+            std.sys.IoError { path, .. } => { say_line("$dir: cannot read $path"); bad += 1; continue }
+            std.Malformed { .. } => { say_line("$dir: a file in it is not text"); bad += 1; continue }
+        }
+        for x in f.prog.problems { say_line("$dir/${x.file}.hview:${x.line} ${x.text}") }
+        bad += f.prog.problems.len()
+        if f.prog.problems.len() == 0 { say_line("ok: $dir") }
+    }
+    .Some(if bad > 0 { 1 } else { 0 })
 }
 
 priv fn after(args: [str], name: str) -> Option<str> { for i in 0..args.len() { if args[i] == name && i + 1 < args.len() { return .Some(args[i + 1].clone()) } }; .None }

@@ -555,3 +555,110 @@ test "ticked rows are written, told and can be used" {
     assert rt.shown().ends_with("|sel=a,c told=3")
     assert rt.shown().contains("bulk a+c")
 }
+
+test "times and durations" {
+    for (e, want) in [
+        ("timestamp('2026-12-29T10:00:00Z') + duration('24h')", "2026-12-30T10:00:00Z"), ("timestamp('2027-01-01T00:30:00Z') - duration('1h')", "2026-12-31T23:30:00Z")
+        ("timestamp('2026-12-29T00:00:00Z').getDayOfWeek()", "2"), ("timestamp('1970-01-04T00:00:00Z').getDayOfWeek()", "0"), ("[].first().orValue(7u) + 1", "8")
+    ] {
+        let got = value(e)
+        assert "$e: $got" == "$e: $want"
+    }
+    assert seconds_of("1h30m") == 5400 && seconds_of("-24h") == -86400 && seconds_of("2500ms") == 2
+}
+
+test "HTML as text" {
+    assert html_text("<html><head><title>no</title></head><body><h1>Hello &amp; you</h1><p>one<br>two</p><script>if (a < b) {}</script><ul><li>x</li><li>y</li></ul></body>") == "# Hello & you\n\none\ntwo\n\n- x\n- y"
+    assert html_text("5 < 6 &#8217;s <b>bold") == "5 < 6 ’s bold"
+    assert html_text("<script>never closed") == ""
+    let l = html_links("<a href='https://a.b/?x=1&amp;y=2'>A <b>b</b></a><a href=\"javascript:x()\">no</a><a href=mailto:a@b.c></a>")
+    assert l == [("https://a.b/?x=1&y=2", "A b"), ("mailto:a@b.c", "mailto:a@b.c")]
+}
+
+test "HTML that is broken in any way ends" (seed: u64) {
+    let rnd = seed | 1
+    for _ in 0..200 {
+        let s = ""
+        for i in 0..40 { rnd = mix(rnd, i); s.push(["<", ">", "</", "a", " href=", "\"", "'", "&", ";", "#x", "é", "<!--", "script", "<a", "</a", "http://", "li"][rnd % 17]) }
+        let _ = html_text(s)
+        let _ = html_links(s)
+    }
+}
+
+test "a block hands its item over, and one that is missing is no fault" {
+    let rt = started("""
+    component Two(all: [{id?: string}])
+        for x in all key x.id
+            slot item (x)
+        empty
+            slot empty
+    view main "T"
+    Two [{id="a"}, {id="a"}, {id="b"}]
+        item p
+            Text ("got " + p.id)
+        empty
+            Text "none"
+    """)
+    assert rt.troubles() == ""
+    assert rt.shown() == "got a|got a|got b"
+    for i in 1..rt.nodes.len() { for j in 1..i { assert rt.nodes[i].key != rt.nodes[j].key } }
+}
+
+test "a condition with lines under it, other happs and addresses" {
+    let rt = started("""
+    view main "T"
+    state n: int = 0
+    action browse(x: int) = local
+        do
+            set n = x
+    Text string(n)
+    Button "go"
+        on click
+            if n == 0:
+                set n = 5
+                launch "hero.files/?file=a"
+                open_browser "https://a.b"
+                open_browser "hero://settings"
+    Button "call"
+        on click: browse(x=9)
+    """)
+    assert rt.troubles() == ""
+    assert rt.press("go")
+    assert rt.shown().starts_with("5|")
+    assert rt.want.contains(.Launch { address: "hero.files/?file=a" }) && rt.want.contains(.Open { address: "https://a.b" })
+    assert rt.notices.len() == 1
+    assert rt.press("call")
+    assert rt.shown().starts_with("9|")
+}
+
+test "a flow is found, started, followed and read" {
+    let rt = started("""
+    view main "T"
+    state got: string = ""
+    action sum = run add_up(a=1)
+        on ok: set got = string(result.total)
+        on err: set got = err.message
+    Text got
+    Text sum.run
+    Button "go"
+        on click: sum()
+    """)
+    assert rt.troubles() == ""
+    rt.service = "test_service"
+    assert rt.press("go")
+    // Not imported in hero_reflex: the service of the happ carries it.
+    assert rt.answer("flow_find", "{\"result\":[]}")
+    assert rt.asked().contains("test_service/flows/add_up") && rt.asked().contains("\\\"a\\\":1")
+    assert rt.answer("run_flow", "{\"result\":{\"started\":true,\"run_sid\":\"r1\"}}")
+    assert rt.shown().contains("r1")
+    let _ = rt.tick(rt.now + 400)
+    assert rt.answer("run_inspect", "{\"result\":{\"run\":{\"status\":\"running\"}}}")
+    let _ = rt.tick(rt.now + 600)
+    assert rt.answer("run_inspect", "{\"result\":{\"run\":{\"status\":\"succeeded\",\"outputs\":{\"ref\":\"o1\"}}}}")
+    assert rt.answer("run_payload", "{\"result\":{\"data\":\"{\\\"total\\\":42}\",\"eof\":true}}")
+    assert rt.shown().contains("42")
+    assert rt.press("go")
+    assert rt.answer("flow_find", "{\"result\":[\"f1\"]}")
+    assert rt.answer("run_flow", "{\"result\":{\"started\":false,\"errors\":[\"no such input\"]}}")
+    assert rt.shown().contains("no such input")
+}

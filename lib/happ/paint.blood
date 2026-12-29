@@ -224,22 +224,57 @@ priv fn shared(a: App, n: Vec<f32>, i: u64, w: f32) -> Vec<Vec<(u64, f32)>> {
     let lines: Vec<Vec<(u64, f32)>> = []
     let line: Vec<(u64, f32)> = []
     let used: f32 = 0.0
+    let wraps = k.wrap || only_buttons(a, n, i) > w + 0.5
+    let floor: Vec<f32> = []
+    let floors: Vec<Vec<f32>> = []
     let c = a.rt.nodes[i].first
     while c > 0 {
         let q = a.looks[c]
         let at = c
         c = a.rt.nodes[c].next
         if q.hidden { continue }
-        let x = if q.share > 0.0 { w * q.share } else if stretches(a, at) { std.f32.min(std.f32.max(q.min_w, q.w), w) } else { std.f32.min(n[at], if k.wrap { w } else { 100000.0 }) }
-        let least = if !stretches(a, at) || a.rt.nodes[at].el == .Spacer { x } else { match a.rt.nodes[at].el { .Column | .Grid | .Table | .Log | .Dag => std.f32.max(x, std.f32.clamp(n[at], 120.0, 260.0)), _ => std.f32.max(x, 120.0) } }
+        let x = if q.share > 0.0 { w * q.share } else if stretches(a, at) { std.f32.min(std.f32.max(q.min_w, q.w), w) } else { std.f32.min(n[at], if wraps { w } else { 100000.0 }) }
+        let least = if !stretches(a, at) || a.rt.nodes[at].el == .Spacer { x } else { match a.rt.nodes[at].el { .Column | .Grid | .Table | .Log | .Dag => std.f32.max(x, std.f32.min(w, std.f32.clamp(n[at], 120.0, if holds_choices(a, at) { 600.0 } else { 260.0 }))), _ => std.f32.max(x, 120.0) } }
         let gap = if line.len() > 0 { k.gap } else { 0.0 }
-        if k.wrap && line.len() > 0 && used + gap + least > w + 0.5 { lines.push(std.mem.replace(mut line, [])); used = 0.0; gap = 0.0 }
+        if wraps && line.len() > 0 && used + gap + least > w + 0.5 { lines.push(std.mem.replace(mut line, [])); floors.push(std.mem.replace(mut floor, [])); used = 0.0; gap = 0.0 }
         line.push((at, x))
-        used += gap + x
+        floor.push(least)
+        used += gap + (if wraps { least } else { x })
     }
-    if line.len() > 0 { lines.push(move line) }
-    for l in 0..lines.len() { even(a, n, lines[l].len(), k.gap, w, mut lines[l]) }
+    if line.len() > 0 { lines.push(move line); floors.push(move floor) }
+    for l in 0..lines.len() {
+        even(a, n, lines[l].len(), k.gap, w, mut lines[l])
+        if wraps { lift(floors[l], mut lines[l]) }
+    }
     move lines
+}
+
+/// How wide the buttons of a row with nothing else in it are: they come under each other before they are cut. 0: there is something else.
+priv fn only_buttons(a: App, n: Vec<f32>, i: u64) -> f32 {
+    let (sum, count): (f32, u64) = (0.0, 0)
+    let c = a.rt.nodes[i].first
+    while c > 0 {
+        if !a.looks[c].hidden { if a.rt.nodes[c].el != .Button { return 0.0 }; sum += n[c] + (if count > 0 { a.looks[i].gap } else { 0.0 }); count += 1 }
+        c = a.rt.nodes[c].next
+    }
+    if count > 1 { sum } else { 0.0 }
+}
+
+/// A field around choices beside each other: these cannot be made narrower.
+priv fn holds_choices(a: App, i: u64) -> bool {
+    let c = a.rt.nodes[i].first
+    while c > 0 { if a.rt.nodes[c].el == .Segmented || a.rt.nodes[c].el == .Column && holds_choices(a, c) { return true }; c = a.rt.nodes[c].next }
+    false
+}
+
+/// Nothing gets less than it needs, as long as another has more than that.
+priv fn lift(floor: Vec<f32>, mut line: Vec<(u64, f32)>) {
+    let (short, spare): (f32, f32) = (0.0, 0.0)
+    for j in 0..line.len() { let (_, x) = line[j]; if x < floor[j] { short += floor[j] - x } else { spare += x - floor[j] } }
+    if short < 0.5 || spare < 0.5 { return }
+    let part = std.f32.min(1.0, short / spare)
+    let given = std.f32.min(1.0, spare / short)
+    for j in 0..line.len() { let (c, x) = line[j]; line[j] = (c, if x < floor[j] { x + (floor[j] - x) * given } else { x - (x - floor[j]) * part }) }
 }
 
 /// Gives what is left to those that stretch, or takes what is too much from those that can be shorter.
@@ -500,7 +535,7 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
             if x.key != node.key { continue }
             let act = change_of(a, i)
             let hint = a.rt.text(i, "placeholder")
-            let label = if hint == "" { name_of(a, i, "Choose") } else { hint }
+            let label = fit(mut v, if hint == "" { name_of(a, i, "Choose") } else { hint }, ui.Font { size_pt: 14.0, explicit_face: true }, std.f32.max(40.0, w - 48.0))
             if truthy(a.rt.get(i, "find")) { hero.combo_box(mut v, key, label, x.state, t, hero.Picker { width: w, disabled: k.disabled }) { move event => .Pick { key: node.key, act, event: move event } } }
             else { hero.select(mut v, key, label, x.state, t, hero.Picker { width: w, disabled: k.disabled, rows: 8 }) { move event => .Pick { key: node.key, act, event: move event } } }
         }
@@ -579,7 +614,8 @@ priv fn boxed(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Ms
 }
 
 /// The words beside a switch or a box to tick.
-priv fn word_beside(a: App, i: u64) -> str { let s = a.rt.text(i, "pos"); if s == "" { a.rt.text(i, "label") } else { s } }
+/// `Checkbox "" label="Select x"` stands alone: the label is for who cannot see it.
+priv fn word_beside(a: App, i: u64) -> str { let s = a.rt.text(i, "pos"); if s == "" && a.rt.get(i, "pos") is .Nil { a.rt.text(i, "label") } else { s } }
 
 priv fn hint_of(a: App, i: u64) -> str { a.rt.text(i, "placeholder") }
 

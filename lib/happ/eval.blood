@@ -59,7 +59,7 @@ pub fn Rt.field(mut rt: Rt, v: Val, name: u64) -> Val {
     match v {
         .Rec(_) => rt.h.field(v, name)
         .Query(q) => if name == nm.value { rt.queries[q].value } else if name == nm.error { rt.queries[q].error } else if name == nm.loading { .Bool(rt.queries[q].loading) } else { .Nil }
-        .Action(a) => if name == nm.running { .Bool(rt.doings[a].running) } else if name == nm.result { rt.doings[a].result } else if name == nm.error { rt.doings[a].error } else if name == nm.started { .Int(rt.doings[a].started) } else { .Nil }
+        .Action(a) => if name == nm.running { .Bool(rt.doings[a].running) } else if name == nm.result { rt.doings[a].result } else if name == nm.error { rt.doings[a].error } else if name == nm.started { .Int(rt.doings[a].started) } else if name == nm.run { let s = rt.doings[a].run.clone(); rt.str(s) } else { .Nil }
         .Stream(s) => if name == nm.items { rt.follows[s].list } else if name == nm.open { .Bool(rt.follows[s].open) } else if name == nm.done { .Bool(rt.follows[s].done) } else if name == nm.received { .Int(rt.follows[s].received) } else if name == nm.error { rt.follows[s].error } else { .Nil }
         _ => .Nil
     }
@@ -139,6 +139,13 @@ priv fn Rt.binary(mut rt: Rt, op: Op, a: u64, b: u64, env: u64) -> Val {
     if op == .And { return if truthy(x) { .Bool(truthy(rt.ev(b, env))) } else { .Bool(false) } }
     if op == .Or { return if truthy(x) { .Bool(true) } else { .Bool(truthy(rt.ev(b, env))) } }
     let y = rt.ev(b, env)
+    // A time and a duration give a time.
+    if op == .Add || op == .Sub {
+        if x is .Str(_) && y is .Rec(_) {
+            let k = rt.p.syms.id("seconds")
+            if rt.h.has(y, k) { let n = int(rt.h.field(y, k)); let t = moment(rt.show(x)); return rt.str(stamp(if op == .Add { t + n } else { t - n })) }
+        }
+    }
     match op {
         .Eq => .Bool(rt.h.same(x, y))
         .Ne => .Bool(!rt.h.same(x, y))
@@ -234,6 +241,8 @@ priv fn Rt.method(mut rt: Rt, v: Val, f: F, args: Span, env: u64) -> Val {
     let s = rt.show(v)
     match f {
         .Trim => rt.h.str(s.trim())
+        // 0 is Sunday; day 0 was a Thursday.
+        .Weekday => .Int((moment(s) / 86400 + 4) % 7)
         .Lower => rt.h.str(std.text.lower(s))
         .Upper => rt.h.str(std.text.upper(s))
         .Contains => .Bool(s.contains(rt.arg_text(args, 0, env)))
@@ -445,6 +454,14 @@ priv fn Rt.call(mut rt: Rt, f: F, args: Span, env: u64) -> Val {
         .Size => .Int(rt.h.len(a).to_i64())
         .Moment => { let t = if a is .Str(_) { moment(rt.show(a)) } else { int(a) }; let s = stamp(t); rt.h.str(s) }
         .Millis => .Int(rt.now % 1000)
+        // Added to a time or taken from it.
+        .Duration => { let n = seconds_of(rt.show(a)); rt.h.rec([rt.pair("seconds", .Int(n))]) }
+        .HtmlText => { let s = rt.show(a); rt.h.str(html_text(s)) }
+        .HtmlLinks => {
+            let out: Vec<Val> = []
+            for (href, label) in html_links(rt.show(a)) { let h = rt.str(href); let l = rt.str(label); out.push(rt.h.rec([rt.pair("href", h), rt.pair("label", l)])) }
+            rt.h.list(out)
+        }
         .Int => if a is .Str(_) { let s = rt.show(a); if s.len() > 15 && s.contains("T") { return .Int(moment(s)) }; let i: Option<i64> = try std.text.parse_i64(s.trim()); if i is .Some(n) { .Int(n) } else { .Int(whole(std.num.parse_f64(s.trim()) ?? 0.0)) } } else { .Int(int(a)) }
         .Double => if a is .Str(_) { let s = rt.show(a); .Num(std.num.parse_f64(s.trim()) ?? 0.0) } else { .Num(num(a)) }
         .Bool => .Bool(truthy(a) || rt.h.s(a) == "true")

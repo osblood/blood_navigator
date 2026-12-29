@@ -6,7 +6,7 @@ It only looks: nothing is pressed. A page fails when the happ has a problem, a c
 
 FOLDER is the source of a happ, such as ../hero_db/services/hero_db/happs2/db.
 """
-import argparse, http.client, json, os, re, socket, sys, time
+import argparse, http.client, json, os, re, socket, sys, time, zlib
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -14,7 +14,9 @@ sys.path.insert(0, (os.environ.get("BLOOD_LIB") or os.path.expanduser("~/hero/co
 from blood_ui import Ui
 
 WINDOWS = 4  # at the same time
-REFUSED = re.compile(r"(?:invalid params|unknown method|method not found|there is no (?:element|function|service)|not understood|missing field)", re.I)
+REFUSED = re.compile(r"(?:invalid params|unknown method|method not found|there is no (?:element|function|service)|not understood|missing field|not in this version)", re.I)
+# The page is there, but what it asks is not: that says nothing about the page.
+ABSENT = re.compile(r"socket_absent|surface_not_declared|does not run|is not running|no such service", re.I)
 
 
 class Router(http.client.HTTPConnection):
@@ -78,7 +80,7 @@ def hidden(fault, elements):
     # The toolkit measures the word "following" 3 points too narrow, in its own chip too.
     if (w, h) == ("52", "14") and '"following"' in elements: return True
     for bx, by, bw, bh in re.findall(r"^\w+\s+button .*?  at (-?\d+),(-?\d+) size (\d+)x(\d+)$", elements, re.M):
-        if int(bw) <= 36 and int(bh) <= 36 and int(bx) <= x < int(bx) + int(bw) and int(by) == y: return True
+        if int(bw) <= 36 and int(bh) <= 36 and int(bx) <= x < int(bx) + int(bw) and int(by) <= y < int(by) + int(bh): return True
     return False
 
 
@@ -91,7 +93,7 @@ def pages(wanted):
 
 def visit(happ, page, query, a):
     name = "_".join(re.sub(r".*/(?=[^/]+/services/)", "", os.path.abspath(happ)).split("/")[::4]) if os.path.isdir(happ) else happ  # repo and happ
-    window = f"test_tour_{name}_{page}"
+    window = f"test_tour_{zlib.crc32(f'{name}_{page}'.encode()):08x}"  # a window has a short name
     out = []
     with Ui() as ui:
         try: ui("ui_start", window=window, command=[a.hnav, "--app", app(happ), "--page", page + (f"?{query}" if query else ""), "--debug", window])
@@ -107,6 +109,7 @@ def visit(happ, page, query, a):
             if a.pictures: open(f"{a.pictures}/{name}_{page}.png", "wb").write(ui.picture("ui_screenshot"))
             if len(was.splitlines()) < 5: out.append("the page is empty")
             out += sorted({l.strip()[:220] for l in was.splitlines() if REFUSED.search(l)})
+            out += sorted({"SERVICE " + l.strip()[:220] for l in was.splitlines() if ABSENT.search(l)})
             found = ui("ui_check")
             if "no faults" not in found: out += [l[:150] for l in found.splitlines() if not hidden(l, was)]
         finally: ui("ui_stop", window=window)

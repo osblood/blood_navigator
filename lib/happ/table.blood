@@ -159,12 +159,16 @@ pub fn Rt.table(mut rt: Rt, n: Nd, env: u64, inst: u64, up: u64, key: u64) {
     if ticks { let a = rt.act(mix(key, 45), .Own { what: .TickAll, key, arg: 0, next: 0 }); rt.props_add(head, "@all", .Action(a)) }
 
     let all: Vec<str> = []
+    let keys_seen: Map<u64, bool> = Map.new()
     for i in from..to {
         let r = rt.h.at(rows, shown[i])
         let e = rt.bind(env, n.var, .V { v: r })
         let id = if key_ex > 0 { rt.ev_text(key_ex, e) } else { std.text.show(shown[i]) }
         all.push(id.clone())
         let k = mix_text(key, id)
+        // Two rows with the same key are still two on the screen.
+        if keys_seen.contains(k) { k = mix(k, i + 1) }
+        keys_seen.insert(k, true)
         let idv = rt.str(id)
         let ps: Vec<Pair> = [rt.pair("id", idv), rt.pair("on", .Bool(picked != "" && picked == id)), rt.pair("ticked", .Bool(chosen.contains(id))), rt.pair("opened", .Bool(opened.contains(id)))]
         let pick = act_of(props, rt.p.syms.id("@select"))

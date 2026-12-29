@@ -54,6 +54,7 @@ pub fn Rt.expand(mut rt: Rt) {
     rt.overs.clear()
     rt.commands.clear()
     rt.clock = 0
+    rt.place_act = 0
     rt.ui = rt.about()
     rt.root_env = rt.bind(0, rt.names.ui, .V { v: rt.ui })
     let root = rt.add(0, .Stack, 0, 1, [])
@@ -94,7 +95,10 @@ priv fn Rt.about(mut rt: Rt) -> Val {
     let state = rt.str("ok")
     let form = rt.str("desktop")
     let view = rt.str(if rt.place.view < rt.p.defs.len() { rt.p.syms.names[rt.p.defs[rt.place.view].name] } else { "" })
-    rt.h.rec([rt.pair("now", .Int(s)), rt.pair("ms", .Int(rt.now)), rt.pair("width", .Int(rt.wide)), rt.pair("height", .Int(rt.tall)), rt.pair("form", form), rt.pair("name", node), rt.pair("listening", .Bool(false)), rt.pair("utc_offset", .Int(rt.offset)), rt.pair("today", today), rt.pair("date", date), rt.pair("node", node), rt.pair("node_state", state), rt.pair("embedded", .Bool(true)), rt.pair("dark", .Bool(rt.dark)), rt.pair("view", view), rt.pair("can", can), rt.pair("heroes", heroes)])
+    // Who answers, and the other apps: this window knows of none.
+    let brand = { let hero = rt.str("Hero"); rt.h.rec([rt.pair("name", hero), rt.pair("assistant_name", hero)]) }
+    let apps = rt.h.list([])
+    rt.h.rec([rt.pair("brand", brand), rt.pair("apps", apps), rt.pair("dock", apps), rt.pair("now", .Int(s)), rt.pair("ms", .Int(rt.now)), rt.pair("width", .Int(rt.wide)), rt.pair("height", .Int(rt.tall)), rt.pair("form", form), rt.pair("name", node), rt.pair("listening", .Bool(false)), rt.pair("utc_offset", .Int(rt.offset)), rt.pair("today", today), rt.pair("date", date), rt.pair("node", node), rt.pair("node_state", state), rt.pair("embedded", .Bool(true)), rt.pair("dark", .Bool(rt.dark)), rt.pair("view", view), rt.pair("can", can), rt.pair("heroes", heroes)])
 }
 
 /// The instance with this key, made when it is new.
@@ -234,11 +238,15 @@ priv fn Rt.one(mut rt: Rt, nd: u64, env: u64, inst: u64, up: u64, key: u64) {
             let max = if n.max > 0 { int(rt.ev(n.max, env)).to_u64() } else { 2000 }
             let p = rt.h.span(list)
             let many = if list is .List(_) { std.num.min(p.n, max) } else { 0 }
+            let seen: Map<u64, bool> = Map.new()
             for i in 0..many {
                 let x = rt.h.at(list, i)
                 let e = rt.bind(env, n.var, .V { v: x })
                 if n.index > 0 { e = rt.bind(e, n.index, .V { v: .Int(i.to_i64()) }) }
                 let k = if n.key > 0 { mix_text(key, rt.ev_text(n.key, e)) } else { mix(key, i) }
+                // Two with the same key are still two.
+                if seen.contains(k) { k = mix(k, i + 1) }
+                seen.insert(k, true)
                 rt.kids(n.kids, e, inst, up, k, false)
             }
             if many == 0 { rt.kids(n.none, env, inst, up, key, false) }
@@ -246,7 +254,11 @@ priv fn Rt.one(mut rt: Rt, nd: u64, env: u64, inst: u64, up: u64, key: u64) {
         .Match => rt.matching(n, env, inst, up, key)
         .Hole => {
             let at = rt.find(env, n.name)
-            if at > 0 && rt.env[at].slot is .Fill { kids, env: outer, inst: owner, .. } { rt.kids(kids, outer, owner, up, mix(key, n.name), true) }
+            if at > 0 && rt.env[at].slot is .Fill { kids, env: outer, inst: owner, var } {
+                // `slot detail (x)`: the block of the caller names it, `detail p`.
+                let e = if n.pos > 0 && var > 0 { let v = rt.ev(n.pos, env); rt.bind(outer, var, .V { v }) } else { outer }
+                rt.kids(kids, e, owner, up, mix(key, n.name), true)
+            }
         }
         .Arm => {
             let f = rt.p.nodes[nd].line
@@ -369,18 +381,32 @@ priv fn Rt.component(mut rt: Rt, n: Nd, env: u64, inst: u64, up: u64, key: u64) 
             }
         }
     }
+    let away = false
+    if rt.place_act > 0 && rt.p.syms.names[d.name] == "NavItem" {
+        for j in n.props.at..n.props.at + n.props.n { if rt.p.syms.names[rt.p.props[j].name] == "on" { away = !truthy(rt.ev(rt.p.props[j].ex, env)) } }
+    }
     for j in n.ons.at..n.ons.at + n.ons.n {
         let o = rt.p.ons[j]
         let act = rt.act(mix(rt.insts[i].key, o.name), .Block { block: o.block, env, inst, names: rt.p.event(d, o.name) })
+        // Another place in the side bar: the window around hears of it first.
+        let act = if away && rt.p.syms.names[o.name] == "click" { rt.act(mix(act, 77), .Two { a: rt.place_act, b: act }) } else { act }
         inner = rt.bind(inner, rt.mark(o.name), .On { act })
     }
     inner = rt.bind(inner, rt.names.slot, .Fill { kids: n.kids, env, inst, var: 0 })
     for j in n.kids.at..n.kids.at + n.kids.n {
         let a = rt.p.nodes[rt.p.kids[j]]
-        if a.kind == .Arm { inner = rt.bind(inner, a.name, .Fill { kids: a.kids, env, inst, var: a.var }) }
+        if a.kind != .Arm { continue }
+        // `item p` and `slot item` are the same block.
+        let word = rt.p.syms.names[a.name].clone()
+        let name = if word == "slot" || word.starts_with("slot ") { a.name } else { rt.p.syms.id("slot $word") }
+        inner = rt.bind(inner, name, .Fill { kids: a.kids, env, inst, var: a.var })
     }
+    let around = rt.place_act
+    let place = rt.find(inner, rt.p.syms.id("@place"))
+    if place > 0 && rt.env[place].slot is .On { act } { rt.place_act = act }
     let e = rt.enter(i, inner, true)
     rt.kids(d.root, e, i, up, rt.insts[i].key, false)
+    rt.place_act = around
 }
 
 priv fn Prog.has_param(p: Prog, d: Def, name: u64) -> bool { for k in 0..d.params.n { if p.params[d.params.at + k].name == name { return true } }; false }
@@ -593,6 +619,8 @@ priv fn Rt.aim(mut rt: Rt, q: u64, d: Decl, env: u64) {
 /// `service.domain.method` and its parameters, in one text: two that are the same are asked once.
 priv fn Rt.call_text(mut rt: Rt, d: Decl, env: u64) -> str {
     let params = rt.ev(rt.args_ex(d), env)
+    // `rpc(service=, domain=, method=)`: which one is known only now.
+    if d.raw { let text = rt.word_of(params, "params"); return "${rt.word_of(params, "service")}\t${rt.word_of(params, "domain")}\t${rt.word_of(params, "method")}\t${if text == "" { "{}" } else { text }}" }
     "${rt.p.syms.names[d.svc]}\t${rt.p.syms.names[d.dom]}\t${rt.p.syms.names[d.method]}\t${rt.h.json(rt.p.syms, params)}"
 }
 
@@ -658,7 +686,7 @@ pub fn Rt.reply(mut rt: Rt, id: u64, body: std.Result<str, str>) {
         }
     }
     rt.dirty = true
-    if action is .Some(d) { rt.finished(d, result, error); return }
+    if action is .Some(d) { if rt.doings[d].step > 0u8 { rt.flow_step(d, result, error) } else { rt.finished(d, result, error) }; return }
     // An answer without content is still an answer.
     if is_nil(error) && is_nil(result) { result = .Bool(true) }
     if is_nil(error) { if rt.cache.len() > 300 { rt.cache.clear() }; rt.cache.insert(call.clone(), result) }
@@ -724,6 +752,15 @@ priv fn Rt.perform(mut rt: Rt, a: u64, args: Vec<Val>) {
     rt.doings[a].args = args.clone()
     rt.doings[a].error = .Nil
     rt.epoch += 1
+    if d.flow > 0 {
+        let v = rt.ev(rt.args_ex(d), env)
+        rt.doings[a].inputs = rt.h.json(rt.p.syms, v)
+        rt.doings[a].run = ""
+        rt.doings[a].tries = 0
+        rt.doings[a].step = 1u8
+        rt.send("hero_reflex\tdefine\tflow_find\t{\"params\":{\"name\":{\"op\":\"eq\",\"value\":${std.json.encode(rt.p.syms.names[d.flow])}}}}", .Some(a))
+        return
+    }
     if !d.raw { let call = rt.call_text(d, env); rt.send(call, .Some(a)); return }
     // The parameters are a text that somebody wrote: it is read before anything is sent.
     let q = rt.ev(rt.args_ex(d), env)
@@ -735,6 +772,70 @@ priv fn Rt.perform(mut rt: Rt, a: u64, args: Vec<Val>) {
     if v is .Some(x) { let json = rt.h.json(rt.p.syms, x); rt.send("$svc\t$dom\t$method\t$json", .Some(a)) }
     else { let e = rt.error(-32700, "The params are not JSON: look near line ${line_of_fault(text)}"); rt.finished(a, .Nil, e) }
 }
+
+/// A flow of hero_reflex is found by its name, started, followed until it ends, and then its outputs are read.
+priv fn Rt.flow_step(mut rt: Rt, a: u64, result: Val, error: Val) {
+    if !rt.doings[a].live { return }
+    let run = rt.doings[a].run.clone()
+    match rt.doings[a].step {
+        1u8 => {
+            let sid = if is_nil(error) { rt.show(rt.h.at(result, 0)) } else { "" }
+            // Not imported: a running service carries it.
+            if sid == "" {
+                if rt.service == "" { let e = if is_nil(error) { rt.error(-32000, "hero_reflex has no flow ${rt.p.syms.names[rt.p.decls[rt.doings[a].decl].flow]}") } else { error }; rt.flow_over(a, .Nil, e); return }
+                sid = "${rt.service}/flows/${rt.p.syms.names[rt.p.decls[rt.doings[a].decl].flow]}"
+            }
+            rt.doings[a].step = 2u8
+            rt.send("hero_reflex\trun\trun_flow\t{\"req\":{\"flow_sid\":${std.json.encode(sid)},\"inputs\":${std.json.encode(rt.doings[a].inputs)},\"label\":\"view\"}}", .Some(a))
+        }
+        2u8 => {
+            if !is_nil(error) { rt.flow_over(a, .Nil, error); return }
+            let sid = rt.word_of(result, "run_sid")
+            if sid == "" {
+                let k = rt.p.syms.id("errors")
+                let why = rt.show(rt.h.at(rt.h.field(result, k), 0))
+                let e = rt.error(-32000, if why == "" { "The flow did not start" } else { "The flow did not start: $why" })
+                rt.flow_over(a, .Nil, e)
+                return
+            }
+            rt.doings[a].run = sid
+            rt.doings[a].step = 3u8
+            rt.doings[a].next = rt.now + 300
+            rt.epoch += 1
+        }
+        3u8 => {
+            if !is_nil(error) {
+                // That it could not be asked says nothing of the run.
+                rt.doings[a].tries += 1
+                if rt.doings[a].tries > 20 { rt.flow_over(a, .Nil, error) } else { rt.doings[a].next = rt.now + 1500 }
+                return
+            }
+            rt.doings[a].tries = 0
+            let r = rt.h.field(result, rt.names.run)
+            let status = rt.word_of(r, "status")
+            if status == "succeeded" {
+                let outputs = rt.p.syms.id("outputs")
+                let ref = rt.word_of(rt.h.field(r, outputs), "ref")
+                if ref == "" { let none = rt.h.rec([]); rt.flow_over(a, none, .Nil); return }
+                rt.doings[a].step = 4u8
+                rt.send("hero_reflex\trun\trun_payload\t{\"req\":{\"run_sid\":${std.json.encode(run)},\"ref\":${std.json.encode(ref)},\"offset\":0,\"limit\":1048576}}", .Some(a))
+            } else if status == "failed" || status == "cancelled" || status == "unknown" || status == "timeout" {
+                let step = rt.word_of(r, "failed_step")
+                let why = rt.word_of(rt.h.field(r, rt.names.error), "message")
+                let e = rt.error(-32000, "The flow ended $status${if step == "" { "" } else { " at step $step" }}${if why == "" { "" } else { ": $why" }}")
+                rt.flow_over(a, .Nil, e)
+            } else { rt.doings[a].next = rt.now + 500 }
+        }
+        _ => {
+            if !is_nil(error) { rt.flow_over(a, .Nil, error); return }
+            let data = rt.word_of(result, "data").clone()
+            let v = rt.h.parse(mut rt.p.syms, data)
+            if v is .Some(x) { rt.flow_over(a, x, .Nil) } else { let e = rt.error(-32700, "What the flow gave could not be read"); rt.flow_over(a, .Nil, e) }
+        }
+    }
+}
+
+priv fn Rt.flow_over(mut rt: Rt, a: u64, result: Val, error: Val) { rt.doings[a].step = 0u8; rt.doings[a].next = 0; rt.finished(a, result, error) }
 
 priv fn Rt.finished(mut rt: Rt, a: u64, result: Val, error: Val) {
     if !rt.doings[a].live { return }
@@ -759,6 +860,8 @@ priv fn Rt.finished(mut rt: Rt, a: u64, result: Val, error: Val) {
 pub fn Rt.notify(mut rt: Rt, text: str, tone: str) {
     let id = rt.id()
     let bad = tone == "danger" || tone == "error"
+    // What is there already is not said twice.
+    for i in 0..rt.notices.len() { if rt.notices[i].text == text && rt.notices[i].env.is_empty() { rt.notices[i].until = if bad { 0 } else { rt.now + 5000 }; return } }
     rt.notices.push(Notice { id, text: text.clone(), tone: tone.clone(), until: if bad { 0 } else { rt.now + 5000 } })
     while rt.notices.len() > 3 { let _ = try rt.notices.remove(0) }
     rt.dirty = true
@@ -847,6 +950,13 @@ priv fn Rt.statement(mut rt: Rt, id: u64, env: u64) {
         }
         .Back => rt.go_back()
         .Browse => { let a = rt.ev_text(s.ex, env); rt.browse(a) }
+        .Launch => { let a = rt.ev_text(s.ex, env); rt.want.push(.Launch { address: a }) }
+        .Web => {
+            let a = if s.ex > 0 { rt.ev_text(s.ex, env) } else { "" }
+            // `hero://` names a screen of Hero Navigator itself.
+            if a.starts_with("https://") || a.starts_with("http://") { rt.want.push(.Open { address: a }) } else { rt.notify("This opens in Hero Navigator only", "warning") }
+        }
+        .Book => rt.notify("Open Books in the Blood Navigator to read this", "info")
         .Copy => { let t = rt.ev_text(s.ex, env); rt.want.push(.Copy { text: t }) }
         .Save => {
             let v = rt.ev(s.ex, env)
@@ -991,6 +1101,11 @@ pub fn Rt.tick(mut rt: Rt, now: i64) -> bool {
         }
     }
     rt.watch_streams()
+    for a in 0..rt.doings.len() {
+        if !rt.doings[a].live || rt.doings[a].step != 3u8 || rt.doings[a].next == 0 || rt.doings[a].next > now { continue }
+        rt.doings[a].next = 0
+        rt.send("hero_reflex\trun\trun_inspect\t{\"run_sid\":${std.json.encode(rt.doings[a].run)}}", .Some(a))
+    }
     let i: u64 = 0
     while i < rt.notices.len() { if rt.notices[i].until > 0 && rt.notices[i].until <= now { let _ = try rt.notices.remove(i); rt.dirty = true } else { i += 1 } }
     if rt.clock > 0 && now - rt.ticked >= rt.clock.to_i64() { rt.ticked = now; rt.dirty = true }

@@ -178,6 +178,14 @@ priv fn Look.class(mut k: Look, c: str, t: hero.theme.Theme) {
         "on" => { k.bg = .Some(t.soft(.Accent, false)); k.hover = .Some(t.soft(.Accent, true)); k.color = .Some(t.soft_foreground(.Accent)); k.face = ui.FACE_MEDIUM }
         "cnt" => { k.color = .Some(t.muted); k.size = 12.0 }
         "ib" | "hcu-x" => { k.hover = .Some(t.surface_hover()); k.radius = 8.0; k.left = 5.0; k.right = 5.0; k.top = 3.0; k.bottom = 3.0; k.color = .Some(t.muted) }
+        "hcu-tree" => { k.hover = .Some(t.surface_hover()); k.radius = 6.0; k.sideways = true; k.align = 2u8; k.w = -1.0; if k.gap == 0.0 { k.gap = 2.0 } }
+        "hcu-mi" => { k.sideways = true; k.align = 2u8; k.gap = 10.0 }
+        "ch" => { k.hover = .Some(t.surface_hover()); k.radius = 8.0; k.left = 12.0; k.right = 12.0; k.top = 10.0; k.bottom = 10.0; k.gap = 12.0; k.sideways = true; k.align = 2u8; k.w = -1.0; k.entry = true }
+        "hcu-link" => { k.color = .Some(t.soft_foreground(.Accent)) }
+        "hcu-back" => { k.color = .Some(t.soft_foreground(.Accent)); k.sideways = true; k.align = 2u8; k.gap = 2.0 }
+        "gsec" => { k.sideways = true; k.align = 5u8; k.gap = 8.0; k.size = 15.0; k.face = ui.FACE_BOLD }
+        "hcu-tick" => { k.border = .Some(t.border); k.radius = 5.0; k.w = 18.0; k.h = 18.0; k.align = 2u8 }
+        "hbtn" | "htk-btn" => { k.hover = .Some(t.surface_hover()); k.radius = 8.0; k.left = 8.0; k.right = 8.0; k.top = 5.0; k.bottom = 5.0; k.sideways = true; k.align = 2u8; k.gap = 6.0 }
         "h" => { k.size = 16.0; k.face = ui.FACE_MEDIUM }
         _ => {}
     }

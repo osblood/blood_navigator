@@ -721,6 +721,7 @@ pub fn main() -> u8 {
         if maybe_handle_external_launch_cli(args.view_of()) is .Some(code) {
             return code
         }
+        if check_from_args(args.view_of()) is .Some(code) { return code }
         if happ_from_args(args.view_of()) is .Some(code) { return code }
         let cli_app_path = parse_app_cli_arg(args.view_of())
         let cli_app_rt: Option<hflow_ui.Runtime> = if cli_app_path is .Some(p) {

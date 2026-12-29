@@ -215,6 +215,8 @@ priv fn call_args(mut p: Prog, mut r: Rd, close: str) -> Span {
         } else {
             let w = r.word()
             if w != "" && r.is("=") && !r.is("==") { r.at += 1; name = p.syms.id(w) }
+            // {sid?: string}, a type.
+            else if w != "" && close == "}" && r.is("?:") { r.at += 2; name = p.syms.id(w) }
             else if w != "" && close == "}" && (r.is(",") || r.is("}")) { let s = p.syms.id(w); out.push(Arg { name: s, ex: p.ex(.Name { name: s }, r.no) }); let _ = r.eat(","); continue }
             else { r.at = from }
         }
@@ -251,6 +253,8 @@ priv fn atom(mut p: Prog, mut r: Rd) -> u64 {
         }
         let t = r.src[from..r.at].clone()
         let v: Val = if point { .Num(std.num.parse_f64(t) ?? 0.0) } else { let i: Option<i64> = try std.text.parse_i64(t); .Int(i.unwrap_or(0)) }
+        // `0u`: a number that is never below zero.
+        if !point && r.at < r.end && r.src.byte(r.at) == 117u8 { r.at += 1 }
         e = p.ex(.Lit { v }, r.no)
     } else {
         let w = r.word()
@@ -442,6 +446,7 @@ priv fn declaration(mut p: Prog, mut r: Rd, i: u64) -> Option<u64> {
             if r.eat_word("call") { target(mut p, mut r, mut d) }
             else if r.eat_word("local") { d.local = true }
             else if r.eat_word("rpc") && r.is("(") { d.raw = true; d.args = call_args(mut p, mut r, ")") }
+            else if r.eat_word("run") { d.flow = p.syms.id(r.word()); if r.is("(") { d.args = call_args(mut p, mut r, ")") } }
             else { bad(mut p, r, "an action is a `call` or `local`: ${r.rest()}"); d.local = true }
             modifiers(mut p, mut r, under, mut d)
         }
@@ -454,7 +459,7 @@ priv fn declaration(mut p: Prog, mut r: Rd, i: u64) -> Option<u64> {
                         d.ex = expr(mut p, mut r)
                         if !r.eat("->") { bad(mut p, r, "`each list -> service.domain.method(...)`") }
                     }
-                    target(mut p, mut r, mut d)
+                    if d.kind == .Query && r.eat_word("rpc") && r.is("(") { d.raw = true; d.args = call_args(mut p, mut r, ")") } else { target(mut p, mut r, mut d) }
                 } else { d.ex = expr(mut p, mut r) }
             }
             if r.eat_word("route") { d.route = true }
@@ -515,6 +520,8 @@ priv fn statement(mut p: Prog, mut r: Rd, i: u64) -> St {
     let s = St { line: r.no }
     let from = r.at
     let w = r.word()
+    // `browse(x=1)` calls an action of that name; `browse (a ? b : c)` is the statement.
+    let calls = r.at < r.end && r.src.byte(r.at) == 40u8
     let next = r.peek()
     match w {
         "set" => {
@@ -546,7 +553,10 @@ priv fn statement(mut p: Prog, mut r: Rd, i: u64) -> St {
             let v = r.word()
             if v == "back" { s.kind = .Back } else { s.kind = .Go; s.name = p.syms.id(v); if r.is("(") { s.args = call_args(mut p, mut r, ")") } }
         }
-        "browse" => { s.kind = .Browse; s.ex = expr(mut p, mut r) }
+        "browse" if !calls => { s.kind = .Browse; s.ex = expr(mut p, mut r) }
+        "launch" if !calls => { s.kind = .Launch; s.ex = expr(mut p, mut r) }
+        "open_browser" if !calls => { s.kind = .Web; if !r.done() && !r.is(";") { s.ex = expr(mut p, mut r) } }
+        "book" if next == 123u8 => { s.kind = .Book; s.ex = expr(mut p, mut r) }
         "node" => { s.kind = .Nop; r.at = r.end }
         "copy" => { s.kind = .Copy; s.ex = expr(mut p, mut r) }
         "save" if next == 123u8 => { s.kind = .Save; s.ex = expr(mut p, mut r) }
@@ -556,7 +566,7 @@ priv fn statement(mut p: Prog, mut r: Rd, i: u64) -> St {
         "if" => {
             s.kind = .If
             s.ex = expr(mut p, mut r)
-            if r.eat(":") {
+            if r.eat(":") && !r.done() {
                 let x = statement(mut p, mut r, i)
                 p.sts.push(x)
                 p.st_ids.push(p.sts.len() - 1)
@@ -618,6 +628,14 @@ priv fn body(mut p: Prog, mut r: Rd, under: Span, mut props: Vec<Prop>, mut ons:
     Span { at, n: out.len() }
 }
 
+/// `Account`, or `service/domain/Account`, as the text `service/domain;service/domain|Account`: a short name is looked for in what the file uses.
+priv fn type_name(mut p: Prog, mut r: Rd) -> u64 {
+    let w: Vec<str> = [r.word()]
+    while r.at < r.end && r.src.byte(r.at) == 47u8 { r.at += 1; w.push(r.word()) }
+    let v = p.h.str(if w.len() == 3 { "${w[0]}/${w[1]}|${w[2]}" } else { "${std.text.join(p.files[r.file].uses, ";")}|${w[w.len() - 1]}" })
+    p.ex(.Lit { v }, r.no)
+}
+
 priv fn node(mut p: Prog, mut r: Rd, i: u64) -> u64 {
     let n = Nd { line: r.no }
     let below = r.under(i)
@@ -636,13 +654,14 @@ priv fn node(mut p: Prog, mut r: Rd, i: u64) -> u64 {
         if r.eat_word("max") { n.max = expr(mut p, mut r) }
     }
     else if w == "match" { n.kind = .Match; n.pos = expr(mut p, mut r) }
-    else if w == "slot" { n.kind = if below.n > 0 { .Arm } else { .Hole }; let s = r.word(); n.name = p.syms.id(if s == "" { "slot" } else { "slot $s" }) }
+    else if w == "slot" { n.kind = if below.n > 0 { .Arm } else { .Hole }; let s = r.word(); n.name = p.syms.id(if s == "" { "slot" } else { "slot $s" }); if n.kind == .Hole && r.is("(") { n.pos = atom(mut p, mut r) } }
     else if w != "" && std.text.is_ascii_upper(w.byte(0)) {
         n.name = p.syms.id(w)
         while !r.done() {
             let was = r.at
             let q = r.word()
             if q != "" && r.is("<=>") { r.at += 3; props.push(Prop { name: p.syms.id(q), ex: atom(mut p, mut r), kind: .Bind }); continue }
+            if q == "type" && w == "AutoForm" && r.is("=") && !r.is("=(") && !r.is("=\"") { r.at += 1; props.push(Prop { name: p.syms.id(q), ex: type_name(mut p, mut r) }); continue }
             if q != "" && r.is("=") && !r.is("==") { r.at += 1; props.push(Prop { name: p.syms.id(q), ex: signed(mut p, mut r) }); continue }
             if q == "as" { n.var = p.syms.id(r.word()); continue }
             r.at = was
@@ -659,6 +678,8 @@ priv fn node(mut p: Prog, mut r: Rd, i: u64) -> u64 {
     else { r.at = from; bad(mut p, r, "not an element: ${r.rest()}"); r.at = r.end }
     if !r.done() { bad(mut p, r, "not understood: ${r.rest()}") }
     n.kids = body(mut p, mut r, below, mut props, mut ons)
+    // `empty` under the `for` instead of beside it would never show.
+    if n.kind == .For { for j in n.kids.at..n.kids.at + n.kids.n { if p.nodes[p.kids[j]].kind == .Arm && p.syms.names[p.nodes[p.kids[j]].name] == "empty" { bad(mut p, r, "`empty` stands beside its `for`, not under it") } } }
     n.props = Span { at: p.props.len(), n: props.len() }
     for x in props { p.props.push(x) }
     n.ons = Span { at: p.ons.len(), n: ons.len() }
@@ -715,7 +736,8 @@ pub fn Prog.read(mut p: Prog, name: str, src: str) {
             d.name = p.syms.id(r.word())
             if r.peek() == 34u8 { let t = r.string(); d.title = p.syms.id(t) }
         }
-        else if w == "use" || w == "test" || w == "route" { }
+        else if w == "use" { let s = r.word(); if r.at < r.end && r.src.byte(r.at) == 46u8 { r.at += 1; p.files[file].uses.push("$s/${r.word()}") } }
+        else if w == "test" || w == "route" { }
         else if w == "import" { if r.peek() == 34u8 { p.files[file].imports.push(r.string()) } }
         else if w == "component" {
             let c = Def { name: p.syms.id(r.word()), file }

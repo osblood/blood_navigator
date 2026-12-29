@@ -457,37 +457,6 @@ component CronText(cron: string, next: int = 0, from: int = 0)
     let wrong = cron.error(cron)
     Text (wrong != "" ? wrong : cron.words(cron)) tone=(wrong != "" ? "danger" : "") title=cron
 
-# A form made from a list of fields: text, area, number, bool, choice, date and list.
-component AutoForm(fields: [{name: string, label?: string, kind?: string, options?: [string], required?: bool, hint?: string}], error: string = "", submit_label: string = "Save", disabled: bool = false)
-    bind value: {} = {}
-    event submit()
-    state tried: bool = false
-    let open = fields.filter(f, f.?required.orValue(false) && string(value[?f.name].orValue("")) == "")
-    Column gap=3 width="fill"
-        for f in fields key f.name max 100
-            Field (f.?label.orValue(f.name) + (f.?required.orValue(false) ? " *" : "")) hint=f.?hint.orValue("") error=(tried && open.exists(o, o.name == f.name) ? "This is needed" : "")
-                if f.?kind == "bool"
-                    Switch "" value<=>value[f.name]
-                elif f.?kind == "number"
-                    NumberInput value<=>value[f.name]
-                elif f.?kind == "choice"
-                    Select f.?options.orValue([]) value<=>value[f.name]
-                elif f.?kind == "date"
-                    DateInput value<=>value[f.name] width="180px"
-                elif f.?kind == "list"
-                    TagInput value<=>value[f.name]
-                elif f.?kind == "area"
-                    TextArea value<=>value[f.name] rows=4
-                else
-                    TextInput value<=>value[f.name] width="fill"
-        LoadError error
-        Row gap=2 justify=end width="fill"
-            slot actions
-            Button submit_label tone=primary disabled=disabled
-                on click
-                    set tried = true
-                    if size(open) == 0: emit submit()
-
 # Tells once a moment that what is typed has come to rest.
 component Debounce(value: string)
     event settle(value: string)
@@ -565,7 +534,9 @@ component MicButton(text: string = "Speak", stop: string = "Stop")
     event heard(audio: {data: string, mime: string, ms: int, level: int})
     Button text icon="mic" size=sm disabled="This window cannot record sound yet"
 
-component AudioPlayer(src: string, filename: string = "audio", mime: string = "")
+component AudioPlayer(src: string, filename: string = "audio", mime: string = "", bars: int = 0, key: string = "", autoplay: bool = false)
+    bind playing: bool = false
+    bind volume: number = 1
     event error(message: string)
     event ended()
     Row gap=2 align=center
@@ -638,6 +609,7 @@ component AppShell(clock: string = "", app: string = "", nodes: [{}] = [], node:
         slot
 
 component AppWindow(title: string = "", crumb: string = "", layout: string = "", start: string = "")
+    event place()
     Row gap=0 width="fill" grow=true align=start
         slot
 

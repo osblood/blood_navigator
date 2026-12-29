@@ -95,7 +95,7 @@ pub fn launch_external(
     at: Places,
     dark: bool,
 ) -> str needs { std.sys.Fs, std.sys.Process } {
-    if app_name.starts_with("happ:") { return launch_happ(app_name[5..app_name.len()], at, dark) }
+    if app_name.starts_with("happ:") { return launch_happ(app_name[5..app_name.len()], at, dark, "") }
     let bin = match resolve_external_binary(app_name, at.home) {
         .Some(p) => p
         .None => return "External app '$app_name' binary not found."
@@ -127,11 +127,13 @@ pub fn places() -> Places needs { std.sys.Env } {
 }
 
 /// A happ gets a window of its own, from this same program. `from`: the service that carries it, and its name.
-priv fn launch_happ(from: str, at: Places, dark: bool) -> str needs { std.sys.Process } {
+/// `page`: where it opens, "" for its first page.
+pub fn launch_happ(from: str, at: Places, dark: bool, page: str) -> str needs { std.sys.Process } {
     let .Some((_, name)) = of_program(from) else { return "$from is not <service>/<happ>" }
     let cmd = std.sys.command(at.own)
     cmd.args.push("--app")
     cmd.args.push(from.clone())
+    if page != "" { cmd.args.push("--page"); cmd.args.push(page.clone()) }
     if !dark { cmd.args.push("--light") }
     if at.hidden != "" { cmd.args.push("--debug"); cmd.args.push("${at.hidden}_$name") }
     spawn_window(name, cmd)

@@ -272,7 +272,7 @@ priv fn card(a: App, n: Vec<f32>, c: u64, w: f32, high: f32, seen: f32, mut v: u
     let q = a.rt.nodes[c].first
     let rim: Option<hero.core.RgbaColor> = if q > 0 { a.looks[q].border } else { .None }
     let g = v.open_col_ix(a.rt.nodes[c].key, ui.Box { w: .Fixed(w), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(rim ?? t.border)), hover_border: .Some(hero.ink(t.accent)), border_w: 1.0, radius: 12.0, opacity: seen, group_opacity: true, clip_children: true }) })
-    if q > 0 { let k = a.looks[q]; k.border = .None; let b = box_of(k, w, true, t, mut v); let x = v.open_col("in", b); if a.rt.nodes[q].el == .Row { row(a, n, q, w - k.left - k.right, true, mut v) } else { stacked(a, n, q, w - k.left - k.right, true, mut v) }; v.end(move x) }
+    if q > 0 { let k = a.looks[q]; k.border = .None; if k.left == 0.0 && k.top == 0.0 { k.left = 12.0; k.right = 12.0; k.top = 10.0; k.bottom = 10.0 }; let b = box_of(k, w, true, t, mut v); let x = v.open_col("in", b); if a.rt.nodes[q].el == .Row { row(a, n, q, w - k.left - k.right, true, mut v) } else { stacked(a, n, q, w - k.left - k.right, true, mut v) }; v.end(move x) }
     v.end(move g)
 }
 

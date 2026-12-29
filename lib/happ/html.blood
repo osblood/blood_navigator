@@ -1,0 +1,157 @@
+/// HTML as text that `Markdown` can show: headings, points, paragraphs. Scripts, styles and all other marks go.
+namespace happ
+
+/// The tag at `<`: its name in small letters, whether it closes, its inside, and where it ends.
+priv fn tag_at(s: str, at: u64) -> Option<(str, bool, str, u64)> {
+    let end = s.find_from(">", at) ?? { return .None }
+    let inside: str = s[at + 1..end].clone()
+    let shut = inside.starts_with("/")
+    let from: u64 = if shut { 1 } else { 0 }
+    let to = from
+    while to < inside.len() && (std.text.is_ascii_alpha(inside.byte(to)) || std.text.is_ascii_digit(inside.byte(to))) { to += 1 }
+    if to == from && !inside.starts_with("!") && !inside.starts_with("?") { return .None }
+    .Some((std.text.lower(inside[from..to]), shut, inside, end + 1))
+}
+
+/// `&amp;` and `&#8217;` as what they stand for.
+pub fn entities(s: str) -> str {
+    if !s.contains("&") { return s.clone() }
+    let out = ""
+    let at: u64 = 0
+    while at < s.len() {
+        let amp = s.find_from("&", at) ?? s.len()
+        out.push(s[at..amp])
+        if amp >= s.len() { break }
+        let end = s.find_from(";", amp) ?? s.len()
+        if end - amp > 10 || end >= s.len() { out.push("&"); at = amp + 1; continue }
+        let name: str = s[amp + 1..end].clone()
+        let sign = match name {
+            "amp" => "&", "lt" => "<", "gt" => ">", "quot" => "\"", "apos" => "'", "nbsp" => " ", "hellip" => "…", "mdash" => "—", "ndash" => "–", "bull" => "•", "euro" => "€", "copy" => "©"
+            "lsquo" => "‘", "rsquo" => "’", "ldquo" => "“", "rdquo" => "”", "middot" => "·", "laquo" => "«", "raquo" => "»", "zwnj" => ""
+            _ => {
+                let n: Option<i64> = if name.starts_with("#x") || name.starts_with("#X") { hex_of(name[2..name.len()]) } else if name.starts_with("#") { try std.text.parse_i64(name[1..name.len()]) } else { .None }
+                if n is .Some(k) { if k > 31 && k < 1114112 && !(k >= 55296 && k < 57344) { std.text.from_scalar(k.to_u32()) } else { " " } } else { "&$name;" }
+            }
+        }
+        out.push(sign)
+        at = end + 1
+    }
+    out
+}
+
+priv fn hex_of(s: str) -> Option<i64> {
+    let n: i64 = 0
+    if s.len() == 0 || s.len() > 6 { return .None }
+    for b in std.bytes.of_str(std.text.lower(s)) {
+        if b >= 48u8 && b <= 57u8 { n = n * 16 + (b - 48u8).to_i64() } else if b >= 97u8 && b <= 102u8 { n = n * 16 + (b - 87u8).to_i64() } else { return .None }
+    }
+    .Some(n)
+}
+
+/// One space where there are many.
+priv fn close_up(s: str) -> str {
+    let out: Vec<u8> = []
+    for b in std.bytes.of_str(s) { let c = if b == 10u8 || b == 13u8 || b == 9u8 { 32u8 } else { b }; if c == 32u8 && out.len() > 0 && out[out.len() - 1] == 32u8 { continue }; out.push(c) }
+    std.text.from_utf8_lossy(out)
+}
+
+pub fn html_text(s: str) -> str {
+    let out = ""
+    let line = ""
+    let at: u64 = 0
+    let pre = false
+    while at < s.len() {
+        let lt = s.find_from("<", at) ?? s.len()
+        if lt > at { let t = s[at..lt].clone(); line.push(entities(if pre { t } else { close_up(t) })) }
+        if lt >= s.len() { break }
+        if std.text.matches_at(s, lt, "<!--") { at = (s.find_from("-->", lt) ?? s.len() - 3) + 3; continue }
+        let .Some((name, shut, _, end)) = tag_at(s, lt) else { line.push("<"); at = lt + 1; continue }
+        at = end
+        match name {
+            // What is in these is never text.
+            "script" | "style" | "head" | "title" | "noscript" | "template" if !shut => {
+                at = closing(s, at, name)
+            }
+            "br" => { put_line(mut out, mut line, false) }
+            "p" | "div" | "tr" | "table" | "ul" | "ol" | "section" | "article" | "header" | "footer" | "blockquote" => put_line(mut out, mut line, name == "p" || name == "table" || name == "blockquote")
+            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { put_line(mut out, mut line, true); if !shut { line = match name { "h1" => "# ", "h2" => "## ", _ => "### " } } }
+            "li" => { put_line(mut out, mut line, false); if !shut { line = "- " } }
+            "td" | "th" => if shut { line.push("  ") }
+            "pre" => { put_line(mut out, mut line, true); out.push("```\n"); pre = !shut }
+            _ => {}
+        }
+    }
+    put_line(mut out, mut line, false)
+    out.trim().clone()
+}
+
+priv fn put_line(mut out: str, mut line: str, room: bool) {
+    let t = line.trim().clone()
+    line = ""
+    if t != "" && t != "-" && t != "#" && t != "##" && t != "###" { out.push(t); out.push("\n") }
+    if room && out != "" && !out.ends_with("\n\n") { out.push("\n") }
+}
+
+/// Where `</name` stands, in any case; the end when it is never closed.
+priv fn closing(s: str, from: u64, name: str) -> u64 {
+    let at = from
+    while at < s.len() {
+        let i = s.find_from("</", at) ?? { break }
+        let same = i + 2 + name.len() <= s.len()
+        if same { for j in 0..name.len() { let b = s.byte(i + 2 + j); if (if b >= 65u8 && b <= 90u8 { b + 32u8 } else { b }) != name.byte(j) { same = false } } }
+        if same { return i }
+        at = i + 2
+    }
+    s.len()
+}
+
+/// Where the links go, and what they say. Only addresses of the web and of mail.
+pub fn html_links(s: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let at: u64 = 0
+    while at < s.len() && out.len() < 100 {
+        let lt = s.find_from("<", at) ?? { break }
+        let .Some((name, shut, inside, end)) = tag_at(s, lt) else { at = lt + 1; continue }
+        at = end
+        if name != "a" || shut { continue }
+        let href = attribute(inside, "href")
+        let close = closing(s, end, "a")
+        let label = html_text(s[end..close]).replace("\n", " ")
+        if !(href.starts_with("https://") || href.starts_with("http://") || href.starts_with("mailto:")) { continue }
+        if !out.contains((href.clone(), label.clone())) { out.push((href.clone(), if label == "" { href.clone() } else { label })) }
+    }
+    out
+}
+
+priv fn attribute(inside: str, name: str) -> str {
+    let i = inside.find("$name=") ?? { return "" }
+    let at = i + name.len() + 1
+    if at >= inside.len() { return "" }
+    let q = inside.byte(at)
+    if q == 34u8 || q == 39u8 {
+        let end = inside.find_from(if q == 34u8 { "\"" } else { "'" }, at + 1) ?? inside.len()
+        let quoted: str = inside[at + 1..end].clone()
+        return entities(quoted)
+    }
+    let end = at
+    while end < inside.len() && inside.byte(end) > 32u8 { end += 1 }
+    let bare: str = inside[at..end].clone()
+    entities(bare)
+}
+
+/// `1h30m`, `90s`, `250ms` in seconds.
+pub fn seconds_of(s: str) -> i64 {
+    let total: i64 = 0
+    let n: i64 = 0
+    let i: u64 = 0
+    let minus = s.starts_with("-")
+    while i < s.len() {
+        let b = s.byte(i)
+        i += 1
+        if b >= 48u8 && b <= 57u8 { n = n * 10 + (b - 48u8).to_i64(); continue }
+        if b == 109u8 && i < s.len() && s.byte(i) == 115u8 { total += n / 1000; n = 0; i += 1; continue }
+        let by: i64 = match b { 100u8 => 86400, 104u8 => 3600, 109u8 => 60, 115u8 => 1, _ => 0 }
+        if by > 0 { total += n * by; n = 0 }
+    }
+    if minus { 0 - total } else { total }
+}
