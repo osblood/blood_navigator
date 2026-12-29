@@ -30,31 +30,57 @@ pub fn resolve_external_binary(app_name: str, home: str) -> Option<str> needs { 
             if path_exists(ui_bin) { return .Some(ui_bin) }
             .None
         }
-        "hbiz" | "blood_business" => {
+        "hbiz" | "hbiz_ui" | "blood_business" => {
+            let ui_installed = std.path.join(home, "hero/bin/hbiz_ui")
+            if path_exists(ui_installed) { return .Some(ui_installed) }
             let installed = std.path.join(home, "hero/bin/hbiz")
             if path_exists(installed) { return .Some(installed) }
-            let bin = std.path.join(home, "hero/code/blood_business/target/business_app")
+            let bin = std.path.join(home, "hero/code/blood_business/target/biz_ui")
             if path_exists(bin) { .Some(bin) } else { .None }
         }
-        "hplanner" | "blood_planner" => {
+        "hplanner" | "hplanner_ui" | "blood_planner" => {
+            let ui_installed = std.path.join(home, "hero/bin/hplanner_ui")
+            if path_exists(ui_installed) { return .Some(ui_installed) }
             let installed = std.path.join(home, "hero/bin/hplanner")
             if path_exists(installed) { return .Some(installed) }
-            let bin = std.path.join(home, "hero/code/blood_planner/target/planner_app")
+            let bin = std.path.join(home, "hero/code/blood_planner/target/planner_ui")
             if path_exists(bin) { .Some(bin) } else { .None }
         }
-        "hcode" | "blood_code" => {
+        "hcode" | "hcode_ui" | "blood_code" => {
+            let ui_installed = std.path.join(home, "hero/bin/hcode_ui")
+            if path_exists(ui_installed) { return .Some(ui_installed) }
             let installed = std.path.join(home, "hero/bin/hcode")
             if path_exists(installed) { return .Some(installed) }
-            let bin = std.path.join(home, "hero/code/blood_code/target/code_app")
+            let bin = std.path.join(home, "hero/code/blood_code/target/hcode_ui")
             if path_exists(bin) { .Some(bin) } else { .None }
         }
-        "hboard" | "blood_whiteboard" => {
+        "hboard" | "hboard_ui" | "blood_whiteboard" => {
+            let ui_installed = std.path.join(home, "hero/bin/hboard_ui")
+            if path_exists(ui_installed) { return .Some(ui_installed) }
             let installed = std.path.join(home, "hero/bin/hboard")
             if path_exists(installed) { return .Some(installed) }
-            let bin = std.path.join(home, "hero/code/blood_whiteboard/target/whiteboard_app")
+            let bin = std.path.join(home, "hero/code/blood_whiteboard/target/hboard_ui")
             if path_exists(bin) { .Some(bin) } else { .None }
         }
-        "hchat" | "hmail" | "hcal" | "hcontacts" | "hcommunicator" | "hfoundry" | "hlab" | "hpub" => {
+        "hfoundry" | "hfoundry_ui" | "blood_foundry" => {
+            let ui_installed = std.path.join(home, "hero/bin/hfoundry_ui")
+            if path_exists(ui_installed) { return .Some(ui_installed) }
+            let installed = std.path.join(home, "hero/bin/hfoundry")
+            if path_exists(installed) { .Some(installed) } else { .None }
+        }
+        "hlab" | "hlab_ui" | "blood_lab" => {
+            let ui_installed = std.path.join(home, "hero/bin/hlab_ui")
+            if path_exists(ui_installed) { return .Some(ui_installed) }
+            let installed = std.path.join(home, "hero/bin/hlab")
+            if path_exists(installed) { .Some(installed) } else { .None }
+        }
+        "hdocs2" | "hdocs2_ui" | "blood_doc_generator" => {
+            let ui_installed = std.path.join(home, "hero/bin/hdocs2_ui")
+            if path_exists(ui_installed) { return .Some(ui_installed) }
+            let installed = std.path.join(home, "hero/bin/hdocs2")
+            if path_exists(installed) { .Some(installed) } else { .None }
+        }
+        "hchat" | "hmail" | "hcal" | "hcontacts" | "hcommunicator" | "hpub" => {
             let installed = std.path.join(home, "hero/bin/$app_name")
             if path_exists(installed) { .Some(installed) } else { .None }
         }
@@ -67,8 +93,9 @@ pub fn launch_external(
     app_name: str,
     file_arg: Option<str>,
     at: Places,
+    dark: bool,
 ) -> str needs { std.sys.Fs, std.sys.Process } {
-    if app_name.starts_with("happ:") { return launch_happ(app_name[5..app_name.len()], at) }
+    if app_name.starts_with("happ:") { return launch_happ(app_name[5..app_name.len()], at, dark) }
     let bin = match resolve_external_binary(app_name, at.home) {
         .Some(p) => p
         .None => return "External app '$app_name' binary not found."
@@ -100,11 +127,12 @@ pub fn places() -> Places needs { std.sys.Env } {
 }
 
 /// A happ gets a window of its own, from this same program. `from`: the service that carries it, and its name.
-priv fn launch_happ(from: str, at: Places) -> str needs { std.sys.Process } {
+priv fn launch_happ(from: str, at: Places, dark: bool) -> str needs { std.sys.Process } {
     let .Some((_, name)) = of_program(from) else { return "$from is not <service>/<happ>" }
     let cmd = std.sys.command(at.own)
     cmd.args.push("--app")
     cmd.args.push(from.clone())
+    if !dark { cmd.args.push("--light") }
     if at.hidden != "" { cmd.args.push("--debug"); cmd.args.push("${at.hidden}_$name") }
     spawn_window(name, cmd)
 }
