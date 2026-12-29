@@ -1,0 +1,285 @@
+namespace navigator
+
+priv fn desktop_spark_data(values: Vec<f64>) -> hero.ChartData {
+    hero.ChartData.new(
+        ["1", "2", "3", "4", "5", "6", "7"],
+        [hero.ChartSeries { label: "Trend", values: values.clone() }],
+        .Compact,
+    )
+}
+
+priv struct KpiSpec {
+    key: str
+    title: str
+    value: str
+    subtitle: str
+    color: hero.core.Color
+}
+
+priv struct TileSpec {
+    key: str
+    title: str
+    subtitle: str
+    tag: str
+    icon: hero.theme.IconName
+    color: hero.core.Color
+}
+
+priv fn draw_kpi_card(
+    mut v: ui.View<Msg>,
+    spec: KpiSpec,
+    spark_vals: Vec<f64>,
+    t: hero.theme.Theme,
+) {
+    hero.card(mut v, spec.key, t, hero.Card { padding: 16.0, gap: 10.0 }) { mut v =>
+        v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            hero.card_description(mut v, spec.title, t)
+            hero.chip(mut v, "chip", spec.subtitle, t, hero.Chip { color: spec.color, size: .Sm })
+        }
+        v.row("val_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+            hero.heading(mut v, "val", spec.value, t, .H2)
+            hero.sparkline(
+                mut v,
+                "spark",
+                spec.title,
+                desktop_spark_data(spark_vals),
+                t,
+                hero.Sparkline { width: 112.0, height: 32.0, color: .Some(spec.color) },
+            )
+        }
+    }
+}
+
+priv fn draw_app_tile(
+    mut v: ui.View<Msg>,
+    spec: TileSpec,
+    t: hero.theme.Theme,
+    action: Msg,
+) {
+    hero.card(mut v, spec.key, t, hero.Card { padding: 16.0, gap: 10.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.row("id", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                hero.hero_icon(mut v, "ico", spec.icon, 20.0, t.accent, "")
+                hero.card_title(mut v, spec.title, t)
+            }
+            hero.chip(mut v, "tag", spec.tag, t, hero.Chip { color: spec.color, size: .Sm })
+        }
+        hero.card_description(mut v, spec.subtitle, t)
+        v.row("foot", ui.Box { w: .Fill, justify: .End }) { mut v =>
+            hero.button(
+                mut v,
+                "launch",
+                "Open",
+                t,
+                hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowRight), trailing: true },
+                action.clone(),
+            )
+        }
+    }
+}
+
+pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let is_connected = s.router.mode == .Connected
+    let mode_label = if is_connected { "Router Connected" } else { "Standalone Mode" }
+    let mode_color: hero.core.Color = if is_connected { .Success } else { .Warning }
+
+    v.col("desktop_root", ui.Box { w: .Fill, gap: 20.0 }) { mut v =>
+        // Welcome hero banner
+        hero.surface(
+            mut v,
+            "welcome_banner",
+            t,
+            .Secondary,
+            ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(20.0) },
+        ) { mut v =>
+            v.row("banner_top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                v.col("banner_titles", ui.Box { gap: 4.0 }) { mut v =>
+                    hero.heading(mut v, "welcome_h", "Welcome to Blood Navigator", t, .H2)
+                    hero.description(
+                        mut v,
+                        "welcome_desc",
+                        "Pure Blood desktop workspace on BloodHeroUI — node '${s.router.node_name}' · ${s.router.services.len()} services · ${s.books.books.len()} handbooks.",
+                        t,
+                    )
+                }
+                v.row("banner_chips", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    hero.chip(mut v, "node_chip", s.router.node_name, t, hero.Chip { color: .Accent, size: .Md })
+                    hero.chip(mut v, "mode_chip", mode_label, t, hero.Chip { color: mode_color, size: .Md })
+                }
+            }
+        }
+
+        // KPI Stat Cards with Sparklines
+        hero.columns(mut v, "kpi_grid", hero.Columns { min_width: 240.0, gap: 14.0, most: 3 }) { mut v =>
+            draw_kpi_card(
+                mut v,
+                KpiSpec {
+                    key: "kpi_services"
+                    title: "Active Services"
+                    value: "${s.router.services.len()}"
+                    subtitle: if is_connected { "Live" } else { "Local" }
+                    color: .Success
+                },
+                [4.0, 5.0, 5.0, 6.0, 6.0, 7.0, 8.0],
+                t,
+            )
+            draw_kpi_card(
+                mut v,
+                KpiSpec {
+                    key: "kpi_books"
+                    title: "Handbook Chapters"
+                    value: "${s.books.books.len()} Books"
+                    subtitle: "Native"
+                    color: .Accent
+                },
+                [12.0, 14.0, 15.0, 17.0, 18.0, 21.0, 24.0],
+                t,
+            )
+            draw_kpi_card(
+                mut v,
+                KpiSpec {
+                    key: "kpi_tabs"
+                    title: "Browser Tabs"
+                    value: "${s.browser.tabs.len()} Open"
+                    subtitle: "Zero-WebView"
+                    color: .Warning
+                },
+                [1.0, 2.0, 2.0, 3.0, 2.0, 4.0, 3.0],
+                t,
+            )
+        }
+
+        // Pinned h-apps & surfaces launcher
+        v.col("apps_section", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+            v.col("apps_hdr", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                hero.heading(mut v, "apps_title", "Pinned h-Apps & Workspaces", t, .H3)
+                hero.description(mut v, "apps_sub", "Click any h-app to run its declarative .hflow view in UI Studio.", t)
+            }
+
+            hero.columns(mut v, "apps_grid", hero.Columns { min_width: 260.0, gap: 14.0, most: 3 }) { mut v =>
+                draw_app_tile(
+                    mut v,
+                    TileSpec {
+                        key: "app_metrics"
+                        title: "System Metrics"
+                        subtitle: "Live CPU, memory, and throughput telemetry written in .hflow."
+                        tag: ".hflow"
+                        icon: .Activity
+                        color: .Accent
+                    },
+                    t,
+                    .LaunchHflowApp { name: "System Metrics", source: hflow_ui.sample_metrics() },
+                )
+                draw_app_tile(
+                    mut v,
+                    TileSpec {
+                        key: "app_tasks"
+                        title: "Task Board"
+                        subtitle: "Interactive sprint checklist and state mutations in .hflow."
+                        tag: ".hflow"
+                        icon: .Check
+                        color: .Success
+                    },
+                    t,
+                    .LaunchHflowApp { name: "Task Board", source: hflow_ui.sample_tasks() },
+                )
+                draw_app_tile(
+                    mut v,
+                    TileSpec {
+                        key: "app_deploy"
+                        title: "Deploy Checklist"
+                        subtitle: "Release readiness gate with RPC action dispatch and toasts."
+                        tag: ".hflow"
+                        icon: .Rocket
+                        color: .Warning
+                    },
+                    t,
+                    .LaunchHflowApp { name: "Deploy Checklist", source: hflow_ui.sample_deploy() },
+                )
+                draw_app_tile(
+                    mut v,
+                    TileSpec {
+                        key: "app_showcase"
+                        title: "BloodHeroUI Showcase"
+                        subtitle: "Full declarative showcase exercising every widget in .hflow."
+                        tag: ".hflow"
+                        icon: .Sparkles
+                        color: .Accent
+                    },
+                    t,
+                    .LaunchHflowApp { name: "BloodHeroUI Showcase", source: hflow_ui.sample_showcase() },
+                )
+                draw_app_tile(
+                    mut v,
+                    TileSpec {
+                        key: "app_books"
+                        title: "Books Library"
+                        subtitle: "Split-pane Markdown reader with bookmarks, search, and tasks."
+                        tag: "Native"
+                        icon: .BookOpen
+                        color: .Default
+                    },
+                    t,
+                    .Navigate { screen: .Books },
+                )
+                draw_app_tile(
+                    mut v,
+                    TileSpec {
+                        key: "app_browser"
+                        title: "Hero Browser"
+                        subtitle: "Multi-tab native reader for hero:// pages and cleaned HTML."
+                        tag: "Native"
+                        icon: .Globe
+                        color: .Default
+                    },
+                    t,
+                    .Navigate { screen: .Browser },
+                )
+                draw_app_tile(
+                    mut v,
+                    TileSpec {
+                        key: "app_system"
+                        title: "System Explorer"
+                        subtitle: "Inspect external hero_router services, jobs, and OpenRPC payloads."
+                        tag: "RPC"
+                        icon: .Server
+                        color: .Success
+                    },
+                    t,
+                    .Navigate { screen: .System },
+                )
+            }
+        }
+
+        // Workspace Activity Bar Chart inside hero.columns
+        hero.columns(mut v, "desktop_charts", hero.Columns { min_width: 340.0, gap: 16.0, most: 2 }) { mut v =>
+            hero.card(mut v, "activity_chart_card", t, hero.Card { padding: 16.0, gap: 10.0 }) { mut v =>
+                hero.card_title(mut v, "Subsystem Throughput", t)
+                hero.card_description(mut v, "Requests vs cache hits across core Navigator surfaces.", t)
+                hero.bar_chart(
+                    mut v,
+                    "desktop_bar",
+                    "Subsystem Throughput",
+                    s.studio_bar_data,
+                    s.studio_bar_state,
+                    t,
+                    hero.Chart { height: 210.0, stretch: true },
+                ) { ev => .StudioBarChartEvent { event: ev } }
+            }
+            hero.card(mut v, "health_chart_card", t, hero.Card { padding: 16.0, gap: 10.0 }) { mut v =>
+                hero.card_title(mut v, "Node Health Gauge", t)
+                hero.card_description(mut v, "Live health, cache ratio, and uptime score.", t)
+                hero.radial_chart(
+                    mut v,
+                    "desktop_radial",
+                    "Node Health",
+                    s.studio_radial_data,
+                    s.studio_radial_state,
+                    t,
+                    hero.Radial { size: 200.0, sweep: 270.0 },
+                ) { ev => .StudioRadialChartEvent { event: ev } }
+            }
+        }
+    }
+}

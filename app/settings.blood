@@ -1,0 +1,85 @@
+namespace navigator
+
+pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let palette = default_palette()
+
+    v.col("settings_root", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+        v.col("settings_hdr", ui.Box { gap: 4.0 }) { mut v =>
+            hero.heading(mut v, "settings_h", "Settings", t, .H2)
+            hero.description(mut v, "settings_desc", "Configure appearance, navigation layout, notifications, and inspect runtime details.", t)
+        }
+
+        hero.columns(mut v, "settings_cols", hero.Columns { min_width: 340.0, gap: 16.0, most: 2 }) { mut v =>
+            hero.card(mut v, "settings_appearance", t, hero.Card { padding: 18.0, gap: 14.0 }) { mut v =>
+                hero.card_title(mut v, "Appearance & Layout", t)
+                hero.switch(
+                    mut v,
+                    "set_dark",
+                    "Dark mode",
+                    s.dark,
+                    t,
+                    hero.Choice { color: .Accent },
+                    .ToggleTheme,
+                )
+                hero.switch(
+                    mut v,
+                    "set_skin",
+                    "BloodRed accent skin (off = Default Blue)",
+                    s.blood_red,
+                    t,
+                    hero.Choice { color: .Danger },
+                    .ToggleSkin,
+                )
+                hero.switch(
+                    mut v,
+                    "set_compact",
+                    "Compact navigation rail",
+                    s.compact_rail,
+                    t,
+                    hero.Choice { color: .Accent },
+                    .ToggleCompactRail,
+                )
+                hero.separator(mut v, "set_sep_1", .Horizontal, t)
+                hero.switch(
+                    mut v,
+                    "set_notify",
+                    "Enable toast notifications",
+                    s.notify_enabled,
+                    t,
+                    hero.Choice { color: .Success },
+                    .ToggleNotificationsEnabled,
+                )
+            }
+
+            hero.card(mut v, "settings_palette", t, hero.Card { padding: 18.0, gap: 14.0 }) { mut v =>
+                hero.card_title(mut v, "Color Palette Preview", t)
+                hero.card_description(mut v, "Pick a reference swatch to preview hex values alongside the active BloodHeroUI skin.", t)
+                hero.color_swatch_picker(mut v, "set_swatches", palette.view_of(), s.accent_color, t) { move ev => .SettingsAccentEvent { event: move ev } }
+                v.row("set_swatch_row", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                    hero.color_swatch(mut v, "set_cur_swatch", s.accent_color, 30.0, t)
+                    hero.code(mut v, "set_cur_hex", s.accent_color.to_hex(), t)
+                }
+            }
+        }
+
+        hero.card(mut v, "settings_about", t, hero.Card { padding: 18.0, gap: 10.0 }) { mut v =>
+            v.row("about_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                hero.card_title(mut v, "About Blood Navigator", t)
+                hero.chip(mut v, "about_ver", "Blood 0.0.25 · BloodHeroUI v0.2.0", t, hero.Chip { color: .Accent, size: .Sm })
+            }
+            hero.description(
+                mut v,
+                "about_body",
+                "Pure native Blood desktop shell unifying declarative .hflow apps, Books handbook reader, Hero Browser, and external Rust hero_router / hero_proc inspection.",
+                t,
+            )
+            v.row("about_chips", ui.Box { gap: 8.0 }) { mut v =>
+                hero.chip(mut v, "about_hflow", "hflow_ui ${hflow_ui.version()}", t, hero.Chip { size: .Sm })
+                hero.chip(mut v, "about_books", "books ${books.version()}", t, hero.Chip { size: .Sm })
+                hero.chip(mut v, "about_browser", "browser ${browser.version()}", t, hero.Chip { size: .Sm })
+                hero.chip(mut v, "about_router", "router_client ${router_client.version()}", t, hero.Chip { size: .Sm })
+            }
+        }
+    }
+}

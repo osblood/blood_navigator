@@ -1,0 +1,357 @@
+namespace navigator
+
+priv fn studio_tab_items() -> Vec<hero.Item> {
+    [
+        hero.Item { key: "playground", label: "Playground", icon: .Some(.Code) }
+        hero.Item { key: "display", label: "Display", icon: .Some(.LayoutDashboard) }
+        hero.Item { key: "buttons", label: "Buttons", icon: .Some(.Zap) }
+        hero.Item { key: "forms", label: "Forms", icon: .Some(.SlidersHorizontal) }
+        hero.Item { key: "overlays", label: "Overlays", icon: .Some(.Layers) }
+        hero.Item { key: "colors_dates", label: "Colors & Dates", icon: .Some(.Palette) }
+        hero.Item { key: "charts", label: "Charts", icon: .Some(.TrendingUp) }
+    ]
+}
+
+priv fn draw_playground(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.col("playground", ui.Box { w: .Fill, gap: 14.0 }) { mut v =>
+        hero.surface(mut v, "presets_bar", t, .Secondary, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
+            v.row("presets_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                v.row("preset_btns", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    hero.card_description(mut v, "Presets:", t)
+                    hero.button(mut v, "preset_metrics", "Metrics", t, hero.Button { variant: .Secondary, size: .Sm }, .LaunchHflowApp { name: "System Metrics", source: hflow_ui.sample_metrics() })
+                    hero.button(mut v, "preset_tasks", "Tasks", t, hero.Button { variant: .Secondary, size: .Sm }, .LaunchHflowApp { name: "Task Board", source: hflow_ui.sample_tasks() })
+                    hero.button(mut v, "preset_deploy", "Deploy", t, hero.Button { variant: .Secondary, size: .Sm }, .LaunchHflowApp { name: "Deploy Checklist", source: hflow_ui.sample_deploy() })
+                    hero.button(mut v, "preset_showcase", "Full Showcase", t, hero.Button { variant: .Secondary, size: .Sm }, .LaunchHflowApp { name: "BloodHeroUI Showcase", source: hflow_ui.sample_showcase() })
+                }
+                hero.chip(mut v, "active_app_chip", s.active_app_name, t, hero.Chip { color: .Accent, size: .Sm })
+            }
+        }
+
+        if !s.hflow_error.is_empty() {
+            hero.alert(
+                mut v,
+                "hflow_parse_err",
+                t,
+                hero.Alert {
+                    title: "hflow Parse Error"
+                    description: s.hflow_error.clone()
+                    color: .Danger
+                },
+                .None,
+            )
+        }
+
+        hero.columns(mut v, "playground_split", hero.Columns { min_width: 360.0, gap: 16.0, most: 2 }) { mut v =>
+            hero.card(mut v, "editor_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+                v.row("editor_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                    hero.card_title(mut v, ".hflow Source Editor", t)
+                    hero.button(
+                        mut v,
+                        "apply_hflow",
+                        "Apply / Run",
+                        t,
+                        hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Play) },
+                        .ApplyHflowSource,
+                    )
+                }
+                hero.text_area(
+                    mut v,
+                    "hflow_source_area",
+                    "hflow source",
+                    s.hflow_editor,
+                    360.0,
+                    t,
+                    hero.Input { width: .Fill, secondary: true, invalid: !s.hflow_error.is_empty() },
+                ) { move change => .HflowEditorChange { change: move change } }
+            }
+
+            hero.card(mut v, "preview_card", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+                hero.card_title(mut v, "Live BloodHeroUI Preview", t)
+                hero.separator(mut v, "prev_sep", .Horizontal, t)
+                hflow_ui.render(s.hflow_rt, t, mut v) { move ev => .HflowEvent { event: move ev } }
+            }
+        }
+    }
+}
+
+priv fn draw_display_tab(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.col("display_tab", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+        hero.alert(
+            mut v,
+            "disp_alert",
+            t,
+            hero.Alert {
+                title: "BloodHeroUI Display Primitives"
+                description: "Alerts, avatars, cards, badges, chips, icons, progress indicators, skeletons, and typography."
+                color: .Accent
+            },
+            .None,
+        )
+
+        hero.columns(mut v, "disp_cols", hero.Columns { min_width: 300.0, gap: 16.0, most: 2 }) { mut v =>
+            hero.card(mut v, "disp_identity", t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+                hero.typography(
+                    mut v,
+                    "disp_typo",
+                    t,
+                    hero.Typography {
+                        title: "Identity & Status"
+                        level: .H3
+                        body: "Avatars, badges, chips, and Lucide vector icons share the active theme tokens."
+                        expression: "hero.theme.Theme.skin(.Dark, .BloodRed)"
+                    },
+                )
+                v.row("disp_avatars", ui.Box { align: .Center, gap: 14.0 }) { mut v =>
+                    hero.badge(mut v, "disp_badge", "3", t, .Danger) { mut v =>
+                        hero.avatar(mut v, "av_bn", "Blood Navigator", t, hero.Avatar { color: .Accent, size: 40.0 })
+                    }
+                    hero.avatar(mut v, "av_hr", "Hero Router", t, hero.Avatar { color: .Success, size: 40.0 })
+                    hero.hero_icon(mut v, "disp_ico_shield", .ShieldCheck, 24.0, t.accent, "Verified")
+                    hero.chip(mut v, "disp_chip_ok", "Healthy", t, hero.Chip { color: .Success })
+                    hero.chip(mut v, "disp_chip_warn", "Syncing", t, hero.Chip { color: .Warning })
+                }
+            }
+
+            hero.card(mut v, "disp_progress", t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+                hero.card_title(mut v, "Progress & Loading", t)
+                v.row("disp_prog_row", ui.Box { align: .Center, gap: 18.0 }) { mut v =>
+                    hero.progress_circle(mut v, "disp_pcirc", "Sync progress", 0.78, t, hero.ProgressCircle { size: 52.0, show_value: true, color: .Accent })
+                    hero.spinner(mut v, "disp_spin", "Loading", t, .Success, 28.0)
+                    v.col("disp_skel_col", ui.Box { gap: 6.0 }) { mut v =>
+                        hero.skeleton(mut v, "disp_skel_1", t, 140.0, 12.0)
+                        hero.skeleton(mut v, "disp_skel_2", t, 100.0, 12.0)
+                    }
+                }
+                hero.separator(mut v, "disp_sep", .Horizontal, t)
+                hero.surface(mut v, "disp_inner_surf", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(10.0) }) { mut v =>
+                    hero.description(mut v, "disp_surf_txt", "Nested secondary surface container.", t)
+                }
+            }
+        }
+
+        hero.empty_state(
+            mut v,
+            "disp_empty",
+            t,
+            hero.EmptyState {
+                title: "No Pending Diagnostics"
+                description: "All BloodHeroUI display components rendered cleanly on the current surface."
+                icon: .Some(.Sparkles)
+                surface: .Secondary
+            },
+        ) { mut v =>
+            hero.button(
+                mut v,
+                "disp_empty_btn",
+                "Send Test Toast",
+                t,
+                hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Bell) },
+                .PushToast { title: "Display Check", detail: "EmptyState action button triggered.", color: .Success },
+            )
+        }
+    }
+}
+
+priv fn draw_buttons_tab(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let crumbs: Vec<hero.Item> = [
+        hero.Item { key: "c0", label: "Navigator" }
+        hero.Item { key: "c1", label: "UI Studio" }
+        hero.Item { key: "c2", label: "Buttons" }
+    ]
+    let acc_items: Vec<hero.Item> = [
+        hero.Item { key: "acc_0", label: "Zero WebView Architecture", detail: "Every control is drawn directly via Blood ui.View and wgpu." }
+        hero.Item { key: "acc_1", label: "Deterministic Focus & Keys", detail: "Stable widget keys power both keyboard navigation and Harness tests." }
+    ]
+    let tag_items: Vec<hero.Item> = [
+        hero.Item { key: "tag_blood", label: "Blood 0.0.25" }
+        hero.Item { key: "tag_ui", label: "BloodHeroUI" }
+        hero.Item { key: "tag_rpc", label: "OpenRPC" }
+        hero.Item { key: "tag_hflow", label: ".hflow" }
+    ]
+
+    v.col("buttons_tab", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+        hero.toolbar(mut v, "btn_toolbar", "Button actions", t) { mut v =>
+            hero.button_group(mut v, "btn_grp", .Horizontal) { mut v =>
+                hero.button(mut v, "btn_pri", "Primary", t, hero.Button { variant: .Primary, icon: .Some(.Check) }, .PushToast { title: "Primary", detail: "Primary action pressed.", color: .Accent })
+                hero.button(mut v, "btn_sec", "Secondary", t, hero.Button { variant: .Secondary }, .PushToast { title: "Secondary", detail: "Secondary action pressed.", color: .Default })
+                hero.button(mut v, "btn_out", "Outline", t, hero.Button { variant: .Outline }, .PushToast { title: "Outline", detail: "Outline action pressed.", color: .Default })
+            }
+            hero.toggle_button(mut v, "btn_toggle", if s.studio_toggle_btn { "Pinned" } else { "Pin" }, s.studio_toggle_btn, t, hero.Button { icon: .Some(.Pin) }, .StudioToggleButtonToggled)
+            hero.close_button(mut v, "btn_close", "Dismiss sample", t, .PushToast { title: "Close button", detail: "Dismiss action triggered.", color: .Warning })
+            hero.link(mut v, "btn_link", "Open System Explorer", .Accent, false, t, .Navigate { screen: .System })
+            hero.kbd(mut v, "btn_kbd", "Ctrl+K", t)
+        }
+
+        hero.columns(mut v, "btn_cols", hero.Columns { min_width: 320.0, gap: 16.0, most: 2 }) { mut v =>
+            hero.card(mut v, "btn_nav_card", t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+                hero.card_title(mut v, "Breadcrumbs, Pagination & Tags", t)
+                hero.breadcrumbs(mut v, "btn_crumbs", crumbs.view_of(), t) { idx => .BreadcrumbClicked { index: idx } }
+                hero.pagination(mut v, "btn_pager", s.studio_page, 6, t) { page => .StudioPageChanged { page: page } }
+                hero.tag_group(mut v, "btn_tags", tag_items.view_of(), s.studio_tags, t) { idx => .StudioTagToggled { index: idx } }
+            }
+
+            hero.card(mut v, "btn_disc_card", t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+                hero.card_title(mut v, "Disclosure & Accordion", t)
+                hero.disclosure(mut v, "btn_disc", "Standalone Disclosure", s.studio_disclosure, t, hero.Disclosure { height: 52.0 }, .StudioDisclosureToggled) { mut v =>
+                    hero.description(mut v, "btn_disc_body", "Expanded inline content inside hero.disclosure.", t)
+                }
+                hero.accordion(mut v, "btn_acc", acc_items.view_of(), s.studio_accordion, t, hero.Disclosure {}) { idx => .StudioAccordionToggled { index: idx } }
+            }
+        }
+    }
+}
+
+priv fn draw_forms_tab(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let radio_items: Vec<hero.Item> = [
+        hero.Item { key: "r0", label: "Unix Socket (Fast)" }
+        hero.Item { key: "r1", label: "Mycelium Overlay" }
+        hero.Item { key: "r2", label: "Standalone Snapshot" }
+    ]
+
+    hero.columns(mut v, "forms_cols", hero.Columns { min_width: 320.0, gap: 16.0, most: 2 }) { mut v =>
+        hero.card(mut v, "forms_inputs", t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+            hero.fieldset(mut v, "forms_fs", "Node Configuration", t) { mut v =>
+                hero.field(mut v, "forms_node_field", "Node Identifier", true, t) { mut v =>
+                    hero.input(mut v, "forms_input", "Enter node name", s.studio_input, t, hero.Input { width: .Fill, secondary: true }) { move val => .StudioInputChanged { value: move val } }
+                }
+                hero.label(mut v, "forms_search_lbl", "Quick Filter", false, t)
+                hero.search_field(mut v, "forms_search", "Filter widgets...", s.studio_search, t, hero.Input { width: .Fill }) { move val => .StudioSearchChanged { value: move val } }
+                hero.checkbox(mut v, "forms_check", "Enable telemetry heartbeats", s.studio_check, t, hero.Choice { color: .Accent }, .StudioCheckToggled)
+                hero.switch(mut v, "forms_switch", "Auto-reconnect hero_router", s.studio_switch, t, hero.Choice { color: .Success }, .StudioSwitchToggled)
+            }
+        }
+
+        hero.card(mut v, "forms_ranges", t, hero.Card { padding: 16.0, gap: 14.0 }) { mut v =>
+            hero.card_title(mut v, "Ranges, Meters & Selection", t)
+            hero.slider(mut v, "forms_slider", "Worker Concurrency", s.studio_slider, t, hero.Slider { min: 0.0, max: 100.0, step: 2.0, width: 280.0 }) { val => .StudioSliderChanged { value: val } }
+            hero.progress_bar(mut v, "forms_pbar", "Pipeline Progress", .Some(s.studio_slider / 100.0), t, hero.Progress { width: 280.0, color: .Accent })
+            hero.meter(mut v, "forms_meter", "Memory Headroom", s.studio_slider / 100.0, t, hero.Progress { width: 280.0, color: .Success })
+            hero.radio_group(mut v, "forms_radio", radio_items.view_of(), s.studio_radio, t, hero.Choice {}) { nav => .StudioRadioChanged { nav: nav } }
+        }
+    }
+}
+
+priv fn draw_overlays_tab(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.columns(mut v, "overlays_cols", hero.Columns { min_width: 320.0, gap: 16.0, most: 2 }) { mut v =>
+        hero.card(mut v, "overlays_pickers", t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+            hero.card_title(mut v, "Select & Dropdown", t)
+            hero.card_description(mut v, "Interactive pickers backed by hero.PickerState.", t)
+            hero.select(mut v, "ov_select", "Transport", s.studio_picker, t, hero.Picker { width: 260.0 }) { move ev => .StudioPickerEvent { event: move ev } }
+            hero.dropdown(mut v, "ov_dropdown", "Quick Actions", s.studio_dropdown, t, hero.Picker { width: 240.0 }) { move ev => .StudioDropdownEvent { event: move ev } }
+        }
+
+        hero.card(mut v, "overlays_triggers", t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+            hero.card_title(mut v, "Modal, Drawer, Alert Dialog & Palette", t)
+            hero.card_description(mut v, "All overlay surfaces mount last in the root stack with focus restoration.", t)
+            let parent = v.scope_id()
+            v.row("ov_row_1", ui.Box { gap: 8.0 }) { mut v =>
+                hero.button(mut v, "trig_modal", "Open Modal", t, hero.Button { variant: .Primary, size: .Sm }, .OpenOverlay { kind: .StudioModal, owner: parent.child("ov_row_1").child("trig_modal").child("action") })
+                hero.button(mut v, "trig_drawer", "Notifications Drawer", t, hero.Button { variant: .Secondary, size: .Sm }, .OpenOverlay { kind: .Notifications, owner: parent.child("ov_row_1").child("trig_drawer").child("action") })
+            }
+            v.row("ov_row_2", ui.Box { gap: 8.0 }) { mut v =>
+                hero.button(mut v, "trig_alert", "Confirm Dialog", t, hero.Button { variant: .Danger, size: .Sm }, .OpenOverlay { kind: .ConfirmClear, owner: parent.child("ov_row_2").child("trig_alert").child("action") })
+                hero.button(mut v, "trig_palette", "Command Palette", t, hero.Button { variant: .Outline, size: .Sm }, .OpenOverlay { kind: .CommandPalette, owner: parent.child("ov_row_2").child("trig_palette").child("action") })
+                hero.button(mut v, "trig_toast", "Show Toast", t, hero.Button { variant: .Secondary, size: .Sm }, .PushToast { title: "Overlay Toast", detail: "Non-blocking toast notification.", color: .Success })
+            }
+        }
+    }
+}
+
+priv fn draw_colors_dates_tab(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let palette = default_palette()
+    hero.columns(mut v, "cd_cols", hero.Columns { min_width: 320.0, gap: 16.0, most: 2 }) { mut v =>
+        hero.card(mut v, "cd_colors", t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+            v.row("cd_color_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+                hero.card_title(mut v, "Color Controls", t)
+                v.row("cd_swatch_preview", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    hero.color_swatch(mut v, "cd_swatch", s.studio_color, 26.0, t)
+                    hero.code(mut v, "cd_hex", s.studio_color.to_hex(), t)
+                }
+            }
+            hero.color_swatch_picker(mut v, "cd_swatches", palette.view_of(), s.studio_color, t) { move ev => .StudioColorEvent { event: move ev } }
+            hero.color_area(mut v, "cd_area", s.studio_color, t, hero.ColorArea { width: 220.0, height: 150.0 }) { c => .StudioColorChanged { color: c } }
+            hero.color_slider(mut v, "cd_hue", "Hue", s.studio_color, t, hero.ColorSlider { channel: .Hue, width: 240.0 }) { c => .StudioColorChanged { color: c } }
+        }
+
+        hero.card(mut v, "cd_calendar", t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+            let sel_label = if s.studio_date is .Some(d) { d.format() } else { "None" }
+            hero.card_title(mut v, "Calendar ($sel_label)", t)
+            hero.calendar(mut v, "cd_cal", s.studio_cal_nav, s.studio_date, t, hero.Calendar { cell: 34.0 }) { ev => .StudioCalendarEvent { event: ev } }
+        }
+    }
+}
+
+priv fn draw_charts_tab(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    v.col("charts_tab", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+        hero.columns(mut v, "charts_row_1", hero.Columns { min_width: 340.0, gap: 16.0, most: 2 }) { mut v =>
+            hero.card(mut v, "ch_line_card", t, hero.Card { padding: 14.0, gap: 8.0 }) { mut v =>
+                hero.card_title(mut v, "Line Chart", t)
+                hero.line_chart(mut v, "ch_line", "Weekly RPC & Flows", s.studio_line_data, s.studio_line_state, t, hero.Chart { height: 210.0, stretch: true, points: true, animate: false }) { ev => .StudioLineChartEvent { event: ev } }
+            }
+            hero.card(mut v, "ch_area_card", t, hero.Card { padding: 14.0, gap: 8.0 }) { mut v =>
+                hero.card_title(mut v, "Area Chart", t)
+                hero.area_chart(mut v, "ch_area", "Cumulative Traffic", s.studio_line_data, s.studio_line_state, t, hero.Chart { height: 210.0, stretch: true, animate: false }) { ev => .StudioLineChartEvent { event: ev } }
+            }
+        }
+
+        hero.columns(mut v, "charts_row_2", hero.Columns { min_width: 340.0, gap: 16.0, most: 2 }) { mut v =>
+            hero.card(mut v, "ch_bar_card", t, hero.Card { padding: 14.0, gap: 8.0 }) { mut v =>
+                hero.card_title(mut v, "Bar Chart", t)
+                hero.bar_chart(mut v, "ch_bar", "Subsystem Activity", s.studio_bar_data, s.studio_bar_state, t, hero.Chart { height: 210.0, stretch: true, animate: false }) { ev => .StudioBarChartEvent { event: ev } }
+            }
+            hero.card(mut v, "ch_radar_card", t, hero.Card { padding: 14.0, gap: 8.0 }) { mut v =>
+                hero.card_title(mut v, "Radar Chart", t)
+                hero.radar_chart(mut v, "ch_radar", "Capability Balance", s.studio_bar_data, s.studio_bar_state, t, hero.Radar { size: 210.0, width: 320.0, animate: false }) { ev => .StudioBarChartEvent { event: ev } }
+            }
+        }
+
+        hero.columns(mut v, "charts_row_3", hero.Columns { min_width: 280.0, gap: 16.0, most: 3 }) { mut v =>
+            hero.card(mut v, "ch_pie_card", t, hero.Card { padding: 14.0, gap: 8.0 }) { mut v =>
+                hero.card_title(mut v, "Pie Chart", t)
+                hero.pie_chart(mut v, "ch_pie", "Resource Split", s.studio_pie_data, s.studio_pie_state, t, hero.Pie { size: 170.0, width: 220.0, animate: false }) { ev => .StudioPieChartEvent { event: ev } }
+            }
+            hero.card(mut v, "ch_donut_card", t, hero.Card { padding: 14.0, gap: 8.0 }) { mut v =>
+                hero.card_title(mut v, "Donut Chart", t)
+                hero.donut_chart(mut v, "ch_donut", "Memory Share", s.studio_pie_data, s.studio_pie_state, t, hero.Pie { size: 170.0, width: 220.0, animate: false }) { ev => .StudioPieChartEvent { event: ev } }
+            }
+            hero.card(mut v, "ch_radial_card", t, hero.Card { padding: 14.0, gap: 8.0 }) { mut v =>
+                hero.card_title(mut v, "Radial Gauge & Sparkline", t)
+                hero.radial_chart(mut v, "ch_radial", "System Health", s.studio_radial_data, s.studio_radial_state, t, hero.Radial { size: 170.0, sweep: 270.0, width: 220.0, animate: false }) { ev => .StudioRadialChartEvent { event: ev } }
+                hero.sparkline(mut v, "ch_spark", "Latency trend", s.studio_line_data, t, hero.Sparkline { width: 180.0, height: 32.0, color: .Some(.Accent) })
+            }
+        }
+    }
+}
+
+pub fn draw_studio(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let tabs = studio_tab_items()
+
+    v.col("studio_root", ui.Box { w: .Fill, gap: 16.0 }) { mut v =>
+        v.row("studio_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+            v.col("studio_titles", ui.Box { gap: 2.0 }) { mut v =>
+                hero.heading(mut v, "studio_h", "UI Studio & BloodHeroUI Showcase", t, .H2)
+                hero.description(mut v, "studio_desc", "Live .hflow playground plus interactive coverage of all 7 BloodHeroUI component categories.", t)
+            }
+        }
+
+        hero.tabs(mut v, "studio_tabs", tabs.view_of(), studio_tab_index(s.studio_tab), t, hero.Tabs { secondary: true }) { nav => .SelectStudioTab { nav: nav } }
+
+        match s.studio_tab {
+            .Playground => draw_playground(s, mut v)
+            .Display => draw_display_tab(s, mut v)
+            .Buttons => draw_buttons_tab(s, mut v)
+            .Forms => draw_forms_tab(s, mut v)
+            .Overlays => draw_overlays_tab(s, mut v)
+            .ColorsDates => draw_colors_dates_tab(s, mut v)
+            .Charts => draw_charts_tab(s, mut v)
+        }
+    }
+}

@@ -1,0 +1,588 @@
+namespace browser
+
+/// Active panel displayed in the browser viewport.
+@derive(Copy, Eq, Show)
+pub enum BrowserPanel {
+    /// Active web or built-in page content.
+    Page
+    /// Searchable visited history panel.
+    History
+    /// Saved bookmarks manager panel.
+    Bookmarks
+    /// Security, tracker shield, and reader mode controls.
+    SiteInfo
+}
+
+/// Extracted hyperlink from a parsed page.
+@derive(Eq)
+pub struct PageLink {
+    /// Visible link label.
+    pub label: str
+    /// Target URL.
+    pub href: str
+}
+
+/// Key-value metric displayed in a page stat row.
+@derive(Eq)
+pub struct StatItem {
+    /// Short label for the metric.
+    pub label: str
+    /// Formatted value for the metric.
+    pub value: str
+}
+
+/// Native BloodHeroUI block produced by the page parser or built-in pages.
+@derive(Eq)
+pub enum PageBlock {
+    /// Section heading (level 1 to 3).
+    Heading { level: u8, text: str }
+    /// Body paragraph text.
+    Paragraph(str)
+    /// Clickable link card with optional description.
+    LinkRow { label: str, href: str, description: str }
+    /// Semantic callout or alert notice.
+    Notice { title: str, body: str, color: hero.core.Color }
+    /// Monospaced code snippet.
+    Code { language: str, body: str }
+    /// Bulleted list of items.
+    List(Vec<str>)
+    /// Horizontal divider rule.
+    Rule
+    /// Row of metric cards.
+    StatRow(Vec<StatItem>)
+}
+
+/// Clean native representation of a web or built-in Hero page.
+@derive(Eq)
+pub struct ParsedPage {
+    /// Document title.
+    pub title: str
+    /// Optional summary or meta description.
+    pub description: str
+    /// Structured content blocks in document order.
+    pub blocks: Vec<PageBlock>
+    /// Extracted links found on the page.
+    pub links: Vec<PageLink>
+}
+
+/// Saved bookmark entry.
+@derive(Eq)
+pub struct Bookmark {
+    /// Display title.
+    pub title: str
+    /// Target URL.
+    pub url: str
+}
+
+/// Visited URL entry in browsing history.
+@derive(Eq)
+pub struct HistoryEntry {
+    /// Page title at last visit.
+    pub title: str
+    /// Visited URL.
+    pub url: str
+    /// Number of visits recorded.
+    pub visits: u64
+}
+
+/// Independent browser tab with its own history stack and parsed page.
+@derive(Eq)
+pub struct Tab {
+    /// Unique tab identifier.
+    pub id: u64
+    /// Current URL.
+    pub url: str
+    /// Current document title.
+    pub title: str
+    /// Whether the tab is waiting on an external fetch.
+    pub loading: bool
+    /// HTTP or internal status code (200 for built-ins, 0 while loading).
+    pub status_code: u32
+    /// Whether the page is served over hero:// or https://.
+    pub secure: bool
+    /// Previously visited URLs for Back navigation.
+    pub back_stack: Vec<str>
+    /// Undone URLs for Forward navigation.
+    pub forward_stack: Vec<str>
+    /// Rendered native page content.
+    pub page: ParsedPage
+}
+
+/// User and UI events handled by `BrowserState.apply`.
+@derive(Eq)
+pub enum BrowserEvent {
+    /// User edited the address bar input.
+    AddressChanged(str)
+    /// Navigate the active tab to a URL or query.
+    Navigate(str)
+    /// Submit the current `address_input`.
+    Go
+    /// Open a new tab on `hero://start`.
+    NewTab
+    /// Switch active tab by id.
+    SelectTab(u64)
+    /// Close tab by id.
+    CloseTab(u64)
+    /// Navigate backward in the active tab.
+    Back
+    /// Navigate forward in the active tab.
+    Forward
+    /// Reload the active tab.
+    Reload
+    /// Add or remove a bookmark for the active tab's URL.
+    ToggleBookmark
+    /// Remove a bookmark by URL.
+    RemoveBookmark(str)
+    /// Clear all browsing history entries.
+    ClearHistory
+    /// Update the search query in the History panel.
+    HistoryFilterChanged(str)
+    /// Update the search query in the Bookmarks panel.
+    BookmarksFilterChanged(str)
+    /// Switch the active viewport panel.
+    SwitchPanel(BrowserPanel)
+    /// Toggle narrow reader mode layout.
+    ToggleReaderMode
+    /// Toggle tracker and script shield.
+    ToggleTrackerShield
+    /// Toggle visibility of the bookmarks bar.
+    ToggleBookmarksBar
+    /// Open a URL in the active tab (from a link, bookmark, or history item).
+    OpenUrl(str)
+}
+
+/// Side effects emitted by `BrowserState.apply` for the host shell to perform.
+@derive(Eq)
+pub enum BrowserEffect {
+    /// Request the host shell to fetch cleaned HTML for an external URL.
+    FetchUrl { tab_id: u64, url: str }
+    /// Display a short status toast message.
+    Toast(str)
+}
+
+/// Pure state container for the native Hero Navigator browser.
+pub struct BrowserState {
+    /// Open browser tabs.
+    pub tabs: Vec<Tab>
+    /// Identifier of the currently active tab.
+    pub active_tab: u64
+    /// Next tab identifier to allocate.
+    pub next_tab_id: u64
+    /// Text currently displayed in the address bar.
+    pub address_input: str
+    /// Saved bookmarks.
+    pub bookmarks: Vec<Bookmark>
+    /// Visited history entries (most recent first).
+    pub history: Vec<HistoryEntry>
+    /// Search filter for the history panel.
+    pub history_filter: str
+    /// Search filter for the bookmarks panel.
+    pub bookmarks_filter: str
+    /// Whether narrow reader mode is enabled.
+    pub reader_mode: bool
+    /// Whether tracker and third-party script blocking is enabled.
+    pub block_trackers: bool
+    /// Whether the bookmarks bar is shown below the toolbar.
+    pub show_bookmarks_bar: bool
+    /// Active viewport panel.
+    pub active_panel: BrowserPanel
+}
+
+/// Create an initial `BrowserState` opened to `hero://start`.
+pub fn BrowserState.new() -> BrowserState {
+    let start_url = "hero://start"
+    let start_page = resolve_builtin(start_url) ?? ParsedPage {
+        title: "Hero Navigator"
+        description: "Native zero-JS browser."
+        blocks: []
+        links: []
+    }
+    let first_tab = Tab {
+        id: 1
+        url: start_url.clone()
+        title: start_page.title.clone()
+        loading: false
+        status_code: 200
+        secure: true
+        back_stack: []
+        forward_stack: []
+        page: start_page
+    }
+    BrowserState {
+        tabs: [first_tab]
+        active_tab: 1
+        next_tab_id: 2
+        address_input: start_url
+        bookmarks: [
+            Bookmark { title: "Hero Start", url: "hero://start" },
+            Bookmark { title: "Hero Docs", url: "hero://docs" },
+            Bookmark { title: "Hero Router", url: "hero://router" },
+            Bookmark { title: "About Navigator", url: "hero://about" },
+        ]
+        history: [
+            HistoryEntry { title: "Hero Navigator", url: "hero://start", visits: 1 },
+        ]
+        history_filter: ""
+        bookmarks_filter: ""
+        reader_mode: false
+        block_trackers: true
+        show_bookmarks_bar: true
+        active_panel: .Page
+    }
+}
+
+/// Return a clone of the currently active tab, if present.
+pub fn BrowserState.active(s: BrowserState) -> Option<Tab> {
+    for tab in s.tabs {
+        if tab.id == s.active_tab {
+            return .Some(tab.clone())
+        }
+    }
+    s.tabs.get_cloned(0)
+}
+
+/// Return true if `url` is currently saved in bookmarks.
+pub fn BrowserState.is_bookmarked(s: BrowserState, url: str) -> bool {
+    for bm in s.bookmarks {
+        if bm.url == url {
+            return true
+        }
+    }
+    false
+}
+
+/// Return true if the active tab can navigate backward.
+pub fn BrowserState.can_go_back(s: BrowserState) -> bool {
+    if s.active() is .Some(tab) {
+        return !tab.back_stack.is_empty()
+    }
+    false
+}
+
+/// Return true if the active tab can navigate forward.
+pub fn BrowserState.can_go_forward(s: BrowserState) -> bool {
+    if s.active() is .Some(tab) {
+        return !tab.forward_stack.is_empty()
+    }
+    false
+}
+
+/// Normalize user address bar input into a canonical URL.
+pub fn normalize_url(raw: str) -> str {
+    let trimmed = raw.trim()
+    if trimmed.is_empty() {
+        return "hero://start"
+    }
+    if trimmed.starts_with("hero://") || trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+        return trimmed
+    }
+    if !trimmed.contains(" ") && trimmed.contains(".") {
+        return "https://$trimmed"
+    }
+    let query = trimmed.replace(" ", "+")
+    "https://duckduckgo.com/?q=$query"
+}
+
+/// Return true if `url` uses a secure scheme (`hero://` or `https://`).
+pub fn is_secure_url(url: str) -> bool {
+    url.starts_with("hero://") || url.starts_with("https://")
+}
+
+/// Apply a `BrowserEvent` to the state and return any resulting `BrowserEffect`s.
+pub fn BrowserState.apply(mut s: BrowserState, move ev: BrowserEvent) -> Vec<BrowserEffect> {
+    let effects: Vec<BrowserEffect> = []
+    match ev {
+        .AddressChanged(text) => {
+            s.address_input = text
+        }
+        .Go => {
+            let target = normalize_url(s.address_input)
+            s.navigate_active(target, true, mut effects)
+        }
+        .Navigate(raw) => {
+            let target = normalize_url(raw)
+            s.navigate_active(target, true, mut effects)
+        }
+        .OpenUrl(raw) => {
+            let target = normalize_url(raw)
+            s.navigate_active(target, true, mut effects)
+        }
+        .NewTab => {
+            let id = s.next_tab_id
+            s.next_tab_id += 1
+            let start_url = "hero://start"
+            let start_page = resolve_builtin(start_url) ?? empty_page(start_url)
+            let tab = Tab {
+                id: id
+                url: start_url.clone()
+                title: start_page.title.clone()
+                loading: false
+                status_code: 200
+                secure: true
+                back_stack: []
+                forward_stack: []
+                page: start_page
+            }
+            s.tabs.push(move tab)
+            s.active_tab = id
+            s.address_input = start_url
+            s.active_panel = .Page
+        }
+        .SelectTab(id) => {
+            for tab in s.tabs {
+                if tab.id == id {
+                    s.active_tab = id
+                    s.address_input = tab.url.clone()
+                    s.active_panel = .Page
+                    break
+                }
+            }
+        }
+        .CloseTab(id) => {
+            let kept: Vec<Tab> = []
+            let closed_idx: u64 = 0
+            let found = false
+            for i in 0..s.tabs.len() {
+                let tab = s.tabs[i].clone()
+                if tab.id == id {
+                    closed_idx = i
+                    found = true
+                } else {
+                    kept.push(move tab)
+                }
+            }
+            if !found {
+                return effects
+            }
+            if kept.is_empty() {
+                let fresh_id = s.next_tab_id
+                s.next_tab_id += 1
+                let start_url = "hero://start"
+                let start_page = resolve_builtin(start_url) ?? empty_page(start_url)
+                let fresh = Tab {
+                    id: fresh_id
+                    url: start_url.clone()
+                    title: start_page.title.clone()
+                    loading: false
+                    status_code: 200
+                    secure: true
+                    back_stack: []
+                    forward_stack: []
+                    page: start_page
+                }
+                s.tabs = [fresh]
+                s.active_tab = fresh_id
+                s.address_input = start_url
+                s.active_panel = .Page
+            } else {
+                s.tabs = kept
+                if s.active_tab == id {
+                    let pick = if closed_idx < s.tabs.len() {
+                        closed_idx
+                    } else {
+                        s.tabs.len() - 1
+                    }
+                    s.active_tab = s.tabs[pick].id
+                    s.address_input = s.tabs[pick].url.clone()
+                }
+            }
+        }
+        .Back => {
+            let idx = s.active_tab_index()
+            if idx is .Some(i) {
+                let tab = s.tabs[i].clone()
+                let popped = try tab.back_stack.pop()
+                if popped is .Ok(prev_url) {
+                    let cur_url = tab.url.clone()
+                    tab.forward_stack.push(move cur_url)
+                    s.tabs[i] = tab
+                    s.load_into_tab(i, prev_url, mut effects)
+                }
+            }
+        }
+        .Forward => {
+            let idx = s.active_tab_index()
+            if idx is .Some(i) {
+                let tab = s.tabs[i].clone()
+                let popped = try tab.forward_stack.pop()
+                if popped is .Ok(next_url) {
+                    let cur_url = tab.url.clone()
+                    tab.back_stack.push(move cur_url)
+                    s.tabs[i] = tab
+                    s.load_into_tab(i, next_url, mut effects)
+                }
+            }
+        }
+        .Reload => {
+            let idx = s.active_tab_index()
+            if idx is .Some(i) {
+                let url = s.tabs[i].url.clone()
+                s.load_into_tab(i, url, mut effects)
+            }
+        }
+        .ToggleBookmark => {
+            if s.active() is .Some(tab) {
+                if s.is_bookmarked(tab.url) {
+                    s.remove_bookmark_url(tab.url)
+                    effects.push(.Toast("Removed bookmark"))
+                } else {
+                    let title = if tab.title.is_empty() { tab.url.clone() } else { tab.title.clone() }
+                    let bm = Bookmark { title: title.clone(), url: tab.url.clone() }
+                    s.bookmarks.push(move bm)
+                    effects.push(.Toast("Bookmarked $title"))
+                }
+            }
+        }
+        .RemoveBookmark(url) => {
+            s.remove_bookmark_url(url)
+            effects.push(.Toast("Bookmark removed"))
+        }
+        .ClearHistory => {
+            s.history.clear()
+            effects.push(.Toast("History cleared"))
+        }
+        .HistoryFilterChanged(q) => {
+            s.history_filter = q
+        }
+        .BookmarksFilterChanged(q) => {
+            s.bookmarks_filter = q
+        }
+        .SwitchPanel(panel) => {
+            s.active_panel = panel
+        }
+        .ToggleReaderMode => {
+            s.reader_mode = !s.reader_mode
+        }
+        .ToggleTrackerShield => {
+            s.block_trackers = !s.block_trackers
+        }
+        .ToggleBookmarksBar => {
+            s.show_bookmarks_bar = !s.show_bookmarks_bar
+        }
+    }
+    effects
+}
+
+/// Supply fetched HTML or Markdown content for a tab, parsing it natively.
+pub fn BrowserState.load_html(mut s: BrowserState, tab_id: u64, url: str, raw_html: str) {
+    let page = parse_document(url, raw_html)
+    let title = page.title.clone()
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].id == tab_id {
+            let tab = s.tabs[i].clone()
+            tab.url = url.clone()
+            tab.title = title.clone()
+            tab.loading = false
+            tab.status_code = 200
+            tab.secure = is_secure_url(url)
+            tab.page = page
+            s.tabs[i] = tab
+            if tab_id == s.active_tab {
+                s.address_input = url.clone()
+            }
+            s.record_history(url, title)
+            return
+        }
+    }
+}
+
+priv fn BrowserState.active_tab_index(s: BrowserState) -> Option<u64> {
+    for i in 0..s.tabs.len() {
+        if s.tabs[i].id == s.active_tab {
+            return .Some(i)
+        }
+    }
+    if s.tabs.is_empty() {
+        .None
+    } else {
+        .Some(0)
+    }
+}
+
+priv fn BrowserState.navigate_active(mut s: BrowserState, url: str, push_history: bool, mut effects: Vec<BrowserEffect>) {
+    let idx = s.active_tab_index()
+    let .Some(i) = idx else { return }
+    let tab = s.tabs[i].clone()
+    if push_history && tab.url != url && !tab.url.is_empty() {
+        let prev = tab.url.clone()
+        tab.back_stack.push(move prev)
+        tab.forward_stack.clear()
+        s.tabs[i] = tab
+    }
+    s.load_into_tab(i, url, mut effects)
+}
+
+priv fn BrowserState.load_into_tab(mut s: BrowserState, idx: u64, url: str, mut effects: Vec<BrowserEffect>) {
+    let tab = s.tabs[idx].clone()
+    let tab_id = tab.id
+    tab.url = url.clone()
+    tab.secure = is_secure_url(url)
+    s.address_input = url.clone()
+    s.active_panel = .Page
+    if resolve_builtin(url) is .Some(page) {
+        let title = page.title.clone()
+        tab.title = title.clone()
+        tab.loading = false
+        tab.status_code = 200
+        tab.page = page
+        s.tabs[idx] = tab
+        s.record_history(url, title)
+    } else {
+        tab.title = url.clone()
+        tab.loading = true
+        tab.status_code = 0
+        tab.page = ParsedPage {
+            title: url.clone()
+            description: "Fetching clean document through Hero gateway..."
+            blocks: [
+                .Notice {
+                    title: "Loading $url"
+                    body: "Scripts and trackers are stripped before rendering."
+                    color: .Accent
+                },
+            ]
+            links: []
+        }
+        s.tabs[idx] = tab
+        s.record_history(url, url)
+        effects.push(.FetchUrl { tab_id: tab_id, url: url.clone() })
+    }
+}
+
+priv fn BrowserState.record_history(mut s: BrowserState, url: str, title: str) {
+    let visits: u64 = 1
+    let kept: Vec<HistoryEntry> = []
+    for entry in s.history {
+        if entry.url == url {
+            visits = entry.visits + 1
+        } else {
+            kept.push(entry.clone())
+        }
+    }
+    let updated: Vec<HistoryEntry> = [
+        HistoryEntry { title: title.clone(), url: url.clone(), visits: visits },
+    ]
+    for entry in kept {
+        updated.push(entry.clone())
+    }
+    s.history = updated
+}
+
+priv fn BrowserState.remove_bookmark_url(mut s: BrowserState, url: str) {
+    let kept: Vec<Bookmark> = []
+    for bm in s.bookmarks {
+        if bm.url != url {
+            kept.push(bm.clone())
+        }
+    }
+    s.bookmarks = kept
+}
+
+priv fn empty_page(url: str) -> ParsedPage {
+    ParsedPage {
+        title: url.clone()
+        description: ""
+        blocks: []
+        links: []
+    }
+}

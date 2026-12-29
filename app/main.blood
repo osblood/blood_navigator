@@ -1,0 +1,452 @@
+namespace navigator
+
+priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let narrow = s.compact_rail || v.width() < 860.0
+    let width: f32 = if narrow { 68.0 } else { 206.0 }
+    let btn_spec = hero.Button { variant: .Ghost, full_width: true, radius: .Lg, icon_only: narrow }
+
+    hero.surface(
+        mut v,
+        "nav_rail",
+        t,
+        .Default,
+        ui.Box {
+            w: .Fixed(width)
+            h: .Fill
+            gap: 6.0
+            pad: ui.Insets { top: 14.0 + s.control_height, left: 12.0, right: 12.0, bottom: 14.0 }
+        },
+    ) { mut v =>
+        v.row("brand", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+            hero.avatar(mut v, "brand_logo", "Blood Navigator", t, hero.Avatar { color: .Accent, size: 34.0 })
+            if !narrow {
+                v.col("brand_txt", ui.Box { gap: 0.0 }) { mut v =>
+                    hero.card_title(mut v, "Navigator", t)
+                    hero.card_description(mut v, "Blood OS", t)
+                }
+            }
+        }
+
+        v.spacer("brand_sp", .Hug, .Fixed(10.0))
+
+        let nav_keys = ["nav_desktop", "nav_studio", "nav_books", "nav_browser", "nav_system", "nav_settings"]
+        let nav_labels = ["Desktop", "UI Studio", "Books", "Browser", "System", "Settings"]
+        let nav_icons = [
+            hero.theme.IconName.LayoutDashboard,
+            .Sparkles,
+            .BookOpen,
+            .Globe,
+            .Server,
+            .Settings,
+        ]
+        let nav_screens = [
+            Screen.Desktop,
+            .Studio,
+            .Books,
+            .Browser,
+            .System,
+            .Settings,
+        ]
+
+        for i in 0..6 {
+            let active = s.screen == nav_screens[i]
+            let spec = hero.Button {
+                variant: if active { .Secondary } else { .Ghost }
+                icon: .Some(nav_icons[i])
+                ..btn_spec
+            }
+            hero.button(mut v, nav_keys[i], nav_labels[i], t, spec, .Navigate { screen: nav_screens[i] })
+        }
+
+        v.spacer("rail_flex", .Fill, .Fill)
+        hero.separator(mut v, "rail_sep", .Horizontal, t)
+
+        let parent = v.scope_id()
+        hero.button(
+            mut v,
+            "rail_palette",
+            "Commands",
+            t,
+            hero.Button { icon: .Some(.Command), ..btn_spec },
+            .OpenOverlay { kind: .CommandPalette, owner: parent.child("rail_palette").child("action") },
+        )
+
+        let notif_count = "${s.notifications.len()}"
+        hero.badge(mut v, "rail_notif_badge", notif_count, t, .Accent) { mut v =>
+            hero.button(
+                mut v,
+                "rail_notifs",
+                "Notifications",
+                t,
+                hero.Button { icon: .Some(.Bell), ..btn_spec },
+                .OpenOverlay { kind: .Notifications, owner: parent.child("rail_notif_badge").child("base").child("rail_notifs").child("action") },
+            )
+        }
+
+        hero.button(
+            mut v,
+            "rail_theme",
+            if s.dark { "Light mode" } else { "Dark mode" },
+            t,
+            hero.Button { icon: .Some(.SunMoon), ..btn_spec },
+            .ToggleTheme,
+        )
+    }
+}
+
+priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let is_connected = s.router.mode == .Connected
+    let crumbs: Vec<hero.Item> = [
+        hero.Item { key: "home", label: "Blood Navigator" }
+        hero.Item { key: "screen", label: screen_title(s.screen) }
+    ]
+    if s.screen == .Studio {
+        crumbs.push(hero.Item { key: "sub", label: studio_tab_label(s.studio_tab) })
+    }
+
+    hero.surface(
+        mut v,
+        "topbar",
+        t,
+        .Default,
+        ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(18.0, 10.0) },
+    ) { mut v =>
+        v.row("topbar_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+            hero.breadcrumbs(mut v, "topbar_crumbs", crumbs.view_of(), t) { idx => .BreadcrumbClicked { index: idx } }
+
+            v.row("topbar_right", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                hero.chip(
+                    mut v,
+                    "topbar_router_chip",
+                    if is_connected { "Connected" } else { "Standalone" },
+                    t,
+                    hero.Chip { color: if is_connected { .Success } else { .Warning }, size: .Sm },
+                )
+                let parent = v.scope_id()
+                hero.button(
+                    mut v,
+                    "topbar_commands",
+                    "Commands",
+                    t,
+                    hero.Button { variant: .Outline, size: .Sm, icon: .Some(.Command) },
+                    .OpenOverlay { kind: .CommandPalette, owner: parent.child("topbar_commands").child("action") },
+                )
+                hero.kbd(mut v, "topbar_kbd", "Ctrl+K", t)
+            }
+        }
+    }
+}
+
+priv fn draw_stage(s: Model, mut v: ui.View<Msg>) {
+    match s.screen {
+        .Books => {
+            v.col("stage_books", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                books.draw(s.books, s.theme, mut v) { move ev => .BookEvent { event: move ev } }
+            }
+        }
+        .Browser => {
+            v.col("stage_browser", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                browser.draw(s.browser, s.theme, mut v) { move ev => .BrowserEvent { event: move ev } }
+            }
+        }
+        _ => {
+            v.scroll("stage_scroll", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets.all(20.0) }) { mut v =>
+                match s.screen {
+                    .Desktop => draw_desktop(s, mut v)
+                    .Studio => draw_studio(s, mut v)
+                    .System => draw_system(s, mut v)
+                    .Settings => draw_settings(s, mut v)
+                    _ => ()
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    match s.overlay {
+        .CommandPalette => {
+            hero.command_palette(mut v, "cmd_palette", s.commands, t, hero.Picker { width: 460.0 }) { move ev => .CommandEvent { event: move ev } }
+        }
+        .Notifications => {
+            hero.drawer(mut v, "notif_drawer", "Notifications", .Right, t, hero.Panel { width: 380.0 }, .CloseOverlay) { mut v =>
+                if s.notifications.is_empty() {
+                    hero.empty_state(
+                        mut v,
+                        "notif_empty",
+                        t,
+                        hero.EmptyState {
+                            title: "All caught up"
+                            description: "No recent system events or alerts."
+                            icon: .Some(.Bell)
+                        },
+                    ) { mut _v => () }
+                } else {
+                    for i in 0..s.notifications.len() {
+                        hero.surface(mut v, "notif_item_$i", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(10.0) }) { mut v =>
+                            hero.description(mut v, "notif_txt_$i", s.notifications[i], t)
+                        }
+                    }
+                    hero.separator(mut v, "notif_sep", .Horizontal, t)
+                    let parent = v.scope_id()
+                    hero.button(
+                        mut v,
+                        "notif_clear_btn",
+                        "Clear All",
+                        t,
+                        hero.Button { variant: .Danger, size: .Sm, icon: .Some(.Trash2) },
+                        .OpenOverlay { kind: .ConfirmClear, owner: parent.child("notif_clear_btn").child("action") },
+                    )
+                }
+            }
+        }
+        .ConfirmClear => {
+            hero.alert_dialog(
+                mut v,
+                "confirm_clear",
+                t,
+                hero.AlertDialog {
+                    title: "Clear notifications?"
+                    detail: "This removes all items from the current Navigator session log."
+                    confirm: "Clear All"
+                    cancel: "Cancel"
+                    destructive: true
+                },
+                .CloseOverlay,
+                .ConfirmClearAction,
+            )
+        }
+        .StudioModal => {
+            hero.modal(mut v, "studio_modal", "BloodHeroUI Modal", t, hero.Panel { width: 440.0 }, .CloseOverlay) { mut v =>
+                hero.description(mut v, "modal_desc", "Modal dialogs mount at the top of the root stack and restore focus on dismissal.", t)
+                hero.card_footer(mut v) { mut v =>
+                    v.spacer("modal_sp", .Fill, .Hug)
+                    hero.button(mut v, "modal_close_btn", "Close", t, hero.Button { variant: .Primary }, .CloseOverlay)
+                }
+            }
+        }
+        .None => ()
+    }
+    hero.toast_region(mut v, "toasts", s.notices.view_of(), t) { key => .DismissToast { key: key.clone() } }
+}
+
+impl ui.App<Msg> for Model {
+    fn draw(s: Model, mut v: ui.View<Msg>) {
+        let bg = ui.Style { bg: .Some(hero.ink(s.theme.background)) }
+        v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(bg) }) { mut v =>
+            v.row("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                draw_sidebar(s, mut v)
+                v.col("workspace", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    draw_topbar(s, mut v)
+                    hero.separator(mut v, "top_sep", .Horizontal, s.theme)
+                    draw_stage(s, mut v)
+                }
+            }
+            draw_overlays(s, mut v)
+            if s.overlay == .None {
+                let owner = ui.key("root").child("shell").child("workspace").child("topbar").child("topbar_row").child("topbar_right").child("topbar_commands").child("action")
+                for i in 0..2 {
+                    let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
+                    v.key(.Char(107), mods, .OpenOverlay { kind: .CommandPalette, owner: owner })
+                }
+            }
+        }
+    }
+
+    fn on(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
+        match msg {
+            .Navigate { screen } => s.screen = screen
+            .SelectStudioTab { nav } => {
+                s.studio_tab = studio_tab_from_index(nav.index)
+                if nav.from_key { cmds.focus(nav.target) }
+            }
+            .ToggleTheme => {
+                s.dark = !s.dark
+                apply_theme(mut s)
+            }
+            .ToggleSkin => {
+                s.blood_red = !s.blood_red
+                apply_theme(mut s)
+            }
+            .ToggleCompactRail => s.compact_rail = !s.compact_rail
+            .ToggleNotificationsEnabled => s.notify_enabled = !s.notify_enabled
+            .OpenOverlay { kind, owner } => open_overlay(mut s, kind, owner, mut cmds)
+            .CloseOverlay => close_overlay(mut s, mut cmds)
+            .CommandEvent { event } => {
+                let choice = s.commands.apply(event, mut cmds)
+                if !s.commands.overlay.open {
+                    s.overlay = .None
+                    s.layer.open = false
+                }
+                if choice is .Some(idx) {
+                    execute_command(mut s, idx, mut cmds)
+                }
+            }
+            .DismissToast { key } => s.notices.retain { n => n.key != key }
+            .PushToast { title, detail, color } => push_toast(mut s, title, detail, color)
+            .ClearNotifications => s.notifications.clear()
+            .ConfirmClearAction => {
+                s.notifications.clear()
+                close_overlay(mut s, mut cmds)
+                push_toast(mut s, "Notifications cleared", "Session log is now empty.", .Success)
+            }
+
+            .LaunchHflowApp { name, source } => load_hflow_app(mut s, name, source)
+            .HflowEditorChange { change } => {
+                let _ = s.hflow_editor.apply(change)
+                s.hflow_source = s.hflow_editor.value().to_owned()
+            }
+            .ApplyHflowSource => {
+                match hflow_ui.Runtime.from_source(s.hflow_source) {
+                    .Ok(rt) => {
+                        s.hflow_rt = move rt
+                        s.hflow_error = ""
+                        push_toast(mut s, "hflow applied", "Live preview updated.", .Success)
+                    }
+                    .Err(err) => {
+                        s.hflow_error = err.format()
+                        push_toast(mut s, "Parse error", s.hflow_error.clone(), .Danger)
+                    }
+                }
+            }
+            .HflowEvent { event } => {
+                let effects = s.hflow_rt.dispatch(event.clone())
+                for eff in effects {
+                    match eff {
+                        .Toast(text) => {
+                            push_toast(mut s, s.active_app_name.clone(), text.clone(), .Accent)
+                            push_notification(mut s, "[${s.active_app_name}] $text")
+                        }
+                        .Navigate(target) => {
+                            push_notification(mut s, "Navigate requested: $target")
+                            match target {
+                                "desktop" => s.screen = .Desktop
+                                "books" => s.screen = .Books
+                                "browser" => s.screen = .Browser
+                                "system" => s.screen = .System
+                                "settings" => s.screen = .Settings
+                                _ => push_toast(mut s, "Navigate", target, .Accent)
+                            }
+                        }
+                        .RpcCall { target, payload } => {
+                            let req = router_client.format_jsonrpc_request(1, target, payload)
+                            s.rpc_method = target.clone()
+                            s.rpc_preview = req
+                            push_notification(mut s, "RPC queued: $target ($payload)")
+                            push_toast(mut s, "RPC Dispatch", target, .Success)
+                        }
+                    }
+                }
+            }
+
+            .BookEvent { event } => {
+                if s.books.apply(event.clone()) is .Some(note) {
+                    push_toast(mut s, "Books", note.clone(), .Accent)
+                    push_notification(mut s, "[Books] $note")
+                }
+            }
+            .BrowserEvent { event } => {
+                let effects = s.browser.apply(event.clone())
+                for eff in effects {
+                    match eff {
+                        .FetchUrl { tab_id, url } => {
+                            let html = "<html><head><title>$url</title></head><body><h1>$url</h1><p>Offline native preview in Blood Navigator. Connect hero_router to proxy remote HTTP fetches.</p></body></html>"
+                            s.browser.load_html(tab_id, url.clone(), html)
+                            push_notification(mut s, "[Browser] Loaded offline preview for $url")
+                        }
+                        .Toast(text) => {
+                            push_toast(mut s, "Browser", text.clone(), .Accent)
+                        }
+                    }
+                }
+            }
+
+            .RpcServiceChanged { value } => s.rpc_service = value.clone()
+            .RpcDomainChanged { value } => s.rpc_domain = value.clone()
+            .RpcMethodChanged { value } => s.rpc_method = value.clone()
+            .BuildRpcPreview => {
+                s.rpc_preview = router_client.format_jsonrpc_request(1, s.rpc_method.clone(), "{}")
+                push_toast(mut s, "JSON-RPC Built", router_client.endpoint_path(s.router.node_name, s.rpc_service, s.rpc_domain), .Success)
+            }
+
+            .StudioSliderChanged { value } => s.studio_slider = value
+            .StudioCheckToggled => s.studio_check = !s.studio_check
+            .StudioSwitchToggled => s.studio_switch = !s.studio_switch
+            .StudioInputChanged { value } => s.studio_input = value.clone()
+            .StudioSearchChanged { value } => s.studio_search = value.clone()
+            .StudioRadioChanged { nav } => {
+                s.studio_radio = nav.index
+                if nav.from_key { cmds.focus(nav.target) }
+            }
+            .StudioPageChanged { page } => s.studio_page = page
+            .StudioDisclosureToggled => s.studio_disclosure = !s.studio_disclosure
+            .StudioToggleButtonToggled => s.studio_toggle_btn = !s.studio_toggle_btn
+            .StudioAccordionToggled { index } => {
+                let _ = s.studio_accordion.activate("acc_$index", .Multiple, .Toggle, false)
+            }
+            .StudioTagToggled { index } => {
+                let key = match index {
+                    0 => "tag_blood"
+                    1 => "tag_ui"
+                    2 => "tag_rpc"
+                    _ => "tag_hflow"
+                }
+                let _ = s.studio_tags.activate(key, .Multiple, .Toggle, false)
+            }
+            .StudioPickerEvent { event } => {
+                let _ = s.studio_picker.apply(event, mut cmds)
+            }
+            .StudioDropdownEvent { event } => {
+                if s.studio_dropdown.apply(event, mut cmds) is .Some(idx) {
+                    push_toast(mut s, "Dropdown action", "Selected item #$idx", .Accent)
+                }
+            }
+            .StudioColorChanged { color } => s.studio_color = color
+            .StudioColorEvent { event } => {
+                match event {
+                    .Choose { value, .. } => s.studio_color = value
+                    .Set { value } => s.studio_color = value
+                    _ => ()
+                }
+            }
+            .StudioCalendarEvent { event } => {
+                if hero.calendar_change(mut s.studio_cal_nav, event, mut cmds) is .Some(d) {
+                    s.studio_date = .Some(d)
+                }
+            }
+            .StudioLineChartEvent { event } => s.studio_line_state.apply(event)
+            .StudioBarChartEvent { event } => s.studio_bar_state.apply(event)
+            .StudioPieChartEvent { event } => s.studio_pie_state.apply(event)
+            .StudioRadialChartEvent { event } => s.studio_radial_state.apply(event)
+
+            .SettingsAccentEvent { event } => {
+                match event {
+                    .Choose { value, .. } => s.accent_color = value
+                    .Set { value } => s.accent_color = value
+                    _ => ()
+                }
+            }
+            .BreadcrumbClicked { index } => {
+                if index == 0 {
+                    s.screen = .Desktop
+                }
+            }
+        }
+    }
+}
+
+/// Launch Blood Navigator in interactive desktop mode or headless capture mode.
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost } {
+        let router = router_client.probe_system()
+        let scenes = ["desktop", "studio", "books", "browser", "system", "settings", "palette", "notifications"]
+        hero.capture.command<Model, Msg>(
+            "Blood Navigator",
+            hero.capture.Size { width: 1280, height: 820 },
+            scenes,
+        ) { o => Model.for_scene(o, router.clone()) }
+    }
+}

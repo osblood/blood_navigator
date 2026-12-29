@@ -1,0 +1,1004 @@
+namespace hflow_ui
+
+priv fn parse_color(name: str) -> hero.core.Color {
+    if name == "accent" { return .Accent }
+    if name == "success" { return .Success }
+    if name == "warning" { return .Warning }
+    if name == "danger" { return .Danger }
+    .Default
+}
+
+priv fn parse_variant(name: str) -> hero.core.Variant {
+    if name == "secondary" { return .Secondary }
+    if name == "tertiary" { return .Tertiary }
+    if name == "outline" { return .Outline }
+    if name == "ghost" { return .Ghost }
+    if name == "danger" { return .Danger }
+    if name == "danger_soft" { return .DangerSoft }
+    .Primary
+}
+
+priv fn parse_size(name: str) -> hero.core.Size {
+    if name == "sm" { return .Sm }
+    if name == "lg" { return .Lg }
+    .Md
+}
+
+priv fn parse_orientation(name: str) -> hero.core.Orientation {
+    if name == "vertical" { return .Vertical }
+    .Horizontal
+}
+
+priv fn parse_surface(name: str) -> hero.Surface {
+    if name == "secondary" { return .Secondary }
+    if name == "tertiary" { return .Tertiary }
+    if name == "transparent" { return .Transparent }
+    .Default
+}
+
+priv fn parse_heading(name: str) -> hero.Heading {
+    if name == "h1" || name == "title" { return .H1 }
+    if name == "h3" { return .H3 }
+    if name == "h4" { return .H4 }
+    if name == "h5" { return .H5 }
+    if name == "h6" { return .H6 }
+    .H2
+}
+
+priv fn parse_drawer_side(name: str) -> hero.DrawerSide {
+    if name == "left" { return .Left }
+    if name == "top" { return .Top }
+    if name == "bottom" { return .Bottom }
+    .Right
+}
+
+priv fn resolve_key(node: Node, prefix: str, idx: u64) -> str {
+    let explicit = node.prop_str("key", "")
+    if !explicit.is_empty() {
+        explicit
+    } else {
+        "${prefix}_${node.kind.name()}_${idx}"
+    }
+}
+
+priv fn make_items(rt: Runtime, raw: Vec<str>, prefix: str) -> Vec<hero.Item> {
+    let items: Vec<hero.Item> = []
+    for i in 0..raw.len() {
+        let label = rt.interpolate(raw[i])
+        items.push(hero.Item {
+            key: "${prefix}_item_${i}"
+            label: move label
+        })
+    }
+    items
+}
+
+priv fn make_chart_data(rt: Runtime, node: Node) -> hero.ChartData {
+    let raw_cats = node.prop_list("categories")
+    let raw_vals = node.prop_list("values")
+    let series_name = rt.interpolate(node.prop_str("series", "Value"))
+
+    let vals: Vec<f64> = []
+    for i in 0..raw_vals.len() {
+        let s = rt.interpolate(raw_vals[i])
+        let v = std.num.parse_f64(s) catch {
+            std.Malformed { .. } => 0.0
+        }
+        vals.push(v)
+    }
+    if vals.is_empty() {
+        vals.push(25.0)
+        vals.push(50.0)
+        vals.push(75.0)
+    }
+
+    let cats: Vec<str> = []
+    for i in 0..raw_cats.len() {
+        cats.push(rt.interpolate(raw_cats[i]))
+    }
+    while cats.len() < vals.len() {
+        cats.push("#${cats.len() + 1}")
+    }
+
+    let series: Vec<hero.ChartSeries> = [
+        hero.ChartSeries { label: move series_name, values: move vals }
+    ]
+    hero.ChartData.new(move cats, move series, .Decimal)
+}
+
+priv fn render_children<Msg: std.Clone + std.Storable>(
+    rt: Runtime,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    nodes: [Node],
+    prefix: str,
+    send: (move Event) -> Msg
+) {
+    for i in 0..nodes.len() {
+        if !nodes[i].kind.is_overlay() {
+            render_node(rt, t, mut v, nodes[i], prefix, i, send)
+        }
+    }
+}
+
+priv fn render_overlays<Msg: std.Clone + std.Storable>(
+    rt: Runtime,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    nodes: [Node],
+    prefix: str,
+    send: (move Event) -> Msg
+) {
+    for i in 0..nodes.len() {
+        let node = nodes[i]
+        if node.kind.is_overlay() {
+            render_node(rt, t, mut v, node, prefix, i, send)
+        }
+        if !node.children.is_empty() {
+            let k = resolve_key(node, prefix, i)
+            render_overlays(rt, t, mut v, node.children.view_of(), k, send)
+        }
+    }
+}
+
+priv fn render_node<Msg: std.Clone + std.Storable>(
+    rt: Runtime,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    node: Node,
+    prefix: str,
+    idx: u64,
+    send: (move Event) -> Msg
+) {
+    let key = resolve_key(node, prefix, idx)
+    match node.kind {
+        // --- Layout ---
+        .Page => {
+            hero.page(mut v, key, t) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .Col => {
+            let gap = node.prop_f64("gap", 12.0).to_f32()
+            let pad = node.prop_f64("padding", 0.0).to_f32()
+            v.col(key, ui.Box { w: .Fill, gap, pad: ui.Insets.all(pad) }) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .Row => {
+            let gap = node.prop_f64("gap", 8.0).to_f32()
+            let pad = node.prop_f64("padding", 0.0).to_f32()
+            v.row(key, ui.Box { gap, pad: ui.Insets.all(pad), align: .Center }) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .Columns => {
+            let most = node.prop_i64("most", 2)
+            let most_u = if most < 1 { 1 } else { most.to_u64() }
+            let gap = node.prop_f64("gap", 16.0).to_f32()
+            let min_w = node.prop_f64("min_width", 280.0).to_f32()
+            hero.columns(mut v, key, hero.Columns { most: most_u, gap, min_width: min_w }) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .Card => {
+            let level = parse_surface(node.prop_str("level", "default"))
+            let padding = node.prop_f64("padding", 16.0).to_f32()
+            let gap = node.prop_f64("gap", 12.0).to_f32()
+            let bordered = node.prop_bool("bordered", true)
+            hero.card(mut v, key, t, hero.Card { level, padding, gap, bordered }) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .Surface => {
+            let level = parse_surface(node.prop_str("level", "secondary"))
+            let gap = node.prop_f64("gap", 8.0).to_f32()
+            let pad = node.prop_f64("padding", 12.0).to_f32()
+            hero.surface(mut v, key, t, level, ui.Box { w: .Fill, gap, pad: ui.Insets.all(pad) }) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .Separator => {
+            let dir = parse_orientation(node.prop_str("orientation", "horizontal"))
+            hero.separator(mut v, key, dir, t)
+        }
+        .ScrollShadow => {
+            let w = node.prop_f64("width", 400.0).to_f32()
+            let h = node.prop_f64("height", 240.0).to_f32()
+            let fade = node.prop_f64("fade", 24.0).to_f32()
+            hero.scroll_shadow(mut v, key, t, ui.Size { w, h }, fade) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .Toolbar => {
+            let name = rt.interpolate(node.prop_str("name", "Toolbar"))
+            hero.toolbar(mut v, key, name, t) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .ButtonGroup => {
+            let dir = parse_orientation(node.prop_str("orientation", "horizontal"))
+            hero.button_group(mut v, key, dir) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+
+        // --- Display ---
+        .Typography => {
+            let title_raw = node.prop_str("title", node.prop_str("text", ""))
+            let title = rt.interpolate(title_raw)
+            let body = rt.interpolate(node.prop_str("body", ""))
+            let detail = rt.interpolate(node.prop_str("detail", ""))
+            let expression = rt.interpolate(node.prop_str("expression", ""))
+            let level = parse_heading(node.prop_str("level", node.prop_str("role", "h2")))
+            hero.typography(mut v, key, t, hero.Typography { title, level, body, detail, expression })
+        }
+        .Alert => {
+            let title = rt.interpolate(node.prop_str("title", "Notice"))
+            let description = rt.interpolate(node.prop_str("description", ""))
+            let color = parse_color(node.prop_str("color", "default"))
+            let icon_str = node.prop_str("icon", "")
+            let icon: Option<hero.theme.IconName> = if icon_str.is_empty() { .None } else { hero.theme.IconName.parse(icon_str) }
+            let on_dismiss = node.prop_str("on_dismiss", "")
+            let dismiss: Option<Msg> = if on_dismiss.is_empty() {
+                .None
+            } else {
+                .Some(send(.Action(move on_dismiss)))
+            }
+            hero.alert(mut v, key, t, hero.Alert { title, description, color, icon }, move dismiss)
+        }
+        .Avatar => {
+            let name = rt.interpolate(node.prop_str("name", "U"))
+            let size = node.prop_f64("size", 40.0).to_f32()
+            let color = parse_color(node.prop_str("color", "default"))
+            let soft = node.prop_bool("soft", false)
+            hero.avatar(mut v, key, name, t, hero.Avatar { size, color, soft })
+        }
+        .Badge => {
+            let value = rt.interpolate(node.prop_str("value", ""))
+            let color = parse_color(node.prop_str("color", "accent"))
+            hero.badge(mut v, key, value, t, color) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .Chip => {
+            let label = rt.interpolate(node.prop_str("label", ""))
+            let color = parse_color(node.prop_str("color", "default"))
+            let size = parse_size(node.prop_str("size", "md"))
+            let icon_str = node.prop_str("icon", "")
+            let icon: Option<hero.theme.IconName> = if icon_str.is_empty() { .None } else { hero.theme.IconName.parse(icon_str) }
+            let disabled = node.prop_bool("disabled", false)
+            hero.chip(mut v, key, label, t, hero.Chip { color, size, icon, disabled })
+        }
+        .EmptyState => {
+            let title = rt.interpolate(node.prop_str("title", ""))
+            let description = rt.interpolate(node.prop_str("description", ""))
+            let icon_str = node.prop_str("icon", "")
+            let icon: Option<hero.theme.IconName> = if icon_str.is_empty() { .None } else { hero.theme.IconName.parse(icon_str) }
+            let surface = parse_surface(node.prop_str("surface", "transparent"))
+            hero.empty_state(mut v, key, t, hero.EmptyState { title, description, icon, surface }) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .Icon => {
+            let icon_name = hero.theme.IconName.parse(node.prop_str("name", "star")) ?? .Star
+            let size = node.prop_f64("size", 20.0).to_f32()
+            let label = rt.interpolate(node.prop_str("label", ""))
+            hero.hero_icon(mut v, key, icon_name, size, t.foreground, label)
+        }
+        .Kbd => {
+            let chord = rt.interpolate(node.prop_str("chord", ""))
+            hero.kbd(mut v, key, chord, t)
+        }
+        .ProgressCircle => {
+            let label = rt.interpolate(node.prop_str("label", "Progress"))
+            let val_str = rt.interpolate(node.prop_str("value", "0"))
+            let val_f = std.num.parse_f64(val_str) catch {
+                std.Malformed { .. } => node.prop_f64("value", 0.0)
+            }
+            let norm = if val_f > 1.0 { (val_f / 100.0).to_f32() } else { val_f.to_f32() }
+            let size = node.prop_f64("size", 48.0).to_f32()
+            let color = parse_color(node.prop_str("color", "accent"))
+            let show_value = node.prop_bool("show_value", true)
+            let indeterminate = node.prop_bool("indeterminate", false)
+            hero.progress_circle(mut v, key, label, norm, t, hero.ProgressCircle { size, color, show_value, indeterminate })
+        }
+        .Skeleton => {
+            let width = node.prop_f64("width", 120.0).to_f32()
+            let height = node.prop_f64("height", 20.0).to_f32()
+            hero.skeleton(mut v, key, t, width, height)
+        }
+        .Spinner => {
+            let label = rt.interpolate(node.prop_str("label", "Loading"))
+            let color = parse_color(node.prop_str("color", "accent"))
+            let size = node.prop_f64("size", 24.0).to_f32()
+            hero.spinner(mut v, key, label, t, color, size)
+        }
+        .Table => {
+            let raw_cols = node.prop_list("columns")
+            let cols: Vec<hero.TableColumn> = []
+            for i in 0..raw_cols.len() {
+                cols.push(hero.TableColumn { title: rt.interpolate(raw_cols[i]) })
+            }
+            if cols.is_empty() {
+                cols.push(hero.TableColumn { title: "Name" })
+            }
+            let raw_rows = node.prop_list("rows")
+            let items: Vec<hero.Item> = []
+            for i in 0..raw_rows.len() {
+                let parts = rt.interpolate(raw_rows[i]).split("|")
+                let first = if !parts.is_empty() { parts[0].clone() } else { "" }
+                let cells: Vec<str> = []
+                for c in 1..parts.len() {
+                    cells.push(parts[c].clone())
+                }
+                items.push(hero.Item {
+                    key: "${key}_row_${i}"
+                    label: move first
+                    cells: move cells
+                })
+            }
+            let coll = hero.Collection.new(move items, .Single)
+            let visible_rows = if raw_rows.len() > 0 && raw_rows.len() < 6 { raw_rows.len() } else { 4 }
+            hero.table(mut v, key, coll, cols.view_of(), t, hero.ListBox { rows: visible_rows, surface: true }) { _ => send(.NoOp) }
+        }
+
+        // --- Buttons & Navigation ---
+        .Button => {
+            let label = rt.interpolate(node.prop_str("label", "Button"))
+            let variant = parse_variant(node.prop_str("variant", "primary"))
+            let color = parse_color(node.prop_str("color", "accent"))
+            let size = parse_size(node.prop_str("size", "md"))
+            let icon_str = node.prop_str("icon", "")
+            let icon: Option<hero.theme.IconName> = if icon_str.is_empty() { .None } else { hero.theme.IconName.parse(icon_str) }
+            let disabled = node.prop_bool("disabled", false)
+            let full_width = node.prop_bool("full_width", false)
+            let action = node.prop_str("on_press", "")
+            let ev: Event = if action.is_empty() { .NoOp } else { .Action(move action) }
+            hero.button(mut v, key, label, t, hero.Button { variant, color, size, icon, disabled, full_width }, send(move ev))
+        }
+        .ToggleButton => {
+            let label = rt.interpolate(node.prop_str("label", "Toggle"))
+            let bind = node.prop_str("bind", "")
+            let selected = if bind.is_empty() {
+                node.prop_bool("selected", false)
+            } else {
+                rt.get_bool(bind, false)
+            }
+            let variant = parse_variant(node.prop_str("variant", "secondary"))
+            let color = parse_color(node.prop_str("color", "accent"))
+            let ev: Event = if bind.is_empty() {
+                let act = node.prop_str("on_press", "")
+                if act.is_empty() { .NoOp } else { .Action(move act) }
+            } else {
+                .Toggle(move bind)
+            }
+            hero.toggle_button(mut v, key, label, selected, t, hero.Button { variant, color }, send(move ev))
+        }
+        .ToggleButtonGroup => {
+            let items = make_items(rt, node.prop_list("items"), key)
+            let selected = hero.core.SelectedKeys.new()
+            let color = parse_color(node.prop_str("color", "accent"))
+            let detached = node.prop_bool("detached", false)
+            let full_width = node.prop_bool("full_width", false)
+            hero.toggle_button_group(
+                mut v,
+                key,
+                items.view_of(),
+                selected,
+                t,
+                hero.ToggleButtonGroup { color, detached, full_width }
+            ) { _ => send(.NoOp) }
+        }
+        .CloseButton => {
+            let label = rt.interpolate(node.prop_str("label", "Close"))
+            let action = node.prop_str("on_press", "")
+            let ev: Event = if action.is_empty() { .NoOp } else { .Action(move action) }
+            hero.close_button(mut v, key, label, t, send(move ev))
+        }
+        .Link => {
+            let label = rt.interpolate(node.prop_str("label", "Link"))
+            let color = parse_color(node.prop_str("color", "accent"))
+            let disabled = node.prop_bool("disabled", false)
+            let action = node.prop_str("on_press", "")
+            let ev: Event = if action.is_empty() { .NoOp } else { .Action(move action) }
+            hero.link(mut v, key, label, color, disabled, t, send(move ev))
+        }
+        .Tabs => {
+            let items = make_items(rt, node.prop_list("items"), key)
+            let bind = node.prop_str("bind", "")
+            let active_i = if bind.is_empty() { node.prop_i64("active", 0) } else { rt.get_i64(bind, 0) }
+            let active = if active_i < 0 { 0 } else { active_i.to_u64() }
+            let secondary = node.prop_bool("secondary", false)
+            hero.tabs(mut v, key, items.view_of(), active, t, hero.Tabs { secondary }) { nav =>
+                if bind.is_empty() {
+                    send(.NoOp)
+                } else {
+                    send(.SetInt { key: bind.clone(), value: nav.index.to_i64() })
+                }
+            }
+        }
+        .Breadcrumbs => {
+            let items = make_items(rt, node.prop_list("items"), key)
+            let bind = node.prop_str("bind", "")
+            hero.breadcrumbs(mut v, key, items.view_of(), t) { idx =>
+                if bind.is_empty() {
+                    send(.NoOp)
+                } else {
+                    send(.SetInt { key: bind.clone(), value: idx.to_i64() })
+                }
+            }
+        }
+        .Pagination => {
+            let bind = node.prop_str("bind", "")
+            let page_i = if bind.is_empty() { node.prop_i64("page", 1) } else { rt.get_i64(bind, 1) }
+            let page = if page_i < 1 { 1 } else { page_i.to_u64() }
+            let total_i = node.prop_i64("total", 5)
+            let total = if total_i < 1 { 1 } else { total_i.to_u64() }
+            hero.pagination(mut v, key, page, total, t) { p =>
+                if bind.is_empty() {
+                    send(.NoOp)
+                } else {
+                    send(.SetInt { key: bind.clone(), value: p.to_i64() })
+                }
+            }
+        }
+        .Disclosure => {
+            let title = rt.interpolate(node.prop_str("title", "Details"))
+            let bind = node.prop_str("bind", "")
+            let expanded = if bind.is_empty() {
+                node.prop_bool("expanded", false)
+            } else {
+                rt.get_bool(bind, false)
+            }
+            let ev: Event = if bind.is_empty() { .NoOp } else { .Toggle(move bind) }
+            hero.disclosure(mut v, key, title, expanded, t, hero.Disclosure {}, send(move ev)) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .DisclosureGroup => {
+            let items = make_items(rt, node.prop_list("items"), key)
+            let expanded = hero.core.SelectedKeys.new()
+            let multiple = node.prop_bool("multiple", false)
+            hero.disclosure_group(
+                mut v,
+                key,
+                items.view_of(),
+                expanded,
+                t,
+                hero.DisclosureGroup { allows_multiple_expanded: multiple }
+            ) { _ => send(.NoOp) }
+        }
+        .Accordion => {
+            let items = make_items(rt, node.prop_list("items"), key)
+            let expanded = hero.core.SelectedKeys.new()
+            hero.accordion(mut v, key, items.view_of(), expanded, t, hero.Disclosure { plain: true }) { _ => send(.NoOp) }
+        }
+        .TagGroup => {
+            let items = make_items(rt, node.prop_list("items"), key)
+            let selected = hero.core.SelectedKeys.new()
+            hero.tag_group(mut v, key, items.view_of(), selected, t) { _ => send(.NoOp) }
+        }
+
+        // --- Forms & Inputs ---
+        .Input => {
+            let hint = rt.interpolate(node.prop_str("hint", ""))
+            let bind = node.prop_str("bind", "")
+            let value = if bind.is_empty() {
+                rt.interpolate(node.prop_str("value", ""))
+            } else {
+                rt.get_str(bind, "")
+            }
+            let disabled = node.prop_bool("disabled", false)
+            let invalid = node.prop_bool("invalid", false)
+            let clearable = node.prop_bool("clearable", false)
+            hero.input(mut v, key, hint, value, t, hero.Input { disabled, invalid, clearable }) { move text =>
+                if bind.is_empty() {
+                    send(.NoOp)
+                } else {
+                    send(.SetStr { key: bind.clone(), value: move text })
+                }
+            }
+        }
+        .InputGroup => {
+            let hint = rt.interpolate(node.prop_str("hint", ""))
+            let bind = node.prop_str("bind", "")
+            let value = if bind.is_empty() {
+                rt.interpolate(node.prop_str("value", ""))
+            } else {
+                rt.get_str(bind, "")
+            }
+            let affix_prefix = rt.interpolate(node.prop_str("prefix", ""))
+            let affix_suffix = rt.interpolate(node.prop_str("suffix", ""))
+            let disabled = node.prop_bool("disabled", false)
+            hero.input_group(
+                mut v,
+                key,
+                hint,
+                value,
+                hero.Affixes { prefix: affix_prefix, suffix: affix_suffix },
+                t,
+                hero.Input { disabled }
+            ) { move text =>
+                if bind.is_empty() {
+                    send(.NoOp)
+                } else {
+                    send(.SetStr { key: bind.clone(), value: move text })
+                }
+            }
+        }
+        .InputOtp => {
+            let bind = node.prop_str("bind", "")
+            let value = if bind.is_empty() {
+                rt.interpolate(node.prop_str("value", ""))
+            } else {
+                rt.get_str(bind, "")
+            }
+            let digits_i = node.prop_i64("digits", 6)
+            let digits = if digits_i < 1 { 6 } else { digits_i.to_u64() }
+            let disabled = node.prop_bool("disabled", false)
+            hero.input_otp(mut v, key, value, digits, t, hero.Input { disabled }) { move text =>
+                if bind.is_empty() {
+                    send(.NoOp)
+                } else {
+                    send(.SetStr { key: bind.clone(), value: move text })
+                }
+            }
+        }
+        .SearchField => {
+            let hint = rt.interpolate(node.prop_str("hint", "Search..."))
+            let bind = node.prop_str("bind", "")
+            let value = if bind.is_empty() {
+                rt.interpolate(node.prop_str("value", ""))
+            } else {
+                rt.get_str(bind, "")
+            }
+            let disabled = node.prop_bool("disabled", false)
+            hero.search_field(mut v, key, hint, value, t, hero.Input { disabled, clearable: true }) { move text =>
+                if bind.is_empty() {
+                    send(.NoOp)
+                } else {
+                    send(.SetStr { key: bind.clone(), value: move text })
+                }
+            }
+        }
+        .TextArea => {
+            let name = rt.interpolate(node.prop_str("name", "Text"))
+            let bind = node.prop_str("bind", "")
+            let value = if bind.is_empty() {
+                rt.interpolate(node.prop_str("value", ""))
+            } else {
+                rt.get_str(bind, "")
+            }
+            let height = node.prop_f64("height", 88.0).to_f32()
+            let state = hero.TextAreaState.new(move value)
+            hero.text_area(mut v, key, name, state, height, t, hero.Input {}) { move _ => send(.NoOp) }
+        }
+        .Checkbox => {
+            let label = rt.interpolate(node.prop_str("label", ""))
+            let bind = node.prop_str("bind", "")
+            let checked = if bind.is_empty() {
+                node.prop_bool("checked", false)
+            } else {
+                rt.get_bool(bind, false)
+            }
+            let color = parse_color(node.prop_str("color", "accent"))
+            let disabled = node.prop_bool("disabled", false)
+            let ev: Event = if bind.is_empty() { .NoOp } else { .Toggle(move bind) }
+            hero.checkbox(mut v, key, label, checked, t, hero.Choice { color, disabled }, send(move ev))
+        }
+        .CheckboxGroup => {
+            let items = make_items(rt, node.prop_list("items"), key)
+            let selected = hero.core.SelectedKeys.new()
+            let color = parse_color(node.prop_str("color", "accent"))
+            let disabled = node.prop_bool("disabled", false)
+            hero.checkbox_group(mut v, key, items.view_of(), selected, t, hero.Choice { color, disabled }) { _ => send(.NoOp) }
+        }
+        .Switch => {
+            let label = rt.interpolate(node.prop_str("label", ""))
+            let bind = node.prop_str("bind", "")
+            let checked = if bind.is_empty() {
+                node.prop_bool("checked", false)
+            } else {
+                rt.get_bool(bind, false)
+            }
+            let color = parse_color(node.prop_str("color", "accent"))
+            let disabled = node.prop_bool("disabled", false)
+            let ev: Event = if bind.is_empty() { .NoOp } else { .Toggle(move bind) }
+            hero.switch(mut v, key, label, checked, t, hero.Choice { color, disabled }, send(move ev))
+        }
+        .SwitchGroup => {
+            let label = rt.interpolate(node.prop_str("label", ""))
+            let description = rt.interpolate(node.prop_str("description", ""))
+            let items = make_items(rt, node.prop_list("items"), key)
+            let selected = hero.core.SelectedKeys.new()
+            let orient = parse_orientation(node.prop_str("orientation", "vertical"))
+            hero.switch_group(
+                mut v,
+                key,
+                items.view_of(),
+                selected,
+                t,
+                hero.SwitchGroup { label, description, orientation: orient }
+            ) { _ => send(.NoOp) }
+        }
+        .Slider => {
+            let label = rt.interpolate(node.prop_str("label", ""))
+            let bind = node.prop_str("bind", "")
+            let val = if bind.is_empty() {
+                node.prop_f64("value", 50.0).to_f32()
+            } else {
+                rt.get_f64(bind, 50.0).to_f32()
+            }
+            let min = node.prop_f64("min", 0.0).to_f32()
+            let max = node.prop_f64("max", 100.0).to_f32()
+            let step = node.prop_f64("step", 1.0).to_f32()
+            let color = parse_color(node.prop_str("color", "accent"))
+            hero.slider(mut v, key, label, val, t, hero.Slider { min, max, step, color }) { next =>
+                if bind.is_empty() {
+                    send(.NoOp)
+                } else {
+                    send(.SetFloat { key: bind.clone(), value: next.to_f64() })
+                }
+            }
+        }
+        .NumberField => {
+            let name = rt.interpolate(node.prop_str("name", "Number"))
+            let bind = node.prop_str("bind", "")
+            let val = if bind.is_empty() {
+                node.prop_f64("value", 0.0).to_f32()
+            } else {
+                rt.get_f64(bind, 0.0).to_f32()
+            }
+            let min = node.prop_f64("min", 0.0).to_f32()
+            let max = node.prop_f64("max", 1000000.0).to_f32()
+            let step = node.prop_f64("step", 1.0).to_f32()
+            let st = hero.NumberFieldState { value: val, min, max, step }
+            hero.number_field(mut v, key, name, st, t, hero.Input {}) { move _ => send(.NoOp) }
+        }
+        .ProgressBar => {
+            let label = rt.interpolate(node.prop_str("label", ""))
+            let val_str = rt.interpolate(node.prop_str("value", "0"))
+            let val_f = std.num.parse_f64(val_str) catch {
+                std.Malformed { .. } => node.prop_f64("value", 0.0)
+            }
+            let norm = if val_f > 1.0 { (val_f / 100.0).to_f32() } else { val_f.to_f32() }
+            let color = parse_color(node.prop_str("color", "accent"))
+            let width = node.prop_f64("width", 280.0).to_f32()
+            hero.progress_bar(mut v, key, label, .Some(norm), t, hero.Progress { width, color })
+        }
+        .Meter => {
+            let label = rt.interpolate(node.prop_str("label", ""))
+            let val_str = rt.interpolate(node.prop_str("value", "0"))
+            let val_f = std.num.parse_f64(val_str) catch {
+                std.Malformed { .. } => node.prop_f64("value", 0.0)
+            }
+            let norm = if val_f > 1.0 { (val_f / 100.0).to_f32() } else { val_f.to_f32() }
+            let color = parse_color(node.prop_str("color", "accent"))
+            let width = node.prop_f64("width", 280.0).to_f32()
+            hero.meter(mut v, key, label, norm, t, hero.Progress { width, color })
+        }
+        .RadioGroup => {
+            let items = make_items(rt, node.prop_list("items"), key)
+            let bind = node.prop_str("bind", "")
+            let sel_i = if bind.is_empty() { node.prop_i64("selected", 0) } else { rt.get_i64(bind, 0) }
+            let sel = if sel_i < 0 { 0 } else { sel_i.to_u64() }
+            let color = parse_color(node.prop_str("color", "accent"))
+            hero.radio_group(mut v, key, items.view_of(), sel, t, hero.Choice { color }) { nav =>
+                if bind.is_empty() {
+                    send(.NoOp)
+                } else {
+                    send(.SetInt { key: bind.clone(), value: nav.index.to_i64() })
+                }
+            }
+        }
+        .ListBox => {
+            let items = make_items(rt, node.prop_list("items"), key)
+            let coll = hero.Collection.new(move items, .Single)
+            let rows_i = node.prop_i64("rows", 4)
+            let rows = if rows_i < 1 { 4 } else { rows_i.to_u64() }
+            hero.list_box(mut v, key, coll, t, hero.ListBox { rows, surface: true }) { _ => send(.NoOp) }
+        }
+        .Form => {
+            let name = rt.interpolate(node.prop_str("name", "Form"))
+            let action = node.prop_str("on_submit", "")
+            let ev: Event = if action.is_empty() { .NoOp } else { .Action(move action) }
+            hero.form(mut v, key, name, t, send(move ev)) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .Field => {
+            let title = rt.interpolate(node.prop_str("title", ""))
+            let required = node.prop_bool("required", false)
+            hero.field(mut v, key, title, required, t) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .Fieldset => {
+            let legend = rt.interpolate(node.prop_str("legend", ""))
+            hero.fieldset(mut v, key, legend, t) { mut v =>
+                render_children(rt, t, mut v, node.children.view_of(), key, send)
+            }
+        }
+        .Label => {
+            let value = rt.interpolate(node.prop_str("value", ""))
+            let required = node.prop_bool("required", false)
+            hero.label(mut v, key, value, required, t)
+        }
+
+        // --- Overlays & Pickers ---
+        .Modal => {
+            let bind = node.prop_str("bind", "")
+            let open = if bind.is_empty() { node.prop_bool("open", false) } else { rt.get_bool(bind, false) }
+            if open {
+                let title = rt.interpolate(node.prop_str("title", "Modal"))
+                let width = node.prop_f64("width", 448.0).to_f32()
+                let ev: Event = if bind.is_empty() { .NoOp } else { .SetBool { key: move bind, value: false } }
+                hero.modal(mut v, key, title, t, hero.Panel { width }, send(move ev)) { mut v =>
+                    render_children(rt, t, mut v, node.children.view_of(), key, send)
+                }
+            }
+        }
+        .Drawer => {
+            let bind = node.prop_str("bind", "")
+            let open = if bind.is_empty() { node.prop_bool("open", false) } else { rt.get_bool(bind, false) }
+            if open {
+                let title = rt.interpolate(node.prop_str("title", "Drawer"))
+                let side = parse_drawer_side(node.prop_str("side", "right"))
+                let width = node.prop_f64("width", 384.0).to_f32()
+                let ev: Event = if bind.is_empty() { .NoOp } else { .SetBool { key: move bind, value: false } }
+                hero.drawer(mut v, key, title, side, t, hero.Panel { width }, send(move ev)) { mut v =>
+                    render_children(rt, t, mut v, node.children.view_of(), key, send)
+                }
+            }
+        }
+        .AlertDialog => {
+            let bind = node.prop_str("bind", "")
+            let open = if bind.is_empty() { node.prop_bool("open", false) } else { rt.get_bool(bind, false) }
+            if open {
+                let title = rt.interpolate(node.prop_str("title", "Confirm"))
+                let detail = rt.interpolate(node.prop_str("detail", ""))
+                let confirm_lbl = rt.interpolate(node.prop_str("confirm", "Confirm"))
+                let cancel_lbl = rt.interpolate(node.prop_str("cancel", "Cancel"))
+                let destructive = node.prop_bool("destructive", true)
+                let confirm_act = node.prop_str("on_confirm", "")
+                let dismiss_ev: Event = if bind.is_empty() { .NoOp } else { .SetBool { key: move bind, value: false } }
+                let confirm_ev: Event = if confirm_act.is_empty() { .NoOp } else { .Action(move confirm_act) }
+                hero.alert_dialog(
+                    mut v,
+                    key,
+                    t,
+                    hero.AlertDialog { title, detail, confirm: confirm_lbl, cancel: cancel_lbl, destructive },
+                    send(move dismiss_ev),
+                    send(move confirm_ev)
+                )
+            }
+        }
+        .Select => {
+            let label = rt.interpolate(node.prop_str("label", "Select"))
+            let items = make_items(rt, node.prop_list("items"), key)
+            let st = hero.PickerState.new(move items)
+            hero.select(mut v, key, label, st, t, hero.Picker {}) { move _ => send(.NoOp) }
+        }
+        .Dropdown => {
+            let label = rt.interpolate(node.prop_str("label", "Menu"))
+            let items = make_items(rt, node.prop_list("items"), key)
+            let st = hero.PickerState.new(move items)
+            hero.dropdown(mut v, key, label, st, t, hero.Picker {}) { move _ => send(.NoOp) }
+        }
+        .ComboBox => {
+            let label = rt.interpolate(node.prop_str("label", "Choose"))
+            let items = make_items(rt, node.prop_list("items"), key)
+            let st = hero.PickerState.new(move items)
+            hero.combo_box(mut v, key, label, st, t, hero.Picker {}) { move _ => send(.NoOp) }
+        }
+        .Autocomplete => {
+            let label = rt.interpolate(node.prop_str("label", "Search"))
+            let items = make_items(rt, node.prop_list("items"), key)
+            let st = hero.PickerState.new(move items)
+            hero.autocomplete(mut v, key, label, st, t, hero.Picker {}) { move _ => send(.NoOp) }
+        }
+        .Popover => {
+            let open = node.prop_bool("open", false)
+            if open {
+                hero.popover(mut v, key, t, hero.Popover {}, send(.NoOp)) { mut v =>
+                    render_children(rt, t, mut v, node.children.view_of(), key, send)
+                }
+            }
+        }
+        .HoverCard => {
+            let open = node.prop_bool("open", false)
+            if open {
+                hero.hover_card(mut v, key, t, hero.Popover {}, send(.NoOp)) { mut v =>
+                    render_children(rt, t, mut v, node.children.view_of(), key, send)
+                }
+            }
+        }
+        .Tooltip => {
+            let open = node.prop_bool("open", false)
+            if open {
+                let message = rt.interpolate(node.prop_str("message", ""))
+                hero.tooltip(mut v, key, message, t, hero.Popover {}, send(.NoOp))
+            }
+        }
+        .CommandPalette => {
+            let bind = node.prop_str("bind", "")
+            let open = if bind.is_empty() { node.prop_bool("open", false) } else { rt.get_bool(bind, false) }
+            if open {
+                let items = make_items(rt, node.prop_list("items"), key)
+                let st = hero.PickerState.new(move items)
+                hero.command_palette(mut v, key, st, t, hero.Picker {}) { move _ => send(.NoOp) }
+            }
+        }
+        .Toast => {
+            let open = node.prop_bool("open", false)
+            if open {
+                let title = rt.interpolate(node.prop_str("title", ""))
+                let detail = rt.interpolate(node.prop_str("detail", ""))
+                let color = parse_color(node.prop_str("color", "success"))
+                hero.toast(mut v, hero.Toast { key, title, detail, color }, t, send(.DismissToast))
+            }
+        }
+
+        // --- Colors & Dates ---
+        .ColorArea => {
+            let hex = node.prop_str("color", "#dc2626")
+            let p = hero.core.PickerColor.from_hex(hex) ?? hero.core.PickerColor.hsb(0.0, 0.8, 0.85)
+            let width = node.prop_f64("width", 180.0).to_f32()
+            let height = node.prop_f64("height", 180.0).to_f32()
+            hero.color_area(mut v, key, p, t, hero.ColorArea { width, height }) { _ => send(.NoOp) }
+        }
+        .ColorField => {
+            let name = rt.interpolate(node.prop_str("name", "Hex Color"))
+            let hex = node.prop_str("color", "#dc2626")
+            let p = hero.core.PickerColor.from_hex(hex) ?? hero.core.PickerColor.hsb(0.0, 0.8, 0.85)
+            hero.color_field(mut v, key, name, hero.ColorPickerState { value: p }, t, hero.Input {}) { move _ => send(.NoOp) }
+        }
+        .ColorSlider => {
+            let label = rt.interpolate(node.prop_str("label", "Hue"))
+            let hex = node.prop_str("color", "#dc2626")
+            let p = hero.core.PickerColor.from_hex(hex) ?? hero.core.PickerColor.hsb(0.0, 0.8, 0.85)
+            let width = node.prop_f64("width", 220.0).to_f32()
+            hero.color_slider(mut v, key, label, p, t, hero.ColorSlider { width }) { _ => send(.NoOp) }
+        }
+        .ColorSwatch => {
+            let hex = node.prop_str("color", "#dc2626")
+            let p = hero.core.PickerColor.from_hex(hex) ?? hero.core.PickerColor.hsb(0.0, 0.8, 0.85)
+            let size = node.prop_f64("size", 28.0).to_f32()
+            hero.color_swatch(mut v, key, p, size, t)
+        }
+        .ColorSwatchPicker => {
+            let raw_colors = node.prop_list("colors")
+            let palette: Vec<hero.core.PickerColor> = []
+            for i in 0..raw_colors.len() {
+                if hero.core.PickerColor.from_hex(raw_colors[i]) is .Some(pc) {
+                    palette.push(pc)
+                }
+            }
+            if palette.is_empty() {
+                palette.push(hero.core.PickerColor.hsb(0.0, 0.8, 0.85))
+                palette.push(hero.core.PickerColor.hsb(120.0, 0.7, 0.7))
+                palette.push(hero.core.PickerColor.hsb(220.0, 0.8, 0.85))
+            }
+            let selected = palette[0]
+            hero.color_swatch_picker(mut v, key, palette.view_of(), selected, t) { move _ => send(.NoOp) }
+        }
+        .ColorPicker => {
+            let label = rt.interpolate(node.prop_str("label", "Color"))
+            let hex = node.prop_str("color", "#dc2626")
+            let p = hero.core.PickerColor.from_hex(hex) ?? hero.core.PickerColor.hsb(0.0, 0.8, 0.85)
+            hero.color_picker(mut v, key, label, hero.ColorPickerState { value: p }, t, hero.ColorPicker {}) { move _ => send(.NoOp) }
+        }
+        .Calendar => {
+            let d = hero.core.DateValue.parse(node.prop_str("date", "2026-05-01")) ?? hero.core.DateValue.epoch()
+            hero.calendar(mut v, key, hero.core.CalendarNavState { focused: d }, .Some(d), t, hero.Calendar {}) { _ => send(.NoOp) }
+        }
+        .CalendarYearPicker => {
+            let yr = node.prop_i64("year", 2026).to_i32()
+            let st = hero.core.YearPickerState { focused: yr }
+            hero.calendar_year_picker(mut v, key, st, .Some(yr), t, hero.CalendarYearPicker {}) { _ => send(.NoOp) }
+        }
+        .RangeCalendar => {
+            let d1 = hero.core.DateValue.parse(node.prop_str("start", "2026-05-01")) ?? hero.core.DateValue.epoch()
+            let d2 = hero.core.DateValue.parse(node.prop_str("end", "2026-05-07")) ?? d1
+            let span = hero.core.DateRange.between(d1, d2)
+            let nav = hero.core.CalendarNavState { focused: d1 }
+            let st = hero.core.DateRangePickerState { value: .Some(span) }
+            hero.range_calendar(mut v, key, nav, st, t, hero.Calendar {}) { _ => send(.NoOp) }
+        }
+        .DateField => {
+            let d = hero.core.DateValue.parse(node.prop_str("date", "2026-05-01")) ?? hero.core.DateValue.epoch()
+            hero.date_field(mut v, key, hero.core.DateFieldState { value: d }, t, hero.Input {}) { move _ => send(.NoOp) }
+        }
+        .DatePicker => {
+            let label = rt.interpolate(node.prop_str("label", "Date"))
+            let d = hero.core.DateValue.parse(node.prop_str("date", "2026-05-01")) ?? hero.core.DateValue.epoch()
+            let st = hero.DatePickerState.single(d)
+            hero.date_picker(mut v, key, st, t, hero.DatePicker { label }) { move _ => send(.NoOp) }
+        }
+        .DateRangePicker => {
+            let label = rt.interpolate(node.prop_str("label", "Date Range"))
+            let d1 = hero.core.DateValue.parse(node.prop_str("start", "2026-05-01")) ?? hero.core.DateValue.epoch()
+            let d2 = hero.core.DateValue.parse(node.prop_str("end", "2026-05-07")) ?? d1
+            let st = hero.DatePickerState.between(hero.core.DateRange.between(d1, d2))
+            hero.date_range_picker(mut v, key, st, t, hero.DatePicker { label }) { move _ => send(.NoOp) }
+        }
+        .TimeField => {
+            let twelve = node.prop_bool("twelve_hour", false)
+            let seconds = node.prop_bool("seconds", false)
+            hero.time_field(mut v, key, hero.core.TimeFieldState {}, hero.TimeField { twelve_hour: twelve, seconds }, t, hero.Input {}) { move _ => send(.NoOp) }
+        }
+
+        // --- Charts ---
+        .LineChart => {
+            let title = rt.interpolate(node.prop_str("title", "Line Chart"))
+            let data = make_chart_data(rt, node)
+            let height = node.prop_f64("height", 220.0).to_f32()
+            hero.line_chart(mut v, key, title, data, hero.ChartState.new(), t, hero.Chart { height, stretch: true }) { _ => send(.NoOp) }
+        }
+        .AreaChart => {
+            let title = rt.interpolate(node.prop_str("title", "Area Chart"))
+            let data = make_chart_data(rt, node)
+            let height = node.prop_f64("height", 220.0).to_f32()
+            hero.area_chart(mut v, key, title, data, hero.ChartState.new(), t, hero.Chart { height, stretch: true }) { _ => send(.NoOp) }
+        }
+        .BarChart => {
+            let title = rt.interpolate(node.prop_str("title", "Bar Chart"))
+            let data = make_chart_data(rt, node)
+            let height = node.prop_f64("height", 220.0).to_f32()
+            let horizontal = node.prop_bool("horizontal", false)
+            hero.bar_chart(mut v, key, title, data, hero.ChartState.new(), t, hero.Chart { height, stretch: true, horizontal }) { _ => send(.NoOp) }
+        }
+        .PieChart => {
+            let title = rt.interpolate(node.prop_str("title", "Pie Chart"))
+            let data = make_chart_data(rt, node)
+            let size = node.prop_f64("size", 200.0).to_f32()
+            hero.pie_chart(mut v, key, title, data, hero.ChartState.new(), t, hero.Pie { size }) { _ => send(.NoOp) }
+        }
+        .DonutChart => {
+            let title = rt.interpolate(node.prop_str("title", "Donut Chart"))
+            let data = make_chart_data(rt, node)
+            let size = node.prop_f64("size", 200.0).to_f32()
+            hero.donut_chart(mut v, key, title, data, hero.ChartState.new(), t, hero.Pie { size }) { _ => send(.NoOp) }
+        }
+        .RadarChart => {
+            let title = rt.interpolate(node.prop_str("title", "Radar Chart"))
+            let data = make_chart_data(rt, node)
+            let size = node.prop_f64("size", 240.0).to_f32()
+            hero.radar_chart(mut v, key, title, data, hero.ChartState.new(), t, hero.Radar { size }) { _ => send(.NoOp) }
+        }
+        .RadialChart => {
+            let title = rt.interpolate(node.prop_str("title", "Radial Chart"))
+            let data = make_chart_data(rt, node)
+            let size = node.prop_f64("size", 200.0).to_f32()
+            let sweep = node.prop_f64("sweep", 270.0).to_f32()
+            hero.radial_chart(mut v, key, title, data, hero.ChartState.new(), t, hero.Radial { size, sweep }) { _ => send(.NoOp) }
+        }
+        .Sparkline => {
+            let label = rt.interpolate(node.prop_str("label", "Trend"))
+            let data = make_chart_data(rt, node)
+            let width = node.prop_f64("width", 140.0).to_f32()
+            let height = node.prop_f64("height", 32.0).to_f32()
+            hero.sparkline(mut v, key, label, data, t, hero.Sparkline { width, height })
+        }
+    }
+}
+
+/// Render an `hflow_ui.Runtime` document tree directly into BloodHeroUI widgets.
+pub fn render<Msg: std.Clone + std.Storable>(
+    rt: Runtime,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    send: (move Event) -> Msg
+) {
+    render_children(rt, t, mut v, rt.doc.root.view_of(), "root", send)
+    render_overlays(rt, t, mut v, rt.doc.root.view_of(), "root", send)
+    if rt.active_toast is .Some(msg) {
+        hero.toast(
+            mut v,
+            hero.Toast { key: "hflow_active_toast_${rt.revision}", title: msg.clone(), color: .Success },
+            t,
+            send(.DismissToast)
+        )
+    }
+}

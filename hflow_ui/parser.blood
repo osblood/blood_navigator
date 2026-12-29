@@ -1,0 +1,539 @@
+namespace hflow_ui
+
+@derive(Copy, Eq)
+priv enum TokKind {
+    Ident
+    Str
+    Int
+    Float
+    LBrace
+    RBrace
+    LParen
+    RParen
+    LBracket
+    RBracket
+    Colon
+    Comma
+    Eq
+    Plus
+    Minus
+    Bang
+    Eof
+}
+
+priv struct Token {
+    kind: TokKind
+    text: str
+    line: u64
+    col: u64
+}
+
+priv fn is_ws(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+priv fn is_digit(b: u8) -> bool {
+    b >= '0' && b <= '9'
+}
+
+priv fn is_ident_start(b: u8) -> bool {
+    (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+priv fn is_ident_cont(b: u8) -> bool {
+    is_ident_start(b) || is_digit(b)
+}
+
+priv fn lex(source: str) -> Result<Vec<Token>, ParseError> {
+    let tokens: Vec<Token> = []
+    let i: u64 = 0
+    let n = source.len()
+    let line: u64 = 1
+    let col: u64 = 1
+
+    while i < n {
+        let b = source.byte(i)
+        if is_ws(b) {
+            if b == '\n' {
+                line += 1
+                col = 1
+            } else {
+                col += 1
+            }
+            i += 1
+            continue
+        }
+        // Line comment: // ...
+        if b == '/' && i + 1 < n && source.byte(i + 1) == '/' {
+            i += 2
+            col += 2
+            while i < n && source.byte(i) != '\n' {
+                i += 1
+                col += 1
+            }
+            continue
+        }
+
+        let start_line = line
+        let start_col = col
+
+        // Single-character punctuation
+        if b == '{' {
+            tokens.push(Token { kind: .LBrace, text: "{", line: start_line, col: start_col })
+            i += 1
+            col += 1
+            continue
+        }
+        if b == '}' {
+            tokens.push(Token { kind: .RBrace, text: "}", line: start_line, col: start_col })
+            i += 1
+            col += 1
+            continue
+        }
+        if b == '(' {
+            tokens.push(Token { kind: .LParen, text: "(", line: start_line, col: start_col })
+            i += 1
+            col += 1
+            continue
+        }
+        if b == ')' {
+            tokens.push(Token { kind: .RParen, text: ")", line: start_line, col: start_col })
+            i += 1
+            col += 1
+            continue
+        }
+        if b == '[' {
+            tokens.push(Token { kind: .LBracket, text: "[", line: start_line, col: start_col })
+            i += 1
+            col += 1
+            continue
+        }
+        if b == ']' {
+            tokens.push(Token { kind: .RBracket, text: "]", line: start_line, col: start_col })
+            i += 1
+            col += 1
+            continue
+        }
+        if b == ':' {
+            tokens.push(Token { kind: .Colon, text: ":", line: start_line, col: start_col })
+            i += 1
+            col += 1
+            continue
+        }
+        if b == ',' {
+            tokens.push(Token { kind: .Comma, text: ",", line: start_line, col: start_col })
+            i += 1
+            col += 1
+            continue
+        }
+        if b == '=' {
+            tokens.push(Token { kind: .Eq, text: "=", line: start_line, col: start_col })
+            i += 1
+            col += 1
+            continue
+        }
+        if b == '+' {
+            tokens.push(Token { kind: .Plus, text: "+", line: start_line, col: start_col })
+            i += 1
+            col += 1
+            continue
+        }
+        if b == '!' {
+            tokens.push(Token { kind: .Bang, text: "!", line: start_line, col: start_col })
+            i += 1
+            col += 1
+            continue
+        }
+
+        // String literal
+        if b == '"' {
+            i += 1
+            col += 1
+            let out = std.bytes.Bytes.new()
+            let closed = false
+            while i < n {
+                let c = source.byte(i)
+                if c == '"' {
+                    i += 1
+                    col += 1
+                    closed = true
+                    break
+                }
+                if c == '\\' {
+                    if i + 1 >= n {
+                        return .Err(ParseError { message: "unterminated escape sequence", line: start_line, col: start_col })
+                    }
+                    let esc = source.byte(i + 1)
+                    if esc == 'n' {
+                        out.push_byte('\n')
+                    } else if esc == 't' {
+                        out.push_byte('\t')
+                    } else if esc == 'r' {
+                        out.push_byte('\r')
+                    } else if esc == '"' {
+                        out.push_byte('"')
+                    } else if esc == '\\' {
+                        out.push_byte('\\')
+                    } else {
+                        out.push_byte(esc)
+                    }
+                    i += 2
+                    col += 2
+                    continue
+                }
+                if c == '\n' {
+                    line += 1
+                    col = 1
+                } else {
+                    col += 1
+                }
+                out.push_byte(c)
+                i += 1
+            }
+            if !closed {
+                return .Err(ParseError { message: "unterminated string literal", line: start_line, col: start_col })
+            }
+            let s = out.to_str() catch {
+                std.Malformed { .. } => return .Err(ParseError { message: "invalid utf-8 in string", line: start_line, col: start_col })
+            }
+            tokens.push(Token { kind: .Str, text: move s, line: start_line, col: start_col })
+            continue
+        }
+
+        // Minus or negative number
+        if b == '-' {
+            let next_is_digit = i + 1 < n && is_digit(source.byte(i + 1))
+            if !next_is_digit {
+                tokens.push(Token { kind: .Minus, text: "-", line: start_line, col: start_col })
+                i += 1
+                col += 1
+                continue
+            }
+            let start = i
+            i += 1
+            col += 1
+            let is_float = false
+            while i < n && is_digit(source.byte(i)) {
+                i += 1
+                col += 1
+            }
+            if i < n && source.byte(i) == '.' && i + 1 < n && is_digit(source.byte(i + 1)) {
+                is_float = true
+                i += 1
+                col += 1
+                while i < n && is_digit(source.byte(i)) {
+                    i += 1
+                    col += 1
+                }
+            }
+            let text = source[start..i].clone()
+            let kind: TokKind = if is_float { .Float } else { .Int }
+            tokens.push(Token { kind, text: move text, line: start_line, col: start_col })
+            continue
+        }
+
+        // Positive number
+        if is_digit(b) {
+            let start = i
+            let is_float = false
+            while i < n && is_digit(source.byte(i)) {
+                i += 1
+                col += 1
+            }
+            if i < n && source.byte(i) == '.' && i + 1 < n && is_digit(source.byte(i + 1)) {
+                is_float = true
+                i += 1
+                col += 1
+                while i < n && is_digit(source.byte(i)) {
+                    i += 1
+                    col += 1
+                }
+            }
+            let text = source[start..i].clone()
+            let kind: TokKind = if is_float { .Float } else { .Int }
+            tokens.push(Token { kind, text: move text, line: start_line, col: start_col })
+            continue
+        }
+
+        // Identifier / keyword
+        if is_ident_start(b) {
+            let start = i
+            while i < n && is_ident_cont(source.byte(i)) {
+                i += 1
+                col += 1
+            }
+            let text = source[start..i].clone()
+            tokens.push(Token { kind: .Ident, text: move text, line: start_line, col: start_col })
+            continue
+        }
+
+        return .Err(ParseError {
+            message: "unexpected character '${source[i..i + 1]}'"
+            line: start_line
+            col: start_col
+        })
+    }
+
+    tokens.push(Token { kind: .Eof, text: "", line, col })
+    .Ok(move tokens)
+}
+
+priv struct Parser {
+    tokens: Vec<Token>
+    pos: u64 = 0
+}
+
+priv fn Parser.peek(p: Parser) -> Token {
+    if p.pos < p.tokens.len() {
+        p.tokens[p.pos].clone()
+    } else {
+        Token { kind: .Eof, text: "", line: 1, col: 1 }
+    }
+}
+
+priv fn Parser.advance(mut p: Parser) -> Token {
+    let tok = p.peek()
+    if p.pos + 1 < p.tokens.len() {
+        p.pos += 1
+    }
+    tok
+}
+
+priv fn Parser.expect(mut p: Parser, kind: TokKind, what: str) -> Result<Token, ParseError> {
+    let tok = p.peek()
+    if tok.kind == kind {
+        return .Ok(p.advance())
+    }
+    .Err(ParseError {
+        message: "expected ${what}, found '${tok.text}'"
+        line: tok.line
+        col: tok.col
+    })
+}
+
+priv fn Parser.parse_val(mut p: Parser) -> Result<StateVal, ParseError> {
+    let tok = p.peek()
+    match tok.kind {
+        .Str => {
+            let _ = p.advance()
+            .Ok(.Str(tok.text))
+        }
+        .Int => {
+            let _ = p.advance()
+            let n = std.num.parse_i64(tok.text) catch {
+                std.Malformed { .. } => return .Err(ParseError { message: "invalid integer '${tok.text}'", line: tok.line, col: tok.col })
+                std.Overflow { .. } => return .Err(ParseError { message: "integer overflow '${tok.text}'", line: tok.line, col: tok.col })
+            }
+            .Ok(.Int(n))
+        }
+        .Float => {
+            let _ = p.advance()
+            let f = std.num.parse_f64(tok.text) catch {
+                std.Malformed { .. } => return .Err(ParseError { message: "invalid float '${tok.text}'", line: tok.line, col: tok.col })
+            }
+            .Ok(.Float(f))
+        }
+        .Ident => {
+            if tok.text == "true" {
+                let _ = p.advance()
+                return .Ok(.Bool(true))
+            }
+            if tok.text == "false" {
+                let _ = p.advance()
+                return .Ok(.Bool(false))
+            }
+            .Err(ParseError { message: "expected literal value, found '${tok.text}'", line: tok.line, col: tok.col })
+        }
+        .LBracket => {
+            let _ = p.advance()
+            let items: Vec<str> = []
+            while p.peek().kind != .RBracket && p.peek().kind != .Eof {
+                let elem = p.parse_val()?
+                items.push(elem.to_display())
+                if p.peek().kind == .Comma {
+                    let _ = p.advance()
+                } else {
+                    break
+                }
+            }
+            let _ = p.expect(.RBracket, "']'")?
+            .Ok(.List(move items))
+        }
+        _ => .Err(ParseError { message: "expected value, found '${tok.text}'", line: tok.line, col: tok.col })
+    }
+}
+
+priv fn Parser.parse_atom(mut p: Parser) -> Result<Atom, ParseError> {
+    let tok = p.peek()
+    if tok.kind == .Ident && tok.text != "true" && tok.text != "false" {
+        let _ = p.advance()
+        return .Ok(.Var(tok.text))
+    }
+    let val = p.parse_val()?
+    .Ok(.Lit(move val))
+}
+
+priv fn Parser.parse_expr(mut p: Parser) -> Result<Expr, ParseError> {
+    if p.peek().kind == .Bang {
+        let _ = p.advance()
+        let name = p.expect(.Ident, "state identifier after '!'")?
+        return .Ok(.Not(name.text))
+    }
+    let left = p.parse_atom()?
+    let next = p.peek()
+    if next.kind == .Plus {
+        let _ = p.advance()
+        let right = p.parse_atom()?
+        return .Ok(.Bin { op: .Add, left: move left, right: move right })
+    }
+    if next.kind == .Minus {
+        let _ = p.advance()
+        let right = p.parse_atom()?
+        return .Ok(.Bin { op: .Sub, left: move left, right: move right })
+    }
+    .Ok(.Atom(move left))
+}
+
+priv fn Parser.parse_stmt(mut p: Parser) -> Result<Stmt, ParseError> {
+    let kw = p.expect(.Ident, "statement keyword (set, toggle, toast, navigate, rpc)")?
+    if kw.text == "set" {
+        let name = p.expect(.Ident, "state name")?
+        let _ = p.expect(.Eq, "'='")?
+        let expr = p.parse_expr()?
+        return .Ok(.Set { name: name.text, expr: move expr })
+    }
+    if kw.text == "toggle" {
+        let name = p.expect(.Ident, "state name")?
+        return .Ok(.Toggle { name: name.text })
+    }
+    if kw.text == "toast" {
+        let msg = p.expect(.Str, "toast message string")?
+        return .Ok(.Toast { message: msg.text })
+    }
+    if kw.text == "navigate" {
+        let target = p.expect(.Str, "navigation target string")?
+        return .Ok(.Navigate { target: target.text })
+    }
+    if kw.text == "rpc" {
+        let target = p.expect(.Str, "rpc target string")?
+        let payload = if p.peek().kind == .Str {
+            p.advance().text
+        } else {
+            "{}"
+        }
+        return .Ok(.RpcCall { target: target.text, payload: move payload })
+    }
+    .Err(ParseError {
+        message: "unknown action statement '${kw.text}'"
+        line: kw.line
+        col: kw.col
+    })
+}
+
+priv fn Parser.parse_action(mut p: Parser) -> Result<ActionDecl, ParseError> {
+    let name = p.expect(.Ident, "action name")?
+    let _ = p.expect(.LBrace, "'{'")?
+    let body: Vec<Stmt> = []
+    while p.peek().kind != .RBrace && p.peek().kind != .Eof {
+        body.push(p.parse_stmt()?)
+    }
+    let _ = p.expect(.RBrace, "'}'")?
+    .Ok(ActionDecl { name: name.text, body: move body })
+}
+
+priv fn Parser.parse_state(mut p: Parser) -> Result<StateDecl, ParseError> {
+    let name = p.expect(.Ident, "state variable name")?
+    let _ = p.expect(.Eq, "'='")?
+    let initial = p.parse_val()?
+    .Ok(StateDecl { name: name.text, initial: move initial })
+}
+
+priv fn Parser.parse_node(mut p: Parser) -> Result<Node, ParseError> {
+    let name_tok = p.expect(.Ident, "node kind")?
+    let .Some(kind) = NodeKind.parse(name_tok.text) else {
+        return .Err(ParseError {
+            message: "unknown node kind '${name_tok.text}'"
+            line: name_tok.line
+            col: name_tok.col
+        })
+    }
+
+    let props: Vec<Prop> = []
+    if p.peek().kind == .LParen {
+        let _ = p.advance()
+        while p.peek().kind != .RParen && p.peek().kind != .Eof {
+            let key_tok = p.expect(.Ident, "property name")?
+            let _ = p.expect(.Colon, "':'")?
+            let val = p.parse_val()?
+            props.push(Prop { key: key_tok.text, value: move val })
+            if p.peek().kind == .Comma {
+                let _ = p.advance()
+            } else {
+                break
+            }
+        }
+        let _ = p.expect(.RParen, "')'")?
+    }
+
+    let children: Vec<Node> = []
+    if p.peek().kind == .LBrace {
+        let _ = p.advance()
+        while p.peek().kind != .RBrace && p.peek().kind != .Eof {
+            children.push(p.parse_node()?)
+        }
+        let _ = p.expect(.RBrace, "'}'")?
+    }
+
+    .Ok(Node { kind, props: move props, children: move children })
+}
+
+/// Lex and parse an `.hflow` UI document string into an AST `Document`.
+pub fn parse(source: str) -> Result<Document, ParseError> {
+    let tokens = lex(source)?
+    let p = Parser { tokens: move tokens }
+
+    let view_kw = p.expect(.Ident, "'view'")?
+    if view_kw.text != "view" {
+        return .Err(ParseError {
+            message: "expected 'view' at top level, found '${view_kw.text}'"
+            line: view_kw.line
+            col: view_kw.col
+        })
+    }
+    let title_tok = p.expect(.Str, "view title string")?
+    let _ = p.expect(.LBrace, "'{'")?
+
+    let states: Vec<StateDecl> = []
+    let actions: Vec<ActionDecl> = []
+    let root: Vec<Node> = []
+
+    while p.peek().kind != .RBrace && p.peek().kind != .Eof {
+        let tok = p.peek()
+        if tok.kind == .Ident && tok.text == "state" {
+            let _ = p.advance()
+            states.push(p.parse_state()?)
+        } else if tok.kind == .Ident && tok.text == "action" {
+            let _ = p.advance()
+            actions.push(p.parse_action()?)
+        } else {
+            root.push(p.parse_node()?)
+        }
+    }
+
+    let _ = p.expect(.RBrace, "'}'")?
+    let trailing = p.peek()
+    if trailing.kind != .Eof {
+        return .Err(ParseError {
+            message: "unexpected trailing token '${trailing.text}'"
+            line: trailing.line
+            col: trailing.col
+        })
+    }
+
+    .Ok(Document {
+        title: title_tok.text
+        states: move states
+        actions: move actions
+        root: move root
+    })
+}

@@ -1,0 +1,29 @@
+# hero_repo.toml — blood_navigator
+
+name              = "blood_navigator"
+display           = "Blood Navigator"
+description       = "Native GPU Hero Navigator in Blood built on BloodHeroUI (PoraUI) with a clean-slate hflow UI language, Books library, and Browser library."
+status            = "construction"
+forge_org         = "blood_code"
+forge_repo        = "blood_navigator"
+forge_repo_branch = "development"
+
+services = []
+
+[[content]]
+name         = "blood_navigator_docs"
+path         = "docs"
+display      = "Blood Navigator Docs"
+description  = "Collection marker over the blood_navigator books."
+status       = "ok"
+content_type = "hero_collection"
+dependencies = []
+
+[[content]]
+name         = "blood_navigator_specs"
+path         = "docs/blood_navigator_specs"
+display      = "Blood Navigator Specifications"
+description  = "Clean-slate architecture, BloodHeroUI (PoraUI) framework, hflow UI language, Books library, Browser library, and verification specs."
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []

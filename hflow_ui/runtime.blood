@@ -1,0 +1,513 @@
+namespace hflow_ui
+
+/// Side effects emitted by `Runtime.dispatch` for the host shell to execute.
+@derive(Eq)
+pub enum HostEffect {
+    Toast(str)
+    Navigate(str)
+    RpcCall { target: str, payload: str }
+}
+
+/// Interactive events produced by rendered BloodHeroUI widgets.
+pub enum Event {
+    Action(str)
+    SetStr { key: str, value: str }
+    SetInt { key: str, value: i64 }
+    SetFloat { key: str, value: f64 }
+    SetBool { key: str, value: bool }
+    Toggle(str)
+    DismissToast
+    NoOp
+}
+
+/// Live reactive state and document runtime for an `.hflow` view.
+pub struct Runtime {
+    pub doc: Document
+    pub state: Map<str, StateVal>
+    pub active_toast: Option<str> = .None
+    pub revision: u64 = 0
+}
+
+/// Parse an `.hflow` source string and initialize a `Runtime`.
+pub fn Runtime.from_source(source: str) -> Result<Runtime, ParseError> {
+    let doc = parse(source)?
+    .Ok(Runtime.from_doc(move doc))
+}
+
+/// Initialize a `Runtime` from a parsed `Document`.
+pub fn Runtime.from_doc(move doc: Document) -> Runtime {
+    let state: Map<str, StateVal> = Map.new()
+    for i in 0..doc.states.len() {
+        let decl = doc.states[i].clone()
+        state.insert(decl.name, decl.initial)
+    }
+    Runtime {
+        doc: move doc
+        state: move state
+        active_toast: .None
+        revision: 0
+    }
+}
+
+/// Read a raw `StateVal` from the reactive store.
+pub fn Runtime.get(rt: Runtime, key: str) -> Option<StateVal> {
+    rt.state.lookup(key)
+}
+
+/// Read a string state variable with a fallback.
+pub fn Runtime.get_str(rt: Runtime, key: str, fallback: str) -> str {
+    let .Some(v) = rt.state.lookup(key) else { return fallback.clone() }
+    v.as_str()
+}
+
+/// Read an integer state variable with a fallback.
+pub fn Runtime.get_i64(rt: Runtime, key: str, fallback: i64) -> i64 {
+    let .Some(v) = rt.state.lookup(key) else { return fallback }
+    v.as_i64(fallback)
+}
+
+/// Read a float state variable with a fallback.
+pub fn Runtime.get_f64(rt: Runtime, key: str, fallback: f64) -> f64 {
+    let .Some(v) = rt.state.lookup(key) else { return fallback }
+    v.as_f64(fallback)
+}
+
+/// Read a boolean state variable with a fallback.
+pub fn Runtime.get_bool(rt: Runtime, key: str, fallback: bool) -> bool {
+    let .Some(v) = rt.state.lookup(key) else { return fallback }
+    v.as_bool()
+}
+
+/// Read a string list state variable (empty if absent).
+pub fn Runtime.get_list(rt: Runtime, key: str) -> Vec<str> {
+    let .Some(v) = rt.state.lookup(key) else { return [] }
+    v.as_list()
+}
+
+/// Set a state variable directly and bump the runtime revision.
+pub fn Runtime.set(mut rt: Runtime, key: str, move val: StateVal) {
+    rt.state.insert(key.clone(), move val)
+    rt.revision += 1
+}
+
+/// Substitute `{{var}}` placeholders from reactive state.
+pub fn Runtime.interpolate(rt: Runtime, text: str) -> str {
+    if !text.contains("{{") {
+        return text.clone()
+    }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        let open = text.find_from("{{", i) catch {
+            NotFound { .. } => {
+                out.push_str(text[i..n])
+                break
+            }
+        }
+        if open > i {
+            out.push_str(text[i..open])
+        }
+        let close = text.find_from("}}", open + 2) catch {
+            NotFound { .. } => {
+                out.push_str(text[open..n])
+                break
+            }
+        }
+        let var_name = text[open + 2..close].trim()
+        if rt.state.lookup(var_name) is .Some(val) {
+            out.push_str(val.to_display())
+        } else {
+            out.push_str(text[open..close + 2])
+        }
+        i = close + 2
+    }
+    out.to_str() catch {
+        std.Malformed { .. } => text.clone()
+    }
+}
+
+priv fn Runtime.eval_atom(rt: Runtime, atom: Atom) -> StateVal {
+    match atom {
+        .Lit(v) => match v {
+            .Str(s) => .Str(rt.interpolate(s))
+            _ => v.clone()
+        }
+        .Var(name) => rt.state.lookup(name) ?? .Int(0)
+    }
+}
+
+priv fn Runtime.eval_expr(rt: Runtime, expr: Expr) -> StateVal {
+    match expr {
+        .Atom(a) => rt.eval_atom(a)
+        .Not(name) => {
+            let cur = rt.get_bool(name, false)
+            .Bool(!cur)
+        }
+        .Bin { op, left, right } => {
+            let lv = rt.eval_atom(left)
+            let rv = rt.eval_atom(right)
+            match lv {
+                .Int(a) => {
+                    let b = rv.as_i64(0)
+                    match op {
+                        .Add => .Int(a + b)
+                        .Sub => .Int(a - b)
+                    }
+                }
+                .Float(a) => {
+                    let b = rv.as_f64(0.0)
+                    match op {
+                        .Add => .Float(a + b)
+                        .Sub => .Float(a - b)
+                    }
+                }
+                .Str(a) => {
+                    let s = a.clone()
+                    s.push(rv.to_display())
+                    .Str(move s)
+                }
+                _ => {
+                    let a = lv.as_i64(0)
+                    let b = rv.as_i64(0)
+                    match op {
+                        .Add => .Int(a + b)
+                        .Sub => .Int(a - b)
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Apply an interactive `Event` to reactive state and return any `HostEffect`s.
+pub fn Runtime.dispatch(mut rt: Runtime, move ev: Event) -> Vec<HostEffect> {
+    let effects: Vec<HostEffect> = []
+    match ev {
+        .NoOp => {}
+        .DismissToast => {
+            rt.active_toast = .None
+            rt.revision += 1
+        }
+        .SetStr { key, value } => {
+            rt.state.insert(move key, .Str(move value))
+            rt.revision += 1
+        }
+        .SetInt { key, value } => {
+            rt.state.insert(move key, .Int(value))
+            rt.revision += 1
+        }
+        .SetFloat { key, value } => {
+            rt.state.insert(move key, .Float(value))
+            rt.revision += 1
+        }
+        .SetBool { key, value } => {
+            rt.state.insert(move key, .Bool(value))
+            rt.revision += 1
+        }
+        .Toggle(key) => {
+            let cur = rt.get_bool(key, false)
+            rt.state.insert(move key, .Bool(!cur))
+            rt.revision += 1
+        }
+        .Action(name) => {
+            for i in 0..rt.doc.actions.len() {
+                if rt.doc.actions[i].name == name {
+                    let body = rt.doc.actions[i].body.clone()
+                    for j in 0..body.len() {
+                        match body[j].clone() {
+                            .Set { name: sname, expr } => {
+                                let val = rt.eval_expr(expr)
+                                rt.state.insert(move sname, move val)
+                                rt.revision += 1
+                            }
+                            .Toggle { name: sname } => {
+                                let cur = rt.get_bool(sname, false)
+                                rt.state.insert(move sname, .Bool(!cur))
+                                rt.revision += 1
+                            }
+                            .Toast { message } => {
+                                let rendered = rt.interpolate(message)
+                                rt.active_toast = .Some(rendered.clone())
+                                rt.revision += 1
+                                effects.push(.Toast(move rendered))
+                            }
+                            .Navigate { target } => {
+                                let rendered = rt.interpolate(target)
+                                effects.push(.Navigate(move rendered))
+                            }
+                            .RpcCall { target, payload } => {
+                                let t = rt.interpolate(target)
+                                let p = rt.interpolate(payload)
+                                effects.push(.RpcCall { target: move t, payload: move p })
+                            }
+                        }
+                    }
+                    break
+                }
+            }
+        }
+    }
+    effects
+}
+
+/// Built-in sample 1: System Metrics dashboard.
+pub fn sample_metrics() -> str {
+    """
+    view "System Metrics" {
+        state count = 0
+        state query = ""
+        state dark_mode = true
+        state active_tab = 0
+        state progress = 68
+
+        action increment {
+            set count = count + 1
+            toast "Counter incremented to {{count}}"
+        }
+
+        action reset {
+            set count = 0
+            toast "Reset complete"
+        }
+
+        page {
+            col(gap: 16) {
+                row(gap: 12) {
+                    typography(title: "System Metrics", level: "h2", detail: "Live cluster telemetry")
+                    chip(label: "Live", color: "success")
+                }
+                search_field(key: "q", hint: "Filter metrics...", bind: "query")
+                row(gap: 8) {
+                    button(key: "inc", label: "Increment ({{count}})", icon: "plus", color: "accent", on_press: "increment")
+                    button(key: "rst", label: "Reset", variant: "secondary", color: "default", on_press: "reset")
+                }
+                progress_bar(key: "p", label: "Cluster Health", value: "{{progress}}", color: "success")
+                switch(key: "dm", label: "Dark Mode", bind: "dark_mode")
+                tabs(key: "t", items: ["Overview", "Charts", "Logs"], bind: "active_tab")
+                columns(most: 2, gap: 16) {
+                    line_chart(key: "cpu_chart", title: "CPU Load (%)", categories: ["00m", "10m", "20m", "30m", "40m"], series: "CPU", values: ["42", "48", "51", "46", "55"])
+                    bar_chart(key: "mem_chart", title: "Memory (GB)", categories: ["Node A", "Node B", "Node C", "Node D"], series: "Used", values: ["12", "18", "15", "22"])
+                }
+            }
+        }
+    }
+    """
+}
+
+/// Built-in sample 2: Interactive Task Board.
+pub fn sample_tasks() -> str {
+    """
+    view "Task Board" {
+        state filter = ""
+        state tab = 0
+        state task_a = true
+        state task_b = false
+        state task_c = false
+        state completed = 1
+
+        action sync_tasks {
+            rpc "hero_tasks.board.sync"
+            toast "Synced tasks with router"
+        }
+
+        action clear_filter {
+            set filter = ""
+            toast "Filter cleared"
+        }
+
+        page {
+            col(gap: 16) {
+                row(gap: 12) {
+                    typography(title: "Task Board", level: "h2", body: "Track active engineering work")
+                    chip(label: "{{completed}} Done", color: "accent")
+                }
+                alert(title: "Sprint Active", description: "Blood Navigator v0.1 milestone in progress", color: "accent")
+                row(gap: 8) {
+                    search_field(key: "task_search", hint: "Search tasks...", bind: "filter")
+                    button(key: "clear_btn", label: "Clear", variant: "secondary", on_press: "clear_filter")
+                    button(key: "sync_btn", label: "Sync", icon: "refresh_cw", color: "accent", on_press: "sync_tasks")
+                }
+                tabs(key: "task_tabs", items: ["All", "Active", "Completed"], bind: "tab")
+                card(key: "task_card") {
+                    checkbox(key: "t1", label: "Ship hflow_ui lexer & parser", bind: "task_a")
+                    checkbox(key: "t2", label: "Connect hero_router RPC client", bind: "task_b")
+                    checkbox(key: "t3", label: "Capture dark-mode screenshots", bind: "task_c")
+                }
+            }
+        }
+    }
+    """
+}
+
+/// Built-in sample 3: Deployment Pipeline.
+pub fn sample_deploy() -> str {
+    """
+    view "Deployment Pipeline" {
+        state env = "staging"
+        state replicas = 3
+        state canary = 25.0
+        state auto_rollback = true
+        state page_num = 1
+
+        action trigger_deploy {
+            rpc "hero_deploy.pipeline.start"
+            toast "Deployment started for {{env}}"
+        }
+
+        action open_logs {
+            navigate "logs"
+        }
+
+        page {
+            col(gap: 16) {
+                breadcrumbs(key: "bc", items: ["Cluster", "Services", "blood_navigator"])
+                row(gap: 12) {
+                    typography(title: "Deployment Pipeline", level: "h2", detail: "Target: {{env}}")
+                    chip(label: "Healthy", color: "success")
+                }
+                columns(most: 2, gap: 16) {
+                    card(key: "cfg_card") {
+                        input(key: "env_in", hint: "Environment", bind: "env")
+                        slider(key: "canary_slider", label: "Canary Traffic %", bind: "canary", min: 0, max: 100)
+                        switch(key: "rb_sw", label: "Automatic Rollback", bind: "auto_rollback")
+                    }
+                    card(key: "stat_card") {
+                        progress_circle(key: "pc", label: "Rollout", value: 72, show_value: true, color: "success")
+                        meter(key: "cap_meter", label: "Capacity Reserve", value: 84, color: "accent")
+                        row(gap: 8) {
+                            button(key: "deploy_btn", label: "Deploy Now", icon: "play", color: "accent", on_press: "trigger_deploy")
+                            button(key: "logs_btn", label: "View Logs", variant: "secondary", on_press: "open_logs")
+                        }
+                    }
+                }
+                pagination(key: "deploy_pages", bind: "page_num", total: 5)
+            }
+        }
+    }
+    """
+}
+
+/// Built-in sample 4: Full BloodHeroUI 7-Category Widget Showcase.
+pub fn sample_showcase() -> str {
+    """
+    view "BloodHeroUI Showcase" {
+        state name = "Navigator"
+        state notes = "Pure Blood declarative UI"
+        state enabled = true
+        state checked = true
+        state level = 64.0
+        state qty = 4
+        state tab = 0
+        state radio = 0
+        state page_idx = 1
+        state expanded = true
+        state toggle_on = false
+        state show_modal = false
+
+        action ping {
+            toast "Hello from {{name}}"
+        }
+
+        action toggle_modal {
+            toggle show_modal
+        }
+
+        page {
+            col(gap: 16) {
+                toolbar(key: "tb", name: "Showcase Toolbar") {
+                    typography(title: "BloodHeroUI Showcase", level: "h2")
+                    kbd(key: "k1", chord: "Ctrl+K")
+                    button(key: "ping_btn", label: "Ping", color: "accent", on_press: "ping")
+                }
+                separator(key: "sep1")
+                // Display
+                row(gap: 12) {
+                    avatar(key: "av1", name: "BN", color: "accent")
+                    badge(key: "bg1", value: "7", color: "success") {
+                        chip(key: "ch1", label: "All Categories", color: "accent")
+                    }
+                    icon(key: "ic1", name: "sparkles", label: "Sparkles")
+                    spinner(key: "sp1", label: "Syncing")
+                    skeleton(key: "sk1", width: 80, height: 16)
+                }
+                alert(key: "al1", title: "Ready", description: "All 7 widget families are active.", color: "success")
+                table(key: "tbl1", columns: ["Component", "Category", "Status"], rows: ["Button|Buttons|Ready", "LineChart|Charts|Ready", "Calendar|Dates|Ready"])
+                // Buttons & Nav
+                row(gap: 8) {
+                    toggle_button(key: "tgb1", label: "Pinned", bind: "toggle_on")
+                    toggle_button_group(key: "tgbg1", items: ["Bold", "Italic", "Code"])
+                    close_button(key: "cb1", label: "Dismiss", on_press: "ping")
+                    link(key: "lnk1", label: "Docs", on_press: "ping")
+                }
+                tabs(key: "tabs1", items: ["Layout", "Forms", "Charts"], bind: "tab")
+                disclosure(key: "disc1", title: "Details", bind: "expanded") {
+                    typography(body: "Declarative disclosure body")
+                }
+                disclosure_group(key: "dg1", items: ["Section A", "Section B"])
+                accordion(key: "acc1", items: ["Overview", "Security"])
+                tag_group(key: "tg1", items: ["Blood", "Wgpu", "Native"])
+                // Forms
+                form(key: "fm1", name: "Showcase Form", on_submit: "ping") {
+                    fieldset(key: "fs1", legend: "Controls") {
+                        field(key: "f1", title: "App Name", required: true) {
+                            input(key: "in1", hint: "Enter name", bind: "name")
+                        }
+                        input_group(key: "ig1", hint: "domain", prefix: "https://", suffix: ".hero")
+                        input_otp(key: "otp1", value: "123456", digits: 6)
+                        text_area(key: "ta1", name: "Notes", bind: "notes", height: 72)
+                        row(gap: 12) {
+                            checkbox(key: "chk1", label: "Verified", bind: "checked")
+                            switch(key: "sw1", label: "Enabled", bind: "enabled")
+                        }
+                        checkbox_group(key: "chkg1", items: ["Read", "Write", "Admin"])
+                        switch_group(key: "swg1", label: "Features", items: ["Telemetry", "Auto-Update"])
+                        slider(key: "sl1", label: "Intensity", bind: "level", min: 0, max: 100)
+                        number_field(key: "nf1", name: "Quantity", bind: "qty")
+                        radio_group(key: "rg1", items: ["Fast", "Balanced", "Quality"], bind: "radio")
+                        list_box(key: "lb1", items: ["Node Alpha", "Node Beta", "Node Gamma"], rows: 3)
+                        label(key: "lbl1", value: "Status Label")
+                    }
+                }
+                // Pickers, Overlays, Colors & Dates
+                row(gap: 12) {
+                    select(key: "sel1", label: "Region", items: ["EU-West", "US-East", "AP-South"])
+                    dropdown(key: "dd1", label: "Actions", items: ["Inspect", "Reload"])
+                    hover_card(key: "hc1", open: false) {
+                        typography(body: "Hover details")
+                    }
+                    color_swatch(key: "cs1", color: "#dc2626", size: 28)
+                    color_swatch_picker(key: "csp1", colors: ["#dc2626", "#16a34a", "#2563eb"])
+                    color_field(key: "cf1", name: "Hex", color: "#dc2626")
+                }
+                row(gap: 12) {
+                    color_area(key: "ca1", color: "#dc2626", width: 140, height: 140)
+                    color_slider(key: "csl1", label: "Hue", color: "#dc2626", width: 200)
+                }
+                row(gap: 12) {
+                    date_field(key: "df1", date: "2026-05-01")
+                    date_picker(key: "dp1", label: "Start", date: "2026-05-01")
+                    date_range_picker(key: "drp1", label: "Window", start: "2026-05-01", end: "2026-05-07")
+                    time_field(key: "tf1")
+                }
+                row(gap: 12) {
+                    calendar(key: "cal1", date: "2026-05-01")
+                    calendar_year_picker(key: "cyp1", year: 2026)
+                    range_calendar(key: "rcal1", start: "2026-05-01", end: "2026-05-07")
+                }
+                // Charts
+                columns(most: 2, gap: 16) {
+                    area_chart(key: "ac1", title: "Throughput", categories: ["Q1", "Q2", "Q3", "Q4"], series: "RPS", values: ["120", "180", "240", "310"])
+                    donut_chart(key: "dc1", title: "Storage", categories: ["Code", "Docs", "Cache"], series: "GB", values: ["40", "35", "25"])
+                }
+                columns(most: 2, gap: 16) {
+                    radar_chart(key: "rc1", title: "Profile", categories: ["CPU", "RAM", "Disk", "Net", "GPU"], series: "Score", values: ["80", "70", "90", "85", "65"])
+                    radial_chart(key: "rd1", title: "Goal", categories: ["Uptime"], series: "Pct", values: ["96"])
+                }
+                sparkline(key: "spk1", label: "Latency", values: ["14", "12", "15", "11", "10", "9"])
+                empty_state(key: "es1", title: "No Warnings", description: "Everything is nominal.")
+            }
+        }
+    }
+    """
+}

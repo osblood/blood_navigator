@@ -1,0 +1,276 @@
+namespace browser
+
+priv struct TestApp {
+    state: BrowserState
+    theme: hero.theme.Theme
+    effects: Vec<BrowserEffect>
+}
+
+impl ui.App<BrowserEvent> for TestApp {
+    fn draw(s: TestApp, mut v: ui.View<BrowserEvent>) {
+        draw(s.state, s.theme, mut v) { move ev => ev }
+    }
+
+    fn on(mut s: TestApp, msg: BrowserEvent, mut _cmds: ui.Cmds<BrowserEvent>) {
+        let emitted = s.state.apply(msg.clone())
+        for ef in emitted {
+            s.effects.push(ef.clone())
+        }
+    }
+}
+
+test "parse_html strips script and style blocks" {
+    let raw = """
+<!doctype html>
+<html>
+  <head>
+    <title>Clean Page &amp; Demo</title>
+    <style>body { color: red; } .evil { display: none; }</style>
+    <script>alert('xss'); window.location = 'evil';</script>
+  </head>
+  <body>
+    <h1>Welcome Hero</h1>
+    <p>Safe native paragraph with <a href="https://example.org/docs">Docs</a>.</p>
+    <ul>
+      <li>First item</li>
+      <li>Second item</li>
+    </ul>
+    <pre><code>let x = 42</code></pre>
+    <script type="text/javascript">document.cookie = 'stolen'</script>
+  </body>
+</html>
+"""
+    let page = parse_html("https://example.org", raw)
+    assert(page.title == "Clean Page & Demo")
+    assert(page.links.len() == 1)
+    assert(page.links[0].href == "https://example.org/docs")
+    assert(page.links[0].label == "Docs")
+
+    let saw_heading = false
+    let saw_para = false
+    let saw_list = false
+    let saw_code = false
+    for blk in page.blocks {
+        match blk {
+            .Heading { level, text } => {
+                assert(level == 1)
+                assert(text == "Welcome Hero")
+                saw_heading = true
+            }
+            .Paragraph(text) => {
+                assert(!text.contains("alert"))
+                assert(!text.contains("color: red"))
+                assert(!text.contains("document.cookie"))
+                assert(text.contains("Safe native paragraph"))
+                saw_para = true
+            }
+            .List(items) => {
+                assert(items.len() == 2)
+                assert(items[0] == "First item")
+                assert(items[1] == "Second item")
+                saw_list = true
+            }
+            .Code { body, .. } => {
+                assert(body == "let x = 42")
+                saw_code = true
+            }
+            _ => {}
+        }
+    }
+    assert(saw_heading)
+    assert(saw_para)
+    assert(saw_list)
+    assert(saw_code)
+}
+
+test "builtin hero:// pages resolve natively" {
+    let start = resolve_builtin("hero://start")
+    let docs = resolve_builtin("hero://docs")
+    let router = resolve_builtin("hero://router")
+    let about = resolve_builtin("hero://about")
+    let unknown = resolve_builtin("https://example.org")
+
+    assert(start.is_some())
+    assert(docs.is_some())
+    assert(router.is_some())
+    assert(about.is_some())
+    assert(unknown.is_none())
+
+    if start is .Some(p) {
+        assert(p.title == "Hero Navigator")
+        assert(!p.blocks.is_empty())
+    }
+    if router is .Some(p) {
+        assert(p.title == "Hero Router Gateway")
+    }
+}
+
+test "multi-tab lifecycle and active tab fallback" {
+    let state = BrowserState.new()
+    assert(state.tabs.len() == 1)
+    assert(state.active_tab == 1)
+
+    let _ = state.apply(.NewTab)
+    assert(state.tabs.len() == 2)
+    assert(state.active_tab == 2)
+
+    let _ = state.apply(.Navigate("hero://docs"))
+    if state.active() is .Some(t2) {
+        assert(t2.id == 2)
+        assert(t2.url == "hero://docs")
+    }
+
+    let _ = state.apply(.SelectTab(1))
+    assert(state.active_tab == 1)
+    assert(state.address_input == "hero://start")
+
+    let _ = state.apply(.CloseTab(1))
+    assert(state.tabs.len() == 1)
+    assert(state.active_tab == 2)
+    assert(state.address_input == "hero://docs")
+
+    // Closing the last remaining tab creates a fresh hero://start tab.
+    let _ = state.apply(.CloseTab(2))
+    assert(state.tabs.len() == 1)
+    assert(state.address_input == "hero://start")
+}
+
+test "back forward history and external fetch effect" {
+    let state = BrowserState.new()
+    let e1 = state.apply(.Navigate("hero://docs"))
+    assert(e1.is_empty())
+    assert(state.can_go_back())
+    assert(!state.can_go_forward())
+
+    let e2 = state.apply(.Navigate("example.org"))
+    assert(e2.len() == 1)
+    if e2[0] is .FetchUrl { tab_id, url } {
+        assert(tab_id == 1)
+        assert(url == "https://example.org")
+    } else {
+        assert(false)
+    }
+
+    // Supply cleaned HTML back into the tab.
+    state.load_html(1, "https://example.org", "<html><head><title>Example</title></head><body><h1>Hello</h1></body></html>")
+    if state.active() is .Some(tab) {
+        assert(!tab.loading)
+        assert(tab.status_code == 200)
+        assert(tab.title == "Example")
+    }
+
+    // Go back twice, then forward once.
+    let _ = state.apply(.Back)
+    assert(state.address_input == "hero://docs")
+    assert(state.can_go_forward())
+
+    let _ = state.apply(.Back)
+    assert(state.address_input == "hero://start")
+    assert(!state.can_go_back())
+
+    let _ = state.apply(.Forward)
+    assert(state.address_input == "hero://docs")
+}
+
+test "bookmarks add remove and history clear" {
+    let state = BrowserState.new()
+    assert(state.is_bookmarked("hero://start"))
+
+    let e_rem = state.apply(.ToggleBookmark)
+    assert(!state.is_bookmarked("hero://start"))
+    assert(e_rem.len() == 1)
+
+    let e_add = state.apply(.ToggleBookmark)
+    assert(state.is_bookmarked("hero://start"))
+    assert(e_add.len() == 1)
+
+    let _ = state.apply(.RemoveBookmark("hero://docs"))
+    assert(!state.is_bookmarked("hero://docs"))
+
+    assert(!state.history.is_empty())
+    let _ = state.apply(.ClearHistory)
+    assert(state.history.is_empty())
+}
+
+test "scene harness interactive navigation and panels" {
+    let app = TestApp {
+        state: BrowserState.new()
+        theme: hero.theme.Theme.skin(.Dark, .BloodRed)
+        effects: []
+    }
+    let h = hero.scene.Harness.open<TestApp, BrowserEvent>(move app, 1180.0, 760.0, true)
+    h.redraw()
+
+    // Click a Quick Launch link on hero://start to navigate to hero://docs.
+    let clicked_docs = h.click("browser_root/browser_viewport/page_wrap/page_body/blk_link_card_5/blk_link_5")
+    assert(clicked_docs)
+    h.redraw()
+    assert(h.model.state.address_input == "hero://docs")
+    assert(h.model.state.can_go_back())
+
+    // Click Back button in the navigation toolbar.
+    let clicked_back = h.click("browser_root/nav_toolbar/nav_row/nav_back")
+    assert(clicked_back)
+    h.redraw()
+    assert(h.model.state.address_input == "hero://start")
+
+    // Open a new tab via the '+' button.
+    let clicked_new = h.click("browser_root/tab_strip/tab_new")
+    assert(clicked_new)
+    h.redraw()
+    assert(h.model.state.tabs.len() == 2)
+
+    // Switch to Site Info panel and toggle Reader Mode.
+    let clicked_site = h.click("browser_root/nav_toolbar/nav_row/panel_site_info")
+    assert(clicked_site)
+    h.redraw()
+    assert(h.model.state.active_panel == .SiteInfo)
+
+    let clicked_reader = h.click("browser_root/browser_viewport/site_info_panel/site_controls_card/switch_reader_mode")
+    assert(clicked_reader)
+    h.redraw()
+    assert(h.model.state.reader_mode)
+
+    // Switch to Bookmarks panel and open Hero Router from bookmarks.
+    let clicked_bm = h.click("browser_root/nav_toolbar/nav_row/panel_bookmarks")
+    assert(clicked_bm)
+    h.redraw()
+    assert(h.model.state.active_panel == .Bookmarks)
+
+    let clicked_bm_open = h.click("browser_root/browser_viewport/bookmarks_panel/bm_card_2/bm_row_2/bm_meta_2/bm_open_2")
+    assert(clicked_bm_open)
+    h.redraw()
+    assert(h.model.state.active_panel == .Page)
+    assert(h.model.state.address_input == "hero://router")
+
+    // Switch to History panel and clear history.
+    let clicked_hist = h.click("browser_root/nav_toolbar/nav_row/panel_history")
+    assert(clicked_hist)
+    h.redraw()
+    assert(h.model.state.active_panel == .History)
+
+    let clicked_clear = h.click("browser_root/browser_viewport/history_panel/history_header/history_clear")
+    assert(clicked_clear)
+    h.redraw()
+    assert(h.model.state.history.is_empty())
+}
+
+test "parse_document parses markdown into native blocks" {
+    let md = """
+# Markdown Guide
+
+Pure native rendering.
+
+- Item A
+- Item B
+
+---
+
+```blood
+pub fn hi() -> str { "ok" }
+```
+"""
+    let page = parse_document("https://docs.local/guide.md", md)
+    assert(page.title == "Markdown Guide")
+    assert(page.blocks.len() == 5)
+}

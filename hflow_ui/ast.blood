@@ -1,0 +1,488 @@
+namespace hflow_ui
+
+/// Source-located syntax error produced by `hflow_ui.parse`.
+@derive(Eq)
+pub struct ParseError {
+    pub message: str
+    pub line: u64
+    pub col: u64
+}
+
+/// Format a parse error as `"line:col: message"`.
+pub fn ParseError.format(e: ParseError) -> str {
+    "${e.line}:${e.col}: ${e.message}"
+}
+
+/// Typed value stored in reactive state or passed as a node property.
+pub enum StateVal {
+    Str(str)
+    Int(i64)
+    Float(f64)
+    Bool(bool)
+    List(Vec<str>)
+}
+
+/// Render a `StateVal` as human-readable text for interpolation and display.
+pub fn StateVal.to_display(v: StateVal) -> str {
+    match v {
+        .Str(s) => s.clone()
+        .Int(n) => "${n}"
+        .Float(f) => "${f}"
+        .Bool(b) => if b { "true" } else { "false" }
+        .List(items) => std.text.join(items, ", ")
+    }
+}
+
+/// Extract a string representation from any `StateVal`.
+pub fn StateVal.as_str(v: StateVal) -> str {
+    v.to_display()
+}
+
+/// Extract a boolean value with sensible coercion.
+pub fn StateVal.as_bool(v: StateVal) -> bool {
+    match v {
+        .Bool(b) => b
+        .Int(n) => n != 0
+        .Float(f) => f != 0.0
+        .Str(s) => s == "true" || s == "1"
+        .List(items) => !items.is_empty()
+    }
+}
+
+/// Extract an integer value with fallback.
+pub fn StateVal.as_i64(v: StateVal, fallback: i64) -> i64 {
+    match v {
+        .Int(n) => n
+        .Float(f) => f.to_i64()
+        .Bool(b) => if b { 1 } else { 0 }
+        .Str(s) => std.num.parse_i64(s) catch {
+            std.Malformed { .. } => fallback
+            std.Overflow { .. } => fallback
+        }
+        .List(items) => items.len().to_i64()
+    }
+}
+
+/// Extract a floating-point value with fallback.
+pub fn StateVal.as_f64(v: StateVal, fallback: f64) -> f64 {
+    match v {
+        .Float(f) => f
+        .Int(n) => n.to_f64()
+        .Bool(b) => if b { 1.0 } else { 0.0 }
+        .Str(s) => std.num.parse_f64(s) catch {
+            std.Malformed { .. } => fallback
+        }
+        .List(items) => items.len().to_f64()
+    }
+}
+
+/// Extract a string list from a `StateVal`.
+pub fn StateVal.as_list(v: StateVal) -> Vec<str> {
+    match v {
+        .List(items) => items.clone()
+        .Str(s) => if s.is_empty() { [] } else { s.split(",") }
+        _ => []
+    }
+}
+
+/// Reactive state variable declaration: `state name = literal`.
+pub struct StateDecl {
+    pub name: str
+    pub initial: StateVal
+}
+
+/// Atomic operand in an action expression.
+pub enum Atom {
+    Lit(StateVal)
+    Var(str)
+}
+
+/// Binary operator supported in `set` expressions.
+@derive(Copy, Eq)
+pub enum BinOp {
+    Add
+    Sub
+}
+
+/// Expression evaluated on the right-hand side of `set`.
+pub enum Expr {
+    Atom(Atom)
+    Not(str)
+    Bin { op: BinOp, left: Atom, right: Atom }
+}
+
+/// Statement inside an `action` block.
+pub enum Stmt {
+    Set { name: str, expr: Expr }
+    Toggle { name: str }
+    Toast { message: str }
+    Navigate { target: str }
+    RpcCall { target: str, payload: str }
+}
+
+/// Named action declaration: `action name { stmts... }`.
+pub struct ActionDecl {
+    pub name: str
+    pub body: Vec<Stmt>
+}
+
+/// Named property on a UI node: `key: value`.
+pub struct Prop {
+    pub key: str
+    pub value: StateVal
+}
+
+/// Native BloodHeroUI node kinds covering all 7 widget categories.
+@derive(Copy, Eq)
+pub enum NodeKind {
+    // Layout (10)
+    Page
+    Col
+    Row
+    Columns
+    Card
+    Surface
+    Separator
+    ScrollShadow
+    Toolbar
+    ButtonGroup
+    // Display (12)
+    Typography
+    Alert
+    Avatar
+    Badge
+    Chip
+    EmptyState
+    Icon
+    Kbd
+    ProgressCircle
+    Skeleton
+    Spinner
+    Table
+    // Buttons & Navigation (12)
+    Button
+    ToggleButton
+    ToggleButtonGroup
+    CloseButton
+    Link
+    Tabs
+    Breadcrumbs
+    Pagination
+    Disclosure
+    DisclosureGroup
+    Accordion
+    TagGroup
+    // Forms & Inputs (19)
+    Input
+    InputGroup
+    InputOtp
+    SearchField
+    TextArea
+    Checkbox
+    CheckboxGroup
+    Switch
+    SwitchGroup
+    Slider
+    NumberField
+    ProgressBar
+    Meter
+    RadioGroup
+    ListBox
+    Form
+    Field
+    Fieldset
+    Label
+    // Overlays & Pickers (12)
+    Modal
+    Drawer
+    AlertDialog
+    Select
+    Dropdown
+    ComboBox
+    Autocomplete
+    Popover
+    HoverCard
+    Tooltip
+    CommandPalette
+    Toast
+    // Colors & Dates (13)
+    ColorArea
+    ColorField
+    ColorSlider
+    ColorSwatch
+    ColorSwatchPicker
+    ColorPicker
+    Calendar
+    CalendarYearPicker
+    RangeCalendar
+    DateField
+    DatePicker
+    DateRangePicker
+    TimeField
+    // Charts & DataViz (8)
+    LineChart
+    AreaChart
+    BarChart
+    PieChart
+    DonutChart
+    RadarChart
+    RadialChart
+    Sparkline
+}
+
+/// Parse a snake_case node identifier into a `NodeKind`.
+pub fn NodeKind.parse(name: str) -> Option<NodeKind> {
+    if name == "page" { return .Some(.Page) }
+    if name == "col" { return .Some(.Col) }
+    if name == "row" { return .Some(.Row) }
+    if name == "columns" { return .Some(.Columns) }
+    if name == "card" { return .Some(.Card) }
+    if name == "surface" { return .Some(.Surface) }
+    if name == "separator" { return .Some(.Separator) }
+    if name == "scroll_shadow" { return .Some(.ScrollShadow) }
+    if name == "toolbar" { return .Some(.Toolbar) }
+    if name == "button_group" { return .Some(.ButtonGroup) }
+
+    if name == "typography" { return .Some(.Typography) }
+    if name == "alert" { return .Some(.Alert) }
+    if name == "avatar" { return .Some(.Avatar) }
+    if name == "badge" { return .Some(.Badge) }
+    if name == "chip" { return .Some(.Chip) }
+    if name == "empty_state" { return .Some(.EmptyState) }
+    if name == "icon" { return .Some(.Icon) }
+    if name == "kbd" { return .Some(.Kbd) }
+    if name == "progress_circle" { return .Some(.ProgressCircle) }
+    if name == "skeleton" { return .Some(.Skeleton) }
+    if name == "spinner" { return .Some(.Spinner) }
+    if name == "table" { return .Some(.Table) }
+
+    if name == "button" { return .Some(.Button) }
+    if name == "toggle_button" { return .Some(.ToggleButton) }
+    if name == "toggle_button_group" { return .Some(.ToggleButtonGroup) }
+    if name == "close_button" { return .Some(.CloseButton) }
+    if name == "link" { return .Some(.Link) }
+    if name == "tabs" { return .Some(.Tabs) }
+    if name == "breadcrumbs" { return .Some(.Breadcrumbs) }
+    if name == "pagination" { return .Some(.Pagination) }
+    if name == "disclosure" { return .Some(.Disclosure) }
+    if name == "disclosure_group" { return .Some(.DisclosureGroup) }
+    if name == "accordion" { return .Some(.Accordion) }
+    if name == "tag_group" { return .Some(.TagGroup) }
+
+    if name == "input" { return .Some(.Input) }
+    if name == "input_group" { return .Some(.InputGroup) }
+    if name == "input_otp" { return .Some(.InputOtp) }
+    if name == "search_field" { return .Some(.SearchField) }
+    if name == "text_area" { return .Some(.TextArea) }
+    if name == "checkbox" { return .Some(.Checkbox) }
+    if name == "checkbox_group" { return .Some(.CheckboxGroup) }
+    if name == "switch" { return .Some(.Switch) }
+    if name == "switch_group" { return .Some(.SwitchGroup) }
+    if name == "slider" { return .Some(.Slider) }
+    if name == "number_field" { return .Some(.NumberField) }
+    if name == "progress_bar" { return .Some(.ProgressBar) }
+    if name == "meter" { return .Some(.Meter) }
+    if name == "radio_group" { return .Some(.RadioGroup) }
+    if name == "list_box" { return .Some(.ListBox) }
+    if name == "form" { return .Some(.Form) }
+    if name == "field" { return .Some(.Field) }
+    if name == "fieldset" { return .Some(.Fieldset) }
+    if name == "label" { return .Some(.Label) }
+
+    if name == "modal" { return .Some(.Modal) }
+    if name == "drawer" { return .Some(.Drawer) }
+    if name == "alert_dialog" { return .Some(.AlertDialog) }
+    if name == "select" { return .Some(.Select) }
+    if name == "dropdown" { return .Some(.Dropdown) }
+    if name == "combo_box" { return .Some(.ComboBox) }
+    if name == "autocomplete" { return .Some(.Autocomplete) }
+    if name == "popover" { return .Some(.Popover) }
+    if name == "hover_card" { return .Some(.HoverCard) }
+    if name == "tooltip" { return .Some(.Tooltip) }
+    if name == "command_palette" { return .Some(.CommandPalette) }
+    if name == "toast" { return .Some(.Toast) }
+
+    if name == "color_area" { return .Some(.ColorArea) }
+    if name == "color_field" { return .Some(.ColorField) }
+    if name == "color_slider" { return .Some(.ColorSlider) }
+    if name == "color_swatch" { return .Some(.ColorSwatch) }
+    if name == "color_swatch_picker" { return .Some(.ColorSwatchPicker) }
+    if name == "color_picker" { return .Some(.ColorPicker) }
+    if name == "calendar" { return .Some(.Calendar) }
+    if name == "calendar_year_picker" { return .Some(.CalendarYearPicker) }
+    if name == "range_calendar" { return .Some(.RangeCalendar) }
+    if name == "date_field" { return .Some(.DateField) }
+    if name == "date_picker" { return .Some(.DatePicker) }
+    if name == "date_range_picker" { return .Some(.DateRangePicker) }
+    if name == "time_field" { return .Some(.TimeField) }
+
+    if name == "line_chart" { return .Some(.LineChart) }
+    if name == "area_chart" { return .Some(.AreaChart) }
+    if name == "bar_chart" { return .Some(.BarChart) }
+    if name == "pie_chart" { return .Some(.PieChart) }
+    if name == "donut_chart" { return .Some(.DonutChart) }
+    if name == "radar_chart" { return .Some(.RadarChart) }
+    if name == "radial_chart" { return .Some(.RadialChart) }
+    if name == "sparkline" { return .Some(.Sparkline) }
+
+    .None
+}
+
+/// Return the canonical snake_case name of a `NodeKind`.
+pub fn NodeKind.name(k: NodeKind) -> str {
+    match k {
+        .Page => "page"
+        .Col => "col"
+        .Row => "row"
+        .Columns => "columns"
+        .Card => "card"
+        .Surface => "surface"
+        .Separator => "separator"
+        .ScrollShadow => "scroll_shadow"
+        .Toolbar => "toolbar"
+        .ButtonGroup => "button_group"
+        .Typography => "typography"
+        .Alert => "alert"
+        .Avatar => "avatar"
+        .Badge => "badge"
+        .Chip => "chip"
+        .EmptyState => "empty_state"
+        .Icon => "icon"
+        .Kbd => "kbd"
+        .ProgressCircle => "progress_circle"
+        .Skeleton => "skeleton"
+        .Spinner => "spinner"
+        .Table => "table"
+        .Button => "button"
+        .ToggleButton => "toggle_button"
+        .ToggleButtonGroup => "toggle_button_group"
+        .CloseButton => "close_button"
+        .Link => "link"
+        .Tabs => "tabs"
+        .Breadcrumbs => "breadcrumbs"
+        .Pagination => "pagination"
+        .Disclosure => "disclosure"
+        .DisclosureGroup => "disclosure_group"
+        .Accordion => "accordion"
+        .TagGroup => "tag_group"
+        .Input => "input"
+        .InputGroup => "input_group"
+        .InputOtp => "input_otp"
+        .SearchField => "search_field"
+        .TextArea => "text_area"
+        .Checkbox => "checkbox"
+        .CheckboxGroup => "checkbox_group"
+        .Switch => "switch"
+        .SwitchGroup => "switch_group"
+        .Slider => "slider"
+        .NumberField => "number_field"
+        .ProgressBar => "progress_bar"
+        .Meter => "meter"
+        .RadioGroup => "radio_group"
+        .ListBox => "list_box"
+        .Form => "form"
+        .Field => "field"
+        .Fieldset => "fieldset"
+        .Label => "label"
+        .Modal => "modal"
+        .Drawer => "drawer"
+        .AlertDialog => "alert_dialog"
+        .Select => "select"
+        .Dropdown => "dropdown"
+        .ComboBox => "combo_box"
+        .Autocomplete => "autocomplete"
+        .Popover => "popover"
+        .HoverCard => "hover_card"
+        .Tooltip => "tooltip"
+        .CommandPalette => "command_palette"
+        .Toast => "toast"
+        .ColorArea => "color_area"
+        .ColorField => "color_field"
+        .ColorSlider => "color_slider"
+        .ColorSwatch => "color_swatch"
+        .ColorSwatchPicker => "color_swatch_picker"
+        .ColorPicker => "color_picker"
+        .Calendar => "calendar"
+        .CalendarYearPicker => "calendar_year_picker"
+        .RangeCalendar => "range_calendar"
+        .DateField => "date_field"
+        .DatePicker => "date_picker"
+        .DateRangePicker => "date_range_picker"
+        .TimeField => "time_field"
+        .LineChart => "line_chart"
+        .AreaChart => "area_chart"
+        .BarChart => "bar_chart"
+        .PieChart => "pie_chart"
+        .DonutChart => "donut_chart"
+        .RadarChart => "radar_chart"
+        .RadialChart => "radial_chart"
+        .Sparkline => "sparkline"
+    }
+}
+
+/// Whether this node kind is a root-stack overlay that should be emitted last.
+pub fn NodeKind.is_overlay(k: NodeKind) -> bool {
+    match k {
+        .Modal => true
+        .Drawer => true
+        .AlertDialog => true
+        .CommandPalette => true
+        .Toast => true
+        _ => false
+    }
+}
+
+/// A single node in the declarative UI tree.
+pub struct Node {
+    pub kind: NodeKind
+    pub props: Vec<Prop> = []
+    pub children: Vec<Node> = []
+}
+
+/// Look up a property value by key.
+pub fn Node.prop(n: Node, key: str) -> Option<StateVal> {
+    for i in 0..n.props.len() {
+        if n.props[i].key == key {
+            return .Some(n.props[i].value.clone())
+        }
+    }
+    .None
+}
+
+/// Look up a string property with a fallback.
+pub fn Node.prop_str(n: Node, key: str, fallback: str) -> str {
+    let .Some(v) = n.prop(key) else { return fallback.clone() }
+    v.as_str()
+}
+
+/// Look up an integer property with a fallback.
+pub fn Node.prop_i64(n: Node, key: str, fallback: i64) -> i64 {
+    let .Some(v) = n.prop(key) else { return fallback }
+    v.as_i64(fallback)
+}
+
+/// Look up a floating-point property with a fallback.
+pub fn Node.prop_f64(n: Node, key: str, fallback: f64) -> f64 {
+    let .Some(v) = n.prop(key) else { return fallback }
+    v.as_f64(fallback)
+}
+
+/// Look up a boolean property with a fallback.
+pub fn Node.prop_bool(n: Node, key: str, fallback: bool) -> bool {
+    let .Some(v) = n.prop(key) else { return fallback }
+    v.as_bool()
+}
+
+/// Look up a string list property (empty if absent).
+pub fn Node.prop_list(n: Node, key: str) -> Vec<str> {
+    let .Some(v) = n.prop(key) else { return [] }
+    v.as_list()
+}
+
+/// Parsed `.hflow` view document.
+pub struct Document {
+    pub title: str
+    pub states: Vec<StateDecl> = []
+    pub actions: Vec<ActionDecl> = []
+    pub root: Vec<Node> = []
+}

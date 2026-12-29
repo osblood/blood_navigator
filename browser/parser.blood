@@ -1,0 +1,654 @@
+namespace browser
+
+/// Resolve a built-in `hero://` URL into a native `ParsedPage`.
+pub fn resolve_builtin(url: str) -> Option<ParsedPage> {
+    if url == "hero://start" {
+        return .Some(ParsedPage {
+            title: "Hero Navigator"
+            description: "Native zero-JavaScript browser for Hero OS and the open web."
+            blocks: [
+                .Heading { level: 1, text: "Hero Navigator" },
+                .Paragraph("Browse Hero OS services, local manuals, and cleaned web pages natively on GPU without executing untrusted client JavaScript."),
+                .StatRow([
+                    StatItem { label: "Client JS", value: "0%" },
+                    StatItem { label: "Tracker Shield", value: "Active" },
+                    StatItem { label: "Renderer", value: "BloodHeroUI" },
+                ]),
+                .Notice {
+                    title: "Zero Untrusted JavaScript"
+                    body: "External documents are stripped of <script> and <style> tags and rendered as native typography, cards, lists, and links."
+                    color: .Success
+                },
+                .Heading { level: 2, text: "Quick Launch" },
+                .LinkRow {
+                    label: "Hero OS Documentation"
+                    href: "hero://docs"
+                    description: "Architecture guides, Blood SDK references, and local manuals."
+                },
+                .LinkRow {
+                    label: "Hero Router Gateway"
+                    href: "hero://router"
+                    description: "Inspect canonical /local/<service>/<surface> routes and peer status."
+                },
+                .LinkRow {
+                    label: "About Hero Navigator"
+                    href: "hero://about"
+                    description: "Security invariants, privacy model, and native rendering architecture."
+                },
+            ]
+            links: [
+                PageLink { label: "Hero OS Documentation", href: "hero://docs" },
+                PageLink { label: "Hero Router Gateway", href: "hero://router" },
+                PageLink { label: "About Hero Navigator", href: "hero://about" },
+            ]
+        })
+    }
+    if url == "hero://docs" {
+        return .Some(ParsedPage {
+            title: "Hero OS Documentation"
+            description: "Reference documentation for Hero OS services, flows, and Blood libraries."
+            blocks: [
+                .Heading { level: 1, text: "Hero OS Documentation" },
+                .Paragraph("Hero OS unifies services behind canonical Unix sockets, OpenRPC schemas, and native Blood applications."),
+                .Heading { level: 2, text: "Core Building Blocks" },
+                .List([
+                    "hero_router — canonical node-first HTTP and binary RPC routing",
+                    "hero_reflex — declarative .hflow workflow execution engine",
+                    "blood_navigator — native GPU desktop shell, books reader, and browser",
+                    "BloodHeroUI — GPU-accelerated component toolkit in pure Blood",
+                ]),
+                .Heading { level: 2, text: "Verification Workflow" },
+                .Code {
+                    language: "sh"
+                    body: "blood check browser\nblood lint browser\nblood test --guard browser"
+                },
+                .Rule,
+                .LinkRow {
+                    label: "Back to Start Page"
+                    href: "hero://start"
+                    description: "Return to Hero Navigator home."
+                },
+                .LinkRow {
+                    label: "Hero Router Gateway"
+                    href: "hero://router"
+                    description: "Explore service routing conventions."
+                },
+            ]
+            links: [
+                PageLink { label: "Back to Start Page", href: "hero://start" },
+                PageLink { label: "Hero Router Gateway", href: "hero://router" },
+            ]
+        })
+    }
+    if url == "hero://router" {
+        return .Some(ParsedPage {
+            title: "Hero Router Gateway"
+            description: "Local and remote Hero service routing overview."
+            blocks: [
+                .Heading { level: 1, text: "Hero Router Gateway" },
+                .Paragraph("All Hero services expose OpenRPC and UI surfaces through canonical node-first paths served by hero_router."),
+                .StatRow([
+                    StatItem { label: "Local Prefix", value: "/local/" },
+                    StatItem { label: "Transport", value: "Unix + RPC" },
+                    StatItem { label: "Identity", value: "64-hex Key" },
+                ]),
+                .Notice {
+                    title: "Gateway Isolation"
+                    body: "External HTTPS fetches are proxied by the host shell so the browser package remains pure with zero OS capabilities."
+                    color: .Accent
+                },
+                .Code {
+                    language: "http"
+                    body: "GET /local/hero_router/api/rpc\nGET /local/hero_reflex/api/rpc\nGET /local/hero_docs/ui/"
+                },
+                .LinkRow {
+                    label: "Hero OS Documentation"
+                    href: "hero://docs"
+                    description: "Read service architecture guides."
+                },
+                .LinkRow {
+                    label: "Back to Start Page"
+                    href: "hero://start"
+                    description: "Return to Hero Navigator home."
+                },
+            ]
+            links: [
+                PageLink { label: "Hero OS Documentation", href: "hero://docs" },
+                PageLink { label: "Back to Start Page", href: "hero://start" },
+            ]
+        })
+    }
+    if url == "hero://about" {
+        return .Some(ParsedPage {
+            title: "About Hero Navigator"
+            description: "Security-first native browser written in pure Blood."
+            blocks: [
+                .Heading { level: 1, text: "About Hero Navigator" },
+                .Paragraph("Hero Navigator replaces heavy embedded webviews with a deterministic, capability-free Blood library rendered directly on BloodHeroUI."),
+                .List([
+                    "Zero untrusted client-side JavaScript execution",
+                    "Strict HTML/Markdown sanitization stripping scripts and styles",
+                    "Multi-tab browsing with independent back/forward stacks",
+                    "Built-in bookmarks, searchable history, and reader mode",
+                ]),
+                .Rule,
+                .StatRow([
+                    StatItem { label: "Package Caps", value: "[]" },
+                    StatItem { label: "Language", value: "Blood 0.0.25" },
+                    StatItem { label: "UI Toolkit", value: "BloodHeroUI" },
+                ]),
+                .LinkRow {
+                    label: "Return to Start Page"
+                    href: "hero://start"
+                    description: "Open hero://start"
+                },
+            ]
+            links: [
+                PageLink { label: "Return to Start Page", href: "hero://start" },
+            ]
+        })
+    }
+    .None
+}
+
+/// Parse either HTML or Markdown into a clean native `ParsedPage`.
+pub fn parse_document(url: str, raw: str) -> ParsedPage {
+    if looks_like_html(raw) {
+        parse_html(url, raw)
+    } else {
+        parse_markdown(url, raw)
+    }
+}
+
+/// Clean and parse raw HTML into a native `ParsedPage`, stripping `<script>` and `<style>`.
+pub fn parse_html(url: str, raw: str) -> ParsedPage {
+    let cleaned = strip_html_comments(raw)
+    let cleaned = strip_tag_block(cleaned, "script")
+    let cleaned = strip_tag_block(cleaned, "style")
+    let cleaned = strip_tag_block(cleaned, "noscript")
+
+    let title = extract_first_tag_text(cleaned, "title")
+    let description = extract_meta_description(cleaned)
+    let blocks: Vec<PageBlock> = []
+    let links: Vec<PageLink> = []
+    let pending_list: Vec<str> = []
+
+    let lower = to_lower_ascii(cleaned)
+    let n = cleaned.len()
+    let pos: u64 = 0
+
+    while pos < n {
+        let lt = find_byte_from(cleaned, '<', pos)
+        if lt >= n {
+            break
+        }
+        let gt = find_byte_from(cleaned, '>', lt + 1)
+        if gt >= n {
+            break
+        }
+        let tag_inner = lower[lt + 1..gt].trim()
+        let tag_name = read_tag_name(tag_inner)
+
+        if tag_name == "hr" {
+            flush_list(mut pending_list, mut blocks)
+            blocks.push(.Rule)
+            pos = gt + 1
+        } else if tag_name == "h1" || tag_name == "h2" || tag_name == "h3" {
+            flush_list(mut pending_list, mut blocks)
+            let close_pos = find_closing_tag(lower, tag_name, gt + 1)
+            let inner = cleaned[gt + 1..close_pos].clone()
+            let text = clean_inline_text(inner)
+            if !text.is_empty() {
+                let lvl: u8 = if tag_name == "h1" {
+                    1
+                } else if tag_name == "h2" {
+                    2
+                } else {
+                    3
+                }
+                if title.is_empty() && lvl == 1 {
+                    title = text.clone()
+                }
+                blocks.push(.Heading { level: lvl, text: text })
+            }
+            pos = advance_past_close(lower, tag_name, close_pos)
+        } else if tag_name == "p" {
+            flush_list(mut pending_list, mut blocks)
+            let close_pos = find_closing_tag(lower, "p", gt + 1)
+            let inner = cleaned[gt + 1..close_pos].clone()
+            collect_inline_links(inner, mut links)
+            let text = clean_inline_text(inner)
+            if !text.is_empty() {
+                if description.is_empty() {
+                    description = text.clone()
+                }
+                blocks.push(.Paragraph(text))
+            }
+            pos = advance_past_close(lower, "p", close_pos)
+        } else if tag_name == "li" {
+            let close_pos = find_closing_tag(lower, "li", gt + 1)
+            let inner = cleaned[gt + 1..close_pos].clone()
+            collect_inline_links(inner, mut links)
+            let text = clean_inline_text(inner)
+            if !text.is_empty() {
+                pending_list.push(move text)
+            }
+            pos = advance_past_close(lower, "li", close_pos)
+        } else if tag_name == "pre" || tag_name == "code" {
+            flush_list(mut pending_list, mut blocks)
+            let close_pos = find_closing_tag(lower, tag_name, gt + 1)
+            let inner = cleaned[gt + 1..close_pos].clone()
+            let body = decode_entities(strip_all_tags(inner)).trim()
+            if !body.is_empty() {
+                blocks.push(.Code { language: "", body: body })
+            }
+            pos = advance_past_close(lower, tag_name, close_pos)
+        } else if tag_name == "blockquote" {
+            flush_list(mut pending_list, mut blocks)
+            let close_pos = find_closing_tag(lower, "blockquote", gt + 1)
+            let inner = cleaned[gt + 1..close_pos].clone()
+            let text = clean_inline_text(inner)
+            if !text.is_empty() {
+                blocks.push(.Notice { title: "Note", body: text, color: .Default })
+            }
+            pos = advance_past_close(lower, "blockquote", close_pos)
+        } else if tag_name == "a" {
+            flush_list(mut pending_list, mut blocks)
+            let open_tag = cleaned[lt + 1..gt].clone()
+            let href = extract_attr(open_tag, "href")
+            let close_pos = find_closing_tag(lower, "a", gt + 1)
+            let inner = cleaned[gt + 1..close_pos].clone()
+            let label = clean_inline_text(inner)
+            if !href.is_empty() && !label.is_empty() {
+                links.push(PageLink { label: label.clone(), href: href.clone() })
+                blocks.push(.LinkRow {
+                    label: label
+                    href: href.clone()
+                    description: href
+                })
+            }
+            pos = advance_past_close(lower, "a", close_pos)
+        } else if tag_name == "title" {
+            let close_pos = find_closing_tag(lower, "title", gt + 1)
+            pos = advance_past_close(lower, "title", close_pos)
+        } else {
+            pos = gt + 1
+        }
+    }
+
+    flush_list(mut pending_list, mut blocks)
+
+    if blocks.is_empty() {
+        let fallback = clean_inline_text(cleaned)
+        if !fallback.is_empty() {
+            if description.is_empty() {
+                description = fallback.clone()
+            }
+            blocks.push(.Paragraph(fallback))
+        }
+    }
+
+    let final_title = if title.is_empty() { url } else { title }
+    ParsedPage {
+        title: final_title
+        description: description
+        blocks: blocks
+        links: links
+    }
+}
+
+/// Parse plain text or Markdown into a native `ParsedPage`.
+pub fn parse_markdown(url: str, raw: str) -> ParsedPage {
+    let title = ""
+    let description = ""
+    let blocks: Vec<PageBlock> = []
+    let links: Vec<PageLink> = []
+    let pending_list: Vec<str> = []
+    let in_code = false
+    let code_lang = ""
+    let code_buf = ""
+
+    for raw_line in raw.lines() {
+        let line = raw_line.trim()
+        if line.starts_with("```") {
+            flush_list(mut pending_list, mut blocks)
+            if in_code {
+                blocks.push(.Code { language: code_lang.clone(), body: code_buf.trim() })
+                in_code = false
+                code_lang = ""
+                code_buf = ""
+            } else {
+                in_code = true
+                code_lang = line[3..line.len()].trim()
+                code_buf = ""
+            }
+        } else if in_code {
+            if !code_buf.is_empty() {
+                code_buf.push("\n")
+            }
+            code_buf.push(raw_line)
+        } else if line.is_empty() {
+            flush_list(mut pending_list, mut blocks)
+        } else if line == "---" || line == "***" {
+            flush_list(mut pending_list, mut blocks)
+            blocks.push(.Rule)
+        } else if line.starts_with("### ") {
+            flush_list(mut pending_list, mut blocks)
+            let text = line[4..line.len()].trim()
+            blocks.push(.Heading { level: 3, text: text })
+        } else if line.starts_with("## ") {
+            flush_list(mut pending_list, mut blocks)
+            let text = line[3..line.len()].trim()
+            blocks.push(.Heading { level: 2, text: text })
+        } else if line.starts_with("# ") {
+            flush_list(mut pending_list, mut blocks)
+            let text = line[2..line.len()].trim()
+            if title.is_empty() {
+                title = text.clone()
+            }
+            blocks.push(.Heading { level: 1, text: text })
+        } else if line.starts_with("- ") || line.starts_with("* ") {
+            let item = line[2..line.len()].trim()
+            if !item.is_empty() {
+                pending_list.push(move item)
+            }
+        } else {
+            flush_list(mut pending_list, mut blocks)
+            if description.is_empty() {
+                description = line.clone()
+            }
+            blocks.push(.Paragraph(line))
+        }
+    }
+
+    flush_list(mut pending_list, mut blocks)
+    if in_code && !code_buf.is_empty() {
+        blocks.push(.Code { language: code_lang, body: code_buf.trim() })
+    }
+
+    let final_title = if title.is_empty() { url } else { title }
+    ParsedPage {
+        title: final_title
+        description: description
+        blocks: blocks
+        links: links
+    }
+}
+
+priv fn flush_list(mut pending: Vec<str>, mut blocks: Vec<PageBlock>) {
+    if !pending.is_empty() {
+        let items: Vec<str> = []
+        for s in pending {
+            items.push(s.clone())
+        }
+        pending.clear()
+        blocks.push(.List(items))
+    }
+}
+
+priv fn looks_like_html(raw: str) -> bool {
+    let lower = to_lower_ascii(raw)
+    lower.contains("<html") ||
+    lower.contains("<body") ||
+    lower.contains("<head") ||
+    lower.contains("<h1") ||
+    lower.contains("<h2") ||
+    lower.contains("<p>") ||
+    lower.contains("<p ") ||
+    lower.contains("<div") ||
+    lower.contains("<a ") ||
+    lower.contains("<script") ||
+    lower.contains("<title")
+}
+
+priv fn to_lower_ascii(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b >= 'A' && b <= 'Z' {
+            out.push_byte(b + 32)
+        } else {
+            out.push_byte(b)
+        }
+    }
+    out.to_str() catch { std.Malformed { .. } => s }
+}
+
+priv fn find_byte_from(s: str, target: u8, start: u64) -> u64 {
+    let n = s.len()
+    let i = start
+    while i < n {
+        if s.byte(i) == target {
+            return i
+        }
+        i += 1
+    }
+    n
+}
+
+priv fn strip_html_comments(raw: str) -> str {
+    let out = ""
+    let n = raw.len()
+    let pos: u64 = 0
+    while pos < n {
+        let start = raw.find_from("<!--", pos) catch { NotFound { .. } => n }
+        out.push(raw[pos..start].clone())
+        if start >= n {
+            break
+        }
+        let end = raw.find_from("-->", start + 4) catch { NotFound { .. } => n }
+        if end >= n {
+            break
+        }
+        pos = end + 3
+    }
+    out
+}
+
+priv fn strip_tag_block(raw: str, tag: str) -> str {
+    let lower = to_lower_ascii(raw)
+    let open_pat = "<$tag"
+    let close_pat = "</$tag>"
+    let out = ""
+    let n = raw.len()
+    let pos: u64 = 0
+
+    while pos < n {
+        let start = lower.find_from(open_pat, pos) catch { NotFound { .. } => n }
+        if start >= n {
+            out.push(raw[pos..n].clone())
+            break
+        }
+        let after_name = start + open_pat.len()
+        let is_boundary = if after_name >= n {
+            true
+        } else {
+            let c = lower.byte(after_name)
+            c == '>' || c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '/'
+        }
+        if !is_boundary {
+            out.push(raw[pos..after_name].clone())
+            pos = after_name
+        } else {
+            out.push(raw[pos..start].clone())
+            let close = lower.find_from(close_pat, after_name) catch { NotFound { .. } => n }
+            if close >= n {
+                break
+            }
+            pos = close + close_pat.len()
+        }
+    }
+    out
+}
+
+priv fn read_tag_name(inner: str) -> str {
+    if inner.is_empty() || inner.starts_with("/") || inner.starts_with("!") || inner.starts_with("?") {
+        return ""
+    }
+    let end: u64 = 0
+    let n = inner.len()
+    while end < n {
+        let c = inner.byte(end)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '/' {
+            break
+        }
+        end += 1
+    }
+    inner[0..end].clone()
+}
+
+priv fn find_closing_tag(lower: str, tag: str, start: u64) -> u64 {
+    let close_pat = "</$tag"
+    lower.find_from(close_pat, start) catch { NotFound { .. } => lower.len() }
+}
+
+priv fn advance_past_close(lower: str, tag: str, close_pos: u64) -> u64 {
+    let n = lower.len()
+    if close_pos >= n {
+        return n
+    }
+    let gt = find_byte_from(lower, '>', close_pos + tag.len() + 2)
+    if gt < n { gt + 1 } else { n }
+}
+
+priv fn extract_first_tag_text(cleaned: str, tag: str) -> str {
+    let lower = to_lower_ascii(cleaned)
+    let open_pat = "<$tag"
+    let start = lower.find(open_pat) catch { NotFound { .. } => return "" }
+    let gt = find_byte_from(cleaned, '>', start + open_pat.len())
+    if gt >= cleaned.len() {
+        return ""
+    }
+    let close_pos = find_closing_tag(lower, tag, gt + 1)
+    clean_inline_text(cleaned[gt + 1..close_pos].clone())
+}
+
+priv fn extract_meta_description(cleaned: str) -> str {
+    let lower = to_lower_ascii(cleaned)
+    let n = cleaned.len()
+    let pos: u64 = 0
+    while pos < n {
+        let start = lower.find_from("<meta", pos) catch { NotFound { .. } => return "" }
+        let gt = find_byte_from(cleaned, '>', start + 5)
+        if gt >= n {
+            return ""
+        }
+        let tag_str = cleaned[start + 1..gt].clone()
+        let name = to_lower_ascii(extract_attr(tag_str, "name"))
+        if name == "description" {
+            let content = extract_attr(tag_str, "content")
+            if !content.is_empty() {
+                return decode_entities(content)
+            }
+        }
+        pos = gt + 1
+    }
+    ""
+}
+
+priv fn extract_attr(tag_inner: str, attr: str) -> str {
+    let lower = to_lower_ascii(tag_inner)
+    let pat = "$attr="
+    let start = lower.find(pat) catch { NotFound { .. } => return "" }
+    let val_start = start + pat.len()
+    let n = tag_inner.len()
+    if val_start >= n {
+        return ""
+    }
+    let quote = tag_inner.byte(val_start)
+    if quote == '"' || quote == '\'' {
+        let end = find_byte_from(tag_inner, quote, val_start + 1)
+        if end > val_start + 1 {
+            return tag_inner[val_start + 1..end].trim()
+        }
+        return ""
+    }
+    let end = val_start
+    while end < n {
+        let c = tag_inner.byte(end)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '>' {
+            break
+        }
+        end += 1
+    }
+    tag_inner[val_start..end].trim()
+}
+
+priv fn collect_inline_links(inner: str, mut links: Vec<PageLink>) {
+    let lower = to_lower_ascii(inner)
+    let n = inner.len()
+    let pos: u64 = 0
+    while pos < n {
+        let start = lower.find_from("<a", pos) catch { NotFound { .. } => return }
+        let after = start + 2
+        if after < n && lower.byte(after) != ' ' && lower.byte(after) != '>' && lower.byte(after) != '\t' {
+            pos = after
+        } else {
+            let gt = find_byte_from(inner, '>', after)
+            if gt >= n {
+                return
+            }
+            let open_tag = inner[start + 1..gt].clone()
+            let href = extract_attr(open_tag, "href")
+            let close_pos = find_closing_tag(lower, "a", gt + 1)
+            let label = clean_inline_text(inner[gt + 1..close_pos].clone())
+            if !href.is_empty() && !label.is_empty() {
+                links.push(PageLink { label: label, href: href })
+            }
+            pos = advance_past_close(lower, "a", close_pos)
+        }
+    }
+}
+
+priv fn strip_all_tags(s: str) -> str {
+    let out = ""
+    let n = s.len()
+    let pos: u64 = 0
+    while pos < n {
+        let lt = find_byte_from(s, '<', pos)
+        out.push(s[pos..lt].clone())
+        if lt >= n {
+            break
+        }
+        let gt = find_byte_from(s, '>', lt + 1)
+        if gt >= n {
+            break
+        }
+        pos = gt + 1
+    }
+    out
+}
+
+priv fn decode_entities(s: str) -> str {
+    s.replace("&nbsp;", " ")
+        .replace("&lt;", "<")
+        .replace("&gt;", ">")
+        .replace("&quot;", "\"")
+        .replace("&#39;", "'")
+        .replace("&apos;", "'")
+        .replace("&amp;", "&")
+}
+
+priv fn collapse_whitespace(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    let prev_space = true
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        let is_ws = b == ' ' || b == '\t' || b == '\n' || b == '\r'
+        if is_ws {
+            if !prev_space {
+                out.push_byte(' ')
+                prev_space = true
+            }
+        } else {
+            out.push_byte(b)
+            prev_space = false
+        }
+    }
+    let res = out.to_str() catch { std.Malformed { .. } => s }
+    res.trim()
+}
+
+priv fn clean_inline_text(s: str) -> str {
+    collapse_whitespace(decode_entities(strip_all_tags(s)))
+}

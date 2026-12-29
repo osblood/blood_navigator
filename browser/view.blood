@@ -1,0 +1,774 @@
+namespace browser
+
+/// Render the native Hero Navigator browser view on BloodHeroUI.
+pub fn draw<Msg: std.Clone + std.Storable>(
+    state: BrowserState,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    send: (move BrowserEvent) -> Msg,
+) {
+    let active_tab = state.active()
+    let active_url = if active_tab is .Some(tab) { tab.url.clone() } else { "hero://start" }
+    let active_secure = if active_tab is .Some(tab) { tab.secure } else { true }
+    let bookmarked = state.is_bookmarked(active_url)
+
+    v.col("browser_root", ui.Box { w: .Fill, h: .Fill, gap: 8.0, pad: ui.Insets.all(10.0) }) { mut v =>
+        // 1. Tab strip
+        draw_tab_strip(state, t, mut v, send)
+
+        // 2. Navigation toolbar
+        draw_toolbar(state, active_url, active_secure, bookmarked, t, mut v, send)
+
+        // 3. Optional bookmarks bar
+        if state.show_bookmarks_bar {
+            draw_bookmarks_bar(state, t, mut v, send)
+        }
+
+        hero.separator(mut v, "chrome_sep", .Horizontal, t)
+
+        // 4. Main scrollable viewport
+        v.scroll("browser_viewport", ui.Box { w: .Fill, h: .Fill, gap: 12.0, pad: ui.Insets.xy(4.0, 6.0) }) { mut v =>
+            match state.active_panel {
+                .Page => {
+                    if active_tab is .Some(tab) {
+                        draw_page_panel(tab, state.reader_mode, t, mut v, send)
+                    } else {
+                        hero.empty_state(
+                            mut v,
+                            "no_tab",
+                            t,
+                            hero.EmptyState {
+                                title: "No Active Tab"
+                                description: "Open a new tab to start browsing."
+                                icon: .Some(.Globe)
+                            },
+                        ) { mut v =>
+                            hero.button(mut v, "empty_new_tab", "New Tab", t, hero.Button { icon: .Some(.Plus) }, send(.NewTab))
+                        }
+                    }
+                }
+                .History => draw_history_panel(state, t, mut v, send)
+                .Bookmarks => draw_bookmarks_panel(state, t, mut v, send)
+                .SiteInfo => draw_site_info_panel(state, active_tab, t, mut v, send)
+            }
+        }
+    }
+}
+
+priv fn draw_tab_strip<Msg: std.Clone + std.Storable>(
+    state: BrowserState,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    send: (move BrowserEvent) -> Msg,
+) {
+    v.row("tab_strip", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        let msg_new = send(.NewTab)
+        for tab in state.tabs {
+            let is_active = tab.id == state.active_tab
+            let label = truncate_label(if tab.title.is_empty() { tab.url.clone() } else { tab.title.clone() }, 24)
+            let variant = if is_active { hero.core.Variant.Primary } else { hero.core.Variant.Ghost }
+            let surface_level = if is_active { hero.Surface.Secondary } else { hero.Surface.Transparent }
+            let msg_select = send(.SelectTab(tab.id))
+            let msg_close = send(.CloseTab(tab.id))
+            hero.surface(
+                mut v,
+                "tab_pill_${tab.id}",
+                t,
+                surface_level,
+                ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center, pad: ui.Insets.xy(4.0, 2.0) },
+            ) { mut v =>
+                v.row("tab_row_${tab.id}", ui.Box { w: .Hug, h: .Hug, gap: 2.0, align: .Center }) { mut v =>
+                    hero.button(
+                        mut v,
+                        "tab_select_${tab.id}",
+                        label,
+                        t,
+                        hero.Button {
+                            variant: variant
+                            size: .Sm
+                            radius: .Md
+                            icon: .Some(.Globe)
+                        },
+                        msg_select.clone(),
+                    )
+                    hero.close_button(
+                        mut v,
+                        "tab_close_${tab.id}",
+                        "Close tab ${tab.id}",
+                        t,
+                        msg_close.clone(),
+                    )
+                }
+            }
+        }
+        hero.button(
+            mut v,
+            "tab_new",
+            "New Tab",
+            t,
+            hero.Button {
+                variant: .Ghost
+                size: .Sm
+                radius: .Full
+                icon: .Some(.Plus)
+                icon_only: true
+            },
+            move msg_new,
+        )
+    }
+}
+
+priv fn draw_toolbar<Msg: std.Clone + std.Storable>(
+    state: BrowserState,
+    active_url: str,
+    active_secure: bool,
+    bookmarked: bool,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    send: (move BrowserEvent) -> Msg,
+) {
+    let scheme_label = if active_url.starts_with("hero://") {
+        "Hero"
+    } else if active_secure {
+        "HTTPS"
+    } else {
+        "HTTP"
+    }
+    let scheme_color = if active_url.starts_with("hero://") {
+        hero.core.Color.Accent
+    } else if active_secure {
+        hero.core.Color.Success
+    } else {
+        hero.core.Color.Warning
+    }
+    let scheme_icon = if active_url.starts_with("hero://") {
+        hero.theme.IconName.ShieldCheck
+    } else if active_secure {
+        hero.theme.IconName.Lock
+    } else {
+        hero.theme.IconName.LockOpen
+    }
+
+    hero.toolbar(mut v, "nav_toolbar", "Browser Navigation", t) { mut v =>
+        v.row("nav_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+            hero.button(
+                mut v,
+                "nav_back",
+                "Back",
+                t,
+                hero.Button {
+                    variant: .Ghost
+                    size: .Sm
+                    icon: .Some(.ArrowLeft)
+                    icon_only: true
+                    disabled: !state.can_go_back()
+                },
+                send(.Back),
+            )
+            hero.button(
+                mut v,
+                "nav_forward",
+                "Forward",
+                t,
+                hero.Button {
+                    variant: .Ghost
+                    size: .Sm
+                    icon: .Some(.ArrowRight)
+                    icon_only: true
+                    disabled: !state.can_go_forward()
+                },
+                send(.Forward),
+            )
+            hero.button(
+                mut v,
+                "nav_reload",
+                "Reload",
+                t,
+                hero.Button {
+                    variant: .Ghost
+                    size: .Sm
+                    icon: .Some(.RefreshCw)
+                    icon_only: true
+                },
+                send(.Reload),
+            )
+            hero.chip(
+                mut v,
+                "nav_scheme",
+                scheme_label,
+                t,
+                hero.Chip {
+                    color: scheme_color
+                    size: .Sm
+                    icon: .Some(scheme_icon)
+                },
+            )
+            hero.input(
+                mut v,
+                "nav_address",
+                "Enter URL or hero:// page...",
+                state.address_input,
+                t,
+                hero.Input {
+                    width: .Fill
+                    size: .Sm
+                    icon: .Some(.Search)
+                },
+            ) { move text => send(.AddressChanged(text)) }
+            hero.button(
+                mut v,
+                "nav_go",
+                "Go",
+                t,
+                hero.Button {
+                    variant: .Primary
+                    size: .Sm
+                    radius: .Md
+                },
+                send(.Go),
+            )
+            hero.toggle_button(
+                mut v,
+                "nav_bookmark",
+                "Bookmark",
+                bookmarked,
+                t,
+                hero.Button {
+                    variant: .Ghost
+                    size: .Sm
+                    icon: .Some(.Star)
+                    icon_only: true
+                },
+                send(.ToggleBookmark),
+            )
+            hero.toggle_button(
+                mut v,
+                "panel_bookmarks",
+                "Bookmarks",
+                state.active_panel == .Bookmarks,
+                t,
+                hero.Button {
+                    variant: .Ghost
+                    size: .Sm
+                    icon: .Some(.Bookmark)
+                },
+                send(.SwitchPanel(if state.active_panel == .Bookmarks { .Page } else { .Bookmarks })),
+            )
+            hero.toggle_button(
+                mut v,
+                "panel_history",
+                "History",
+                state.active_panel == .History,
+                t,
+                hero.Button {
+                    variant: .Ghost
+                    size: .Sm
+                    icon: .Some(.History)
+                },
+                send(.SwitchPanel(if state.active_panel == .History { .Page } else { .History })),
+            )
+            hero.toggle_button(
+                mut v,
+                "panel_site_info",
+                "Site Info",
+                state.active_panel == .SiteInfo,
+                t,
+                hero.Button {
+                    variant: .Ghost
+                    size: .Sm
+                    icon: .Some(.Shield)
+                },
+                send(.SwitchPanel(if state.active_panel == .SiteInfo { .Page } else { .SiteInfo })),
+            )
+        }
+    }
+}
+
+priv fn draw_bookmarks_bar<Msg: std.Clone + std.Storable>(
+    state: BrowserState,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    send: (move BrowserEvent) -> Msg,
+) {
+    if state.bookmarks.is_empty() {
+        return
+    }
+    v.row("bookmarks_bar", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
+        for i in 0..state.bookmarks.len() {
+            let bm = state.bookmarks[i].clone()
+            let label = truncate_label(bm.title, 20)
+            hero.button(
+                mut v,
+                "bm_bar_$i",
+                label,
+                t,
+                hero.Button {
+                    variant: .Ghost
+                    size: .Sm
+                    radius: .Md
+                    icon: .Some(.Bookmark)
+                },
+                send(.OpenUrl(bm.url)),
+            )
+        }
+    }
+}
+
+priv fn draw_page_panel<Msg: std.Clone + std.Storable>(
+    tab: Tab,
+    reader_mode: bool,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    send: (move BrowserEvent) -> Msg,
+) {
+    let max_width: f32 = if reader_mode { 680.0 } else { 1040.0 }
+    v.col("page_wrap", ui.Box { w: .Fill, h: .Hug, align: .Center }) { mut v =>
+        v.col("page_body", ui.Box { w: .Fill, max_w: max_width, h: .Hug, gap: 12.0 }) { mut v =>
+            if tab.loading {
+                hero.card(mut v, "loading_card", t, hero.Card { level: .Secondary }) { mut v =>
+                    v.row("loading_row", ui.Box { w: .Fill, h: .Hug, gap: 12.0, align: .Center }) { mut v =>
+                        hero.spinner(mut v, "loading_spin", "Loading page", t, .Accent, 20.0)
+                        hero.typography(
+                            mut v,
+                            "loading_text",
+                            t,
+                            hero.Typography {
+                                title: "Fetching ${tab.url}"
+                                level: .H4
+                                detail: "Cleaning HTML and stripping scripts before rendering."
+                            },
+                        )
+                    }
+                }
+            }
+
+            if tab.page.blocks.is_empty() && !tab.loading {
+                hero.empty_state(
+                    mut v,
+                    "empty_page",
+                    t,
+                    hero.EmptyState {
+                        title: tab.page.title.clone()
+                        description: "No readable blocks were found in this document."
+                        icon: .Some(.FileText)
+                    },
+                ) { mut _v => }
+            }
+
+            for i in 0..tab.page.blocks.len() {
+                let block = tab.page.blocks[i].clone()
+                draw_page_block(i, move block, t, mut v, send)
+            }
+
+            if !tab.page.links.is_empty() && !has_link_row(tab.page.blocks) {
+                hero.separator(mut v, "links_sep", .Horizontal, t)
+                let link_msgs: Vec<Msg> = []
+                for lnk in tab.page.links {
+                    link_msgs.push(send(.OpenUrl(lnk.href.clone())))
+                }
+                hero.card(mut v, "extracted_links", t, hero.Card { level: .Secondary }) { mut v =>
+                    hero.typography(
+                        mut v,
+                        "extracted_links_title",
+                        t,
+                        hero.Typography { title: "Page Links", level: .H4 },
+                    )
+                    for i in 0..tab.page.links.len() {
+                        let lnk = tab.page.links[i].clone()
+                        let open_msg = link_msgs[i].clone()
+                        hero.link(
+                            mut v,
+                            "extracted_link_$i",
+                            lnk.label,
+                            .Accent,
+                            false,
+                            t,
+                            move open_msg,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_page_block<Msg: std.Clone + std.Storable>(
+    idx: u64,
+    move block: PageBlock,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    send: (move BrowserEvent) -> Msg,
+) {
+    match block {
+        .Heading { level, text } => {
+            let h = if level <= 1 {
+                hero.Heading.H1
+            } else if level == 2 {
+                hero.Heading.H2
+            } else {
+                hero.Heading.H3
+            }
+            hero.typography(mut v, "blk_h_$idx", t, hero.Typography { title: text, level: h })
+        }
+        .Paragraph(text) => {
+            hero.typography(mut v, "blk_p_$idx", t, hero.Typography { body: text })
+        }
+        .LinkRow { label, href, description } => {
+            hero.card(mut v, "blk_link_card_$idx", t, hero.Card { level: .Secondary, padding: 12.0, gap: 4.0 }) { mut v =>
+                hero.link(
+                    mut v,
+                    "blk_link_$idx",
+                    label.clone(),
+                    .Accent,
+                    false,
+                    t,
+                    send(.OpenUrl(href.clone())),
+                )
+                if !description.is_empty() {
+                    hero.typography(mut v, "blk_link_desc_$idx", t, hero.Typography { detail: description.clone() })
+                }
+            }
+        }
+        .Notice { title, body, color } => {
+            hero.alert(
+                mut v,
+                "blk_notice_$idx",
+                t,
+                hero.Alert {
+                    title: title
+                    description: body
+                    color: color
+                },
+                .None,
+            )
+        }
+        .Code { language, body } => {
+            hero.card(mut v, "blk_code_$idx", t, hero.Card { level: .Secondary, padding: 12.0, gap: 6.0 }) { mut v =>
+                hero.typography(
+                    mut v,
+                    "blk_code_body_$idx",
+                    t,
+                    hero.Typography {
+                        detail: language.clone()
+                        expression: body.clone()
+                    },
+                )
+            }
+        }
+        .List(items) => {
+            hero.card(mut v, "blk_list_$idx", t, hero.Card { level: .Secondary, padding: 12.0, gap: 6.0 }) { mut v =>
+                for j in 0..items.len() {
+                    let item = items[j].clone()
+                    hero.typography(mut v, "blk_li_${idx}_$j", t, hero.Typography { body: "• $item" })
+                }
+            }
+        }
+        .Rule => {
+            hero.separator(mut v, "blk_rule_$idx", .Horizontal, t)
+        }
+        .StatRow(stats) => {
+            v.row("blk_stats_$idx", ui.Box { w: .Fill, h: .Hug, gap: 10.0 }) { mut v =>
+                for j in 0..stats.len() {
+                    let st = stats[j].clone()
+                    hero.card(mut v, "blk_stat_${idx}_$j", t, hero.Card { level: .Secondary, padding: 12.0, gap: 4.0 }) { mut v =>
+                        hero.typography(
+                            mut v,
+                            "blk_stat_t_${idx}_$j",
+                            t,
+                            hero.Typography {
+                                title: st.value.clone()
+                                level: .H3
+                                detail: st.label.clone()
+                            },
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_history_panel<Msg: std.Clone + std.Storable>(
+    state: BrowserState,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    send: (move BrowserEvent) -> Msg,
+) {
+    let msg_clear = send(.ClearHistory)
+    let open_msgs: Vec<Msg> = []
+    for entry in state.history {
+        open_msgs.push(send(.OpenUrl(entry.url.clone())))
+    }
+    v.col("history_panel", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        v.row("history_header", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            hero.typography(mut v, "history_title", t, hero.Typography { title: "Browsing History", level: .H2 })
+            hero.search_field(
+                mut v,
+                "history_search",
+                "Filter history...",
+                state.history_filter,
+                t,
+                hero.Input { width: .Fill, size: .Sm, clearable: true },
+            ) { move q => send(.HistoryFilterChanged(q)) }
+            hero.button(
+                mut v,
+                "history_clear",
+                "Clear History",
+                t,
+                hero.Button {
+                    variant: .DangerSoft
+                    size: .Sm
+                    icon: .Some(.Trash2)
+                    disabled: state.history.is_empty()
+                },
+                msg_clear.clone(),
+            )
+        }
+
+        let needle = state.history_filter.trim()
+        let shown: u64 = 0
+        for i in 0..state.history.len() {
+            let entry = state.history[i].clone()
+            if matches_filter(entry.title, entry.url, needle) {
+                shown += 1
+                let open_msg = open_msgs[i].clone()
+                hero.card(mut v, "history_card_$i", t, hero.Card { level: .Secondary, padding: 12.0, gap: 6.0 }) { mut v =>
+                    v.row("history_row_$i", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                        v.col("history_meta_$i", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                            hero.link(
+                                mut v,
+                                "history_open_$i",
+                                entry.title.clone(),
+                                .Accent,
+                                false,
+                                t,
+                                open_msg.clone(),
+                            )
+                            hero.typography(mut v, "history_url_$i", t, hero.Typography { detail: entry.url.clone() })
+                        }
+                        hero.chip(
+                            mut v,
+                            "history_visits_$i",
+                            "${entry.visits}x",
+                            t,
+                            hero.Chip { size: .Sm },
+                        )
+                    }
+                }
+            }
+        }
+
+        if shown == 0 {
+            hero.empty_state(
+                mut v,
+                "history_empty",
+                t,
+                hero.EmptyState {
+                    title: "No Matching History"
+                    description: "Visited pages will appear here."
+                    icon: .Some(.History)
+                },
+            ) { mut _v => }
+        }
+    }
+}
+
+priv fn draw_bookmarks_panel<Msg: std.Clone + std.Storable>(
+    state: BrowserState,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    send: (move BrowserEvent) -> Msg,
+) {
+    let msg_toggle_bar = send(.ToggleBookmarksBar)
+    let open_msgs: Vec<Msg> = []
+    let remove_msgs: Vec<Msg> = []
+    for bm in state.bookmarks {
+        open_msgs.push(send(.OpenUrl(bm.url.clone())))
+        remove_msgs.push(send(.RemoveBookmark(bm.url.clone())))
+    }
+    v.col("bookmarks_panel", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        v.row("bookmarks_header", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center }) { mut v =>
+            hero.typography(mut v, "bookmarks_title", t, hero.Typography { title: "Bookmarks", level: .H2 })
+            hero.search_field(
+                mut v,
+                "bookmarks_search",
+                "Filter bookmarks...",
+                state.bookmarks_filter,
+                t,
+                hero.Input { width: .Fill, size: .Sm, clearable: true },
+            ) { move q => send(.BookmarksFilterChanged(q)) }
+            hero.switch(
+                mut v,
+                "bookmarks_bar_toggle",
+                "Show Bar",
+                state.show_bookmarks_bar,
+                t,
+                hero.Choice { size: .Sm },
+                msg_toggle_bar.clone(),
+            )
+        }
+
+        let needle = state.bookmarks_filter.trim()
+        let shown: u64 = 0
+        for i in 0..state.bookmarks.len() {
+            let bm = state.bookmarks[i].clone()
+            if matches_filter(bm.title, bm.url, needle) {
+                shown += 1
+                let open_msg = open_msgs[i].clone()
+                let remove_msg = remove_msgs[i].clone()
+                hero.card(mut v, "bm_card_$i", t, hero.Card { level: .Secondary, padding: 12.0, gap: 6.0 }) { mut v =>
+                    v.row("bm_row_$i", ui.Box { w: .Fill, h: .Hug, gap: 8.0, align: .Center, justify: .SpaceBetween }) { mut v =>
+                        v.col("bm_meta_$i", ui.Box { w: .Fill, h: .Hug, gap: 2.0 }) { mut v =>
+                            hero.link(
+                                mut v,
+                                "bm_open_$i",
+                                bm.title.clone(),
+                                .Accent,
+                                false,
+                                t,
+                                open_msg.clone(),
+                            )
+                            hero.typography(mut v, "bm_url_$i", t, hero.Typography { detail: bm.url.clone() })
+                        }
+                        hero.button(
+                            mut v,
+                            "bm_remove_$i",
+                            "Remove",
+                            t,
+                            hero.Button {
+                                variant: .DangerSoft
+                                size: .Sm
+                                icon: .Some(.Trash2)
+                            },
+                            remove_msg.clone(),
+                        )
+                    }
+                }
+            }
+        }
+
+        if shown == 0 {
+            hero.empty_state(
+                mut v,
+                "bookmarks_empty",
+                t,
+                hero.EmptyState {
+                    title: "No Matching Bookmarks"
+                    description: "Click the star icon in the toolbar to bookmark the active page."
+                    icon: .Some(.Bookmark)
+                },
+            ) { mut _v => }
+        }
+    }
+}
+
+priv fn draw_site_info_panel<Msg: std.Clone + std.Storable>(
+    state: BrowserState,
+    active_tab: Option<Tab>,
+    t: hero.theme.Theme,
+    mut v: ui.View<Msg>,
+    send: (move BrowserEvent) -> Msg,
+) {
+    v.col("site_info_panel", ui.Box { w: .Fill, h: .Hug, gap: 12.0 }) { mut v =>
+        hero.typography(mut v, "site_info_title", t, hero.Typography { title: "Site Info & Security", level: .H2 })
+
+        hero.alert(
+            mut v,
+            "zero_js_alert",
+            t,
+            hero.Alert {
+                title: "Zero Untrusted JavaScript Guarantee"
+                description: "Hero Navigator never executes untrusted client JavaScript. Scripts and styles are stripped prior to native rendering."
+                color: .Success
+                icon: .Some(.ShieldCheck)
+            },
+            .None,
+        )
+
+        if active_tab is .Some(tab) {
+            hero.card(mut v, "site_meta_card", t, hero.Card { level: .Secondary }) { mut v =>
+                hero.typography(
+                    mut v,
+                    "site_url_info",
+                    t,
+                    hero.Typography {
+                        title: tab.title.clone()
+                        level: .H4
+                        body: tab.url.clone()
+                        detail: "HTTP ${tab.status_code} · ${tab.page.blocks.len()} blocks · ${tab.page.links.len()} links"
+                    },
+                )
+                hero.chip(
+                    mut v,
+                    "site_sec_chip",
+                    if tab.secure { "Verified Transport" } else { "Unencrypted HTTP" },
+                    t,
+                    hero.Chip {
+                        color: if tab.secure { .Success } else { .Warning }
+                        icon: .Some(if tab.secure { .Lock } else { .LockOpen })
+                    },
+                )
+            }
+        }
+
+        let msg_tracker = send(.ToggleTrackerShield)
+        let msg_reader = send(.ToggleReaderMode)
+        let msg_bm_bar = send(.ToggleBookmarksBar)
+        hero.card(mut v, "site_controls_card", t, hero.Card { level: .Secondary }) { mut v =>
+            hero.typography(mut v, "site_controls_title", t, hero.Typography { title: "Privacy & Reading Controls", level: .H4 })
+            hero.switch(
+                mut v,
+                "switch_tracker_shield",
+                "Tracker & Script Shield",
+                state.block_trackers,
+                t,
+                hero.Choice { color: .Success },
+                msg_tracker.clone(),
+            )
+            hero.switch(
+                mut v,
+                "switch_reader_mode",
+                "Reader Mode (Narrow Column)",
+                state.reader_mode,
+                t,
+                hero.Choice { color: .Accent },
+                msg_reader.clone(),
+            )
+            hero.switch(
+                mut v,
+                "switch_bookmarks_bar",
+                "Show Bookmarks Bar",
+                state.show_bookmarks_bar,
+                t,
+                hero.Choice { color: .Accent },
+                msg_bm_bar.clone(),
+            )
+        }
+    }
+}
+
+priv fn has_link_row(blocks: Vec<PageBlock>) -> bool {
+    for blk in blocks {
+        if blk is .LinkRow { .. } {
+            return true
+        }
+    }
+    false
+}
+
+priv fn matches_filter(title: str, url: str, needle: str) -> bool {
+    if needle.is_empty() {
+        return true
+    }
+    let q = to_lower_ascii(needle)
+    to_lower_ascii(title).contains(q) || to_lower_ascii(url).contains(q)
+}
+
+priv fn truncate_label(s: str, max_bytes: u64) -> str {
+    if s.len() <= max_bytes {
+        return s.clone()
+    }
+    let cut = s.floor_char_boundary(max_bytes)
+    let prefix = s[0..cut].clone()
+    "$prefix…"
+}

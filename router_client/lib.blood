@@ -1,0 +1,176 @@
+namespace router_client
+
+pub fn version() -> str {
+    "0.1.0"
+}
+
+@derive(Eq)
+pub struct SocketPaths {
+    pub root: str,
+    pub router_rpc: str,
+    pub router_bin: str,
+    pub proc_rpc: str,
+    pub proc_bin: str,
+}
+
+@derive(Copy, Eq)
+pub enum ConnectionMode {
+    Connected,
+    Standalone,
+}
+
+@derive(Eq)
+pub struct ServiceInfo {
+    pub name: str,
+    pub node: str,
+    pub has_rpc: bool,
+    pub has_bin: bool,
+    pub status: str,
+}
+
+@derive(Eq)
+pub struct JobInfo {
+    pub id: str,
+    pub service: str,
+    pub state: str,
+    pub summary: str,
+}
+
+@derive(Eq)
+pub struct RouterSnapshot {
+    pub mode: ConnectionMode,
+    pub sockets_root: str,
+    pub router_present: bool,
+    pub proc_present: bool,
+    pub node_name: str,
+    pub services: Vec<ServiceInfo>,
+    pub jobs: Vec<JobInfo>,
+    pub last_note: str,
+}
+
+priv fn default_sockets_root() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("PATH_SOCKETS") is .Some(raw) {
+        let trimmed = raw.trim()
+        if !trimmed.is_empty() {
+            return trimmed
+        }
+    }
+    if std.sys.Env.var("HOME") is .Some(home_raw) {
+        let home = home_raw.trim()
+        if !home.is_empty() {
+            return std.path.join(home, "hero/var/sockets")
+        }
+    }
+    "/tmp/hero/sockets"
+}
+
+pub fn resolve_socket_paths() -> SocketPaths needs { std.sys.Env } {
+    let root = default_sockets_root()
+    SocketPaths {
+        root: root.clone(),
+        router_rpc: std.path.join(root, "local/hero_router/rpc.sock"),
+        router_bin: std.path.join(root, "local/hero_router/rpc_bin.sock"),
+        proc_rpc: std.path.join(root, "local/hero_proc/rpc.sock"),
+        proc_bin: std.path.join(root, "local/hero_proc/rpc_bin.sock"),
+    }
+}
+
+pub fn endpoint_path(node: str, service: str, domain: str) -> str {
+    let clean_node = node.trim()
+    let eff_node = if clean_node.is_empty() { "local" } else { clean_node }
+    let clean_service = service.trim()
+    let clean_domain = domain.trim()
+    "/$eff_node/$clean_service/api/$clean_domain/rpc"
+}
+
+pub fn format_jsonrpc_request(id: u64, method: str, params_json: str) -> str {
+    let encoded_method = std.json.encode(method)
+    let trimmed_params = params_json.trim()
+    let params = if trimmed_params.is_empty() { "{}" } else { trimmed_params }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"method\":$encoded_method,\"params\":$params}"
+}
+
+pub fn standalone_snapshot(root: str) -> RouterSnapshot {
+    RouterSnapshot {
+        mode: ConnectionMode.Standalone,
+        sockets_root: root.clone(),
+        router_present: false,
+        proc_present: false,
+        node_name: "local",
+        services: [],
+        jobs: [],
+        last_note: "Standalone (No Router)",
+    }
+}
+
+priv fn path_exists_safe(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+}
+
+priv fn list_dir_safe(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } {
+    std.sys.Fs.list(dir) catch { std.sys.IoError { .. } => [] }
+}
+
+priv fn compare_service_info(a: ServiceInfo, b: ServiceInfo) -> Ordering {
+    if a.name < b.name {
+        Ordering.Less
+    } else if a.name > b.name {
+        Ordering.Greater
+    } else {
+        Ordering.Equal
+    }
+}
+
+pub fn probe_system() -> RouterSnapshot needs { std.sys.Env, std.sys.Fs } {
+    let paths = resolve_socket_paths()
+    let router_rpc_exists = path_exists_safe(paths.router_rpc)
+    let router_bin_exists = path_exists_safe(paths.router_bin)
+    let router_present = router_rpc_exists || router_bin_exists
+
+    let proc_rpc_exists = path_exists_safe(paths.proc_rpc)
+    let proc_bin_exists = path_exists_safe(paths.proc_bin)
+    let proc_present = proc_rpc_exists || proc_bin_exists
+
+    let local_dir = std.path.join(paths.root, "local")
+    let entries = list_dir_safe(local_dir)
+    let services: Vec<ServiceInfo> = []
+
+    for entry in entries {
+        if entry.kind == std.sys.FileKind.Dir {
+            let svc_dir = std.path.join(local_dir, entry.name)
+            let has_rpc = path_exists_safe(std.path.join(svc_dir, "rpc.sock"))
+            let has_bin = path_exists_safe(std.path.join(svc_dir, "rpc_bin.sock"))
+            let status = if has_rpc || has_bin { "ready" } else { "offline" }
+            services.push(ServiceInfo {
+                name: entry.name.clone(),
+                node: "local",
+                has_rpc: has_rpc,
+                has_bin: has_bin,
+                status: status,
+            })
+        }
+    }
+    services.sort_by(compare_service_info)
+
+    let mode = if router_present { ConnectionMode.Connected } else { ConnectionMode.Standalone }
+    let last_note = if router_present && proc_present {
+        "Connected (hero_router + hero_proc)"
+    } else if router_present {
+        "Connected (hero_router)"
+    } else if proc_present {
+        "Standalone (No Router; hero_proc present)"
+    } else {
+        "Standalone (No Router)"
+    }
+
+    RouterSnapshot {
+        mode: mode,
+        sockets_root: paths.root.clone(),
+        router_present: router_present,
+        proc_present: proc_present,
+        node_name: "local",
+        services: services,
+        jobs: [],
+        last_note: last_note,
+    }
+}

@@ -1,0 +1,528 @@
+namespace navigator
+
+@derive(Copy, Eq)
+pub enum Screen {
+    Desktop
+    Studio
+    Books
+    Browser
+    System
+    Settings
+}
+
+@derive(Copy, Eq)
+pub enum StudioTab {
+    Playground
+    Display
+    Buttons
+    Forms
+    Overlays
+    ColorsDates
+    Charts
+}
+
+@derive(Copy, Eq)
+pub enum OverlayKind {
+    None
+    CommandPalette
+    Notifications
+    ConfirmClear
+    StudioModal
+}
+
+pub enum Msg {
+    Navigate { screen: Screen }
+    SelectStudioTab { nav: hero.Navigation }
+    ToggleTheme
+    ToggleSkin
+    ToggleCompactRail
+    ToggleNotificationsEnabled
+    OpenOverlay { kind: OverlayKind, owner: ui.Id }
+    CloseOverlay
+    CommandEvent { event: hero.PickerEvent }
+    DismissToast { key: str }
+    PushToast { title: str, detail: str, color: hero.core.Color }
+    ClearNotifications
+    ConfirmClearAction
+
+    // Desktop & hflow_ui
+    LaunchHflowApp { name: str, source: str }
+    HflowEditorChange { change: ui.FieldChange }
+    ApplyHflowSource
+    HflowEvent { event: hflow_ui.Event }
+
+    // Books & Browser
+    BookEvent { event: books.BookEvent }
+    BrowserEvent { event: browser.BrowserEvent }
+
+    // System Explorer RPC builder
+    RpcServiceChanged { value: str }
+    RpcDomainChanged { value: str }
+    RpcMethodChanged { value: str }
+    BuildRpcPreview
+
+    // Studio interactive widget states
+    StudioSliderChanged { value: f32 }
+    StudioCheckToggled
+    StudioSwitchToggled
+    StudioInputChanged { value: str }
+    StudioSearchChanged { value: str }
+    StudioRadioChanged { nav: hero.Navigation }
+    StudioPageChanged { page: u64 }
+    StudioDisclosureToggled
+    StudioToggleButtonToggled
+    StudioAccordionToggled { index: u64 }
+    StudioTagToggled { index: u64 }
+    StudioPickerEvent { event: hero.PickerEvent }
+    StudioDropdownEvent { event: hero.PickerEvent }
+    StudioColorChanged { color: hero.core.PickerColor }
+    StudioColorEvent { event: hero.ColorEvent }
+    StudioCalendarEvent { event: hero.CalendarEvent }
+    StudioLineChartEvent { event: hero.ChartEvent }
+    StudioBarChartEvent { event: hero.ChartEvent }
+    StudioPieChartEvent { event: hero.ChartEvent }
+    StudioRadialChartEvent { event: hero.ChartEvent }
+
+    // Settings accent color
+    SettingsAccentEvent { event: hero.ColorEvent }
+    BreadcrumbClicked { index: u64 }
+}
+
+pub struct Model {
+    pub theme: hero.theme.Theme
+    pub dark: bool
+    pub blood_red: bool
+    pub control_height: f32
+
+    pub screen: Screen
+    pub studio_tab: StudioTab
+    pub overlay: OverlayKind
+    pub layer: hero.OverlayState
+
+    pub commands: hero.PickerState
+    pub notifications: Vec<str>
+    pub notices: Vec<hero.Toast>
+    pub next_toast_id: u64
+
+    pub hflow_source: str
+    pub hflow_editor: hero.TextAreaState
+    pub hflow_error: str
+    pub hflow_rt: hflow_ui.Runtime
+    pub active_app_name: str
+
+    pub books: books.Library
+    pub browser: browser.BrowserState
+
+    pub router: router_client.RouterSnapshot
+    pub rpc_service: str
+    pub rpc_domain: str
+    pub rpc_method: str
+    pub rpc_preview: str
+
+    // Studio interactive states
+    pub studio_slider: f32
+    pub studio_check: bool
+    pub studio_switch: bool
+    pub studio_disclosure: bool
+    pub studio_toggle_btn: bool
+    pub studio_input: str
+    pub studio_search: str
+    pub studio_radio: u64
+    pub studio_page: u64
+    pub studio_accordion: hero.core.SelectedKeys
+    pub studio_tags: hero.core.SelectedKeys
+    pub studio_picker: hero.PickerState
+    pub studio_dropdown: hero.PickerState
+    pub studio_color: hero.core.PickerColor
+    pub studio_cal_nav: hero.core.CalendarNavState
+    pub studio_date: Option<hero.core.DateValue>
+    pub studio_line_data: hero.ChartData
+    pub studio_line_state: hero.ChartState
+    pub studio_bar_data: hero.ChartData
+    pub studio_bar_state: hero.ChartState
+    pub studio_pie_data: hero.ChartData
+    pub studio_pie_state: hero.ChartState
+    pub studio_radial_data: hero.ChartData
+    pub studio_radial_state: hero.ChartState
+
+    // Settings state
+    pub notify_enabled: bool
+    pub compact_rail: bool
+    pub accent_color: hero.core.PickerColor
+}
+
+pub fn screen_title(screen: Screen) -> str {
+    match screen {
+        .Desktop => "Desktop"
+        .Studio => "UI Studio"
+        .Books => "Books"
+        .Browser => "Browser"
+        .System => "System Explorer"
+        .Settings => "Settings"
+    }
+}
+
+pub fn studio_tab_index(tab: StudioTab) -> u64 {
+    match tab {
+        .Playground => 0
+        .Display => 1
+        .Buttons => 2
+        .Forms => 3
+        .Overlays => 4
+        .ColorsDates => 5
+        .Charts => 6
+    }
+}
+
+pub fn studio_tab_from_index(index: u64) -> StudioTab {
+    match index {
+        0 => .Playground
+        1 => .Display
+        2 => .Buttons
+        3 => .Forms
+        4 => .Overlays
+        5 => .ColorsDates
+        _ => .Charts
+    }
+}
+
+pub fn studio_tab_label(tab: StudioTab) -> str {
+    match tab {
+        .Playground => "Playground"
+        .Display => "Display"
+        .Buttons => "Buttons"
+        .Forms => "Forms"
+        .Overlays => "Overlays"
+        .ColorsDates => "Colors & Dates"
+        .Charts => "Charts"
+    }
+}
+
+priv fn resolve_theme(dark: bool, blood_red: bool) -> hero.theme.Theme {
+    let appearance: hero.theme.Appearance = if dark { .Dark } else { .Light }
+    let preset: hero.theme.Preset = if blood_red { .BloodRed } else { .Default }
+    hero.theme.Theme.skin(appearance, preset)
+}
+
+pub fn build_command_items() -> Vec<hero.Item> {
+    [
+        hero.Item { key: "go_desktop", label: "Go Desktop", detail: "App launcher and live KPI overview", icon: .Some(.LayoutDashboard), hint: "1" }
+        hero.Item { key: "go_studio", label: "Open UI Studio", detail: "BloodHeroUI gallery and live .hflow runner", icon: .Some(.Sparkles), hint: "2" }
+        hero.Item { key: "go_books", label: "Open Books", detail: "Native split-pane handbook reader", icon: .Some(.BookOpen), hint: "3" }
+        hero.Item { key: "go_browser", label: "Open Browser", detail: "Multi-tab native Hero page browser", icon: .Some(.Globe), hint: "4" }
+        hero.Item { key: "go_system", label: "System Explorer", detail: "Inspect hero_router and hero_proc", icon: .Some(.Server), hint: "5" }
+        hero.Item { key: "go_settings", label: "Settings", detail: "Theme, skin, notifications and about", icon: .Some(.Settings), hint: "6" }
+        hero.Item { key: "toggle_theme", label: "Toggle Theme", detail: "Switch between Dark and Light appearance", icon: .Some(.SunMoon), hint: "T" }
+        hero.Item { key: "app_metrics", label: "Load Metrics App", detail: "Open System Metrics .hflow in Playground", icon: .Some(.Activity) }
+        hero.Item { key: "app_tasks", label: "Load Tasks App", detail: "Open Task Board .hflow in Playground", icon: .Some(.Check) }
+        hero.Item { key: "app_deploy", label: "Load Deploy App", detail: "Open Deploy Checklist .hflow in Playground", icon: .Some(.Rocket) }
+    ]
+}
+
+pub fn default_palette() -> Vec<hero.core.PickerColor> {
+    [
+        hero.core.PickerColor.from_hex("#DC2626") ?? hero.core.PickerColor.hsb(0.0, 0.82, 0.86)
+        hero.core.PickerColor.from_hex("#2563EB") ?? hero.core.PickerColor.hsb(221.0, 0.84, 0.92)
+        hero.core.PickerColor.from_hex("#059669") ?? hero.core.PickerColor.hsb(161.0, 0.96, 0.59)
+        hero.core.PickerColor.from_hex("#D97706") ?? hero.core.PickerColor.hsb(32.0, 0.97, 0.85)
+        hero.core.PickerColor.from_hex("#7C3AED") ?? hero.core.PickerColor.hsb(262.0, 0.75, 0.93)
+        hero.core.PickerColor.from_hex("#0891B2") ?? hero.core.PickerColor.hsb(192.0, 0.95, 0.70)
+    ]
+}
+
+priv fn make_line_chart_data() -> hero.ChartData {
+    hero.ChartData.new(
+        ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"],
+        [
+            hero.ChartSeries { label: "RPC Calls", values: [124.0, 158.0, 142.0, 189.0, 215.0, 198.0, 240.0] }
+            hero.ChartSeries { label: "Flow Runs", values: [42.0, 56.0, 61.0, 74.0, 88.0, 79.0, 96.0], dashed: true }
+        ],
+        .Compact,
+    )
+}
+
+priv fn make_bar_chart_data() -> hero.ChartData {
+    hero.ChartData.new(
+        ["Router", "Proc", "Books", "Browser", "Flows"],
+        [
+            hero.ChartSeries { label: "Requests", values: [86.0, 64.0, 48.0, 72.0, 94.0] }
+            hero.ChartSeries { label: "Cache Hits", values: [62.0, 51.0, 44.0, 58.0, 80.0] }
+        ],
+        .Compact,
+    )
+}
+
+priv fn make_pie_chart_data() -> hero.ChartData {
+    hero.ChartData.new(
+        ["UI", "Router", "Storage", "Search"],
+        [
+            hero.ChartSeries { label: "Share", values: [38.0, 26.0, 22.0, 14.0] }
+        ],
+        .Compact,
+    )
+}
+
+priv fn make_radial_chart_data() -> hero.ChartData {
+    hero.ChartData.new(
+        ["Health", "Cache", "Uptime"],
+        [
+            hero.ChartSeries { label: "Health", values: [84.0] }
+            hero.ChartSeries { label: "Cache", values: [72.0] }
+            hero.ChartSeries { label: "Uptime", values: [96.0] }
+        ],
+        .Compact,
+    )
+}
+
+priv fn initial_hflow_runtime(source: str) -> hflow_ui.Runtime {
+    match hflow_ui.Runtime.from_source(source) {
+        .Ok(rt) => move rt
+        .Err(_) => {
+            // Fallback to a guaranteed minimal valid view.
+            match hflow_ui.Runtime.from_source("view \"Fallback\" {\n  text \"Ready\"\n}\n") {
+                .Ok(rt) => move rt
+                .Err(_) => hflow_ui.Runtime.from_doc(hflow_ui.Document { title: "Fallback" })
+            }
+        }
+    }
+}
+
+pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapshot) -> Model {
+    let initial_source = hflow_ui.sample_metrics()
+    let rt = initial_hflow_runtime(initial_source)
+    let rpc_service = if !router.services.is_empty() { router.services[0].name.clone() } else { "hero_router" }
+    let rpc_domain = "system"
+    let rpc_method = "status.ping"
+    let rpc_preview = router_client.format_jsonrpc_request(1, rpc_method, "{}")
+
+    let start_date = hero.core.DateValue.new(2026, 12, 29) ?? hero.core.DateValue.epoch()
+    let cal_nav = hero.core.CalendarNavState { focused: start_date }
+    let default_color = hero.core.PickerColor.from_hex("#DC2626") ?? hero.core.PickerColor.hsb(0.0, 0.82, 0.86)
+
+    let studio_picker = hero.PickerState.new([
+        hero.Item { key: "local", label: "Local Node", detail: "Unix domain sockets", icon: .Some(.Server) }
+        hero.Item { key: "mycelium", label: "Mycelium Peer", detail: "Overlay mesh route", icon: .Some(.Globe) }
+        hero.Item { key: "standalone", label: "Standalone Sandbox", detail: "Offline preview mode", icon: .Some(.Shield) }
+    ])
+
+    let studio_dropdown = hero.PickerState.new([
+        hero.Item { key: "inspect", label: "Inspect Schema", icon: .Some(.Code) }
+        hero.Item { key: "snapshot", label: "Capture Snapshot", icon: .Some(.Camera) }
+        hero.Item { key: "reload", label: "Reload State", icon: .Some(.RefreshCw) }
+    ])
+
+    let initial_notes: Vec<str> = [
+        "Blood Navigator initialized on node '${router.node_name}'."
+        router.last_note.clone()
+    ]
+    if router.mode == .Standalone {
+        initial_notes.push("External hero_router socket not detected; running in Standalone mode.")
+    }
+
+    Model {
+        theme: resolve_theme(dark, blood_red)
+        dark: dark
+        blood_red: blood_red
+        control_height: 0.0
+
+        screen: .Desktop
+        studio_tab: .Playground
+        overlay: .None
+        layer: hero.OverlayState {}
+
+        commands: hero.PickerState.new(build_command_items())
+        notifications: move initial_notes
+        notices: []
+        next_toast_id: 1
+
+        hflow_source: initial_source.clone()
+        hflow_editor: hero.TextAreaState.new(move initial_source)
+        hflow_error: ""
+        hflow_rt: move rt
+        active_app_name: "System Metrics"
+
+        books: books.Library.new_builtin()
+        browser: browser.BrowserState.new()
+
+        router: router.clone()
+        rpc_service: rpc_service
+        rpc_domain: rpc_domain
+        rpc_method: rpc_method
+        rpc_preview: rpc_preview
+
+        studio_slider: 64.0
+        studio_check: true
+        studio_switch: true
+        studio_disclosure: true
+        studio_toggle_btn: false
+        studio_input: "hero-node-01"
+        studio_search: ""
+        studio_radio: 0
+        studio_page: 2
+        studio_accordion: hero.core.SelectedKeys.from_keys(["acc_0"], .Multiple)
+        studio_tags: hero.core.SelectedKeys.from_keys(["tag_blood", "tag_ui"], .Multiple)
+        studio_picker: move studio_picker
+        studio_dropdown: move studio_dropdown
+        studio_color: default_color
+        studio_cal_nav: cal_nav
+        studio_date: .Some(start_date)
+        studio_line_data: make_line_chart_data()
+        studio_line_state: hero.ChartState.new()
+        studio_bar_data: make_bar_chart_data()
+        studio_bar_state: hero.ChartState.new()
+        studio_pie_data: make_pie_chart_data()
+        studio_pie_state: hero.ChartState.new()
+        studio_radial_data: make_radial_chart_data()
+        studio_radial_state: hero.ChartState.new()
+
+        notify_enabled: true
+        compact_rail: false
+        accent_color: default_color
+    }
+}
+
+pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnapshot) -> Model {
+    let dark = o.dark || o.scene == "dark"
+    let blood_red = o.accent == .BloodRed || o.accent == .Default
+    let m = Model.new(dark, blood_red, router)
+    m.control_height = o.control_area().h
+
+    match o.scene {
+        "studio" => {
+            m.screen = .Studio
+            m.studio_tab = .Charts
+        }
+        "books" => {
+            m.screen = .Books
+            let _ = m.books.apply(.OpenBook { book_index: 0 })
+        }
+        "browser" => {
+            m.screen = .Browser
+        }
+        "system" => {
+            m.screen = .System
+        }
+        "settings" => {
+            m.screen = .Settings
+        }
+        "palette" => {
+            m.screen = .Desktop
+            m.overlay = .CommandPalette
+            m.commands.overlay.open = true
+            m.layer.open = true
+        }
+        "notifications" => {
+            m.screen = .Desktop
+            m.overlay = .Notifications
+            m.layer.open = true
+        }
+        _ => {
+            m.screen = .Desktop
+        }
+    }
+    move m
+}
+
+pub fn push_toast(mut s: Model, title: str, detail: str, color: hero.core.Color) {
+    if !s.notify_enabled {
+        return
+    }
+    let id = s.next_toast_id
+    s.next_toast_id = id + 1
+    if s.notices.len() >= 3 {
+        let kept: Vec<hero.Toast> = []
+        for i in 1..s.notices.len() {
+            kept.push(s.notices[i].clone())
+        }
+        s.notices = move kept
+    }
+    s.notices.push(hero.Toast {
+        key: "toast_$id"
+        title: title.clone()
+        detail: detail.clone()
+        color: color
+    })
+}
+
+pub fn push_notification(mut s: Model, entry: str) {
+    s.notifications.push(entry.clone())
+}
+
+pub fn apply_theme(mut s: Model) {
+    s.theme = resolve_theme(s.dark, s.blood_red)
+}
+
+pub fn load_hflow_app(mut s: Model, name: str, source: str) {
+    s.active_app_name = name.clone()
+    s.hflow_source = source.clone()
+    s.hflow_editor = hero.TextAreaState.new(source.clone())
+    match hflow_ui.Runtime.from_source(source) {
+        .Ok(rt) => {
+            s.hflow_rt = move rt
+            s.hflow_error = ""
+            push_toast(mut s, "Loaded $name", "Running live in UI Studio Playground.", .Success)
+        }
+        .Err(err) => {
+            s.hflow_error = err.format()
+            push_toast(mut s, "Parse error in $name", s.hflow_error.clone(), .Danger)
+        }
+    }
+    s.screen = .Studio
+    s.studio_tab = .Playground
+}
+
+pub fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui.Cmds<Msg>) {
+    let root = ui.key("root")
+    s.overlay = kind
+    match kind {
+        .CommandPalette => {
+            let query = hero.command_query_id(root.child("cmd_palette"))
+            s.commands.overlay.show(owner, query, mut cmds)
+            s.layer.open = true
+        }
+        .Notifications => {
+            let target = root.child("notif_drawer").child("place").child("panel").child("title").child("close").child("action")
+            s.layer.show(owner, target, mut cmds)
+        }
+        .ConfirmClear => {
+            let target = root.child("confirm_clear").child("place").child("panel").child("actions").child("cancel").child("action")
+            s.layer.show(owner, target, mut cmds)
+        }
+        .StudioModal => {
+            let target = root.child("studio_modal").child("place").child("panel").child("title").child("close").child("action")
+            s.layer.show(owner, target, mut cmds)
+        }
+        .None => {
+            close_overlay(mut s, mut cmds)
+        }
+    }
+}
+
+pub fn close_overlay(mut s: Model, mut cmds: ui.Cmds<Msg>) {
+    s.overlay = .None
+    s.layer.dismiss(mut cmds)
+    if s.commands.overlay.open {
+        let _ = s.commands.apply(.Close, mut cmds)
+    }
+}
+
+pub fn execute_command(mut s: Model, index: u64, mut cmds: ui.Cmds<Msg>) {
+    close_overlay(mut s, mut cmds)
+    match index {
+        0 => s.screen = .Desktop
+        1 => s.screen = .Studio
+        2 => s.screen = .Books
+        3 => s.screen = .Browser
+        4 => s.screen = .System
+        5 => s.screen = .Settings
+        6 => {
+            s.dark = !s.dark
+            apply_theme(mut s)
+            push_toast(mut s, "Appearance updated", if s.dark { "Switched to Dark mode." } else { "Switched to Light mode." }, .Accent)
+        }
+        7 => load_hflow_app(mut s, "System Metrics", hflow_ui.sample_metrics())
+        8 => load_hflow_app(mut s, "Task Board", hflow_ui.sample_tasks())
+        9 => load_hflow_app(mut s, "Deploy Checklist", hflow_ui.sample_deploy())
+        _ => ()
+    }
+}

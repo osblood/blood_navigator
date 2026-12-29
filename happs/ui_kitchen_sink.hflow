@@ -1,0 +1,38 @@
+// Interactive BloodHeroUI Creator — Exercises Forms, Dates, Colors, Charts & Overlays
+view "Interactive BloodHeroUI Creator" {
+    state title_text = "My Custom Happ"
+    state enabled = true
+    state intensity = 65
+    state clicks = 0
+
+    action trigger_preview {
+        set clicks = clicks + 1
+        toast "Preview action fired ({{clicks}})"
+    }
+
+    page {
+        col(gap: 16) {
+            row(gap: 12) {
+                typography(text: "{{title_text}}", role: "title")
+                chip(label: "Interactive", color: "accent")
+                kbd(key: "shortcut", chord: "Ctrl+K")
+            }
+            columns(gap: 16) {
+                card(key: "form_card", title: "Controls & Inputs", description: "Live-bound state inside hflow_ui") {
+                    col(gap: 10) {
+                        input(key: "title_in", hint: "Edit title live...", bind: "title_text")
+                        switch(key: "en_sw", label: "Enable live preview", bind: "enabled")
+                        slider(key: "int_sl", label: "Intensity", bind: "intensity")
+                        button(key: "fire_btn", label: "Fire Action ({{clicks}})", icon: "zap", color: "accent", on_press: "trigger_preview")
+                    }
+                }
+                card(key: "viz_card", title: "Data & Dates", description: "Native GPU chart and calendar") {
+                    col(gap: 10) {
+                        pie_chart(key: "demo_pie", title: "Component Mix")
+                        calendar(key: "demo_cal")
+                    }
+                }
+            }
+        }
+    }
+}

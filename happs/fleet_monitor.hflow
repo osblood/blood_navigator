@@ -1,0 +1,40 @@
+// Hero Fleet & Service Ops Happ (external hero_router + hero_proc)
+view "Hero Fleet · Service Operations" {
+    state filter = ""
+    state auto_heal = true
+    state healthy_nodes = 6
+    state cpu_load = 34
+
+    action refresh_fleet {
+        toast "Refreshed fleet status from external hero_router"
+        rpc "hero_router.router.router_info"
+    }
+
+    action scale_node {
+        set healthy_nodes = healthy_nodes + 1
+        toast "Dispatched node bootstrap via hero_proc"
+        rpc "hero_proc.jobs.create"
+    }
+
+    page {
+        col(gap: 16) {
+            row(gap: 12) {
+                typography(text: "Hero Fleet · Service Operations", role: "title")
+                chip(label: "{{healthy_nodes}} Nodes Online", color: "success")
+                chip(label: "External Router", color: "accent")
+            }
+            alert(key: "fleet_note", title: "Connected to System Daemons", description: "Relying on external Rust hero_router and hero_proc over Unix sockets.", color: "accent")
+            search_field(key: "fleet_q", hint: "Filter services, nodes, jobs...", bind: "filter")
+            columns(gap: 16) {
+                area_chart(key: "fleet_cpu", title: "Cluster Throughput")
+                radar_chart(key: "fleet_balance", title: "Node Resource Balance")
+            }
+            meter(key: "cpu_meter", label: "Aggregate CPU ({{cpu_load}}%)", value: "{{cpu_load}}")
+            switch(key: "heal", label: "Auto-restart failed services via hero_proc", bind: "auto_heal")
+            row(gap: 8) {
+                button(key: "btn_refresh", label: "Probe Router", icon: "refresh", color: "accent", on_press: "refresh_fleet")
+                button(key: "btn_scale", label: "Add Node ({{healthy_nodes}})", icon: "plus", color: "default", on_press: "scale_node")
+            }
+        }
+    }
+}

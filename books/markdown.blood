@@ -1,0 +1,258 @@
+namespace books
+
+priv fn is_divider_line(trimmed: str) -> bool {
+    if trimmed == "---" || trimmed == "***" || trimmed == "___" {
+        return true
+    }
+    if trimmed.len() >= 3 {
+        let first = trimmed.byte(0)
+        if first == 45u8 || first == 42u8 || first == 95u8 {
+            return for i in 1..trimmed.len() {
+                if trimmed.byte(i) != first {
+                    break false
+                }
+            } else {
+                true
+            }
+        }
+    }
+    false
+}
+
+priv fn parse_heading_line(trimmed: str) -> Option<(u8, str)> {
+    let hashes: u64 = 0
+    while hashes < trimmed.len() && trimmed.byte(hashes) == 35u8 {
+        hashes += 1
+    }
+    if hashes == 0 || hashes > 6 {
+        return .None
+    }
+    if hashes >= trimmed.len() || trimmed.byte(hashes) != 32u8 {
+        return .None
+    }
+    let text = trimmed[(hashes + 1)..trimmed.len()].trim()
+    if text.is_empty() {
+        return .None
+    }
+    .Some((hashes.to_u8(), move text))
+}
+
+priv fn parse_task_line(trimmed: str) -> Option<TaskItem> {
+    if trimmed.starts_with("- [x] ") || trimmed.starts_with("- [X] ") {
+        return .Some(TaskItem { text: trimmed[6..trimmed.len()].trim(), done: true })
+    }
+    if trimmed.starts_with("- [ ] ") {
+        return .Some(TaskItem { text: trimmed[6..trimmed.len()].trim(), done: false })
+    }
+    .None
+}
+
+priv fn parse_bullet_line(trimmed: str) -> Option<str> {
+    if trimmed.starts_with("- ") || trimmed.starts_with("* ") {
+        return .Some(trimmed[2..trimmed.len()].trim())
+    }
+    .None
+}
+
+priv fn split_table_row(line: str) -> Vec<str> {
+    let t = line.trim()
+    let start: u64 = if t.starts_with("|") { 1 } else { 0 }
+    let end: u64 = if t.ends_with("|") && t.len() > start { t.len() - 1 } else { t.len() }
+    let inner = t[start..end].clone()
+    let parts = inner.split("|")
+    let out: Vec<str> = []
+    for p in parts {
+        out.push(p.trim())
+    }
+    out
+}
+
+priv fn is_table_separator(line: str) -> bool {
+    let t = line.trim()
+    if !t.starts_with("|") || !t.contains("-") {
+        return false
+    }
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        let ok = b == 124u8 || b == 45u8 || b == 58u8 || b == 32u8 || b == 9u8
+        if !ok {
+            return false
+        }
+    }
+    true
+}
+
+priv fn strip_quote_prefix(trimmed: str) -> str {
+    if trimmed.starts_with("> ") {
+        return trimmed[2..trimmed.len()].trim()
+    }
+    if trimmed.starts_with(">") {
+        return trimmed[1..trimmed.len()].trim()
+    }
+    trimmed.clone()
+}
+
+priv fn flush_paragraph(mut para: Vec<str>, mut blocks: Vec<Block>) {
+    if !para.is_empty() {
+        let joined = std.text.join(para, " ")
+        blocks.push(Block.Paragraph { text: move joined })
+        para.clear()
+    }
+}
+
+/// Parse a Markdown chapter into structured `Block` entries.
+///
+/// Supports `#`/`##`/`###` headings, fenced code blocks, `> [!NOTE]`/`[!TIP]`/`[!WARNING]`
+/// callouts, bullet lists, `- [x]`/`- [ ]` task lists, GFM pipe tables, and `---` dividers.
+pub fn parse_markdown(id: str, number: u64, title: str, md: str) -> Chapter {
+    let lines = md.lines()
+    let blocks: Vec<Block> = []
+    let para: Vec<str> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let raw = lines[i]
+        let trimmed = raw.trim()
+
+        if trimmed.is_empty() {
+            flush_paragraph(mut para, mut blocks)
+            i += 1
+            continue
+        }
+
+        // Fenced code block
+        if trimmed.starts_with("```") {
+            flush_paragraph(mut para, mut blocks)
+            let lang = trimmed[3..trimmed.len()].trim()
+            let code_lines: Vec<str> = []
+            i += 1
+            while i < lines.len() {
+                if lines[i].trim().starts_with("```") {
+                    i += 1
+                    break
+                }
+                code_lines.push(lines[i].clone())
+                i += 1
+            }
+            let code = std.text.join(code_lines, "\n")
+            blocks.push(Block.CodeBlock { lang: move lang, code: move code })
+            continue
+        }
+
+        // Horizontal rule
+        if is_divider_line(trimmed) {
+            flush_paragraph(mut para, mut blocks)
+            blocks.push(Block.Divider)
+            i += 1
+            continue
+        }
+
+        // Headings
+        if parse_heading_line(trimmed) is .Some((level, text)) {
+            flush_paragraph(mut para, mut blocks)
+            blocks.push(Block.Heading { level: level, text: move text })
+            i += 1
+            continue
+        }
+
+        // Callouts and blockquotes
+        if trimmed.starts_with(">") {
+            flush_paragraph(mut para, mut blocks)
+            let first = strip_quote_prefix(trimmed)
+            let kind = CalloutKind.Note
+            let callout_title = "Note"
+            let body_lines: Vec<str> = []
+            if first.starts_with("[!NOTE]") {
+                kind = CalloutKind.Note
+                let rest = first[7..first.len()].trim()
+                callout_title = if rest.is_empty() { "Note" } else { move rest }
+            } else if first.starts_with("[!TIP]") {
+                kind = CalloutKind.Tip
+                let rest = first[6..first.len()].trim()
+                callout_title = if rest.is_empty() { "Tip" } else { move rest }
+            } else if first.starts_with("[!WARNING]") {
+                kind = CalloutKind.Warning
+                let rest = first[10..first.len()].trim()
+                callout_title = if rest.is_empty() { "Warning" } else { move rest }
+            } else if !first.is_empty() {
+                body_lines.push(move first)
+            }
+            i += 1
+            while i < lines.len() && lines[i].trim().starts_with(">") {
+                let qline = strip_quote_prefix(lines[i].trim())
+                if !qline.is_empty() {
+                    body_lines.push(move qline)
+                }
+                i += 1
+            }
+            let body = std.text.join(body_lines, " ")
+            blocks.push(Block.Callout { kind: kind, title: move callout_title, body: move body })
+            continue
+        }
+
+        // GFM pipe table
+        if trimmed.starts_with("|") && i + 1 < lines.len() && is_table_separator(lines[i + 1]) {
+            flush_paragraph(mut para, mut blocks)
+            let headers = split_table_row(trimmed)
+            let rows: Vec<Vec<str>> = []
+            i += 2
+            while i < lines.len() {
+                let rtrimmed = lines[i].trim()
+                if !rtrimmed.starts_with("|") {
+                    break
+                }
+                rows.push(split_table_row(rtrimmed))
+                i += 1
+            }
+            blocks.push(Block.Table { headers: move headers, rows: move rows })
+            continue
+        }
+
+        // Task list
+        if parse_task_line(trimmed).is_some() {
+            flush_paragraph(mut para, mut blocks)
+            let items: Vec<TaskItem> = []
+            while i < lines.len() {
+                if parse_task_line(lines[i].trim()) is .Some(task) {
+                    items.push(move task)
+                    i += 1
+                } else {
+                    break
+                }
+            }
+            blocks.push(Block.TaskList { items: move items })
+            continue
+        }
+
+        // Bullet list
+        if parse_bullet_line(trimmed).is_some() {
+            flush_paragraph(mut para, mut blocks)
+            let items: Vec<str> = []
+            while i < lines.len() {
+                let lt = lines[i].trim()
+                if parse_task_line(lt).is_some() {
+                    break
+                }
+                if parse_bullet_line(lt) is .Some(item) {
+                    items.push(move item)
+                    i += 1
+                } else {
+                    break
+                }
+            }
+            blocks.push(Block.BulletList { items: move items })
+            continue
+        }
+
+        // Plain paragraph text
+        para.push(move trimmed)
+        i += 1
+    }
+    flush_paragraph(mut para, mut blocks)
+
+    Chapter {
+        id: id.clone()
+        number: number
+        title: title.clone()
+        blocks: move blocks
+    }
+}

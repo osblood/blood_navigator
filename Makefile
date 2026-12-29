@@ -1,0 +1,78 @@
+# blood_navigator: native Hero Navigator in Blood on BloodHeroUI (PoraUI)
+.DEFAULT_GOAL := help
+BLOOD_025 := $(firstword $(wildcard $(HOME)/.local/blood-0.0.25-*/blood))
+BLOOD    ?= $(if $(BLOOD_025),$(BLOOD_025),$(HOME)/.local/blood/blood)
+LIB_REV  ?= ed57f96
+export PATH := $(dir $(BLOOD)):$(PATH)
+
+include lib.mk
+
+NAME     := blood_navigator
+PROGRAM  := $(CURDIR)/target/blood_navigator
+UI_HOME  ?= $(HOME)/.local/blood-ui
+M        ?=
+
+.PHONY: help build check lint test test-hflow test-books test-browser test-router test-app snap run run-fg docs-check push
+
+help: ## Show available targets
+	@echo "$(NAME): $$(sed -n 's/^description *= *"\(.*\)"/\1/p' hero_repo.toml | head -1)"
+	@awk 'BEGIN {FS = ":.*## "} \
+	  /^##@ / {printf "\n%s\n", substr($$0, 5)} \
+	  /^[a-z][a-z0-9-]*:.*## / {printf "  make %-17s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+##@ Build
+build: libs ## Build the native Blood Navigator desktop binary
+	@$(BLOOD_LIB)/scripts/build_window.py navigator.main $(PROGRAM)
+
+##@ Check and test
+lint: libs ## Lint all workspace packages
+	@$(BLOOD) lint hflow_ui
+	@$(BLOOD) lint books
+	@$(BLOOD) lint browser
+	@$(BLOOD) lint router_client
+	@$(BLOOD) lint app
+
+check: libs ## Type-check, lint, and test all packages
+	@$(BLOOD) --all-errors check
+	@$(MAKE) --no-print-directory lint
+	@$(MAKE) --no-print-directory test
+
+test: libs ## Run unit & hostless harness tests for all packages
+	@$(BLOOD) test --guard hflow_ui books browser router_client app
+
+test-hflow: libs ## Test hflow_ui package
+	@$(BLOOD) test --guard hflow_ui
+
+test-books: libs ## Test books package
+	@$(BLOOD) test --guard books
+
+test-browser: libs ## Test browser package
+	@$(BLOOD) test --guard browser
+
+test-router: libs ## Test router_client package
+	@$(BLOOD) test --guard router_client
+
+test-app: libs ## Test app package (including hostless UI workflows)
+	@$(BLOOD) test --guard app
+
+##@ Visual & Docs
+snap: build ## Capture headless PNG screenshots of key workflows
+	@mkdir -p target/snaps
+	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene desktop --theme dark --snap target/snaps/desktop_dark.png
+	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene studio --theme light --snap target/snaps/studio_light.png
+	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene books --theme dark --snap target/snaps/books_dark.png
+	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene browser --theme light --snap target/snaps/browser_light.png
+
+docs-check: ## Validate ebook specifications with hdocs
+	@hdocs check docs/blood_navigator_specs
+
+##@ Run
+run: build ## Build and launch Blood Navigator
+	@exec $(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM)
+
+run-fg: ## Run built Blood Navigator in foreground
+	@exec $(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM)
+
+##@ Repo
+push: libs-pin ## Commit and push via lab
+	@lab repo push -m "$(or $(M),Update blood_navigator)"

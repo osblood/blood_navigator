@@ -1,0 +1,125 @@
+namespace router_client
+
+test "endpoint_path formats canonical route" {
+    assert(endpoint_path("local", "hero_router", "system") == "/local/hero_router/api/system/rpc")
+    assert(endpoint_path("peer-1", "hero_proc", "jobs") == "/peer-1/hero_proc/api/jobs/rpc")
+    assert(endpoint_path("", "hero_db", "graph") == "/local/hero_db/api/graph/rpc")
+}
+
+test "format_jsonrpc_request builds valid envelope" {
+    let req = format_jsonrpc_request(42, "system.list_services", "{\"node\":\"local\"}")
+    assert(req == "{\"jsonrpc\":\"2.0\",\"id\":42,\"method\":\"system.list_services\",\"params\":{\"node\":\"local\"}}")
+
+    let empty_params = format_jsonrpc_request(1, "ping", "")
+    assert(empty_params == "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\",\"params\":{}}")
+
+    let escaped = format_jsonrpc_request(7, "a\"b\\c", "[]")
+    assert(escaped == "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"a\\\"b\\\\c\",\"params\":[]}")
+}
+
+test "standalone_snapshot has expected offline defaults" {
+    let snap = standalone_snapshot("/tmp/hero/sockets")
+    assert(snap.mode == ConnectionMode.Standalone)
+    assert(snap.sockets_root == "/tmp/hero/sockets")
+    assert(!snap.router_present)
+    assert(!snap.proc_present)
+    assert(snap.node_name == "local")
+    assert(snap.services.is_empty())
+    assert(snap.jobs.is_empty())
+    assert(snap.last_note == "Standalone (No Router)")
+}
+
+test "resolve_socket_paths uses env precedence" {
+    provide { std.sys.Env.Test } {
+        let fallback = resolve_socket_paths()
+        assert(fallback.root == "/tmp/hero/sockets")
+        assert(fallback.router_rpc == "/tmp/hero/sockets/local/hero_router/rpc.sock")
+        assert(fallback.router_bin == "/tmp/hero/sockets/local/hero_router/rpc_bin.sock")
+        assert(fallback.proc_rpc == "/tmp/hero/sockets/local/hero_proc/rpc.sock")
+        assert(fallback.proc_bin == "/tmp/hero/sockets/local/hero_proc/rpc_bin.sock")
+
+        std.sys.Env.Test.set("HOME", "/home/alice")
+        let from_home = resolve_socket_paths()
+        assert(from_home.root == "/home/alice/hero/var/sockets")
+        assert(from_home.router_rpc == "/home/alice/hero/var/sockets/local/hero_router/rpc.sock")
+
+        std.sys.Env.Test.set("PATH_SOCKETS", "/run/hero/sockets")
+        let from_env = resolve_socket_paths()
+        assert(from_env.root == "/run/hero/sockets")
+        assert(from_env.proc_bin == "/run/hero/sockets/local/hero_proc/rpc_bin.sock")
+    }
+}
+
+test "probe_system empty fs returns standalone" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("PATH_SOCKETS", "/virtual/sockets")
+        let snap = probe_system()
+        assert(snap.mode == ConnectionMode.Standalone)
+        assert(snap.sockets_root == "/virtual/sockets")
+        assert(!snap.router_present)
+        assert(!snap.proc_present)
+        assert(snap.node_name == "local")
+        assert(snap.services.is_empty())
+        assert(snap.jobs.is_empty())
+        assert(snap.last_note == "Standalone (No Router)")
+    }
+}
+
+test "probe_system discovers router proc and services" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("PATH_SOCKETS", "/virtual/sockets")
+        std.sys.Fs.make_dir_all("/virtual/sockets/local/hero_router")?
+        std.sys.Fs.make_dir_all("/virtual/sockets/local/hero_proc")?
+        std.sys.Fs.make_dir_all("/virtual/sockets/local/hero_db")?
+        std.sys.Fs.make_dir_all("/virtual/sockets/local/hero_idle")?
+        std.sys.Fs.write("/virtual/sockets/local/hero_router/rpc.sock", [])?
+        std.sys.Fs.write("/virtual/sockets/local/hero_router/rpc_bin.sock", [])?
+        std.sys.Fs.write("/virtual/sockets/local/hero_proc/rpc.sock", [])?
+        std.sys.Fs.write("/virtual/sockets/local/hero_db/rpc_bin.sock", [])?
+
+        let snap = probe_system()
+        assert(snap.mode == ConnectionMode.Connected)
+        assert(snap.sockets_root == "/virtual/sockets")
+        assert(snap.router_present)
+        assert(snap.proc_present)
+        assert(snap.node_name == "local")
+        assert(snap.last_note == "Connected (hero_router + hero_proc)")
+        assert(snap.services.len() == 4)
+
+        assert(snap.services[0].name == "hero_db")
+        assert(!snap.services[0].has_rpc)
+        assert(snap.services[0].has_bin)
+        assert(snap.services[0].status == "ready")
+
+        assert(snap.services[1].name == "hero_idle")
+        assert(!snap.services[1].has_rpc)
+        assert(!snap.services[1].has_bin)
+        assert(snap.services[1].status == "offline")
+
+        assert(snap.services[2].name == "hero_proc")
+        assert(snap.services[2].has_rpc)
+        assert(!snap.services[2].has_bin)
+        assert(snap.services[2].status == "ready")
+
+        assert(snap.services[3].name == "hero_router")
+        assert(snap.services[3].has_rpc)
+        assert(snap.services[3].has_bin)
+        assert(snap.services[3].status == "ready")
+    }
+}
+
+test "probe_system proc only stays standalone" {
+    provide { std.sys.Env.Test, std.sys.MemFs } {
+        std.sys.Env.Test.set("PATH_SOCKETS", "/virtual/sockets")
+        std.sys.Fs.make_dir_all("/virtual/sockets/local/hero_proc")?
+        std.sys.Fs.write("/virtual/sockets/local/hero_proc/rpc_bin.sock", [])?
+
+        let snap = probe_system()
+        assert(snap.mode == ConnectionMode.Standalone)
+        assert(!snap.router_present)
+        assert(snap.proc_present)
+        assert(snap.services.len() == 1)
+        assert(snap.services[0].name == "hero_proc")
+        assert(snap.last_note == "Standalone (No Router; hero_proc present)")
+    }
+}

@@ -1,0 +1,171 @@
+namespace navigator
+
+priv fn test_harness() -> hero.scene.Harness<Model, Msg> {
+    let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
+    let model = Model.new(true, true, router)
+    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, true)
+    h.redraw()
+    move h
+}
+
+test "switch across all six navigator screens" {
+    let h = test_harness()
+    assert h.model.screen == .Desktop
+
+    assert h.click("root/shell/nav_rail/nav_studio")
+    h.redraw()
+    assert h.model.screen == .Studio
+
+    assert h.click("root/shell/nav_rail/nav_books")
+    h.redraw()
+    assert h.model.screen == .Books
+
+    assert h.click("root/shell/nav_rail/nav_browser")
+    h.redraw()
+    assert h.model.screen == .Browser
+
+    assert h.click("root/shell/nav_rail/nav_system")
+    h.redraw()
+    assert h.model.screen == .System
+
+    assert h.click("root/shell/nav_rail/nav_settings")
+    h.redraw()
+    assert h.model.screen == .Settings
+
+    assert h.click("root/shell/nav_rail/nav_desktop")
+    h.redraw()
+    assert h.model.screen == .Desktop
+}
+
+test "toggle dark/light theme and blood_red/default skin" {
+    let h = test_harness()
+    assert h.model.dark
+    assert h.model.theme.is_dark()
+    assert h.model.blood_red
+
+    // Toggle theme from left rail
+    assert h.click("root/shell/nav_rail/rail_theme")
+    h.redraw()
+    assert !h.model.dark
+    assert !h.model.theme.is_dark()
+
+    // Navigate to Settings and toggle BloodRed skin off
+    assert h.click("root/shell/nav_rail/nav_settings")
+    h.redraw()
+    assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_appearance/set_skin")
+    h.redraw()
+    assert !h.model.blood_red
+}
+
+test "open command palette, pick an item, and verify navigation" {
+    let h = test_harness()
+    assert h.model.overlay == .None
+
+    assert h.click("root/shell/workspace/topbar/topbar_row/topbar_right/topbar_commands")
+    let _ = h.settle(30)
+    assert h.model.overlay == .CommandPalette
+    assert h.model.commands.overlay.open
+
+    // Pick "Open Books" (row 2) from Command Palette results
+    assert h.click("root/cmd_palette/place/panel/results/rows/#2/line")
+    h.redraw()
+
+    assert h.model.overlay == .None
+    assert h.model.screen == .Books
+}
+
+test "open notifications drawer and dismiss" {
+    let h = test_harness()
+    assert h.model.overlay == .None
+
+    assert h.click("root/shell/nav_rail/rail_notif_badge/base/rail_notifs")
+    h.redraw()
+    assert h.model.overlay == .Notifications
+
+    // Dismiss via Escape
+    h.key(.Escape)
+    h.redraw()
+    assert h.model.overlay == .None
+}
+
+test "launch hflow app from desktop and interact in studio playground" {
+    let h = test_harness()
+    assert h.model.screen == .Desktop
+
+    // Launch Task Board from Desktop pinned h-apps grid
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/apps_section/apps_grid/app_tasks/foot/launch")
+    h.redraw()
+
+    assert h.model.screen == .Studio
+    assert h.model.studio_tab == .Playground
+    assert h.model.active_app_name == "Task Board"
+    assert h.model.hflow_error.is_empty()
+
+    // Switch to Charts tab in Studio and verify it renders cleanly
+    assert h.click("root/shell/workspace/stage_scroll/studio_root/studio_tabs/items/#6")
+    h.redraw()
+    assert h.model.studio_tab == .Charts
+}
+
+test "navigate books inside full navigator shell" {
+    let h = test_harness()
+    assert h.click("root/shell/nav_rail/nav_books")
+    h.redraw()
+    assert h.model.screen == .Books
+    assert h.model.books.mode == .Catalog
+
+    // Open first book
+    assert h.click("root/shell/workspace/stage_books/books_root/books_catalog_scroll/book_card_0/book_foot_0/open_book_0")
+    h.redraw()
+    assert h.model.books.mode == .Reader
+    assert h.model.books.selected_chapter == 0
+
+    // Advance chapter
+    assert h.click("root/shell/workspace/stage_books/books_root/reader_split/reader_main/reader_footer/reader_next")
+    h.redraw()
+    assert h.model.books.selected_chapter == 1
+
+    // Toggle bookmark
+    assert h.click("root/shell/workspace/stage_books/books_root/reader_split/reader_main/reader_topbar/reader_actions/reader_bookmark")
+    h.redraw()
+    assert h.model.books.bookmarks.len() == 1
+}
+
+test "navigate browser inside full navigator shell" {
+    let h = test_harness()
+    assert h.click("root/shell/nav_rail/nav_browser")
+    h.redraw()
+    assert h.model.screen == .Browser
+    assert h.model.browser.tabs.len() == 1
+
+    // Click a link on hero://start -> hero://docs
+    assert h.click("root/shell/workspace/stage_browser/browser_root/browser_viewport/page_wrap/page_body/blk_link_card_5/blk_link_5")
+    h.redraw()
+    assert h.model.browser.address_input == "hero://docs"
+    assert h.model.browser.can_go_back()
+
+    // Open a new tab
+    assert h.click("root/shell/workspace/stage_browser/browser_root/tab_strip/tab_new")
+    h.redraw()
+    assert h.model.browser.tabs.len() == 2
+
+    // Switch back to first tab and click Back
+    assert h.click("root/shell/workspace/stage_browser/browser_root/tab_strip/tab_pill_1/tab_row_1/tab_select_1")
+    h.redraw()
+    assert h.click("root/shell/workspace/stage_browser/browser_root/nav_toolbar/nav_row/nav_back")
+    h.redraw()
+    assert h.model.browser.address_input == "hero://start"
+}
+
+test "system explorer standalone status and json-rpc builder" {
+    let h = test_harness()
+    assert h.click("root/shell/nav_rail/nav_system")
+    h.redraw()
+    assert h.model.screen == .System
+    assert h.model.router.mode == .Standalone
+
+    assert h.click("root/shell/workspace/stage_scroll/system_root/sys_rpc_card/rpc_actions/rpc_build_btn")
+    h.redraw()
+    assert h.model.rpc_preview.contains("\"jsonrpc\":\"2.0\"")
+    assert h.model.rpc_preview.contains("\"method\":\"status.ping\"")
+}

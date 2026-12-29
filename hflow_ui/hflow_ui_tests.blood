@@ -1,0 +1,227 @@
+namespace hflow_ui
+
+priv struct TestApp {
+    theme: hero.theme.Theme
+    rt: Runtime
+    effects: Vec<HostEffect> = []
+}
+
+impl ui.App<Event> for TestApp {
+    fn draw(s: TestApp, mut v: ui.View<Event>) {
+        render(s.rt, s.theme, mut v) { move ev => ev }
+    }
+
+    fn on(mut s: TestApp, msg: Event, mut _cmds: ui.Cmds<Event>) {
+        let fx = s.rt.dispatch(msg.clone())
+        for i in 0..fx.len() {
+            s.effects.push(fx[i].clone())
+        }
+    }
+}
+
+test "parse all four built-in samples" {
+    let d1 = parse(sample_metrics())
+    assert d1.is_ok()
+    if d1 is .Ok(doc) {
+        assert doc.title == "System Metrics"
+        assert doc.states.len() == 5
+        assert doc.actions.len() == 2
+        assert doc.root.len() == 1
+    }
+
+    let d2 = parse(sample_tasks())
+    assert d2.is_ok()
+    if d2 is .Ok(doc) {
+        assert doc.title == "Task Board"
+        assert doc.actions.len() == 2
+    }
+
+    let d3 = parse(sample_deploy())
+    assert d3.is_ok()
+    if d3 is .Ok(doc) {
+        assert doc.title == "Deployment Pipeline"
+        assert doc.states.len() == 5
+    }
+
+    let d4 = parse(sample_showcase())
+    assert d4.is_ok()
+    if d4 is .Ok(doc) {
+        assert doc.title == "BloodHeroUI Showcase"
+        assert doc.root.len() == 1
+    }
+}
+
+test "parse literals comments and lists" {
+    let src = """
+    // Top-level comment
+    view "Literals" {
+        state s = "hello\nworld"
+        state neg = -42
+        state pi = 3.14
+        state flag = false
+        state tags = ["alpha", "beta", "gamma"]
+        page {
+            // Comment inside page
+            typography(title: "Title", body: "Body")
+        }
+    }
+    """
+    let res = Runtime.from_source(src)
+    assert res.is_ok()
+    if res is .Ok(rt) {
+        assert rt.get_str("s", "") == "hello\nworld"
+        assert rt.get_i64("neg", 0) == -42
+        assert rt.get_f64("pi", 0.0) > 3.13 && rt.get_f64("pi", 0.0) < 3.15
+        assert !rt.get_bool("flag", true)
+        let tags = rt.get_list("tags")
+        assert tags.len() == 3
+        assert tags[0] == "alpha"
+        assert tags[2] == "gamma"
+    }
+}
+
+test "parse reports errors with line and col" {
+    let bad_root = parse("screen \"Oops\" {}")
+    assert bad_root.is_err()
+
+    let bad_node = parse("view \"X\" { unknown_widget(key: \"a\") }")
+    assert bad_node.is_err()
+    if bad_node is .Err(e) {
+        assert e.line == 1
+        assert e.message.contains("unknown node kind")
+    }
+
+    let bad_str = parse("view \"Unterminated { }")
+    assert bad_str.is_err()
+    if bad_str is .Err(e) {
+        assert e.message.contains("unterminated string")
+    }
+
+    let missing_brace = parse("view \"X\" { page { button(label: \"Hi\") }")
+    assert missing_brace.is_err()
+}
+
+test "interpolate substitutes state variables" {
+    let .Ok(rt) = Runtime.from_source(sample_metrics()) else {
+        assert false
+        return
+    }
+    assert rt.interpolate("Count is {{count}} and progress {{progress}}%") == "Count is 0 and progress 68%"
+    assert rt.interpolate("Unknown {{missing}} stays") == "Unknown {{missing}} stays"
+    assert rt.interpolate("No braces") == "No braces"
+}
+
+test "dispatch updates state and emits host effects" {
+    let .Ok(rt) = Runtime.from_source(sample_deploy()) else {
+        assert false
+        return
+    }
+    let fx1 = rt.dispatch(.Action("trigger_deploy"))
+    assert fx1.len() == 2
+    assert fx1[0] == .RpcCall { target: "hero_deploy.pipeline.start", payload: "{}" }
+    assert fx1[1] == .Toast("Deployment started for staging")
+    assert rt.active_toast is .Some("Deployment started for staging")
+
+    let fx2 = rt.dispatch(.Action("open_logs"))
+    assert fx2.len() == 1
+    assert fx2[0] == .Navigate("logs")
+
+    let _ = rt.dispatch(.SetStr { key: "env", value: "production" })
+    assert rt.get_str("env", "") == "production"
+
+    let _ = rt.dispatch(.Toggle("auto_rollback"))
+    assert !rt.get_bool("auto_rollback", true)
+
+    let _ = rt.dispatch(.DismissToast)
+    assert rt.active_toast.is_none()
+}
+
+test "harness renders sample_metrics and handles button clicks" {
+    let .Ok(rt) = Runtime.from_source(sample_metrics()) else {
+        assert false
+        return
+    }
+    let app = TestApp {
+        theme: hero.theme.Theme.skin(.Dark, .BloodRed)
+        rt: move rt
+    }
+    let h = hero.scene.Harness.open<TestApp, Event>(move app, 960.0, 720.0, true)
+    let _ = h.frame(16666667)
+    let _ = h.settle(30)
+
+    let inc_path = "root_page_0/root_page_0_col_0/root_page_0_col_0_row_2/inc"
+    let rst_path = "root_page_0/root_page_0_col_0/root_page_0_col_0_row_2/rst"
+
+    assert h.find(inc_path).is_some()
+    assert h.click(inc_path)
+    let _ = h.frame(16666667)
+    assert h.model.rt.get_i64("count", -1) == 1
+    assert h.model.effects.len() == 1
+    assert h.model.effects[0] == .Toast("Counter incremented to 1")
+
+    assert h.click(inc_path)
+    let _ = h.frame(16666667)
+    assert h.model.rt.get_i64("count", -1) == 2
+
+    assert h.click(rst_path)
+    let _ = h.frame(16666667)
+    assert h.model.rt.get_i64("count", -1) == 0
+}
+
+test "harness renders full 7-category showcase" {
+    let .Ok(rt) = Runtime.from_source(sample_showcase()) else {
+        assert false
+        return
+    }
+    let app = TestApp {
+        theme: hero.theme.Theme.skin(.Dark, .BloodRed)
+        rt: move rt
+    }
+    let h = hero.scene.Harness.open<TestApp, Event>(move app, 1100.0, 900.0, true)
+    let _ = h.frame(16666667)
+    let _ = h.frame(16666667)
+
+    let ping_path = "root_page_0/root_page_0_col_0/tb/ping_btn"
+    assert h.find(ping_path).is_some()
+    assert h.click(ping_path)
+    let _ = h.frame(16666667)
+    assert h.model.effects.len() == 1
+    assert h.model.effects[0] == .Toast("Hello from Navigator")
+}
+
+test "all 82 BloodHeroUI component node kinds parse cleanly" {
+    let all_names = [
+        // Layout / Display
+        "alert", "avatar", "card", "empty_state", "icon", "progress_circle",
+        "scroll_shadow", "separator", "skeleton", "spinner", "surface", "table", "typography",
+        // Buttons & Navigation
+        "accordion", "badge", "breadcrumbs", "button", "button_group", "chip",
+        "close_button", "disclosure", "disclosure_group", "kbd", "link", "pagination",
+        "tabs", "tag_group", "toggle_button", "toggle_button_group", "toolbar",
+        // Forms & Inputs
+        "checkbox", "checkbox_group", "field", "fieldset", "form", "input",
+        "input_group", "input_otp", "label", "list_box", "meter", "number_field",
+        "progress_bar", "radio_group", "search_field", "slider", "switch",
+        "switch_group", "text_area",
+        // Overlays & Pickers
+        "alert_dialog", "autocomplete", "combo_box", "command_palette", "drawer",
+        "dropdown", "hover_card", "modal", "popover", "select", "toast", "tooltip",
+        // Colors
+        "color_area", "color_field", "color_picker", "color_slider",
+        "color_swatch", "color_swatch_picker",
+        // Dates & Time
+        "calendar", "calendar_year_picker", "date_field", "date_picker",
+        "date_range_picker", "range_calendar", "time_field",
+        // Charts & DataViz
+        "line_chart", "area_chart", "bar_chart", "pie_chart",
+        "donut_chart", "radar_chart", "radial_chart", "sparkline",
+    ]
+    assert all_names.len() == 82
+    for i in 0..all_names.len() {
+        let kind = NodeKind.parse(all_names[i])
+        assert kind.is_some()
+        if kind is .Some(k) {
+            assert k.name() == all_names[i]
+        }
+    }
+}

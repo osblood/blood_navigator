@@ -1,0 +1,54 @@
+// Blood Business — Finance & CRM Happ (new BloodHeroUI hflow language)
+view "Blood Business · Finance & CRM" {
+    state search = ""
+    state active_tab = 0
+    state auto_reconcile = true
+    state quarterly_target = 84
+    state new_deal = ""
+    state open_deals = 14
+
+    action create_deal {
+        set open_deals = open_deals + 1
+        toast "Created new deal in CRM pipeline"
+        rpc "blood_business.deals.create"
+    }
+
+    action sync_ledger {
+        toast "Synced ledger entries with blood_business"
+        rpc "blood_business.accounting.sync"
+    }
+
+    page {
+        col(gap: 16) {
+            row(gap: 12) {
+                typography(text: "Blood Business · Finance & CRM", role: "title")
+                chip(label: "Q4 Active", color: "success")
+                chip(label: "{{open_deals}} Open Deals", color: "accent")
+            }
+            tabs(key: "biz_tabs", items: ["Overview", "Pipeline", "Ledger", "Contacts"], bind: "active_tab")
+            columns(gap: 16) {
+                card(key: "kpi_rev", title: "Monthly Revenue", description: "EUR 142,800 (+18.4% MoM)") {
+                    sparkline(key: "rev_spark", label: "Revenue trend")
+                }
+                card(key: "kpi_target", title: "Quarterly Target", description: "Progress toward Q4 goal") {
+                    progress_bar(key: "target_bar", label: "Q4 Goal ({{quarterly_target}}%)", value: "{{quarterly_target}}")
+                }
+            }
+            columns(gap: 16) {
+                bar_chart(key: "rev_by_region", title: "Revenue by Region")
+                donut_chart(key: "pipeline_mix", title: "Pipeline by Stage")
+            }
+            card(key: "quick_deal", title: "Quick Deal Entry", description: "Create a CRM deal directly via blood_business") {
+                col(gap: 10) {
+                    search_field(key: "biz_search", hint: "Filter deals, invoices, contacts...", bind: "search")
+                    input(key: "deal_name", hint: "New deal title...", bind: "new_deal")
+                    switch(key: "reconcile", label: "Auto-reconcile bank feeds", bind: "auto_reconcile")
+                    row(gap: 8) {
+                        button(key: "btn_create_deal", label: "Add Deal ({{open_deals}})", icon: "plus", color: "accent", on_press: "create_deal")
+                        button(key: "btn_sync", label: "Sync Ledger", icon: "refresh", color: "default", on_press: "sync_ledger")
+                    }
+                }
+            }
+        }
+    }
+}

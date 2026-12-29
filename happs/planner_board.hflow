@@ -1,0 +1,59 @@
+// Blood Planner — Projects, Milestones & SWOT Happ (new BloodHeroUI hflow language)
+view "Blood Planner · Projects & SWOT" {
+    state active_tab = 0
+    state sprint_filter = ""
+    state milestone_pct = 72
+    state milestones_done = 9
+    state lock_scope = false
+
+    action complete_milestone {
+        set milestones_done = milestones_done + 1
+        toast "Milestone marked complete"
+        rpc "blood_planner.project.milestone_done"
+    }
+
+    action export_plan {
+        toast "Exported project roadmap to Books"
+        rpc "blood_planner.project.export"
+    }
+
+    page {
+        col(gap: 16) {
+            row(gap: 12) {
+                typography(text: "Blood Planner · Roadmap & SWOT", role: "title")
+                chip(label: "{{milestones_done}} Milestones Done", color: "success")
+                chip(label: "Sprint 14", color: "accent")
+            }
+            tabs(key: "plan_tabs", items: ["Projects", "Milestones", "SWOT", "Timeline"], bind: "active_tab")
+            search_field(key: "plan_search", hint: "Filter projects, risks, owners...", bind: "sprint_filter")
+            columns(gap: 16) {
+                card(key: "swot_s", title: "Strengths", description: "Native GPU speed & zero-JS security") {
+                    col(gap: 6) {
+                        chip(label: "Blood 0.0.25", color: "success")
+                        chip(label: "82 BloodHeroUI Widgets", color: "accent")
+                    }
+                }
+                card(key: "swot_o", title: "Opportunities", description: "Unified hflow UI across all Hero services") {
+                    col(gap: 6) {
+                        chip(label: "One-Binary Apps", color: "accent")
+                        chip(label: "Live RPC Bindings", color: "warning")
+                    }
+                }
+            }
+            columns(gap: 16) {
+                line_chart(key: "burnup", title: "Sprint Burn-Up")
+                radial_chart(key: "health_gauge", title: "Delivery Confidence")
+            }
+            card(key: "plan_actions", title: "Sprint Controls", description: "Update milestones on blood_planner") {
+                col(gap: 10) {
+                    progress_bar(key: "sprint_bar", label: "Release Readiness ({{milestone_pct}}%)", value: "{{milestone_pct}}")
+                    switch(key: "scope_lock", label: "Freeze sprint scope", bind: "lock_scope")
+                    row(gap: 8) {
+                        button(key: "btn_done", label: "Complete Milestone ({{milestones_done}})", icon: "check", color: "accent", on_press: "complete_milestone")
+                        button(key: "btn_export", label: "Publish Roadmap", icon: "rocket", color: "default", on_press: "export_plan")
+                    }
+                }
+            }
+        }
+    }
+}

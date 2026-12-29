@@ -1,0 +1,7 @@
+Package {
+    name: "router_client"
+    caps: [.Env, .Fs, .Net]
+    deps: [
+        Dep { name: "rpcbin" }
+    ]
+}

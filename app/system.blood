@@ -1,0 +1,109 @@
+namespace navigator
+
+pub fn draw_system(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let is_connected = s.router.mode == .Connected
+    let mode_text = if is_connected { "Connected" } else { "Standalone" }
+    let mode_color: hero.core.Color = if is_connected { .Success } else { .Warning }
+    let ep_path = router_client.endpoint_path(s.router.node_name, s.rpc_service, s.rpc_domain)
+
+    v.col("system_root", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+        // Status banner
+        hero.card(mut v, "sys_status_card", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
+            v.row("sys_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                v.col("sys_titles", ui.Box { gap: 4.0 }) { mut v =>
+                    hero.heading(mut v, "sys_h", "External hero_router & hero_proc Explorer", t, .H2)
+                    hero.description(mut v, "sys_note", s.router.last_note, t)
+                }
+                v.row("sys_badges", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    hero.chip(mut v, "sys_mode", mode_text, t, hero.Chip { color: mode_color })
+                    hero.chip(mut v, "sys_router_chip", if s.router.router_present { "hero_router: up" } else { "hero_router: offline" }, t, hero.Chip { color: if s.router.router_present { .Success } else { .Default }, size: .Sm })
+                    hero.chip(mut v, "sys_proc_chip", if s.router.proc_present { "hero_proc: up" } else { "hero_proc: offline" }, t, hero.Chip { color: if s.router.proc_present { .Success } else { .Default }, size: .Sm })
+                }
+            }
+            v.row("sys_sock_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                hero.card_description(mut v, "Sockets root:", t)
+                hero.code(mut v, "sys_sock_root", s.router.sockets_root, t)
+            }
+        }
+
+        // Services & Jobs side by side
+        hero.columns(mut v, "sys_lists", hero.Columns { min_width: 340.0, gap: 16.0, most: 2 }) { mut v =>
+            hero.card(mut v, "sys_services_card", t, hero.Card { padding: 16.0, gap: 10.0 }) { mut v =>
+                hero.card_title(mut v, "Discovered Services (${s.router.services.len()})", t)
+                if s.router.services.is_empty() {
+                    hero.empty_state(mut v, "sys_svc_empty", t, hero.EmptyState { title: "No Services", description: "Start hero_router to discover live local services.", icon: .Some(.Server), surface: .Secondary }) { mut _v => () }
+                } else {
+                    for i in 0..s.router.services.len() {
+                        let svc = s.router.services[i]
+                        hero.surface(mut v, "svc_row_$i", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.xy(12.0, 8.0), gap: 4.0 }) { mut v =>
+                            v.row("svc_top_$i", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                                hero.card_title(mut v, svc.name, t)
+                                hero.chip(mut v, "svc_st_$i", svc.status, t, hero.Chip { color: if svc.has_rpc { .Success } else { .Warning }, size: .Sm })
+                            }
+                            v.row("svc_meta_$i", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                                hero.card_description(mut v, "node: ${svc.node}", t)
+                                hero.code(mut v, "svc_sock_$i", if svc.has_bin { "rpc.sock + rpc_bin.sock" } else { "rpc.sock" }, t)
+                            }
+                        }
+                    }
+                }
+            }
+
+            hero.card(mut v, "sys_jobs_card", t, hero.Card { padding: 16.0, gap: 10.0 }) { mut v =>
+                hero.card_title(mut v, "Background Jobs (${s.router.jobs.len()})", t)
+                if s.router.jobs.is_empty() {
+                    hero.empty_state(mut v, "sys_jobs_empty", t, hero.EmptyState { title: "No Active Jobs", description: "No hero_proc jobs are currently reported.", icon: .Some(.Terminal), surface: .Secondary }) { mut _v => () }
+                } else {
+                    for i in 0..s.router.jobs.len() {
+                        let job = s.router.jobs[i]
+                        hero.surface(mut v, "job_row_$i", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.xy(12.0, 8.0), gap: 4.0 }) { mut v =>
+                            v.row("job_top_$i", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                                hero.card_title(mut v, "${job.id} · ${job.service}", t)
+                                hero.chip(mut v, "job_st_$i", job.state, t, hero.Chip { color: .Accent, size: .Sm })
+                            }
+                            hero.card_description(mut v, job.summary, t)
+                        }
+                    }
+                }
+            }
+        }
+
+        // OpenRPC Endpoint & JSON-RPC Request Builder
+        hero.card(mut v, "sys_rpc_card", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
+            hero.card_title(mut v, "OpenRPC Endpoint & JSON-RPC Request Builder", t)
+            hero.card_description(mut v, "Construct canonical hero_router endpoints and inspect JSON-RPC 2.0 envelopes.", t)
+
+            hero.columns(mut v, "rpc_inputs", hero.Columns { min_width: 220.0, gap: 12.0, most: 3 }) { mut v =>
+                hero.field(mut v, "rpc_svc_f", "Service", true, t) { mut v =>
+                    hero.input(mut v, "rpc_svc_in", "hero_router", s.rpc_service, t, hero.Input { width: .Fill, secondary: true }) { move val => .RpcServiceChanged { value: move val } }
+                }
+                hero.field(mut v, "rpc_dom_f", "Domain", true, t) { mut v =>
+                    hero.input(mut v, "rpc_dom_in", "system", s.rpc_domain, t, hero.Input { width: .Fill, secondary: true }) { move val => .RpcDomainChanged { value: move val } }
+                }
+                hero.field(mut v, "rpc_meth_f", "Method", true, t) { mut v =>
+                    hero.input(mut v, "rpc_meth_in", "status.ping", s.rpc_method, t, hero.Input { width: .Fill, secondary: true }) { move val => .RpcMethodChanged { value: move val } }
+                }
+            }
+
+            v.row("rpc_actions", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                v.row("rpc_ep_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    hero.card_description(mut v, "Endpoint:", t)
+                    hero.code(mut v, "rpc_ep_code", ep_path, t)
+                }
+                hero.button(
+                    mut v,
+                    "rpc_build_btn",
+                    "Build Request",
+                    t,
+                    hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Terminal) },
+                    .BuildRpcPreview,
+                )
+            }
+
+            hero.surface(mut v, "rpc_preview_box", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
+                hero.code(mut v, "rpc_preview_code", s.rpc_preview, t)
+            }
+        }
+    }
+}

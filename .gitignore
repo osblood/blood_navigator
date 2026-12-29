@@ -1,0 +1,49 @@
+# Blood build outputs & local store
+target/
+.blood/
+.blood-db/
+*.o
+*.a
+*.so
+*.dylib
+*.dSYM/
+
+# Lab
+.hero/
+.lab-build.lock
+
+# Data and logs
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.log
+*.sock
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+
+# Built books
+/docs/**/*.pdf
+/docs/**/*-ebook.html
+
+# Snapshots
+/snaps/
+
+# Python
+__pycache__/
+*.pyc
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+.DS_Store
+
+# Mirror of blood_lib created by `make libs`
+/lib/
