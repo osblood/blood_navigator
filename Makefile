@@ -2,6 +2,11 @@
 .DEFAULT_GOAL := help
 BLOOD    ?= $(HOME)/.local/blood/blood
 export PATH := $(dir $(BLOOD)):$(PATH)
+ifeq ($(shell command -v clang >/dev/null 2>&1 || echo no),no)
+  ifneq ($(wildcard $(HOME)/.local/blood-ui/bin/ui-clang),)
+    export BLOOD_CC ?= $(HOME)/.local/blood-ui/bin/ui-clang
+  endif
+endif
 
 include lib.mk
 
