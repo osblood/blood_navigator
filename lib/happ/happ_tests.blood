@@ -590,7 +590,9 @@ test "Markdown that is broken in any way ends, and nothing in it is empty" (seed
     for _ in 0..200 {
         let s = ""
         for i in 0..40 { rnd = mix(rnd, i); s.push(["#", " ", "\n", "- ", "|", "|\n", "---", "`", "```\n", "[", "](", ")", "!", "é", "> ", "1. ", "**", "x"][rnd % 18]) }
-        for b in blocks(s) { match b { .Table { rows } => assert rows.len() > 0 && rows[0].len() > 0, .Head { deep, .. } => assert deep > 0 && deep < 7, _ => {} } }
+        let bad: u64 = 0
+        for b in blocks(s) { if (match b { .Table { rows } => rows.len() == 0 || rows[0].len() == 0, .Head { deep, .. } => deep == 0 || deep > 6, _ => false }) { bad += 1 } }
+        assert bad == 0
     }
 }
 
