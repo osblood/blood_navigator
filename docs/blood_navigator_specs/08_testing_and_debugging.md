@@ -31,7 +31,7 @@ The `blood_navigator` binary supports `--scene <name> --theme <light|dark> --sna
 
 ## Tier 4: Happs on the Live Services (`make test-live`)
 
-The tests in `examples/test/` open the happs out of sight and use them on the running services of this Hero:
+The tests in `examples/test/` open the happs out of sight and use them on the running services of this Hero. They take each happ out of the program that carries it; with `HAPPS2=disk` from its source, before it is built:
 
 - `tour_test.py` opens every page and presses nothing. A page fails on a refused call, a problem in the happ or a fault in the layout.
 - `walk_test.py` looks for things, sorts, and opens forms and shuts them again. It saves nothing.

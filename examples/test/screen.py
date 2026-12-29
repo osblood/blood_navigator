@@ -1,6 +1,6 @@
 """What the tests of the happs share: a window that is used by the words in it."""
 import re, time
-from tour_test import ROOT, Ui, ask
+from tour_test import ROOT, Ui, app, ask
 
 
 class Screen:
@@ -42,7 +42,7 @@ def forget_jobs(*names):
 def happ(ui, hnav, folder, name, page, use, pictures, kind=Screen):
     """Opens a happ in a window, uses it, and shuts it, also when something fails."""
     s = kind(ui, name, pictures)
-    ui("ui_start", window=name, command=[hnav, "--app", f"{ROOT}/examples/{folder}", *(["--page", page] if page else []), "--debug", name])
+    ui("ui_start", window=name, command=[hnav, "--app", app(folder), *(["--page", page] if page else []), "--debug", name])
     try: use(s)
     except BaseException:
         s.picture("failed")

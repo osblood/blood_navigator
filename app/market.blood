@@ -1,0 +1,155 @@
+/// The marketplace: the happs for this Navigator that the running programs of this Hero carry. A program has them
+/// in it, from `services/<name>/happs2/` of its repo, and hero_router hands them out. No checkout is needed.
+namespace navigator
+
+/// One happ, as the router lists it.
+pub struct Offer {
+    pub service: str
+    /// Of the service.
+    pub title: str
+    /// Of all that the service carries.
+    pub hash: str
+    pub happ: OfferedHapp
+}
+
+@derive(std.Json)
+pub struct OfferedHapp { pub name: str, pub id: str = "", pub title: str = "", pub line: str = "", pub icon: str = "", pub group: str = "", pub stage: str = "" }
+
+/// What the router says of the happs.
+pub struct Market {
+    pub offers: Vec<Offer> = []
+    /// Why there is no list, or no new one.
+    pub trouble: str = ""
+    /// It answered at least once.
+    pub known: bool = false
+    /// It is being asked now.
+    pub busy: bool = false
+    /// The window has to ask it: `on` may not.
+    pub wanted: bool = true
+    pub find: str = ""
+}
+
+@derive(std.Json)
+priv struct Row { priv service: str, priv title: str = "", priv hash: str = "", priv happ: OfferedHapp }
+
+@derive(std.Json)
+priv struct Why { priv message: str = "" }
+
+@derive(std.Json)
+priv struct Listed { priv result: Option<Vec<Row>> = .None, priv error: Option<Why> = .None }
+
+@derive(std.Json)
+priv struct Pack { priv hash: str, priv packed: Vec<u8> }
+
+@derive(std.Json)
+priv struct Packed { priv result: Option<Pack> = .None, priv error: Option<Why> = .None }
+
+/// The happs2 in an answer of `happ_list`, or why there are none.
+pub fn read_offers(body: str) -> std.Result<Vec<Offer>, str> {
+    let got = std.json.decode<Listed>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave a list that cannot be read") }
+    if got.error is .Some(e) { return .Err(told(e.message)) }
+    let out: Vec<Offer> = []
+    for r in got.result ?? [] { out.push(Offer { service: r.service.clone(), title: if r.title == "" { r.service.clone() } else { r.title.clone() }, hash: r.hash.clone(), happ: r.happ.clone() }) }
+    out.sort_by() { a, b => std.text.cmp("${a.service}/${a.happ.title}", "${b.service}/${b.happ.title}") }
+    .Ok(out)
+}
+
+/// A router from before happs2 says that it does not know the question.
+priv fn told(why: str) -> str {
+    let low = why.lower()
+    if low.contains("method") && (low.contains("not found") || low.contains("unknown") || low.contains("no such")) { "The hero_router of this Hero is too old: it does not know happs2. Update it." } else { why.clone() }
+}
+
+/// Asks the router of this Hero for the happs of this Navigator.
+pub fn ask_offers(socket: str) -> std.Result<Vec<Offer>, str> needs { std.sys.Net } {
+    match router_client.call(socket, "hero_router", "services", "happ_list", "{\"req\":{\"hero\":\"\",\"kind\":\"happs2\"}}") { .Ok(body) => read_offers(body), .Err(why) => .Err(told(why)) }
+}
+
+/// The texts of the happ `name`, in `happs2/`, out of the packed files of a service. They have to be those of `hash`.
+pub fn happ_texts(packed: Vec<u8>, hash: str, name: str) -> std.Result<Vec<happ.Text>, str> {
+    let want = std.enc.hex_decode_vec(hash) ?? []
+    let files = rpcbin.unpack_meta(packed, want) catch { rpcbin.BadMeta { what } => return .Err(what.clone()) }
+    let out: Vec<happ.Text> = []
+    for f in files {
+        // `services/<name>/happs2/<happ>/…`: the folder can have another name than the program that runs.
+        let parts = f.path.split("/")
+        if parts.len() < 5 || parts[2] != "happs2" || parts[3] != name || !(f.path.ends_with(".hview") || f.path.ends_with(".otoml")) { continue }
+        let front = parts[0].len() + parts[1].len() + parts[2].len() + parts[3].len() + 4
+        let text = std.text.from_utf8(f.data) catch { std.Malformed { .. } => return .Err("${f.path} is not text") }
+        out.push(happ.Text { path: f.path[front..f.path.len()].clone(), text })
+    }
+    if out.is_empty() { .Err("it has no happ $name") } else { .Ok(out) }
+}
+
+/// Gets the happ `name` out of the program of a running service, through the router.
+pub fn ask_happ(socket: str, service: str, name: str) -> std.Result<happ.Folder, str> needs { std.sys.Net } {
+    let body = match router_client.call(socket, "hero_router", "services", "metadata_pack", "{\"req\":{\"hero\":\"\",\"service\":${std.json.encode(service)}}}") { .Ok(b) => b, .Err(why) => return .Err(why) }
+    let got = std.json.decode<Packed>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave files that cannot be read") }
+    if got.error is .Some(e) { return .Err(e.message.clone()) }
+    let .Some(p) = got.result else { return .Err("$service carries nothing") }
+    match happ_texts(p.packed, p.hash, name) { .Ok(texts) => .Ok(happ.open_texts(texts)), .Err(why) => .Err("$service: $why") }
+}
+
+/// Those that fit what is looked for.
+pub fn Market.shown(m: Market) -> Vec<Offer> {
+    let q = m.find.trim().lower()
+    [o.clone() for o in m.offers if q == "" || "${o.service} ${o.title} ${o.happ.title} ${o.happ.line} ${o.happ.group}".lower().contains(q)]
+}
+
+/// An answer of the router. A list that was there stays when the router does not answer.
+pub fn Market.heard(mut m: Market, move got: std.Result<Vec<Offer>, str>) {
+    m.busy = false
+    match move got { .Ok(all) => { m.offers = move all; m.trouble = ""; m.known = true }, .Err(why) => m.trouble = move why }
+}
+
+/// What [[Msg.LaunchExternalApp]] calls a happ.
+pub fn Offer.address(o: Offer) -> str { "happ:${o.service}/${o.happ.name}" }
+
+priv fn count(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" } }
+
+pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
+    let (t, m) = (s.theme.clone(), s.market.clone())
+    let shown = m.shown()
+    let services: Vec<str> = []
+    for o in shown { if !services.contains(o.service) { services.push(o.service.clone()) } }
+    v.col("market", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+            v.col("titles", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                hero.heading(mut v, "title", "Marketplace", t, .H2)
+                hero.description(mut v, "line", if m.known { "${count(shown.len(), "happ")} in ${count(services.len(), "program")} that run on this Hero. Each comes out of the program itself." } else { "The happs in the programs that run on this Hero." }, t)
+            }
+            hero.search_field(mut v, "find", "Find a happ or program", m.find, t, hero.Input { width: .Fixed(260.0) }) { move x => .MarketFind { text: move x } }
+            hero.button(mut v, "again", "Refresh", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.RefreshCw), disabled: m.busy }, .MarketAsk)
+        }
+        if m.trouble != "" { hero.alert(mut v, "trouble", t, hero.Alert { title: if m.known { "The list may be old" } else { "There is no list" }, description: m.trouble.clone(), color: .Warning }, .None) }
+        if !m.known && m.trouble == "" { hero.columns(mut v, "wait", hero.Columns { min_width: 280.0, gap: 14.0, most: 3 }) { mut v => for i in 0..3 { hero.skeleton(mut v, "wait_$i", t, 280.0, 110.0) } } }
+        else if m.known && shown.is_empty() {
+            hero.empty_state(mut v, "none", t, hero.EmptyState { title: if m.find.trim() == "" { "No program here has happs for this Navigator" } else { "Nothing has “${m.find.trim()}” in it" }, description: if m.find.trim() == "" { "A service brings them in services/<name>/happs2/ of its repo." } else { "" }, icon: .Some(.Package) }) { mut _v => () }
+        }
+        for name in services {
+            let mine = [o.clone() for o in shown if o.service == name]
+            v.col("of_$name", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                v.row("program", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    hero.hero_icon(mut v, "icon", .Package, 16.0, t.muted, "")
+                    hero.heading(mut v, "title", mine[0].title, t, .H4)
+                    if mine[0].title != name { hero.description(mut v, "name", name, t) }
+                    hero.chip(mut v, "hash", mine[0].hash[0..std.num.min(8, mine[0].hash.len())], t, hero.Chip { size: .Sm })
+                }
+                hero.columns(mut v, "happs", hero.Columns { min_width: 280.0, gap: 14.0, most: 3 }) { mut v => for o in mine { offer_card(s, o, mut v) } }
+            }
+        }
+    }
+}
+
+priv fn offer_card(s: Model, o: Offer, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.card(mut v, "happ_${o.happ.name}", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            hero.hero_icon(mut v, "icon", happ.icon_of(o.happ.icon) ?? .LayoutGrid, 20.0, t.accent, "")
+            v.col("title", ui.Box { w: .Fill }) { mut v => hero.card_title(mut v, o.happ.title, t) }
+            if o.happ.stage != "" && o.happ.stage != "production" { hero.chip(mut v, "stage", o.happ.stage, t, hero.Chip { size: .Sm }) }
+        }
+        hero.card_description(mut v, o.happ.line, t)
+        v.row("foot", ui.Box { w: .Fill, justify: .End }) { mut v => hero.button(mut v, "open", "Open ${o.happ.title}", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowRight), trailing: true }, .LaunchExternalApp { app: o.address(), file: .None }) }
+    }
+}

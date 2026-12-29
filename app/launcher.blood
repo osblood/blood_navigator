@@ -26,10 +26,8 @@ pub fn resolve_external_binary(app_name: str, home: str) -> Option<str> needs { 
         "hoffice" | "blood_office" => {
             let installed = std.path.join(home, "hero/bin/hoffice")
             if path_exists(installed) { return .Some(installed) }
-            let ui_bin = std.path.join(home, "hero/code/blood_office/target/bloodoffice-ui")
+            let ui_bin = std.path.join(home, "hero/code/blood_office/target/hoffice")
             if path_exists(ui_bin) { return .Some(ui_bin) }
-            let fallback = std.path.join(home, "hero/code/blood_office/target/bloodoffice")
-            if path_exists(fallback) { return .Some(fallback) }
             .None
         }
         "hbiz" | "blood_business" => {
@@ -88,27 +86,25 @@ pub fn launch_external(
     spawn_window(app_name, cmd)
 }
 
-/// The home folder, this program, and where the happs are: `HNAV_EXAMPLES`, or the checkout of this repo.
+/// The home folder and this program.
 /// `hidden`: the name of this window when it is one for a test; what it starts is then out of sight too.
-pub struct Places { pub home: str, pub own: str, pub examples: str, pub hidden: str = "" }
+pub struct Places { pub home: str, pub own: str, pub hidden: str = "" }
 
 pub fn places() -> Places needs { std.sys.Env } {
     let home = user_home()
     let args = std.os.args()
     let called = if std.os.argv0_bytes() is .Some(b) { std.bytes.Bytes.to_str(b) ?? "" } else { "" }
     let own = if called.contains("/") { called } else { std.path.join(home, "hero/bin/hnav") }
-    let examples = std.sys.Env.var("HNAV_EXAMPLES") ?? std.path.join(home, "hero/code/blood_navigator/examples")
     let hidden = if command_line.debug_of(args, "hnav") is .Some(d) { d.name } else { "" }
-    Places { home, own, examples, hidden }
+    Places { home, own, hidden }
 }
 
-/// A happ gets a window of its own, from this same program.
-priv fn launch_happ(name: str, at: Places) -> str needs { std.sys.Fs, std.sys.Process } {
-    let folder = std.path.join(at.examples, name)
-    if !is_happ(folder) { return "There is no happ $name in ${at.examples}" }
+/// A happ gets a window of its own, from this same program. `from`: the service that carries it, and its name.
+priv fn launch_happ(from: str, at: Places) -> str needs { std.sys.Process } {
+    let .Some((_, name)) = of_program(from) else { return "$from is not <service>/<happ>" }
     let cmd = std.sys.command(at.own)
     cmd.args.push("--app")
-    cmd.args.push(move folder)
+    cmd.args.push(from.clone())
     if at.hidden != "" { cmd.args.push("--debug"); cmd.args.push("${at.hidden}_$name") }
     spawn_window(name, cmd)
 }

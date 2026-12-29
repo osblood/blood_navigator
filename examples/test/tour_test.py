@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opens every page of the example happs on the real services of this Hero, in windows that are not on the screen.
+"""Opens every page of the happs of this Navigator (happs2) on the real services of this Hero, in windows that are not on the screen.
 It only looks: nothing is pressed. A page fails when the happ has a problem, a call is refused or the layout has a fault.
 
     tour_test.py [--hnav PROGRAM] [--pictures FOLDER] [HAPP[/PAGE]...]     by default proc, router and vaults
@@ -26,6 +26,32 @@ def ask(service, domain, method, params={}):
     c = Router("local")
     c.request("POST", f"/local/{service}/api/{domain}/rpc", json.dumps({"jsonrpc": "2.0", "id": 1, "method": method, "params": params}), {"Content-Type": "application/json"})
     return json.loads(c.getresponse().read()).get("result")
+
+
+# The program that carries each happ, and where its source is: beside this repo.
+HAPPS = {
+    "planner": ("blood_planner", "blood_planner/services/hero_planner"),
+    "proc": ("hero_proc", "hero_proc/services/hero_proc"),
+    "terminal": ("hero_proc", "hero_proc/services/hero_proc"),
+    "router": ("hero_router", "hero_router/services/hero_router"),
+    "vaults": ("hero_router", "hero_router/services/hero_router"),
+}
+
+
+def app(happ):
+    """What `hnav --app` opens: the happ in the running program, or with HAPPS2=disk its source, before it is built."""
+    service, source = HAPPS[happ]
+    return f"{os.path.dirname(ROOT)}/{source}/happs2/{happ}" if os.environ.get("HAPPS2") == "disk" else f"{service}/{happ}"
+
+
+def views(happ):
+    """The pages of a happ, from the same place."""
+    if os.environ.get("HAPPS2") == "disk": files = os.listdir(app(happ) + "/views")
+    else:
+        inside = [f["path"].split(f"/happs2/{happ}/views/") for f in ask("hero_router", "services", "metadata_file_list", {"req": {"hero": "", "service": HAPPS[happ][0]}}) or []]
+        files = [p[1] for p in inside if len(p) == 2 and "/" not in p[1]]
+        assert files, f"{HAPPS[happ][0]} runs without the happ {happ}: build and restart it, or set HAPPS2=disk"
+    return sorted(f.removesuffix(".hview") for f in files if f.endswith(".hview"))
 
 
 def addresses():
@@ -56,16 +82,15 @@ def hidden(fault, elements):
 def pages(wanted):
     for w in wanted:
         happ, _, page = w.partition("/")
-        for f in sorted(os.listdir(f"{ROOT}/examples/{happ}/views")):
-            name = f.removesuffix(".hview")
-            if f.endswith(".hview") and page in ("", name): yield happ, name
+        for name in views(happ):
+            if page in ("", name): yield happ, name
 
 
 def visit(happ, page, query, a):
     window = f"test_tour_{happ}_{page}"
     out = []
     with Ui() as ui:
-        try: ui("ui_start", window=window, command=[a.hnav, "--app", f"{ROOT}/examples/{happ}", "--page", page + (f"?{query}" if query else ""), "--debug", window])
+        try: ui("ui_start", window=window, command=[a.hnav, "--app", app(happ), "--page", page + (f"?{query}" if query else ""), "--debug", window])
         except Exception as e: return happ, page, [str(e)[:400]]
         try:
             # Until the answers are in: the texts stay the same.

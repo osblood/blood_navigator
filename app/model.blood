@@ -10,6 +10,7 @@ pub enum Screen {
     Browser
     System
     Settings
+    Market
     Happ
 }
 
@@ -64,8 +65,10 @@ pub enum Msg {
     BrowserEvent { event: browser.BrowserEvent }
     FileManagerEvent { event: widgets.FileManagerEvent }
     MarkdownEditorEvent { event: widgets.MarkdownEditorEvent }
-    /// `app`: a program of Hero, or `happ:NAME` for one of `examples/`.
+    /// `app`: a program of Hero, or `happ:SERVICE/HAPP` for one of the marketplace.
     LaunchExternalApp { app: str, file: Option<str> }
+    MarketAsk
+    MarketFind { text: str }
 
     // System Explorer RPC builder
     RpcServiceChanged { value: str }
@@ -159,6 +162,7 @@ pub struct Model {
     pub last_launch: str
     /// Programs and happs that were asked for: the window starts them, for `on` may not.
     pub launches: Vec<Launch>
+    pub market: Market
 
     pub router: router_client.RouterSnapshot
     pub rpc_service: str
@@ -242,6 +246,7 @@ pub fn screen_title(screen: Screen) -> str {
         .Browser => "Browser"
         .System => "System Explorer"
         .Settings => "Settings"
+        .Market => "Marketplace"
         .Happ => "Happ"
     }
 }
@@ -438,6 +443,7 @@ pub fn build_command_items() -> Vec<hero.Item> {
         hero.Item { key: "app_deploy", label: "Load Deploy App", detail: "Open Deploy Checklist .hflow in Playground", icon: .Some(.Rocket) }
         hero.Item { key: "go_files", label: "Open Files", detail: "Browse files and launch Blood Office or Markdown", icon: .Some(.Folder) }
         hero.Item { key: "go_markdown", label: "Open Markdown Studio", detail: "Split-pane Markdown editor and live preview", icon: .Some(.FileText) }
+        hero.Item { key: "go_market", label: "Open Marketplace", detail: "The happs in the programs that run on this Hero", icon: .Some(.Package) }
     ]
 }
 
@@ -573,6 +579,7 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         markdown_editor: widgets.MarkdownEditorState.sample()
         last_launch: ""
         launches: []
+        market: Market {}
 
         router: router.clone()
         rpc_service: rpc_service
@@ -814,6 +821,7 @@ pub fn execute_command(mut s: Model, index: u64, mut cmds: ui.Cmds<Msg>) {
         9 => load_hflow_app(mut s, "Deploy Checklist", hflow_ui.sample_deploy())
         10 => s.screen = .Files
         11 => s.screen = .Markdown
+        12 => s.screen = .Market
         _ => ()
     }
 }

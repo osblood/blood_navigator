@@ -1,4 +1,4 @@
-/// A happ in a window of its own: `hnav --app examples/planner`. The calls and streams run beside the window.
+/// A happ in a window of its own: `hnav --app hero_proc/proc` out of the running program, or `hnav --app FOLDER`. The calls and streams run beside the window.
 namespace navigator
 
 priv struct Job { id: u64, service: str, domain: str, method: str, params: str }
@@ -12,17 +12,30 @@ priv const FOLLOWERS: u64 = 8
 /// The folder of a happ, when that is what `--app` names.
 pub fn is_happ(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists("$path/happ.otoml") catch { std.sys.IoError { .. } => false } }
 
+/// `hero_proc/proc`: the happ `proc` in the program `hero_proc`.
+pub fn of_program(name: str) -> Option<(str, str)> {
+    let parts = name.split("/")
+    if parts.len() != 2 { return .None }
+    for p in parts { if p == "" || p.starts_with(".") { return .None }; for b in std.bytes.of_str(p) { if !(b == '_' || b == '-' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')) { return .None } } }
+    .Some((parts[0].clone(), parts[1].clone()))
+}
+
 /// Opens the window, and returns when it closes.
 pub fn run_happ(dir: str, address: str, dark: bool, watch: std.sys.SignalWatcher) -> u8
     needs { ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
-    let folder = happ.open_folder(dir) catch {
-        std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("hnav: cannot read $path: $kind"); return 1 }
-        std.Malformed { .. } => { std.sys.Stdio.eprintln("hnav: a file of $dir is not text"); return 1 }
+    let socket = router_client.router_socket()
+    let folder = if is_happ(dir) {
+        happ.open_folder(dir) catch {
+            std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("hnav: cannot read $path: $kind"); return 1 }
+            std.Malformed { .. } => { std.sys.Stdio.eprintln("hnav: a file of $dir is not text"); return 1 }
+        }
+    } else {
+        let .Some((service, name)) = of_program(dir) else { std.sys.Stdio.eprintln("hnav: $dir is no folder with a happ, and not <service>/<happ>"); return 1 }
+        match ask_happ(socket, service, name) { .Ok(f) => f, .Err(why) => { std.sys.Stdio.eprintln("hnav: $why"); return 1 } }
     }
     for x in folder.prog.problems { std.sys.Stdio.eprintln("${x.file}:${x.line}: ${x.text}") }
     let title = folder.about.title.clone()
-    let socket = router_client.router_socket()
     let home = std.sys.Env.var("HOME") ?? "."
     let app = happ.App.new(move folder, address, millis(), dark)
     app.rt.offset = ahead_of_utc()
@@ -145,10 +158,11 @@ priv fn listen(socket: str, follows: std.sync.Channel<Job>, news: std.sync.Chann
     }
 }
 
-/// `--app FOLDER`, with `--page ADDRESS` and `--dark` or `--light`. `.None`: the command line does not ask for a happ.
+/// `--app FOLDER` or `--app SERVICE/HAPP`, with `--page ADDRESS` and `--dark` or `--light`. `.None`: the command line does not ask for a happ.
 pub fn happ_from_args(args: [str]) -> Option<u8> needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks } {
     let .Some(dir) = after(args, "--app") else { return .None }
-    if !is_happ(dir) { return .None }
+    // A file is an `.hflow`, which the window of the Navigator opens.
+    if !is_happ(dir) && (path_exists(dir) || of_program(dir) is .None) { return .None }
     // Before the first task: one that was made earlier is ended by a signal, and all with it.
     let watch = rpcbin.stop_signals() catch { e => { std.sys.Stdio.eprintln("signals: ${e.kind}"); return .Some(1) } }
     let code = run_happ(dir, after(args, "--page") ?? "", !has_flag(args, "--light"), watch)

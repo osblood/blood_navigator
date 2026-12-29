@@ -52,7 +52,7 @@ test-hflow: libs ## Test hflow_ui package
 test-happ: libs ## Test the happ engine
 	@$(BLOOD) test --guard happ
 
-test-live: build ## Use the happs of examples/ on the running services of this Hero
+test-live: build ## Use the happs in the running programs of this Hero. HAPPS2=disk: from the repos beside this one
 	@python3 examples/test/tour_test.py --hnav $(PROGRAM)
 	@python3 examples/test/walk_test.py $(PROGRAM)
 	@python3 examples/test/control_test.py $(PROGRAM)

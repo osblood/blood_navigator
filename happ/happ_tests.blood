@@ -269,7 +269,7 @@ test "packing keeps what is used" {
     assert rt.shown().starts_with("add|item0,item1,") && rt.shown().ends_with(",item199")
 }
 
-/// Every happ of `examples` is understood to the last line.
+/// Every happ for this Navigator is understood to the last line. They are in the repos of their services, beside this one.
 priv fn read_all(dir: str) -> str needs { std.sys.Fs } {
     let f = open_folder(dir) catch { std.sys.IoError { path, .. } => return "cannot read $path", std.Malformed { .. } => return "not text" }
     let out = ""
@@ -292,11 +292,11 @@ test "cron expressions" {
     assert next("0 0 1 * 1", 1) == "2027-02-01T00:00 "
 }
 
-test "the proc happ reads" { provide { std.sys.SystemFs } { assert read_all("examples/proc") == "" } }
-test "the terminal happ reads" { provide { std.sys.SystemFs } { assert read_all("examples/terminal") == "" } }
-test "the router happ reads" { provide { std.sys.SystemFs } { assert read_all("examples/router") == "" } }
-test "the planner happ reads" { provide { std.sys.SystemFs } { assert read_all("examples/planner") == "" } }
-test "the vaults happ reads" { provide { std.sys.SystemFs } { assert read_all("examples/vaults") == "" } }
+test "the proc happ reads" { provide { std.sys.SystemFs } { assert read_all("../hero_proc/services/hero_proc/happs2/proc") == "" } }
+test "the terminal happ reads" { provide { std.sys.SystemFs } { assert read_all("../hero_proc/services/hero_proc/happs2/terminal") == "" } }
+test "the router happ reads" { provide { std.sys.SystemFs } { assert read_all("../hero_router/services/hero_router/happs2/router") == "" } }
+test "the planner happ reads" { provide { std.sys.SystemFs } { assert read_all("../blood_planner/services/hero_planner/happs2/planner") == "" } }
+test "the vaults happ reads" { provide { std.sys.SystemFs } { assert read_all("../hero_router/services/hero_router/happs2/vaults") == "" } }
 
 priv fn typed(cols: u64, rows: u64, s: str) -> Vt { let t = Vt.new(cols, rows); t.feed(std.bytes.of_str(s)); move t }
 

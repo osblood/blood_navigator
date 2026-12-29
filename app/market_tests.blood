@@ -1,0 +1,68 @@
+namespace navigator
+
+priv const LIST: str = """
+{"jsonrpc":"2.0","id":1,"result":[
+ {"service":"test_b","title":"Test B","hash":"abcdef0123","kind":"happs2","happ":{"name":"two","id":"hero.two","title":"Two","line":"The second","icon":"rows","group":"Apps","stage":"test","entry":"views/main.hview","core":false,"flows":[]}},
+ {"service":"test_a","title":"","hash":"99","kind":"happs2","happ":{"name":"one","id":"hero.one","title":"One","line":"The first","icon":"no_such_icon","group":"Apps","stage":"production","entry":"views/main.hview","core":false,"flows":[]}}]}
+"""
+
+priv fn market(got: std.Result<Vec<Offer>, str>) -> hero.scene.Harness<Model, Msg> {
+    let m = Model.new(true, true, router_client.standalone_snapshot("test"))
+    m.screen = .Market
+    m.market.heard(got.clone())
+    let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 1000.0, true)
+    h.redraw()
+    move h
+}
+
+test "the list of the router is read, by program and name" {
+    let .Ok(all) = read_offers(LIST) else { assert false; return }
+    assert all.len() == 2 && all[0].service == "test_a" && all[1].happ.title == "Two"
+    // A service without a title goes by its name.
+    assert all[0].title == "test_a" && all[1].address() == "happ:test_b/two"
+}
+
+test "a router from before happs2 is told apart from other trouble" {
+    let .Err(old) = read_offers("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32601,\"message\":\"Method not found: happ_list\"}}") else { assert false; return }
+    assert old.contains("too old")
+    let .Err(other) = read_offers("{\"error\":{\"message\":\"no Hero x\"}}") else { assert false; return }
+    assert other == "no Hero x"
+    assert read_offers("<html>") is .Err(_)
+}
+
+test "the marketplace opens a happ, finds one and says why there is none" {
+    let h = market(read_offers(LIST))
+    assert h.click("root/shell/workspace/stage_scroll/market/of_test_b/happs/happ_two/foot/open")
+    assert h.model.launches.len() == 1 && h.model.launches[0].app == "happ:test_b/two"
+    h.model.market.find = "FIRST"
+    assert h.model.market.shown().len() == 1 && h.model.market.shown()[0].happ.name == "one"
+    h.redraw()
+    assert !h.click("root/shell/workspace/stage_scroll/market/of_test_b/happs/happ_two/foot/open")
+    // The list stays when the router is gone.
+    h.model.market.heard(.Err("gone"))
+    assert h.model.market.offers.len() == 2 && h.model.market.trouble == "gone"
+    let none = market(.Ok([]))
+    assert none.speak("root/shell/workspace/stage_scroll/market/none").contains("No program here")
+}
+
+priv fn file(path: str, text: str) -> rpcbin.MetaFile { rpcbin.MetaFile { path: path.clone(), data: std.bytes.of_str(text) } }
+
+test "a happ comes out of the packed files of its program, and only with their hash" {
+    let files: Vec<rpcbin.MetaFile> = [
+        file("services/test_x/happs/one/happ.otoml", "title = \"Old\""),
+        file("services/test_x/happs2/one/happ.otoml", "O:\nname = \"one\"\ntitle = \"New\"\nentry = \"views/main.hview\""),
+        file("services/test_x/happs2/one/views/main.hview", "view main"),
+        file("services/test_x/happs2/other/happ.otoml", "title = \"Other\""),
+    ]
+    let (packed, hash) = (rpcbin.pack_meta(files)?, rpcbin.hex(rpcbin.meta_hash(files)))
+    let .Ok(texts) = happ_texts(packed, hash, "one") else { assert false; return }
+    assert texts.len() == 2 && texts[0].path == "happ.otoml" && texts[1].path == "views/main.hview"
+    assert happ.open_texts(texts).about.title == "New"
+    assert happ_texts(packed, hash, "none") is .Err(_)
+    assert happ_texts(packed, "00", "one") is .Err(_)
+}
+
+test "what names a happ in a program" {
+    assert of_program("hero_proc/proc") is .Some(_)
+    for bad in ["proc", "a/b/c", "../x", "/x", "a/", "a/b c", "x.hflow"] { assert of_program(bad) is .None }
+}

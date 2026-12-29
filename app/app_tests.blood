@@ -310,12 +310,14 @@ test "desktop native blood app launcher buttons record launch requests" {
     assert h.model.launches.len() == 3
 }
 
-test "the happs of the desktop are handed to the window to start" {
+test "the happs of the desktop are those of the router, and are handed to the window to start" {
     let h = test_harness()
-    for name in ["planner", "proc", "router", "terminal", "vaults"] {
-        assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/happs_btns/happ_$name")
-        h.redraw()
-    }
-    assert h.model.launches.len() == 5
-    assert h.model.launches[0].app == "happ:planner" && h.model.launches[4].app == "happ:vaults"
+    assert !h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/happs_btns/happ_test_b_two")
+    h.model.market.heard(read_offers(LIST))
+    h.redraw()
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/happs_btns/happ_test_b_two")
+    h.redraw()
+    assert h.model.launches.len() == 1 && h.model.launches[0].app == "happ:test_b/two"
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/happs_btns/happs_all")
+    assert h.model.screen == .Market
 }

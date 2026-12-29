@@ -19,7 +19,7 @@ A clean-slate native GPU Hero Navigator written in **Blood (`0.0.25`)** and buil
 | `books` | Native Blood Books library, Markdown parser, and split reader |
 | `browser` | Native Blood multi-tab Browser, HTML/Markdown cleaner, history, and bookmarks |
 | `router_client` | Socket discovery and JSON-RPC client for external Rust `hero_router` & `hero_proc` |
-| `examples` | The happs `planner`, `proc`, `router`, `terminal` and `vaults`, and `test/`, which uses them on the live services |
+| `examples` | `planner/`: samples of `.hflow`. `test/`: uses the happs on the live services |
 | `app` | Main `blood_navigator` desktop shell, UI Studio, System Explorer, Settings, capture & harness tests |
 | `docs/blood_navigator_specs/` | 8-chapter ebook specification (`hdocs check docs/blood_navigator_specs`) |
 
@@ -30,7 +30,7 @@ make check       # Type-check, lint, and run all unit & hostless UI workflow tes
 make build       # Build native desktop binary at target/blood_navigator
 make snap        # Capture headless GPU PNG screenshots in target/snaps/
 make run         # Launch Blood Navigator
-make test-live   # Use the happs of examples/ on the running services of this Hero
+make test-live   # Use the happs in the running programs of this Hero
 make docs-check  # Validate ebook specifications
 ```
 
@@ -39,15 +39,19 @@ make docs-check  # Validate ebook specifications
 A happ is a folder of `.hview` screens. `hnav` opens one in a window of its own, without a browser:
 
 ```bash
-hnav --app ~/hero/code/blood_navigator/examples/planner
-hnav --app ~/hero/code/blood_navigator/examples/proc --page jobs --light
+hnav --app blood_planner/planner                  # out of the program that runs
+hnav --app hero_proc/proc --page jobs --light
+hnav --app ~/hero/code/hero_proc/services/hero_proc/happs2/proc    # a folder, while you write it
 ```
 
-They are also on the desktop of `hnav`, after *Happs*. Their data comes from the services of this Hero, over hero_router:
-the planner needs `blood_planner` to run.
+**The happs for this Navigator are in the programs of their services**, from `services/<service>/happs2/<happ>/` of
+their repos. (`happs/` beside it holds those for the Rust Navigator.) *Marketplace* lists all that the running programs
+carry, and opens them. It asks hero_router: `services.happ_list(req={hero="", kind="happs2"})` for the list,
+`services.metadata_pack` for the files, which must fit their hash. No checkout is needed. A service that starts or stops
+shows in the list by itself.
 
-- `examples/planner` looks and works like the native `blood_planner`. Not in it: speaking to-dos in, and choosing a file in a dialog.
-- `examples/proc`, `router`, `terminal` and `vaults` are the screens of these services, unchanged.
+- `planner`, in `blood_planner`, looks and works like the native `blood_planner`. Not in it: speaking to-dos in, and choosing a file in a dialog.
+- `proc` and `terminal`, in `hero_proc`, and `router` and `vaults`, in `hero_router`, are the screens of these services, unchanged.
 
 Drawn natively here, and more than in the browser version:
 

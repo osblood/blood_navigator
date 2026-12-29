@@ -7,6 +7,7 @@ desktop/test/window_test.py, on the happ, on the real planner of this Hero, in a
 It makes a project and a to-do whose names start with test_, and takes them away again.
 """
 import importlib.util, os, sys, time
+from tour_test import app
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
@@ -35,7 +36,7 @@ class Window(native.Window):
 
 if __name__ == "__main__":
     hnav = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else f"{ROOT}/target/hnav")
-    command = [hnav, "--app", f"{ROOT}/examples/planner", "--debug", NAME]
+    command = [hnav, "--app", app("planner"), "--debug", NAME]
     with native.Ui() as ui:
         ui("ui_start", window=NAME, command=command)
         w = Window(ui, sys.argv[2] if len(sys.argv) > 2 else "")

@@ -1,21 +1,33 @@
-/// A happ on disk: `happ.otoml`, `views/*.hview` and `widgets/*.hview`.
+/// A happ: `happ.otoml`, `views/*.hview` and `widgets/*.hview`, in a folder or out of a program.
 namespace happ
 
 pub struct About { pub name: str = "", pub title: str = "", pub line: str = "", pub icon: str = "", pub entry: str = "main" }
 
 pub struct Folder { pub about: About, pub prog: Prog }
 
-/// Reads and links a happ. What is wrong in it stands in `prog.problems`.
+/// One file of a happ, by its path in it: `views/main.hview`.
+pub struct Text { pub path: str, pub text: str }
+
+/// Reads and links a happ on disk.
 pub fn open_folder(dir: str) -> Folder needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
-    let about = About.read(std.sys.Fs.read_text("$dir/happ.otoml")?)
-    let p = Prog.new()
-    p.read("kit", KIT)
+    let texts: Vec<Text> = [Text { path: "happ.otoml", text: std.sys.Fs.read_text("$dir/happ.otoml")? }]
     for part in ["widgets", "views"] {
         if !std.sys.Fs.exists("$dir/$part")? { continue }
-        let names: Vec<str> = []
-        for e in std.sys.Fs.list("$dir/$part")? { if e.name.ends_with(".hview") { names.push(e.name.clone()) } }
-        names.sort_by { a, b => std.text.cmp(a, b) }
-        for n in names { let stem: str = n[0..n.len() - 6].clone(); p.read("$part/$stem", std.sys.Fs.read_text("$dir/$part/$n")?) }
+        for e in std.sys.Fs.list("$dir/$part")? { if e.name.ends_with(".hview") { texts.push(Text { path: "$part/${e.name}", text: std.sys.Fs.read_text("$dir/$part/${e.name}")? }) } }
+    }
+    open_texts(texts)
+}
+
+/// Links a happ. What is wrong in it stands in `prog.problems`.
+pub fn open_texts(texts: Vec<Text>) -> Folder {
+    let about = About {}
+    for x in texts { if x.path == "happ.otoml" { about = About.read(x.text) } }
+    let p = Prog.new()
+    p.read("kit", KIT)
+    for part in ["widgets/", "views/"] {
+        let mine = [x.clone() for x in texts if x.path.starts_with(part) && x.path.ends_with(".hview")]
+        mine.sort_by() { a, b => std.text.cmp(a.path, b.path) }
+        for x in mine { let stem: str = x.path[0..x.path.len() - 6].clone(); p.read(stem, x.text.clone()) }
     }
     p.link()
     Folder { about, prog: move p }
