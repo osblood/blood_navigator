@@ -1057,7 +1057,7 @@ priv fn fm_draw_menu_trigger<Msg: std.Clone + std.Storable>(
         radius: t.corner(.Sm)
         pad: ui.Insets.xy(6.0, 4.0)
     })
-    v.row(key, ui.Box { align: .Center, justify: .Center, style: btn_style }) { mut v =>
+    v.row(key, ui.Box { w: .Fixed(30.0), align: .Center, justify: .Center, style: btn_style }) { mut v =>
         v.on_click(move msg)
         hero.hero_icon(mut v, "${key}_dots", .EllipsisVertical, 14.0, t.muted, "Context menu")
     }
@@ -1278,7 +1278,7 @@ pub fn file_manager<Msg: std.Clone + std.Storable>(
 
         // 2. Breadcrumb Path Chips
         v.row("fm_breadcrumbs", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-            v.row("fm_bc_chips", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+            v.row("fm_bc_chips", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
                 for bi in 0..crumbs.len() {
                     let bc = crumbs[bi]
                     if bi > 0 {
@@ -1292,7 +1292,7 @@ pub fn file_manager<Msg: std.Clone + std.Storable>(
                         pad: ui.Insets.xy(8.0, 3.0)
                     })
                     let bc_path = bc.path.clone()
-                    v.row("bc_$bi", ui.Box { align: .Center, style: chip_style }) { mut v =>
+                    v.row("bc_$bi", ui.Box { w: .Hug, align: .Center, style: chip_style }) { mut v =>
                         v.on_click(send(.NavigateDir { path: bc_path }))
                         hero.text(
                             mut v,

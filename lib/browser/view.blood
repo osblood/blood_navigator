@@ -149,7 +149,13 @@ priv fn draw_toolbar<Msg: std.Clone + std.Storable>(
         hero.theme.IconName.LockOpen
     }
 
-    hero.toolbar(mut v, "nav_toolbar", "Browser Navigation", t) { mut v =>
+    hero.surface(
+        mut v,
+        "nav_toolbar",
+        t,
+        .Default,
+        ui.Box { w: .Fill, h: .Hug, pad: ui.Insets.xy(10.0, 6.0) },
+    ) { mut v =>
         v.row("nav_row", ui.Box { w: .Fill, h: .Hug, gap: 6.0, align: .Center }) { mut v =>
             hero.button(
                 mut v,

@@ -618,21 +618,27 @@ priv fn write_cli_line(msg: str) -> u8 needs { std.sys.Stdio } {
     }
 }
 
+priv fn has_arg(args: [str], flag: str) -> bool {
+    for a in args { if a == flag { return true } }
+    false
+}
+
 priv fn maybe_handle_external_launch_cli(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    let dark = !has_arg(args, "--light")
     let i: u64 = 0
     while i < args.len() {
         let a = args[i]
         if a == "--open-office" {
             let file_arg: Option<str> = if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None }
-            let msg = launch_external("blood_office", file_arg, places())
+            let msg = launch_external("blood_office", file_arg, places(), dark)
             return .Some(write_cli_line(msg))
         }
         if a == "--open-business" {
-            let msg = launch_external("blood_business", .None, places())
+            let msg = launch_external("blood_business", .None, places(), dark)
             return .Some(write_cli_line(msg))
         }
         if a == "--open-planner" {
-            let msg = launch_external("blood_planner", .None, places())
+            let msg = launch_external("blood_planner", .None, places(), dark)
             return .Some(write_cli_line(msg))
         }
         i += 1
@@ -666,7 +672,7 @@ priv fn run_window(mut m: Model) -> u8 needs { ui.WindowHost, std.sys.Host, std.
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s =>
                 let asked: Vec<Launch> = std.mem.take(mut s.launches)
-                for x in asked { push_toast(mut s, "Launcher", launch_external(x.app, x.file, at), .Default) }
+                for x in asked { push_toast(mut s, "Launcher", launch_external(x.app, x.file, at, s.dark), .Default) }
                 let changed = asked.len() > 0
                 while lists.try_recv() is .Ok(got) { s.market.heard(got); changed = true }
                 let now = millis()
