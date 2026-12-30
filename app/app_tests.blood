@@ -974,7 +974,8 @@ test "launch_happ forwards --accent and --light and happ applies inherited accen
 
     let ai_args = navigator_ai_launch_args(false, "#059669", "")
     assert ai_args.contains("--page")
-    assert ai_args.contains("settings")
+    assert ai_args.contains("ai")
+    assert !ai_args.contains("settings")
     assert ai_args.contains("--light")
     assert ai_args.contains("--accent")
     assert ai_args.contains("#059669")
@@ -1093,5 +1094,232 @@ test "launch_external fails clearly on missing office file and finds real hoffic
 
         let missing = launch_external("blood_office", .Some("/Users/tester/Documents/missing.docx"), at, true, "#DC2626")
         assert missing == "File not found: /Users/tester/Documents/missing.docx"
+    }
+}
+
+test "tool_bridge preview, fault, and destructive guard behave deterministically" {
+    assert is_destructive_tool("business_company_delete")
+    assert is_destructive_tool("business_campaign_delete")
+    assert is_destructive_tool("planner_task_delete")
+    assert !is_destructive_tool("business_company_create")
+    assert !is_destructive_tool("planner_project_list")
+
+    let tools_json = agent_tools_json()
+    assert tools_json.contains("\"business_company_create\"")
+    assert tools_json.contains("\"business_campaign_create\"")
+    assert tools_json.contains("\"planner_project_list\"")
+    assert tools_json.contains("\"foundry_repo_list\"")
+    assert tools_json.contains("\"chat_group_list\"")
+    assert tools_json.contains("\"office_open\"")
+
+    provide { ToolBridge.Preview(.Ready) } {
+        let co = ToolBridge.execute_tool("business_company_create", "{\"name\":\"Acme Corp\"}")
+        assert co.ok && co.status == "done" && co.summary.contains("Acme Corp")
+        let bad = ToolBridge.execute_tool("business_company_create", "{}")
+        assert !bad.ok && bad.status == "error" && bad.summary.contains("required")
+        let proj = ToolBridge.execute_tool("planner_project_list", "{}")
+        assert proj.ok && proj.summary.contains("Blood OS Release")
+    }
+
+    provide { ToolBridge.Fault(.BusinessOffline) } {
+        let off = ToolBridge.execute_tool("business_company_list", "{}")
+        assert !off.ok && off.status == "offline" && off.summary.contains("Start Blood Business first")
+    }
+}
+
+test "voice_io wav framing, sse pcm16 parser, and preview/fault layers work deterministically" {
+    let pcm: Vec<u8> = [1u8, 0u8, 255u8, 127u8]
+    let wav = wrap_pcm16_wav(pcm, 24000u32)
+    assert wav.len() == 48
+    assert wav[0] == 'R' && wav[1] == 'I' && wav[2] == 'F' && wav[3] == 'F'
+    assert wav[8] == 'W' && wav[9] == 'A' && wav[10] == 'V' && wav[11] == 'E'
+
+    let b64_pcm = std.enc.base64_str([10u8, 0u8, 20u8, 0u8], .Standard)
+    let sse = "data: {\"choices\":[{\"delta\":{\"audio\":{\"data\":\"$b64_pcm\",\"transcript\":\"Create \"}}}]}\n\ndata: {\"choices\":[{\"delta\":{\"audio\":{\"transcript\":\"company Acme\"}}}]}\n\ndata: [DONE]\n\n"
+    let parsed = parse_tts_sse_pcm16(sse, "sk-or-secret")
+    assert parsed is .Ok((out_wav, out_tr)) && out_wav.len() == 48 && out_tr == "Create company Acme"
+
+    let cfg = OpenRouterConfig {
+        api_key: "sk-or-v1-voice-preview-1234"
+        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
+        model: DEFAULT_OPENROUTER_MODEL.clone()
+    }
+    provide { VoiceIo.Preview(.Ready) } {
+        let stt = VoiceIo.record_and_transcribe(cfg, 5u64)
+        assert stt.ok && stt.transcript == "List my Planner projects"
+        let tts = VoiceIo.synthesize_and_play(cfg, "Done.")
+        assert tts.ok && tts.transcript == "Done."
+    }
+    provide { VoiceIo.Fault(.MicUnavailable) } {
+        let stt = VoiceIo.record_and_transcribe(cfg, 5u64)
+        assert !stt.ok && stt.error.contains("microphone recorder")
+    }
+}
+
+test "ask ai 4-state x theme x size harness matrix and hero.hero command routing" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let cfg = OpenRouterConfig {
+        api_key: "sk-or-v1-askai-matrix-5678"
+        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
+        model: DEFAULT_OPENROUTER_MODEL.clone()
+    }
+    let themes = [false, true]
+    let sizes: Vec<(f32, f32)> = [(900.0, 700.0), (1280.0, 820.0)]
+
+    for dark in themes {
+        for (w, hh) in sizes {
+            let model = Model.new(dark, true, router)
+            let h = hero.scene.Harness.open<Model, Msg>(move model, w, hh, dark)
+            h.redraw()
+            assert h.settle(480)
+
+            // Navigate to Ask AI via first-class navigation rail item
+            assert h.click("root/shell/nav_rail/nav_ask_ai")
+            h.redraw()
+            assert h.model.screen == .AskAi
+            assert h.settle(480)
+
+            let ai_root = "root/shell/workspace/stage_ask_ai/ask_ai_root"
+            let timeline = "$ai_root/ai_timeline_scroll/ai_timeline"
+            let hdr_card = "$ai_root/ai_hdr_card"
+            let composer = "$ai_root/ai_composer"
+
+            // State 1: Empty / unconfigured
+            assert !h.model.openrouter_configured
+            assert h.speak("$hdr_card/ai_hdr_top/ai_pills/ai_status_chip").contains("Not configured")
+            assert h.find("$hdr_card/ai_setup_row/ai_go_settings_btn").is_some()
+            assert h.find("$timeline/ai_empty_card/ai_chips_col/ai_chip_0").is_some()
+            let .Some(comp_box) = h.find(composer) else { assert false; return }
+            assert comp_box.w > 0.0 && comp_box.x >= 200.0 && comp_box.x + comp_box.w <= w + 1.0
+
+            // Clicking Configure OpenRouter in Settings jumps straight to Settings, then back via Command Palette "Open Ask Hero"
+            assert h.click("$hdr_card/ai_setup_row/ai_go_settings_btn")
+            h.redraw()
+            assert h.model.screen == .Settings
+            assert h.click("root/shell/workspace/topbar/topbar_row/topbar_right/topbar_commands")
+            let _ = h.settle(30)
+            h.input(.Commit { text: "Ask Hero" })
+            h.redraw()
+            assert h.click("root/cmd_palette/place/panel/results/rows/#13/line")
+            h.redraw()
+            assert h.model.screen == .AskAi
+
+            // Configure OpenRouter in memory (zero disk writes)
+            h.model.openrouter_configured = true
+            h.model.openrouter_mask = "sk-or-...5678"
+            h.redraw()
+            assert h.speak("$hdr_card/ai_hdr_top/ai_pills/ai_status_chip").contains("Ready")
+
+            // State 2: Tool-call success via prompt chip
+            assert click_scrolled(mut h, "$timeline/ai_empty_card/ai_chips_col/ai_chip_0", w, hh)
+            h.redraw()
+            assert h.model.ai_busy
+            assert h.model.ai_voice_phase == .Thinking
+            provide { OpenRouterIo.Preview(.ReplyOk) } {
+                provide { ToolBridge.Preview(.Ready) } {
+                    provide { VoiceIo.Preview(.Ready) } {
+                        assert step_ai_with_effect(mut h.model, cfg)
+                    }
+                }
+            }
+            h.redraw()
+            assert h.settle(480)
+            assert !h.model.ai_busy
+            assert h.model.ai_turns.len() == 1
+            assert h.model.ai_turns[0].tools.len() == 2
+            assert h.speak("$timeline/ai_turn_0/ai_turn_0_tool_0/summary").contains("Acme Corp")
+            assert h.speak("$timeline/ai_turn_0/ai_turn_0_tool_1/summary").contains("Q1 Launch")
+            assert h.speak("$timeline/ai_turn_0/assistant_box/reply_txt").contains("Done.")
+
+            // Destructive tool confirmation bar: never execute deletes silently!
+            h.model.ai_prompt = "Delete company 0101"
+            h.redraw()
+            assert click_scrolled(mut h, "$composer/ai_actions_row/ai_btns_left/ai_send_btn", w, hh) || click_scrolled(mut h, "$composer/ai_actions_col/ai_btns_row/ai_send_btn", w, hh)
+            h.redraw()
+            provide { OpenRouterIo.Preview(.ReplyOk) } {
+                provide { ToolBridge.Preview(.Ready) } {
+                    provide { VoiceIo.Preview(.Ready) } {
+                        assert step_ai_with_effect(mut h.model, cfg)
+                    }
+                }
+            }
+            h.redraw()
+            assert h.model.ai_pending_confirm is .Some(pc) && pc.name == "business_company_delete"
+            assert h.find("$ai_root/ai_confirm_bar/actions/ai_confirm_yes").is_some()
+            assert h.click("$ai_root/ai_confirm_bar/actions/ai_confirm_no")
+            h.redraw()
+            provide { OpenRouterIo.Preview(.ReplyOk) } {
+                provide { ToolBridge.Preview(.Ready) } {
+                    provide { VoiceIo.Preview(.Ready) } {
+                        assert step_ai_with_effect(mut h.model, cfg)
+                    }
+                }
+            }
+            h.redraw()
+            assert h.model.ai_pending_confirm is .None
+            assert h.speak("$timeline/ai_turn_1/assistant_box/reply_txt").contains("Cancelled")
+
+            // State 3: Voice + Talk Mode active loop (STT -> tool-calling chat -> TTS -> ready)
+            assert click_scrolled(mut h, "$composer/ai_actions_row/ai_toggles_right/ai_talk_toggle", w, hh) || click_scrolled(mut h, "$composer/ai_actions_col/ai_toggles_row/ai_talk_toggle", w, hh)
+            h.redraw()
+            assert h.model.ai_talk_mode
+            assert h.model.ai_auto_speak
+            assert h.model.ai_voice_phase == .Listening
+            assert h.speak("$hdr_card/ai_hdr_top/ai_pills/ai_status_chip").contains("Listening")
+            provide { OpenRouterIo.Preview(.ReplyOk) } {
+                provide { ToolBridge.Preview(.Ready) } {
+                    provide { VoiceIo.Preview(.Ready) } {
+                        // 1) STT transcript -> sets ai_turn_pending
+                        assert step_ai_with_effect(mut h.model, cfg)
+                        // 2) Agent turn + TTS speak -> returns to Listening
+                        assert step_ai_with_effect(mut h.model, cfg)
+                    }
+                }
+            }
+            assert h.model.ai_turns.len() == 3
+            assert h.model.ai_turns[2].user_text == "List my Planner projects"
+            assert h.model.ai_last_spoken.len() > 0
+            assert h.model.ai_voice_phase == .Listening
+
+            // Clear stops Talk Mode and resets conversation cleanly
+            assert click_scrolled(mut h, "$composer/ai_actions_row/ai_btns_left/ai_clear_btn", w, hh) || click_scrolled(mut h, "$composer/ai_actions_col/ai_btns_row/ai_clear_btn", w, hh)
+            h.redraw()
+            assert !h.model.ai_talk_mode
+            assert h.model.ai_turns.is_empty()
+
+            // State 4: Error state via Fault(.Auth401)
+            h.model.ai_prompt = "Check repos"
+            h.redraw()
+            assert click_scrolled(mut h, "$composer/ai_actions_row/ai_btns_left/ai_send_btn", w, hh) || click_scrolled(mut h, "$composer/ai_actions_col/ai_btns_row/ai_send_btn", w, hh)
+            h.redraw()
+            provide { OpenRouterIo.Fault(.Auth401) } {
+                provide { ToolBridge.Preview(.Ready) } {
+                    provide { VoiceIo.Fault(.AudioError) } {
+                        assert step_ai_with_effect(mut h.model, cfg)
+                    }
+                }
+            }
+            h.redraw()
+            assert h.settle(480)
+            assert h.model.ai_error.contains("401")
+            assert !h.model.ai_error.contains("sk-or-v1")
+            assert h.speak("$timeline/ai_turn_0/err_box/err_txt").contains("401")
+        }
+    }
+}
+
+test "live openrouter tts to stt round-trip when HERO_LIVE_VOICE_E2E is enabled" {
+    provide { std.sys.Host } {
+        if std.sys.Env.var("HERO_LIVE_VOICE_E2E") != .Some("1") {
+            return
+        }
+        let cfg = read_openrouter_config(openrouter_env_path(), read_openrouter_env_fallback())
+        assert std.text.trim(cfg.api_key).len() > 0
+        let .Ok((wav, tts_tr)) = synthesize_wav_bytes_with(cfg, "Create company Acme", false) else { assert false; return }
+        assert wav.len() > 44
+        let stt = transcribe_wav_bytes_with(cfg, wav.view_of(), false)
+        std.sys.Stdio.eprintln("TTS transcript: $tts_tr | STT transcript: ${stt.transcript} | err: ${stt.error}")
+        assert stt.ok
+        assert stt.transcript.lower().contains("acme")
     }
 }

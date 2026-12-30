@@ -1,0 +1,742 @@
+/// Typed effect bridge for Ask AI tool calls against local Blood OS services.
+namespace navigator
+
+pub const MAX_TOOL_HOPS: u64 = 5
+
+pub struct ToolCallInfo {
+    pub id: str
+    pub name: str
+    pub args_compact: str
+    pub ok: bool
+    pub status: str
+    pub summary: str
+    pub result_json: str
+}
+
+pub struct PendingConfirm {
+    pub tool_call_id: str
+    pub name: str
+    pub args_json: str
+    pub args_compact: str
+    pub messages_json: str
+    pub prior_tools: Vec<ToolCallInfo>
+}
+
+pub struct ToolOutcome {
+    pub ok: bool
+    pub status: str
+    pub summary: str
+    pub result_json: str
+}
+
+@derive(Copy, Eq)
+pub enum ToolScenario {
+    Ready
+    BusinessOffline
+    AllOffline
+}
+
+pub shareable service ToolBridge {
+    fn execute_tool(name: str, args_json: str) -> ToolOutcome
+}
+
+pub fn is_destructive_tool(name: str) -> bool {
+    let low = std.text.trim(name).lower()
+    low.contains("delete") || low.contains("remove") || low.contains("erase") || low.contains("destroy") || low.contains("drop")
+}
+
+pub fn compact_args_preview(args_json: str) -> str {
+    let clean = std.text.replace(std.text.replace(std.text.trim(args_json), "\n", " "), "\r", "")
+    if clean.len() == 0 || clean == "{}" {
+        return "{}"
+    }
+    truncate_text(clean, 96)
+}
+
+priv fn tool_def(mut w: std.json.Writer, name: str, desc: str, props: Vec<(str, str, str)>, required: Vec<str>) {
+    w.begin_object()
+    w.field_str("type", "function")
+    w.key("function")
+    w.begin_object()
+    w.field_str("name", name)
+    w.field_str("description", desc)
+    w.key("parameters")
+    w.begin_object()
+    w.field_str("type", "object")
+    w.key("properties")
+    w.begin_object()
+    for (pname, ptype, pdesc) in props {
+        w.key(pname)
+        w.begin_object()
+        w.field_str("type", ptype)
+        w.field_str("description", pdesc)
+        w.end_object()
+    }
+    w.end_object()
+    w.key("required")
+    w.begin_array()
+    for r in required {
+        w.str(r)
+    }
+    w.end_array()
+    w.end_object()
+    w.end_object()
+    w.end_object()
+}
+
+pub fn agent_tools_json() -> str {
+    let w = std.json.Writer.new()
+    w.begin_array()
+    tool_def(mut w, "business_company_list", "List companies in Blood Business CRM.", [], [])
+    tool_def(
+        mut w,
+        "business_company_create",
+        "Create a company in Blood Business CRM.",
+        [
+            ("name", "string", "Company name (required)."),
+            ("company_type", "string", "One of: prospect, customer, partner, investor, supplier, ours, portfolio, holding, fund, service_provider. Defaults to prospect."),
+            ("industry", "string", "Industry sector."),
+            ("country", "string", "Two-letter ISO country code."),
+            ("website", "string", "Company website URL."),
+            ("about", "string", "Short description."),
+        ],
+        ["name"],
+    )
+    tool_def(
+        mut w,
+        "business_company_delete",
+        "Delete a company by sid in Blood Business CRM (destructive; requires user confirmation).",
+        [("sid", "string", "Company sid to delete.")],
+        ["sid"],
+    )
+    tool_def(mut w, "business_campaign_list", "List marketing campaigns in Blood Business CRM.", [], [])
+    tool_def(
+        mut w,
+        "business_campaign_create",
+        "Create a marketing campaign in Blood Business CRM.",
+        [
+            ("name", "string", "Campaign name (required)."),
+            ("kind", "string", "One of: email, event, webinar, ads, social, referral, content, other. Defaults to email."),
+            ("status", "string", "One of: planned, active, completed, cancelled. Defaults to planned."),
+            ("description", "string", "Short description."),
+        ],
+        ["name"],
+    )
+    tool_def(
+        mut w,
+        "business_campaign_delete",
+        "Delete a campaign by sid in Blood Business CRM (destructive; requires user confirmation).",
+        [("sid", "string", "Campaign sid to delete.")],
+        ["sid"],
+    )
+    tool_def(mut w, "business_deal_list", "List deals in Blood Business pipeline.", [], [])
+    tool_def(mut w, "business_person_list", "List people in Blood Business CRM.", [], [])
+    tool_def(mut w, "planner_project_list", "List projects in Blood Planner.", [], [])
+    tool_def(mut w, "planner_task_list", "List personal tasks (todos) in Blood Planner.", [], [])
+    tool_def(
+        mut w,
+        "planner_task_create",
+        "Create a personal task (todo) in Blood Planner.",
+        [
+            ("title", "string", "Task title (required)."),
+            ("body", "string", "Task notes or description."),
+            ("priority", "string", "One of: low, normal, urgent. Defaults to normal."),
+        ],
+        ["title"],
+    )
+    tool_def(
+        mut w,
+        "planner_task_delete",
+        "Delete a personal task by sid in Blood Planner (destructive; requires user confirmation).",
+        [("sid", "string", "Task sid to delete.")],
+        ["sid"],
+    )
+    tool_def(mut w, "foundry_repo_list", "List repositories registered in Blood Foundry.", [], [])
+    tool_def(mut w, "chat_group_list", "List conversations and groups in Blood Communicator.", [], [])
+    tool_def(
+        mut w,
+        "office_open",
+        "Open Blood Office (hoffice), optionally opening an existing document path.",
+        [("file", "string", "Optional absolute path to a document file.")],
+        [],
+    )
+    w.end_array()
+    w.finish()
+}
+
+priv fn json_str_field(obj: std.json.Value, key: str) -> str {
+    if obj.get_view(key) is .Some(v) {
+        if v.as_str() is .Some(s) {
+            return std.text.trim(s)
+        }
+    }
+    ""
+}
+
+priv fn parse_args_object(args_json: str) -> std.Result<std.json.Value, str> {
+    let trimmed = std.text.trim(args_json)
+    if trimmed.len() == 0 {
+        let empty = std.json.Value.parse("{}") catch { _ => return .Err("Invalid empty JSON") }
+        return .Ok(move empty)
+    }
+    let v = std.json.Value.parse(trimmed) catch {
+        _ => return .Err("Tool arguments must be valid JSON.")
+    }
+    if !v.is_object() {
+        return .Err("Tool arguments must be a JSON object.")
+    }
+    .Ok(move v)
+}
+
+priv fn validate_company_type(raw: str) -> str {
+    let low = std.text.trim(raw).lower()
+    match low {
+        "ours" | "fund" | "holding" | "portfolio" | "prospect" | "partner" | "investor" | "customer" | "supplier" | "service_provider" => low
+        _ => "prospect"
+    }
+}
+
+priv fn validate_campaign_kind(raw: str) -> str {
+    let low = std.text.trim(raw).lower()
+    match low {
+        "email" | "event" | "webinar" | "ads" | "social" | "referral" | "content" | "other" => low
+        _ => "email"
+    }
+}
+
+priv fn validate_campaign_status(raw: str) -> str {
+    let low = std.text.trim(raw).lower()
+    match low {
+        "planned" | "active" | "completed" | "cancelled" => low
+        _ => "planned"
+    }
+}
+
+priv fn validate_todo_priority(raw: str) -> str {
+    let low = std.text.trim(raw).lower()
+    match low {
+        "low" | "normal" | "urgent" => low
+        _ => "normal"
+    }
+}
+
+priv fn service_friendly_name(service: str) -> str {
+    match service {
+        "blood_business" => "Blood Business"
+        "blood_planner" => "Blood Planner"
+        "blood_foundry" => "Blood Foundry"
+        "blood_communicator" => "Blood Communicator"
+        _ => service.clone()
+    }
+}
+
+priv fn path_exists_tool(path: str) -> bool needs { std.sys.Fs } {
+    std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+}
+
+priv fn rpc_error_outcome(service: str, why: str) -> ToolOutcome {
+    let label = service_friendly_name(service)
+    let low = why.lower()
+    let offline = low.contains("socket_absent")
+        || low.contains("not running")
+        || low.contains("did not answer")
+        || low.contains("does not answer")
+        || low.contains("notfound")
+        || low.contains("connectionrefused")
+        || low.contains("503")
+    if offline {
+        let msg = "Start $label first ($service is offline)."
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_str("error", msg)
+        w.end_object()
+        return ToolOutcome {
+            ok: false
+            status: "offline"
+            summary: msg
+            result_json: w.finish()
+        }
+    }
+    let msg = truncate_text(why, 180)
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("error", msg)
+    w.end_object()
+    ToolOutcome {
+        ok: false
+        status: "error"
+        summary: msg
+        result_json: w.finish()
+    }
+}
+
+priv struct LiveRpcTarget {
+    router_sock: str
+    sockets_root: str
+    service: str
+    domain: str
+    method: str
+    params_json: str
+}
+
+priv fn call_live_service(req: LiveRpcTarget) -> std.Result<std.json.Value, ToolOutcome> needs { std.sys.Fs, std.sys.Net } {
+    let svc_bin = std.path.join(req.sockets_root, "local/${req.service}/rpc_bin.sock")
+    let svc_rpc = std.path.join(req.sockets_root, "local/${req.service}/rpc.sock")
+    if !path_exists_tool(svc_bin) && !path_exists_tool(svc_rpc) {
+        return .Err(rpc_error_outcome(req.service, "socket_absent"))
+    }
+    if !path_exists_tool(req.router_sock) {
+        let label = service_friendly_name(req.service)
+        let msg = "Start hero_router first to reach $label."
+        let w = std.json.Writer.new()
+        w.begin_object()
+        w.field_str("error", msg)
+        w.end_object()
+        return .Err(ToolOutcome {
+            ok: false
+            status: "offline"
+            summary: msg
+            result_json: w.finish()
+        })
+    }
+    let raw = match router_client.call(req.router_sock, req.service, req.domain, req.method, req.params_json) {
+        .Ok(body) => body
+        .Err(why) => return .Err(rpc_error_outcome(req.service, why))
+    }
+    let parsed = std.json.Value.parse(raw) catch {
+        _ => return .Err(rpc_error_outcome(req.service, "Invalid JSON-RPC response from ${req.service}."))
+    }
+    if parsed.get_view("error") is .Some(err_obj) {
+        let emsg = json_str_field(err_obj, "message")
+        let why = if emsg.len() > 0 { emsg } else { "RPC error from ${req.service}" }
+        return .Err(rpc_error_outcome(req.service, why))
+    }
+    if parsed.get_view("result") is .Some(res_val) {
+        return .Ok(res_val.to_owned())
+    }
+    .Err(rpc_error_outcome(req.service, "Missing result from ${req.service}.${req.domain}.${req.method}"))
+}
+
+priv fn summarize_array_items(arr: std.json.Value, noun: str, name_key: str) -> ToolOutcome {
+    let count = if arr.is_array() { arr.len() } else { 0u64 }
+    let names: Vec<str> = []
+    if arr.is_array() {
+        let cap = std.num.min(count, 8u64)
+        for i in 0..cap {
+            if arr.at_view(i) is .Some(item) {
+                let n = json_str_field(item, name_key)
+                if n.len() > 0 {
+                    names.push(n)
+                } else {
+                    let sid = json_str_field(item, "sid")
+                    if sid.len() > 0 { names.push(sid) }
+                }
+            }
+        }
+    }
+    let preview = if count == 0 {
+        "0 $noun found."
+    } else if names.len() > 0 {
+        let joined = ""
+        for i in 0..names.len() {
+            if i > 0 { joined.push(", ") }
+            joined.push(names[i])
+        }
+        if count > names.len() {
+            "$count $noun: $joined, ..."
+        } else {
+            "$count $noun: $joined"
+        }
+    } else {
+        "$count $noun found."
+    }
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_u64("count", count)
+    w.key("items")
+    w.value(arr)
+    w.end_object()
+    ToolOutcome {
+        ok: true
+        status: "done"
+        summary: truncate_text(preview, 180)
+        result_json: truncate_text(w.finish(), 6000)
+    }
+}
+
+priv fn error_outcome(msg: str) -> ToolOutcome {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("error", msg)
+    w.end_object()
+    ToolOutcome {
+        ok: false
+        status: "error"
+        summary: truncate_text(msg, 180)
+        result_json: w.finish()
+    }
+}
+
+priv fn created_outcome(kind: str, name: str, sid: str) -> ToolOutcome {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_bool("ok", true)
+    w.field_str("kind", kind)
+    w.field_str("name", name)
+    w.field_str("sid", sid)
+    w.end_object()
+    ToolOutcome {
+        ok: true
+        status: "done"
+        summary: "Created $kind '$name' (sid $sid)"
+        result_json: w.finish()
+    }
+}
+
+priv fn deleted_outcome(kind: str, sid: str, deleted: bool) -> ToolOutcome {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_bool("ok", deleted)
+    w.field_str("kind", kind)
+    w.field_str("sid", sid)
+    w.end_object()
+    ToolOutcome {
+        ok: deleted
+        status: if deleted { "done" } else { "error" }
+        summary: if deleted { "Deleted $kind (sid $sid)" } else { "$kind '$sid' not found" }
+        result_json: w.finish()
+    }
+}
+
+pub struct LiveToolEnv {
+    pub router_sock: str
+    pub sockets_root: str
+    pub at: Places
+    pub dark: bool
+    pub accent_hex: str
+}
+
+pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> ToolOutcome needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+    let args = match parse_args_object(args_json) {
+        .Ok(v) => move v
+        .Err(why) => return error_outcome(why)
+    }
+    match name {
+        "business_company_list" => {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "company_list_full", params_json: "{}" }) {
+                .Ok(res) => summarize_array_items(res, "companies", "name")
+                .Err(out) => out
+            }
+        }
+        "business_company_create" => {
+            let cname = json_str_field(args, "name")
+            if cname.len() == 0 {
+                return error_outcome("Company name is required.")
+            }
+            let ctype = validate_company_type(json_str_field(args, "company_type"))
+            let industry = json_str_field(args, "industry")
+            let country = json_str_field(args, "country")
+            let website = json_str_field(args, "website")
+            let about = json_str_field(args, "about")
+            let pw = std.json.Writer.new()
+            pw.begin_object()
+            pw.key("data")
+            pw.begin_object()
+            pw.field_str("name", cname)
+            pw.key("types")
+            pw.begin_array()
+            pw.str(ctype)
+            pw.end_array()
+            if industry.len() > 0 { pw.field_str("industry", industry) }
+            if country.len() > 0 { pw.field_str("country", country) }
+            if website.len() > 0 { pw.field_str("website", website) }
+            if about.len() > 0 { pw.field_str("about", about) }
+            pw.end_object()
+            pw.end_object()
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "company_set", params_json: pw.finish() }) {
+                .Ok(res) => {
+                    let sid = res.as_str() ?? ""
+                    created_outcome("company", cname, sid)
+                }
+                .Err(out) => out
+            }
+        }
+        "business_company_delete" => {
+            let sid = json_str_field(args, "sid")
+            if sid.len() == 0 {
+                return error_outcome("Company sid is required.")
+            }
+            let pw = std.json.Writer.new()
+            pw.begin_object()
+            pw.field_str("sid", sid)
+            pw.end_object()
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "company_delete", params_json: pw.finish() }) {
+                .Ok(res) => deleted_outcome("company", sid, res.as_bool() ?? false)
+                .Err(out) => out
+            }
+        }
+        "business_campaign_list" => {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "campaign_list_full", params_json: "{}" }) {
+                .Ok(res) => summarize_array_items(res, "campaigns", "name")
+                .Err(out) => out
+            }
+        }
+        "business_campaign_create" => {
+            let cname = json_str_field(args, "name")
+            if cname.len() == 0 {
+                return error_outcome("Campaign name is required.")
+            }
+            let kind = validate_campaign_kind(json_str_field(args, "kind"))
+            let status = validate_campaign_status(json_str_field(args, "status"))
+            let desc = json_str_field(args, "description")
+            let pw = std.json.Writer.new()
+            pw.begin_object()
+            pw.key("data")
+            pw.begin_object()
+            pw.field_str("name", cname)
+            pw.field_str("kind", kind)
+            pw.field_str("status", status)
+            if desc.len() > 0 { pw.field_str("description", desc) }
+            pw.end_object()
+            pw.end_object()
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "campaign_set", params_json: pw.finish() }) {
+                .Ok(res) => {
+                    let sid = res.as_str() ?? ""
+                    created_outcome("campaign", cname, sid)
+                }
+                .Err(out) => out
+            }
+        }
+        "business_campaign_delete" => {
+            let sid = json_str_field(args, "sid")
+            if sid.len() == 0 {
+                return error_outcome("Campaign sid is required.")
+            }
+            let pw = std.json.Writer.new()
+            pw.begin_object()
+            pw.field_str("sid", sid)
+            pw.end_object()
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "campaign_delete", params_json: pw.finish() }) {
+                .Ok(res) => deleted_outcome("campaign", sid, res.as_bool() ?? false)
+                .Err(out) => out
+            }
+        }
+        "business_deal_list" => {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "deals", method: "deal_list_full", params_json: "{}" }) {
+                .Ok(res) => summarize_array_items(res, "deals", "name")
+                .Err(out) => out
+            }
+        }
+        "business_person_list" => {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "person_list_full", params_json: "{}" }) {
+                .Ok(res) => summarize_array_items(res, "people", "name")
+                .Err(out) => out
+            }
+        }
+        "planner_project_list" => {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_planner", domain: "project", method: "project_list_full", params_json: "{}" }) {
+                .Ok(res) => summarize_array_items(res, "projects", "name")
+                .Err(out) => out
+            }
+        }
+        "planner_task_list" => {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_planner", domain: "todo", method: "todo_list_full", params_json: "{}" }) {
+                .Ok(res) => summarize_array_items(res, "tasks", "title")
+                .Err(out) => out
+            }
+        }
+        "planner_task_create" => {
+            let title = json_str_field(args, "title")
+            if title.len() == 0 {
+                return error_outcome("Task title is required.")
+            }
+            let body = json_str_field(args, "body")
+            let prio = validate_todo_priority(json_str_field(args, "priority"))
+            let pw = std.json.Writer.new()
+            pw.begin_object()
+            pw.key("data")
+            pw.begin_object()
+            pw.field_str("title", title)
+            pw.field_str("body", body)
+            pw.field_bool("done", false)
+            pw.field_str("priority", prio)
+            pw.end_object()
+            pw.end_object()
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_planner", domain: "todo", method: "todo_set", params_json: pw.finish() }) {
+                .Ok(res) => {
+                    let sid = res.as_str() ?? ""
+                    created_outcome("task", title, sid)
+                }
+                .Err(out) => out
+            }
+        }
+        "planner_task_delete" => {
+            let sid = json_str_field(args, "sid")
+            if sid.len() == 0 {
+                return error_outcome("Task sid is required.")
+            }
+            let pw = std.json.Writer.new()
+            pw.begin_object()
+            pw.field_str("sid", sid)
+            pw.end_object()
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_planner", domain: "todo", method: "todo_delete", params_json: pw.finish() }) {
+                .Ok(res) => deleted_outcome("task", sid, res.as_bool() ?? false)
+                .Err(out) => out
+            }
+        }
+        "foundry_repo_list" => {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_foundry", domain: "server", method: "server_list_repositories", params_json: "{}" }) {
+                .Ok(res) => summarize_array_items(res, "repositories", "name")
+                .Err(out) => out
+            }
+        }
+        "chat_group_list" => {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_communicator", domain: "messages", method: "conversation_list_full", params_json: "{}" }) {
+                .Ok(res) => summarize_array_items(res, "conversations", "title")
+                .Err(out) => out
+            }
+        }
+        "office_open" => {
+            let file_raw = json_str_field(args, "file")
+            let file_opt: Option<str> = if file_raw.len() > 0 { .Some(file_raw) } else { .None }
+            let msg = launch_external("hoffice", file_opt, env.at, env.dark, env.accent_hex)
+            let ok = msg.starts_with("Launched ")
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_bool("ok", ok)
+            w.field_str("message", msg)
+            w.end_object()
+            ToolOutcome {
+                ok: ok
+                status: if ok { "done" } else { "error" }
+                summary: msg
+                result_json: w.finish()
+            }
+        }
+        _ => error_outcome("Unknown tool '$name'.")
+    }
+}
+
+priv fn preview_tool(scenario: ToolScenario, name: str, args_json: str) -> ToolOutcome {
+    if scenario == .AllOffline {
+        return rpc_error_outcome("blood_business", "socket_absent")
+    }
+    if scenario == .BusinessOffline && name.starts_with("business_") {
+        return rpc_error_outcome("blood_business", "socket_absent")
+    }
+    let args = match parse_args_object(args_json) {
+        .Ok(v) => move v
+        .Err(why) => return error_outcome(why)
+    }
+    match name {
+        "business_company_list" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "2 companies: Acme Corp, Threefold Ventures"
+            result_json: "{\"count\":2,\"items\":[{\"sid\":\"0001\",\"name\":\"Acme Corp\",\"types\":[\"prospect\"]},{\"sid\":\"0002\",\"name\":\"Threefold Ventures\",\"types\":[\"partner\"]}]}"
+        }
+        "business_company_create" => {
+            let cname = json_str_field(args, "name")
+            if cname.len() == 0 { return error_outcome("Company name is required.") }
+            created_outcome("company", cname, "0101")
+        }
+        "business_company_delete" => {
+            let sid = json_str_field(args, "sid")
+            if sid.len() == 0 { return error_outcome("Company sid is required.") }
+            deleted_outcome("company", sid, true)
+        }
+        "business_campaign_list" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "1 campaign: Q1 Launch"
+            result_json: "{\"count\":1,\"items\":[{\"sid\":\"0010\",\"name\":\"Q1 Launch\",\"kind\":\"email\",\"status\":\"planned\"}]}"
+        }
+        "business_campaign_create" => {
+            let cname = json_str_field(args, "name")
+            if cname.len() == 0 { return error_outcome("Campaign name is required.") }
+            created_outcome("campaign", cname, "0011")
+        }
+        "business_campaign_delete" => {
+            let sid = json_str_field(args, "sid")
+            if sid.len() == 0 { return error_outcome("Campaign sid is required.") }
+            deleted_outcome("campaign", sid, true)
+        }
+        "business_deal_list" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "1 deal: Acme Enterprise License"
+            result_json: "{\"count\":1,\"items\":[{\"sid\":\"0020\",\"name\":\"Acme Enterprise License\",\"stage\":\"proposal\"}]}"
+        }
+        "business_person_list" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "1 person: Ada Lovelace"
+            result_json: "{\"count\":1,\"items\":[{\"sid\":\"0030\",\"name\":\"Ada Lovelace\",\"email\":\"ada@example.invalid\"}]}"
+        }
+        "planner_project_list" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "2 projects: Blood OS Release, Q1 Roadmap"
+            result_json: "{\"count\":2,\"items\":[{\"sid\":\"p001\",\"name\":\"Blood OS Release\"},{\"sid\":\"p002\",\"name\":\"Q1 Roadmap\"}]}"
+        }
+        "planner_task_list" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "2 tasks: Wire ToolBridge, Test VoiceIo"
+            result_json: "{\"count\":2,\"items\":[{\"sid\":\"t001\",\"title\":\"Wire ToolBridge\",\"done\":false},{\"sid\":\"t002\",\"title\":\"Test VoiceIo\",\"done\":true}]}"
+        }
+        "planner_task_create" => {
+            let title = json_str_field(args, "title")
+            if title.len() == 0 { return error_outcome("Task title is required.") }
+            created_outcome("task", title, "t003")
+        }
+        "planner_task_delete" => {
+            let sid = json_str_field(args, "sid")
+            if sid.len() == 0 { return error_outcome("Task sid is required.") }
+            deleted_outcome("task", sid, true)
+        }
+        "foundry_repo_list" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "2 repositories: blood_navigator, blood_business"
+            result_json: "{\"count\":2,\"items\":[{\"name\":\"blood_navigator\"},{\"name\":\"blood_business\"}]}"
+        }
+        "chat_group_list" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "1 conversation: Core Engineering"
+            result_json: "{\"count\":1,\"items\":[{\"group_key\":\"grp_01\",\"title\":\"Core Engineering\"}]}"
+        }
+        "office_open" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "Launched hoffice (preview)"
+            result_json: "{\"ok\":true,\"message\":\"Launched hoffice (preview)\"}"
+        }
+        _ => error_outcome("Unknown tool '$name'.")
+    }
+}
+
+pub layer ToolBridge.Live(router_sock: str, sockets_root: str, at: Places, dark: bool, accent_hex: str): ToolBridge needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+    fn execute_tool(name: str, args_json: str) -> ToolOutcome {
+        execute_live_tool(name, args_json, move LiveToolEnv {
+            router_sock: router_sock.clone(),
+            sockets_root: sockets_root.clone(),
+            at: at.clone(),
+            dark: dark,
+            accent_hex: accent_hex.clone(),
+        })
+    }
+}
+
+pub layer ToolBridge.Preview(scenario: ToolScenario): ToolBridge {
+    fn execute_tool(name: str, args_json: str) -> ToolOutcome {
+        preview_tool(scenario, name, args_json)
+    }
+}
+
+pub layer ToolBridge.Fault(scenario: ToolScenario): ToolBridge {
+    fn execute_tool(name: str, args_json: str) -> ToolOutcome {
+        preview_tool(scenario, name, args_json)
+    }
+}
