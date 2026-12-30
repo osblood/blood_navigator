@@ -1,4 +1,4 @@
-/// The marketplace: the happs for this Navigator that the running programs of this Hero carry. A program has them
+/// The marketplace: the happs for this Navigator that the running programs of a Hero carry. A program has them
 /// in it, from `services/<name>/happs2/` of its repo, and hero_router hands them out. No checkout is needed.
 namespace navigator
 
@@ -60,9 +60,9 @@ priv fn told(why: str) -> str {
     if low.contains("method") && (low.contains("not found") || low.contains("unknown") || low.contains("no such")) { "The hero_router of this Hero is too old: it does not know happs2. Update it." } else { why.clone() }
 }
 
-/// Asks the router of this Hero for the happs of this Navigator.
-pub fn ask_offers(socket: str) -> std.Result<Vec<Offer>, str> needs { std.sys.Net } {
-    match router_client.call(socket, "hero_router", "services", "happ_list", "{\"req\":{\"hero\":\"\",\"kind\":\"happs2\"}}") { .Ok(body) => read_offers(body), .Err(why) => .Err(told(why)) }
+/// Asks the router of a Hero for the happs of this Navigator.
+pub fn ask_offers(door: router_client.Door) -> std.Result<Vec<Offer>, str> needs { std.sys.Net } {
+    match router_client.call(door, "hero_router", "services", "happ_list", "{\"req\":{\"hero\":\"\",\"kind\":\"happs2\"}}") { .Ok(body) => read_offers(body), .Err(why) => .Err(told(why)) }
 }
 
 /// The texts of the happ `name`, in `happs2/`, out of the packed files of a service. They have to be those of `hash`.
@@ -82,8 +82,8 @@ pub fn happ_texts(packed: Vec<u8>, hash: str, name: str) -> std.Result<Vec<happ.
 }
 
 /// Gets the happ `name` out of the program of a running service, through the router.
-pub fn ask_happ(socket: str, service: str, name: str) -> std.Result<happ.Folder, str> needs { std.sys.Net } {
-    let body = match router_client.call(socket, "hero_router", "services", "metadata_pack", "{\"req\":{\"hero\":\"\",\"service\":${std.json.encode(service)}}}") { .Ok(b) => b, .Err(why) => return .Err(why) }
+pub fn ask_happ(door: router_client.Door, service: str, name: str) -> std.Result<happ.Folder, str> needs { std.sys.Net } {
+    let body = match router_client.call(door, "hero_router", "services", "metadata_pack", "{\"req\":{\"hero\":\"\",\"service\":${std.json.encode(service)}}}") { .Ok(b) => b, .Err(why) => return .Err(why) }
     let got = std.json.decode<Packed>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave files that cannot be read") }
     if got.error is .Some(e) { return .Err(e.message.clone()) }
     let .Some(p) = got.result else { return .Err("$service carries nothing") }
@@ -116,7 +116,7 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
         v.row("head", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
             v.col("titles", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                 hero.heading(mut v, "title", "Marketplace", t, .H2)
-                hero.description(mut v, "line", if m.known { "${count(shown.len(), "happ")} in ${count(services.len(), "program")} that run on this Hero. Each comes out of the program itself." } else { "The happs in the programs that run on this Hero." }, t)
+                hero.description(mut v, "line", if m.known { "${count(shown.len(), "happ")} in ${count(services.len(), "program")} that run on ${if s.heroes.chosen == "local" { "this Hero" } else { "the Hero ${s.heroes.chosen}" }}. Each comes out of the program itself." } else { "The happs in the programs that run on this Hero." }, t)
             }
             hero.search_field(mut v, "find", "Find a happ or program", m.find, t, hero.Input { width: .Fixed(260.0) }) { move x => .MarketFind { text: move x } }
             hero.button(mut v, "again", "Refresh", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.RefreshCw), disabled: m.busy }, .MarketAsk)

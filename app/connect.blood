@@ -1,0 +1,332 @@
+/// Other Heroes. Which there are, how one lets us in with a link, and which one the happs talk to. hero_router keeps
+/// the list and does the work: an invitation is its admin invite, and to join is its `pairing_connect`. The secret of
+/// an invitation goes to the router of this Hero only, and never over the network.
+namespace navigator
+
+/// A Hero that our router knows by a name.
+@derive(Eq)
+pub struct Far { pub name: str, pub key: str = "", pub label: str = "", pub answers: bool = false, pub role: str = "", pub trouble: str = "" }
+
+@derive(std.Json)
+priv struct FarRow { priv sid: Option<str> = .None, priv name: str = "", priv pubkey: str = "", priv label: Option<str> = .None }
+@derive(std.Json)
+priv struct FarMine { priv role: str = "" }
+@derive(std.Json)
+priv struct FarState { priv reachable: bool = false, priv granted: Option<FarMine> = .None, priv error: Option<str> = .None }
+@derive(std.Json)
+priv struct FarView { priv remote: FarRow, priv state: Option<FarState> = .None }
+@derive(std.Json)
+priv struct FarList { priv result: Option<Vec<FarView>> = .None, priv error: Option<Why> = .None }
+@derive(std.Json)
+priv struct FarOne { priv result: Option<FarView> = .None, priv error: Option<Why> = .None }
+@derive(std.Json)
+priv struct Made { priv secret: str = "" }
+@derive(std.Json)
+priv struct MadeAnswer { priv result: Option<Made> = .None, priv error: Option<Why> = .None }
+
+/// How a Hero introduces itself to others.
+@derive(std.Json, Eq)
+pub struct Profile { pub name: Option<str> = .None, pub description: Option<str> = .None, pub location: Option<str> = .None }
+@derive(std.Json)
+priv struct Info { priv pubkey: str = "", priv profile: Profile = Profile {} }
+@derive(std.Json)
+priv struct InfoAnswer { priv result: Option<Info> = .None, priv error: Option<Why> = .None }
+@derive(std.Json)
+priv struct AnyAnswer { priv error: Option<Why> = .None }
+
+priv fn far_of(v: FarView) -> Far {
+    let f = Far { name: v.remote.name.clone(), key: v.remote.pubkey.clone(), label: (v.remote.label ?? "").clone() }
+    if v.state is .Some(s) {
+        f.answers = s.reachable
+        if s.granted is .Some(g) { f.role = g.role.clone() }
+        f.trouble = (s.error ?? "").clone()
+    }
+    f
+}
+
+/// The Heroes in an answer of `remote_view_list`, by what we may do there and by name. A key without a name cannot be called.
+pub fn read_fars(body: str) -> std.Result<Vec<Far>, str> {
+    let got = std.json.decode<FarList>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave a list of Heroes that cannot be read") }
+    if got.error is .Some(e) { return .Err(e.message.clone()) }
+    let out = [far_of(v) for v in got.result ?? [] if v.remote.name != ""]
+    out.sort_by() { a, b => std.text.cmp("${a.rank()} ${a.name}", "${b.rank()} ${b.name}") }
+    .Ok(out)
+}
+
+/// Those that we can do everything with come first.
+pub fn Far.rank(f: Far) -> u64 { if f.answers && f.role == "admin" { 0 } else if f.answers { 1 } else { 2 } }
+
+pub fn ask_fars(door: router_client.Door) -> std.Result<Vec<Far>, str> needs { std.sys.Net } {
+    match router_client.call(door, "hero_router", "remoting", "remote_view_list", "{}") { .Ok(b) => read_fars(b), .Err(why) => .Err(why) }
+}
+
+/// Fails when our router has no Hero by this name, and says which it has.
+pub fn known_hero(door: router_client.Door) -> std.Result<bool, str> needs { std.sys.Net } {
+    if door.is_local() { return .Ok(true) }
+    if !router_client.good_hero(door.hero) { return .Err("${door.hero} is not the name of a Hero: small letters, digits, - _ and .") }
+    let all = match ask_fars(router_client.Door { socket: door.socket.clone() }) { .Ok(x) => x, .Err(why) => return .Err(why) }
+    let names = "local"
+    for f in all { if f.name == door.hero { return .Ok(true) }; names = "$names, ${f.name}" }
+    .Err("no Hero is called ${door.hero} here. There are: $names. Add one with: hnav connect LINK")
+}
+
+/// What lets somebody in.
+@derive(Eq)
+pub struct Invitation { pub key: str, pub secret: str, pub name: str = "" }
+
+priv fn is_key(s: str) -> bool {
+    if s.len() != 64 { return false }
+    for b in std.bytes.of_str(s) { if !((b >= '0' && b <= '9') || (b >= 'a' && b <= 'f')) { return false } }
+    true
+}
+
+pub fn Invitation.link(i: Invitation) -> str { "hero://pair/v1/${i.key}/${i.secret}${if i.name == "" { "" } else { "?name=${i.name}" }}" }
+
+/// Reads a link, the line of `hero_router pairing`, or a key and a secret with a space between.
+pub fn read_invitation(text: str) -> std.Result<Invitation, str> {
+    let all = std.text.trim(text)
+    let query = ""
+    let parts: Vec<str> = []
+    if all.starts_with("hero://pair/v1/") {
+        let rest = all[15..all.len()].clone()
+        let cut = rest.find("?") ?? rest.len()
+        if cut < rest.len() { query = rest[cut + 1..rest.len()].clone() }
+        let front: str = rest[0..cut].clone()
+        parts = [p.clone() for p in front.split("/") if p != ""]
+    } else if all.starts_with("hero-pair:v1:") {
+        let tail: str = all[13..all.len()].clone()
+        parts = [p.clone() for p in tail.split(":")]
+    } else { parts = [p.clone() for p in all.split(" ") if p != ""] }
+    if parts.len() != 2 { return .Err("This is no invitation. It looks like hero://pair/v1/KEY/SECRET, or is a key and a secret.") }
+    let key = parts[0].lower()
+    if !is_key(key) { return .Err("The key in it is not whole: it has 64 characters, 0-9 and a-f.") }
+    let name = ""
+    for q in query.split("&") { if q.starts_with("name=") && router_client.good_hero(q[5..q.len()]) { name = q[5..q.len()].clone() } }
+    .Ok(Invitation { key, secret: parts[1].clone(), name })
+}
+
+pub fn ask_info(door: router_client.Door) -> std.Result<(str, Profile), str> needs { std.sys.Net } {
+    let body = match router_client.call(door, "hero_router", "remoting", "info_get", "{}") { .Ok(b) => b, .Err(why) => return .Err(why) }
+    let got = std.json.decode<InfoAnswer>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave an answer that cannot be read") }
+    if got.error is .Some(e) { return .Err(e.message.clone()) }
+    let .Some(i) = got.result else { return .Err("hero_router gave no answer") }
+    .Ok((i.pubkey.clone(), i.profile.clone()))
+}
+
+/// Says how this Hero introduces itself. What is empty is taken away.
+pub fn set_profile(door: router_client.Door, p: Profile) -> std.Result<bool, str> needs { std.sys.Net } {
+    plain(router_client.call(door, "hero_router", "remoting", "info_set", "{\"profile\":${std.json.encode(p)}}"))
+}
+
+priv fn plain(move got: std.Result<str, str>) -> std.Result<bool, str> {
+    let body = match move got { .Ok(b) => b, .Err(why) => return .Err(why) }
+    let a = std.json.decode<AnyAnswer>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave an answer that cannot be read") }
+    if a.error is .Some(e) { .Err(e.message.clone()) } else { .Ok(true) }
+}
+
+/// Makes an invitation to the Hero behind `door`: who uses it in time is a full admin there. `label`: a name for the
+/// invitation itself, that no other has. `name`: what the other side is advised to call this Hero.
+pub fn invite(door: router_client.Door, label: str, seconds: u64, uses: u64, name: str) -> std.Result<Invitation, str> needs { std.sys.Net } {
+    let key = match ask_info(door) { .Ok((k, _)) => k, .Err(why) => return .Err(why) }
+    let body = match router_client.call(door, "hero_router", "remoting", "admin_invite_new", "{\"req\":{\"name\":${std.json.encode(label)},\"ttl_secs\":$seconds,\"max_uses\":$uses,\"note\":\"made with hnav\"}}") { .Ok(b) => b, .Err(why) => return .Err(why) }
+    let got = std.json.decode<MadeAnswer>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave an answer that cannot be read") }
+    if got.error is .Some(e) { return .Err(e.message.clone()) }
+    let .Some(m) = got.result else { return .Err("hero_router gave no invitation") }
+    .Ok(Invitation { key, secret: m.secret.clone(), name: name.clone() })
+}
+
+/// Uses an invitation: our router becomes an admin over there, and knows that Hero by a name. `me`: who we say we are.
+pub fn join(door: router_client.Door, i: Invitation, me: str) -> std.Result<Far, str> needs { std.sys.Net } {
+    let ask = "{\"req\":{\"pubkey\":${std.json.encode(i.key)},\"name\":${std.json.encode(i.name)},\"secret\":${std.json.encode(i.secret)},\"device\":${std.json.encode(me)}}}"
+    let body = match router_client.call(door, "hero_router", "remoting", "pairing_connect", ask) { .Ok(b) => b, .Err(why) => return .Err(why) }
+    let got = std.json.decode<FarOne>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave an answer that cannot be read") }
+    if got.error is .Some(e) { return .Err(e.message.clone()) }
+    if got.result is .Some(v) { .Ok(far_of(v)) } else { .Err("hero_router gave no answer") }
+}
+
+/// Takes a Hero off our list. With it goes what that Hero may do here.
+pub fn forget(door: router_client.Door, name: str) -> std.Result<bool, str> needs { std.sys.Net } {
+    let body = match router_client.call(door, "hero_router", "remoting", "remote_view_list", "{}") { .Ok(b) => b, .Err(why) => return .Err(why) }
+    let got = std.json.decode<FarList>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave a list of Heroes that cannot be read") }
+    for v in got.result ?? [] {
+        if v.remote.name == name && v.remote.sid is .Some(sid) { return plain(router_client.call(door, "hero_router", "remoting", "remote_router_delete", "{\"sid\":${std.json.encode(sid)}}")) }
+    }
+    .Err("no Hero is called $name here")
+}
+
+/// `30m`, `2h`, `7d` in seconds. The router takes a minute to 30 days.
+pub fn seconds_of(text: str) -> Option<u64> {
+    if text.len() < 2 { return .None }
+    let n: Option<u64> = try std.text.parse_u64(text[0..text.len() - 1])
+    let one: u64 = match text[text.len() - 1..text.len()] { "s" => 1, "m" => 60, "h" => 3600, "d" => 86400, _ => return .None }
+    let .Some(n) = n else { return .None }
+    if n == 0 || n > 2592000 { return .None }
+    let all = n * one
+    if all < 60 || all > 2592000 { .None } else { .Some(all) }
+}
+
+/// The name of this computer in small letters, as a name for a Hero.
+priv fn computer() -> str needs { std.sys.Process } {
+    let cmd = std.sys.command("hostname")
+    let raw = try { std.text.from_utf8_lossy(std.sys.Process.run(cmd)?.stdout) } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => "" }
+    let first = std.text.trim(raw).lower()
+    let cut = first.find(".") ?? first.len()
+    let name = first[0..cut].clone()
+    if router_client.good_hero(name) && name != "local" { name } else { "hero" }
+}
+
+/// What this Hero is called when nobody gave it a name: the computer, and the account when that is not root.
+pub fn own_name() -> str needs { std.sys.Env, std.sys.Process } {
+    let user = (std.sys.Env.var("USER") ?? "").lower()
+    let c = computer()
+    let both = "$c-$user"
+    if user == "" || user == "root" || !router_client.good_hero(both) { c } else { both }
+}
+
+/// Who we say we are when we join: the profile of this Hero, else the account and the computer.
+pub fn who_we_are(door: router_client.Door) -> str needs { std.sys.Env, std.sys.Net, std.sys.Process } {
+    if ask_info(door) is .Ok((_, p)) {
+        let said = ""
+        for w in [p.name ?? "", p.description ?? "", p.location ?? ""] { if std.text.trim(w) != "" { said = "$said${if said == "" { "" } else { ", " }}${std.text.trim(w)}" } }
+        if said != "" { return said }
+    }
+    "${std.sys.Env.var("USER") ?? "somebody"} on ${computer()}"
+}
+
+/// Where the Hero that was chosen in the window is kept.
+pub fn chosen_path() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? "."}/.config/hero-blood/hero" }
+
+pub fn load_chosen(path: str) -> str needs { std.sys.Fs } {
+    let raw = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => "" }
+    let name = std.text.trim(raw)
+    if router_client.good_hero(name) { name } else { "local" }
+}
+
+pub fn save_chosen(path: str, name: str) -> bool needs { std.sys.Fs } {
+    let cut = path.rfind("/") ?? 0
+    try { std.sys.Fs.make_dir_all(path[0..cut].clone())?; std.sys.Fs.write_atomic(path, std.bytes.of_str("$name\n"))?; true } catch { std.sys.IoError { .. } => false }
+}
+
+priv const CONNECT_HELP: str = """
+hnav connect init              let somebody in: prints a link, the key and the secret
+      --for 1h                 how long it works: 1m to 30d (1h)
+      --uses 1                 how many can use it (1)
+      --name NAME              what they will call this Hero
+hnav connect LINK              use a link: you become a full admin of that Hero
+hnav connect KEY SECRET        the same, with the key and the secret apart
+hnav connect KEY               the same, and it asks for the secret
+      --name NAME              what you call that Hero
+      --as "TEXT"              who you say you are
+hnav connect list              the Heroes you can reach
+hnav connect forget NAME       take one off your list
+hnav connect me ["NAME"]       how this Hero introduces itself
+      --about "TEXT"  --place "TEXT"
+hnav connect links             a click on such a link opens hnav (Linux)
+
+hnav --hero NAME               the Navigator with the happs of that Hero
+hnav NAME:SERVICE/HAPP         one happ of it
+"""
+
+priv fn trouble(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln("hnav: $why"); 1 }
+
+/// One line that is typed, or that comes out of a pipe.
+priv fn typed(question: str) -> str needs { std.sys.Stdio } {
+    let _ = std.sys.Stdio.write_err_bytes(std.bytes.of_str(question)) catch { std.sys.IoError { .. } => () }
+    let all = std.bytes.Bytes.new()
+    while all.len() < 4096 {
+        let n = std.sys.Stdio.read_in_max(mut all, 1024) catch { std.sys.IoError { .. } => 0 }
+        if n == 0 || std.text.from_utf8_lossy(all.view_of()).contains("\n") { break }
+    }
+    std.text.trim(std.text.from_utf8_lossy(all.view_of()))
+}
+
+/// The words of `args` that are no option and no value of one.
+priv fn words_of(args: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i].starts_with("--") { i += 2; continue }
+        out.push(args[i].clone())
+        i += 1
+    }
+    out
+}
+
+/// `hnav connect ...`. `.None`: the command line asks for something else.
+pub fn connect_from_args(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+    if args.len() == 0 || args[0] != "connect" { return .None }
+    let words = words_of(args[1..args.len()])
+    let door = router_client.door_to(after(args, "--hero") ?? "local")
+    let called = after(args, "--name") ?? ""
+    if called != "" && (!router_client.good_hero(called) || called == "local") { return .Some(trouble("--name: small letters, digits, - _ and ., and not local")) }
+    if words.is_empty() || words[0] == "help" { say_line(CONNECT_HELP); return .Some(0) }
+    match words[0] {
+        "init" | "secretinit" | "new" => {
+            let .Some(secs) = seconds_of(after(args, "--for") ?? "1h") else { return .Some(trouble("--for: 1m to 30d, such as 30m, 2h or 7d")) }
+            let uses: Option<u64> = try std.text.parse_u64(after(args, "--uses") ?? "1")
+            let n = uses ?? 0
+            if n == 0 || n > 1000 { return .Some(trouble("--uses: a number from 1")) }
+            let name = if called != "" { called } else if door.is_local() { own_name() } else { door.hero.clone() }
+            match invite(door, "hnav-${millis()}", secs, n, name) {
+                .Err(why) => .Some(trouble(why)),
+                .Ok(i) => {
+                    say_line("link    ${i.link()}\nkey     ${i.key}\nsecret  ${i.secret}\n\nOn the other computer:  hnav connect '${i.link()}'\n\nWho has this is a full admin of ${if door.is_local() { "this Hero" } else { door.hero }}. It works for ${after(args, "--for") ?? "1h"}, ${if n == 1 { "once" } else { "$n times" }}. It is shown only now.")
+                    .Some(0)
+                },
+            }
+        }
+        "list" => match ask_fars(door) {
+            .Err(why) => .Some(trouble(why)),
+            .Ok(all) => {
+                say_line("local  this Hero")
+                for f in all { say_line("${f.name}  ${if !f.answers { "does not answer" } else if f.role == "admin" { "full admin" } else if f.role == "peer" { "some rights" } else { "no rights" }}  ${f.key}") }
+                .Some(0)
+            },
+        }
+        "forget" => {
+            if words.len() != 2 { return .Some(trouble("hnav connect forget NAME")) }
+            match forget(door, words[1]) { .Ok(_) => { say_line("${words[1]} is off the list. Your access over there stays until they take it away."); .Some(0) }, .Err(why) => .Some(trouble(why)) }
+        }
+        "me" => {
+            let p = match ask_info(door) { .Ok((_, x)) => x, .Err(why) => return .Some(trouble(why)) }
+            let new = p.clone()
+            if words.len() > 1 { new.name = .Some(words[1].clone()) }
+            if after(args, "--about") is .Some(x) { new.description = .Some(x) }
+            if after(args, "--place") is .Some(x) { new.location = .Some(x) }
+            if new != p { if set_profile(door, new) is .Err(why) { return .Some(trouble(why)) } }
+            say_line("name   ${new.name ?? "-"}\nabout  ${new.description ?? "-"}\nplace  ${new.location ?? "-"}")
+            .Some(0)
+        }
+        "links" => .Some(take_links())
+        _ => {
+            let text = words[0].clone()
+            if words.len() > 1 { text = "$text ${words[1]}" }
+            else if is_key(text.lower()) { text = "$text ${typed("Secret: ")}" }
+            let i = match read_invitation(text) { .Ok(x) => x, .Err(why) => return .Some(trouble(why)) }
+            if called != "" { i.name = called }
+            let me = after(args, "--as") ?? who_we_are(door)
+            match join(door, i, me) {
+                .Err(why) => .Some(trouble(why)),
+                .Ok(f) => {
+                    say_line("${f.name}: ${if f.role == "admin" { "you are a full admin" } else { "connected" }}. It knows you as: $me\n\nhnav --hero ${f.name}")
+                    .Some(0)
+                },
+            }
+        }
+    }
+}
+
+/// Makes hnav the program that opens `hero://` links, for this account.
+priv fn take_links() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
+    if std.os.target() is .MacOs { return trouble("on a Mac, paste the link: hnav connect 'LINK'") }
+    let at = places()
+    let dir = "${at.home}/.local/share/applications"
+    let text = "[Desktop Entry]\nType=Application\nName=Blood Navigator\nExec=${at.own} %u\nNoDisplay=true\nMimeType=x-scheme-handler/hero;\n"
+    try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/hnav-link.desktop", std.bytes.of_str(text))? } catch { std.sys.IoError { path, kind } => return trouble("cannot write $path: $kind") }
+    let cmd = std.sys.command("xdg-mime")
+    for a in ["default", "hnav-link.desktop", "x-scheme-handler/hero"] { cmd.args.push(a.clone()) }
+    try { let _ = std.sys.Process.run(cmd)?; say_line("Links that begin with hero:// open hnav now"); 0 } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => trouble("xdg-mime did not take it: is xdg-utils installed?") }
+}
+
+/// The link on the command line, when a click on one started us.
+pub fn clicked_link(args: [str]) -> str { for a in args { if a.starts_with("hero://pair/") { return a.clone() } }; "" }

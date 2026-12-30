@@ -12,6 +12,7 @@ pub enum Screen {
     System
     Settings
     Market
+    Heroes
     Happ
 }
 
@@ -41,6 +42,7 @@ pub enum OverlayKind {
 }
 
 pub enum Msg {
+    HeroEvent { event: HeroMsg }
     Navigate { screen: Screen }
     SelectStudioTab { nav: hero.Navigation }
     ToggleTheme
@@ -184,6 +186,7 @@ pub struct Model {
     /// Programs and happs that were asked for: the window starts them, for `on` may not.
     pub launches: Vec<Launch>
     pub market: Market
+    pub heroes: Heroes
 
     pub router: router_client.RouterSnapshot
     pub rpc_service: str
@@ -305,6 +308,7 @@ pub fn screen_title(screen: Screen) -> str {
         .System => "System Explorer"
         .Settings => "Settings"
         .Market => "Marketplace"
+        .Heroes => "Heroes"
         .Happ => "Happ"
     }
 }
@@ -503,8 +507,9 @@ pub fn build_command_items() -> Vec<hero.Item> {
         hero.Item { key: "app_deploy", label: "Load Deploy App", detail: "Open Deploy Checklist .hflow in Playground", icon: .Some(.Rocket) }
         hero.Item { key: "go_files", label: "Open Files", detail: "Browse files and launch Blood Office or Markdown", icon: .Some(.Folder) }
         hero.Item { key: "go_markdown", label: "Open Markdown Studio", detail: "Split-pane Markdown editor and live preview", icon: .Some(.FileText) }
-        hero.Item { key: "go_market", label: "Open Marketplace", detail: "The happs in the programs that run on this Hero", icon: .Some(.Package) }
+        hero.Item { key: "go_market", label: "Open Marketplace", detail: "The happs in the programs of the chosen Hero", icon: .Some(.Package) }
         hero.Item { key: "go_ask_ai", label: "Open Ask Hero", detail: "Ask AI assistant with Blood OS tools and Voice", icon: .Some(.Bot), hint: "A" }
+        hero.Item { key: "go_heroes", label: "Open Heroes", detail: "Choose a Hero, join another one, let somebody in", icon: .Some(.Globe) }
     ]
 }
 
@@ -642,6 +647,7 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         last_launch: ""
         launches: []
         market: Market {}
+        heroes: Heroes {}
 
         router: router.clone()
         rpc_service: rpc_service
@@ -1051,6 +1057,7 @@ pub fn execute_command(mut s: Model, index: u64, mut cmds: ui.Cmds<Msg>) {
         11 => s.screen = .Markdown
         12 => s.screen = .Market
         13 => s.screen = .AskAi
+        14 => s.screen = .Heroes
         _ => ()
     }
 }

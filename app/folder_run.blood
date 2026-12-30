@@ -57,17 +57,17 @@ priv struct RunAnswer { priv result: Option<RunNow> = .None, priv error: Option<
 
 pub fn is_over(state: str) -> bool { !(state == "queued" || state == "running" || state == "cancelling") }
 
-priv fn ask_run(socket: str, method: str, params: str) -> std.Result<RunNow, str> needs { std.sys.Net } {
-    let body = match router_client.call(socket, "hero_reflex", "run", method, params) { .Ok(b) => b, .Err(why) => return .Err(why) }
+priv fn ask_run(door: router_client.Door, method: str, params: str) -> std.Result<RunNow, str> needs { std.sys.Net } {
+    let body = match router_client.call(door, "hero_reflex", "run", method, params) { .Ok(b) => b, .Err(why) => return .Err(why) }
     let got = std.json.decode<RunAnswer>(body) catch { std.json.Bad { .. } => return .Err("hero_reflex gave an answer that cannot be read") }
     if got.error is .Some(e) { return .Err(e.message.clone()) }
     if got.result is .Some(r) { .Ok(r.clone()) } else { .Err("hero_reflex gave no answer") }
 }
 
 /// Checks a text on hero_reflex. `keep`: with a plan, that can be started.
-priv fn check_text(socket: str, b: Bundle, root: str, keep: bool) -> std.Result<(Checked, Vec<Fault>), str> needs { std.sys.Net } {
+priv fn check_text(door: router_client.Door, b: Bundle, root: str, keep: bool) -> std.Result<(Checked, Vec<Fault>), str> needs { std.sys.Net } {
     let params = "{\"req\":{\"format\":\"hflow\",\"content\":${std.json.encode(b.text)},\"save\":false,\"store\":$keep}}"
-    let body = match router_client.call(socket, "hero_reflex", "check", "check_document", params) { .Ok(x) => x, .Err(why) => return .Err(why) }
+    let body = match router_client.call(door, "hero_reflex", "check", "check_document", params) { .Ok(x) => x, .Err(why) => return .Err(why) }
     let got = std.json.decode<CheckedAnswer>(body) catch { std.json.Bad { .. } => return .Err("hero_reflex gave an answer that cannot be read") }
     if got.error is .Some(e) { return .Err(e.message.clone()) }
     let .Some(c) = got.result else { return .Err("hero_reflex gave no answer") }
@@ -144,12 +144,12 @@ priv fn sent_inputs(ins: [Input], given: [Given], file: str) -> (str, Vec<Fault>
 priv fn has_errors(all: [Fault]) -> bool { for f in all { if f.severity == "error" { return true } }; false }
 
 /// Checks one flow, without a trace of it.
-priv fn look_at_flow(socket: str, root: str, path: str) -> std.Result<Looked, str> needs { std.sys.Fs, std.sys.Net } {
+priv fn look_at_flow(door: router_client.Door, root: str, path: str) -> std.Result<Looked, str> needs { std.sys.Fs, std.sys.Net } {
     let text = text_at("$root/$path")
     let b = bundle("$root/$path", text, parts_for(look_inside(root), path))
     let ins = inputs_of(text)
     let faults = fill_in(root, path, mut ins)
-    let (c, more) = match check_text(socket, b, root, false) { .Ok(x) => x, .Err(why) => return .Err(why) }
+    let (c, more) = match check_text(door, b, root, false) { .Ok(x) => x, .Err(why) => return .Err(why) }
     let good = c.valid && !has_errors(faults)
     for f in more { faults.push(f.clone()) }
     let helpers: Vec<str> = []
@@ -158,7 +158,7 @@ priv fn look_at_flow(socket: str, root: str, path: str) -> std.Result<Looked, st
 }
 
 /// Starts one flow as it is on disk now.
-priv fn start_flow(socket: str, root: str, path: str, given: [Given]) -> std.Result<Started, str> needs { std.sys.Fs, std.sys.Net } {
+priv fn start_flow(door: router_client.Door, root: str, path: str, given: [Given]) -> std.Result<Started, str> needs { std.sys.Fs, std.sys.Net } {
     let text = text_at("$root/$path")
     if text == "" { return .Err("$path cannot be read") }
     let ins = inputs_of(text)
@@ -167,10 +167,10 @@ priv fn start_flow(socket: str, root: str, path: str, given: [Given]) -> std.Res
     for w in wrong { faults.push(w.clone()) }
     if has_errors(faults) { return .Ok(Started { run: "", faults }) }
     let b = bundle("$root/$path", text, parts_for(look_inside(root), path))
-    let (c, more) = match check_text(socket, b, root, true) { .Ok(x) => x, .Err(why) => return .Err(why) }
+    let (c, more) = match check_text(door, b, root, true) { .Ok(x) => x, .Err(why) => return .Err(why) }
     if !c.valid || c.plan_sid == "" { return .Ok(Started { run: "", faults: more }) }
     let params = "{\"req\":{\"plan_sid\":${std.json.encode(c.plan_sid)},\"inputs\":${std.json.encode(inputs)},\"label\":${std.json.encode("hnav $path")}}}"
-    match ask_run(socket, "run_start", params) { .Ok(r) => .Ok(Started { run: r.sid.clone(), faults: [] }), .Err(why) => .Err(why) }
+    match ask_run(door, "run_start", params) { .Ok(r) => .Ok(Started { run: r.sid.clone(), faults: [] }), .Err(why) => .Err(why) }
 }
 
 pub fn Going.note(mut g: Going, move r: Ran) {
@@ -184,7 +184,7 @@ priv fn first_error(faults: [Fault]) -> str { for f in faults { if f.severity ==
 pub fn goes_on(nr: i64, broken: bool) -> bool { !broken || nr >= TIDY_FROM }
 
 /// Runs the numbered flows of one folder, each after the one before. It comes back when all is done.
-priv fn run_series(socket: str, root: str, shelf: str, given: [Given], going: std.sync.Mutex<Going>) -> std.Result<bool, str> needs { std.sys.Fs, std.sys.Net } {
+priv fn run_series(door: router_client.Door, root: str, shelf: str, given: [Given], going: std.sync.Mutex<Going>) -> std.Result<bool, str> needs { std.sys.Fs, std.sys.Net } {
     let mine: Vec<Item> = []
     for s in look_inside(root).shelves { if s.path == shelf { mine = [i.clone() for i in s.items if i.kind == "flow" && !i.helper && i.nr >= 0] } }
     if mine.is_empty() { return .Err("There are no numbered flows in $shelf") }
@@ -202,7 +202,7 @@ priv fn run_series(socket: str, root: str, shelf: str, given: [Given], going: st
     for i in mine {
         let stopped = going.with { mut g => g.stop }
         if !goes_on(i.nr, broken || stopped) { going.with { mut g => g.note(Ran { path: i.path.clone(), state: "skipped", why: if stopped { "stopped" } else { "a flow before it failed" } }) }; continue }
-        let r = match start_flow(socket, root, i.path, given) {
+        let r = match start_flow(door, root, i.path, given) {
             .Ok(s) => if s.run == "" { Ran { path: i.path.clone(), state: "refused", why: first_error(s.faults) } } else { Ran { path: i.path.clone(), run: s.run.clone(), state: "running" } }
             .Err(why) => Ran { path: i.path.clone(), state: "refused", why }
         }
@@ -210,7 +210,7 @@ priv fn run_series(socket: str, root: str, shelf: str, given: [Given], going: st
         let lost: u64 = 0
         while !is_over(r.state) {
             // Short, so that a window that shuts does not wait for a long flow.
-            match ask_run(socket, "run_wait", "{\"req\":{\"run_sid\":${std.json.encode(r.run)},\"timeout_ms\":1500}}") {
+            match ask_run(door, "run_wait", "{\"req\":{\"run_sid\":${std.json.encode(r.run)},\"timeout_ms\":1500}}") {
                 .Ok(now) => { lost = 0; r.state = now.status.clone(); r.why = why_of(now) }
                 .Err(why) => { lost += 1; if lost > 5 { r.state = "unknown"; r.why = why } }
             }
@@ -231,11 +231,11 @@ priv fn why_of(r: RunNow) -> str {
 }
 
 /// How all runs of this window are now.
-priv fn progress(socket: str, going: std.sync.Mutex<Going>) -> Progress needs { std.sys.Net } {
+priv fn progress(door: router_client.Door, going: std.sync.Mutex<Going>) -> Progress needs { std.sys.Net } {
     let (series, ran) = going.with { mut g => (g.series.clone(), g.ran.clone()) }
     for r in ran {
         if r.run == "" || is_over(r.state) { continue }
-        if ask_run(socket, "run_get", "{\"sid\":${std.json.encode(r.run)}}") is .Ok(now) {
+        if ask_run(door, "run_get", "{\"sid\":${std.json.encode(r.run)}}") is .Ok(now) {
             going.with { mut g => for i in 0..g.ran.len() { if g.ran[i].run == r.run && !is_over(g.ran[i].state) { g.ran[i].state = now.status.clone(); g.ran[i].why = why_of(now) } } }
         }
     }
@@ -246,21 +246,21 @@ priv fn progress(socket: str, going: std.sync.Mutex<Going>) -> Progress needs { 
 pub fn is_inside(path: str) -> bool { !path.starts_with("/") && !path.split("/").contains("..") }
 
 /// Answers a call of the screen, in the form of a service.
-pub fn folder_answer(socket: str, root: str, method: str, params: str, going: std.sync.Mutex<Going>) -> std.Result<str, str> needs { std.sys.Fs, std.sys.Net } {
+pub fn folder_answer(door: router_client.Door, root: str, method: str, params: str, going: std.sync.Mutex<Going>) -> std.Result<str, str> needs { std.sys.Fs, std.sys.Net } {
     let a = std.json.decode<Asked>(params) catch { std.json.Bad { .. } => return .Err("the question cannot be read") }
     if !is_inside(a.path) { return .Err("${a.path} is not in this folder") }
     let told: std.Result<str, str> = match method {
         "list" => .Ok(std.json.encode(look_inside(root)))
-        "look" => match look_at_flow(socket, root, a.path) { .Ok(x) => .Ok(std.json.encode(x)), .Err(why) => .Err(why) }
-        "progress" => .Ok(std.json.encode(progress(socket, going)))
-        "run" => match start_flow(socket, root, a.path, a.values) {
+        "look" => match look_at_flow(door, root, a.path) { .Ok(x) => .Ok(std.json.encode(x)), .Err(why) => .Err(why) }
+        "progress" => .Ok(std.json.encode(progress(door, going)))
+        "run" => match start_flow(door, root, a.path, a.values) {
             .Ok(s) => {
                 going.with { mut g => g.note(if s.run == "" { Ran { path: a.path.clone(), state: "refused", why: first_error(s.faults) } } else { Ran { path: a.path.clone(), run: s.run.clone(), state: "running" } }) }
                 .Ok(std.json.encode(s))
             }
             .Err(why) => .Err(why)
         }
-        "run_all" => match run_series(socket, root, a.path, a.values, going) { .Ok(good) => .Ok(if good { "true" } else { "false" }), .Err(why) => .Err(why) }
+        "run_all" => match run_series(door, root, a.path, a.values, going) { .Ok(good) => .Ok(if good { "true" } else { "false" }), .Err(why) => .Err(why) }
         "stop" => {
             // Of a series nothing new starts, but what tidies up.
             let on = going.with { mut g =>
@@ -268,7 +268,7 @@ pub fn folder_answer(socket: str, root: str, method: str, params: str, going: st
                 [r.run.clone() for r in g.ran if r.run != "" && !is_over(r.state) && (a.run == "" || r.run == a.run)]
             }
             let trouble = ""
-            for run in on { if ask_run(socket, "run_cancel", "{\"run_sid\":${std.json.encode(run)}}") is .Err(why) { trouble = why.clone() } }
+            for run in on { if ask_run(door, "run_cancel", "{\"run_sid\":${std.json.encode(run)}}") is .Err(why) { trouble = why.clone() } }
             if trouble == "" { .Ok("true") } else { .Err(trouble) }
         }
         _ => .Err("there is no $method")
@@ -279,7 +279,7 @@ pub fn folder_answer(socket: str, root: str, method: str, params: str, going: st
 // ---- without a window ----
 
 /// `hnav --check FOLDER` for a folder with more than one happ: every happ, flow and screen in it. Gives how many are wrong.
-pub fn check_folder(socket: str, root: str) -> u64 needs { std.sys.Fs, std.sys.Net, std.sys.Stdio } {
+pub fn check_folder(door: router_client.Door, root: str) -> u64 needs { std.sys.Fs, std.sys.Net, std.sys.Stdio } {
     let all = look_inside(root)
     let bad: u64 = 0
     if all.count() == 0 { say_line("$root: no happ, flow or screen in it"); return 1 }
@@ -290,7 +290,7 @@ pub fn check_folder(socket: str, root: str) -> u64 needs { std.sys.Fs, std.sys.N
             match hflow_ui.parse(text_at(at)) { .Ok(_) => say_line("ok: $at"), .Err(e) => { say_line("$at:${e.line} ${e.message}"); bad += 1 } }
             continue
         }
-        match look_at_flow(socket, root, i.path) {
+        match look_at_flow(door, root, i.path) {
             .Ok(x) => {
                 for f in x.faults { say_line("${if f.file.starts_with("/") { "" } else { "$root/" }}${f.file}:${f.line} ${f.severity}: ${f.text}") }
                 if x.good { say_line("ok: $at") } else { bad += 1 }

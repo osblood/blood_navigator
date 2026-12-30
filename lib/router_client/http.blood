@@ -1,8 +1,30 @@
-/// Calls to the services of this Hero through hero_router: JSON-RPC and server-sent events over its socket.
+/// Calls to the services of this Hero and of others through hero_router: JSON-RPC and server-sent events over its socket.
 namespace router_client
 
 /// The socket on which the router answers.
 pub fn router_socket() -> str needs { std.sys.Env } { "${default_sockets_root()}/local/hero_router/rpc.sock" }
+
+/// The way to one Hero: the socket of the router here, and the name that this router knows the Hero by.
+@derive(Eq)
+pub struct Door {
+    pub socket: str
+    /// "local" is the Hero of this account.
+    pub hero: str = "local"
+}
+
+pub fn door_to(hero: str) -> Door needs { std.sys.Env } { Door { socket: router_socket(), hero: if hero == "" { "local" } else { hero.clone() } } }
+
+pub fn Door.is_local(d: Door) -> bool { d.hero == "local" }
+
+/// ` of <Hero>`, for what is said about a service of another Hero.
+priv fn Door.whose(d: Door) -> str { if d.is_local() { "" } else { " of ${d.hero}" } }
+
+/// A name as hero_router takes it. It becomes a part of an address, so nothing else may be in it.
+pub fn good_hero(name: str) -> bool {
+    if name == "" || name.len() > 64 || name.starts_with(".") { return false }
+    for b in std.bytes.of_str(name) { if !(b == '_' || b == '-' || b == '.' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z')) { return false } }
+    true
+}
 
 priv fn connect(path: str) -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } { provide { std.sys.Unix.Live } { std.sys.Unix.connect(path)? } }
 
@@ -89,41 +111,41 @@ priv fn body(fd: std.os.Fd, h: Head, mut rx: std.bytes.Bytes) -> str needs { std
 }
 
 /// One JSON-RPC call. The answer is its body, or why there is none.
-pub fn call(socket: str, service: str, domain: str, method: str, params: str) -> std.Result<str, str> needs { std.sys.Net } {
+pub fn call(door: Door, service: str, domain: str, method: str, params: str) -> std.Result<str, str> needs { std.sys.Net } {
     // No service answers this one itself: the router has the description of every domain.
     let known = method == "rpc.discover"
     let ask = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$method\",\"params\":$params}"
-    let sent = if known { "GET /local/$service/api/$domain/openrpc.json HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n" } else { "POST /local/$service/api/$domain/rpc HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ${ask.len()}\r\n\r\n$ask" }
+    let sent = if known { "GET /${door.hero}/$service/api/$domain/openrpc.json HTTP/1.1\r\nHost: local\r\nConnection: close\r\n\r\n" } else { "POST /${door.hero}/$service/api/$domain/rpc HTTP/1.1\r\nHost: local\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: ${ask.len()}\r\n\r\n$ask" }
     try {
-        let fd = connect(socket)?
+        let fd = connect(door.socket)?
         defer std.sys.Net.close_quiet(move fd)
         std.sys.Net.send(fd, std.bytes.of_str(sent))?
         let rx = std.bytes.Bytes.new()
         let h = head(fd, mut rx)?
         let text = body(fd, h, mut rx)?
         if known && h.status == 200 { return .Ok("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":$text}") }
-        if h.status == 200 || text.starts_with("{") { .Ok(text) } else if h.status == 0 { .Err("$service did not answer") } else { .Err("$service answered ${h.status}${if text == "" { "" } else { ": $text" }}") }
-    } catch { std.sys.IoError { kind, .. } => .Err("$service does not answer: $kind") }
+        if h.status == 200 || text.starts_with("{") { .Ok(text) } else if h.status == 0 { .Err("$service${door.whose()} did not answer") } else { .Err("$service${door.whose()} answered ${h.status}${if text == "" { "" } else { ": $text" }}") }
+    } catch { std.sys.IoError { kind, .. } => .Err("$service${door.whose()} does not answer: $kind") }
 }
 
 /// What a stream brings.
 pub enum Heard { Open, Event { name: str, data: str }, Over { why: str } }
 
 /// Follows the events of a domain until it ends or `go_on` says no, which is asked at least each quarter of a second.
-pub fn follow(socket: str, service: str, domain: str, query: str, tell: |Heard| -> (), go_on: || -> bool) needs { std.sys.Net, std.sys.Poll } {
-    let sent = "GET /local/$service/api/$domain/events${if query == "" { "" } else { "?$query" }} HTTP/1.1\r\nHost: local\r\nAccept: text/event-stream\r\n\r\n"
+pub fn follow(door: Door, service: str, domain: str, query: str, tell: |Heard| -> (), go_on: || -> bool) needs { std.sys.Net, std.sys.Poll } {
+    let sent = "GET /${door.hero}/$service/api/$domain/events${if query == "" { "" } else { "?$query" }} HTTP/1.1\r\nHost: local\r\nAccept: text/event-stream\r\n\r\n"
     let why = try {
-        let fd = connect(socket)?
+        let fd = connect(door.socket)?
         defer std.sys.Net.close_quiet(move fd)
         std.sys.Net.send(fd, std.bytes.of_str(sent))?
         let rx = std.bytes.Bytes.new()
         let h = head(fd, mut rx)?
-        if h.status != 200 { "$domain answered ${h.status}: ${body(fd, h, mut rx)?}" } else {
+        if h.status != 200 { "$domain${door.whose()} answered ${h.status}: ${body(fd, h, mut rx)?}" } else {
             tell(.Open)
             events(fd, h, mut rx, tell, go_on)?
             ""
         }
-    } catch { std.sys.IoError { kind, .. } => "the stream of $domain broke: $kind" }
+    } catch { std.sys.IoError { kind, .. } => "the stream of $domain${door.whose()} broke: $kind" }
     tell(.Over { why })
 }
 

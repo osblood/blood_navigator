@@ -299,7 +299,7 @@ priv fn call_live_service(req: LiveRpcTarget) -> std.Result<std.json.Value, Tool
             result_json: w.finish()
         })
     }
-    let raw = match router_client.call(req.router_sock, req.service, req.domain, req.method, req.params_json) {
+    let raw = match router_client.call(router_client.Door { socket: req.router_sock.clone() }, req.service, req.domain, req.method, req.params_json) {
         .Ok(body) => body
         .Err(why) => return .Err(rpc_error_outcome(req.service, why))
     }

@@ -1,0 +1,163 @@
+/// The page Heroes: which Hero the happs talk to, how to join another one, and how to let somebody in. The bar on top
+/// of every window says which Hero it is.
+namespace navigator
+
+pub struct Heroes {
+    pub all: Vec<Far> = []
+    pub known: bool = false
+    pub trouble: str = ""
+    /// Whose happs are listed and opened. "local" is this Hero.
+    pub chosen: str = "local"
+    pub save: bool = false
+    pub link: str = ""
+    pub name: str = ""
+    /// Who we say we are when we join.
+    pub me: str = ""
+    pub busy: bool = false
+    /// What went wrong with joining or letting in.
+    pub bad: str = ""
+    /// The link that was just made.
+    pub made: str = ""
+    pub copy: bool = false
+    /// What the window has to ask the router.
+    pub asks: Vec<HeroAsk> = []
+}
+
+pub enum HeroAsk { List, Join { invitation: Invitation, me: str }, Invite }
+
+pub enum HeroAnswer { List(std.Result<Vec<Far>, str>), Me { text: str }, Joined(std.Result<Far, str>), Invited(std.Result<Invitation, str>) }
+
+pub enum HeroMsg { Pick { name: str }, Link { text: str }, Name { text: str }, Me { text: str }, Join, Invite, Copy, Again }
+
+/// Asks the router beside the window.
+pub fn answer_hero(door: router_client.Door, ask: HeroAsk, name: str, label: str) -> HeroAnswer needs { std.sys.Net } {
+    match ask {
+        .List => .List(ask_fars(door))
+        .Join { invitation, me } => .Joined(join(door, invitation, me))
+        .Invite => .Invited(invite(door, label, 3600, 1, name))
+    }
+}
+
+/// True when another Hero was chosen: the list of happs is that of the old one then.
+pub fn Heroes.on(mut h: Heroes, m: HeroMsg) -> bool {
+    match m {
+        .Pick { name } => { if h.chosen != name { h.chosen = name.clone(); h.save = true; return true } }
+        .Link { text } => {
+            h.link = text.clone()
+            h.bad = ""
+            // The link can say what that Hero is called.
+            if h.name == "" && read_invitation(text) is .Ok(i) { h.name = i.name }
+        }
+        .Name { text } => h.name = text.lower()
+        .Me { text } => h.me = text.clone()
+        .Join => {
+            match read_invitation(h.link) {
+                .Err(why) => h.bad = why
+                .Ok(i) => {
+                    i.name = std.text.trim(h.name)
+                    if i.name != "" && (!router_client.good_hero(i.name) || i.name == "local") { h.bad = "The name can have small letters, digits, - _ and ., and cannot be local." }
+                    else { h.bad = ""; h.busy = true; h.asks.push(.Join { invitation: i, me: std.text.trim(h.me) }) }
+                }
+            }
+        }
+        .Invite => { h.bad = ""; h.busy = true; h.asks.push(.Invite) }
+        .Copy => h.copy = true
+        .Again => h.asks.push(.List)
+    }
+    false
+}
+
+/// True when another Hero was chosen by it: one that was joined just now.
+pub fn Heroes.heard(mut h: Heroes, a: HeroAnswer) -> bool {
+    match a {
+        .List(got) => match got { .Ok(all) => { h.all = all.clone(); h.known = true; h.trouble = "" }, .Err(why) => h.trouble = why.clone() }
+        .Me { text } => if h.me == "" { h.me = text.clone() }
+        .Joined(got) => {
+            h.busy = false
+            match got {
+                .Err(why) => h.bad = why.clone()
+                .Ok(f) => { h.link = ""; h.name = ""; h.asks.push(.List); return h.on(.Pick { name: f.name.clone() }) }
+            }
+        }
+        .Invited(got) => { h.busy = false; match got { .Err(why) => h.bad = why.clone(), .Ok(i) => h.made = i.link() } }
+    }
+    false
+}
+
+/// The screens that work with the chosen Hero. All others are about this computer.
+pub fn hero_of(s: Model) -> str { match s.screen { .Desktop | .Market | .Heroes => s.heroes.chosen.clone(), _ => "local" } }
+
+/// The strip on top of the window of a happ.
+pub fn hero_bar<Msg: std.Storable>(hero_name: str, t: hero.theme.Theme, mut v: ui.View<Msg>) {
+    let far = hero_name != "local"
+    hero.surface(mut v, "hero_bar", t, if far { .Secondary } else { .Default }, ui.Box { w: .Fill, h: .Fixed(30.0), justify: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+        v.row("row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            hero.hero_icon(mut v, "icon", if far { .Globe } else { .Server }, 14.0, if far { t.accent } else { t.muted }, "")
+            if far { hero.chip(mut v, "name", "Hero $hero_name", t, hero.Chip { color: .Accent, size: .Sm }) }
+            else { hero.description(mut v, "name", "This Hero (local)", t) }
+        }
+    }
+}
+
+priv fn rights(f: Far) -> (str, hero.core.Color) {
+    if !f.answers { ("No answer", .Danger) } else if f.role == "admin" { ("Full admin", .Success) } else if f.role == "peer" { ("Some rights", .Warning) } else { ("No rights", .Warning) }
+}
+
+pub fn draw_heroes(s: Model, mut v: ui.View<Msg>) {
+    let (t, h) = (s.theme.clone(), s.heroes.clone())
+    v.col("heroes", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+            v.col("titles", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                hero.heading(mut v, "title", "Heroes", t, .H2)
+                hero.description(mut v, "line", "The Marketplace shows and opens the happs of the Hero that you choose here.", t)
+            }
+            hero.button(mut v, "again", "Refresh", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.RefreshCw) }, .HeroEvent { event: .Again })
+        }
+        if h.trouble != "" { hero.alert(mut v, "trouble", t, hero.Alert { title: "hero_router did not give the list", description: h.trouble.clone(), color: .Warning }, .None) }
+        if h.bad != "" { hero.alert(mut v, "bad", t, hero.Alert { title: "That did not work", description: h.bad.clone(), color: .Danger }, .None) }
+        hero.columns(mut v, "all", hero.Columns { min_width: 280.0, gap: 14.0, most: 3 }) { mut v =>
+            hero_card(mut v, t, Far { name: "local", label: "This Hero", answers: true, role: "admin" }, h.chosen)
+            for f in h.all { if f.rank() == 0 || f.name == h.chosen { hero_card(mut v, t, f, h.chosen) } }
+        }
+        hero.columns(mut v, "more", hero.Columns { min_width: 380.0, gap: 14.0, most: 2 }) { mut v =>
+            hero.card(mut v, "join", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
+                hero.card_title(mut v, "Join another Hero", t)
+                hero.card_description(mut v, "Paste the link that you were given. You become a full admin there.", t)
+                hero.input(mut v, "link", "hero://pair/v1/…", h.link, t, hero.Input { secondary: true, icon: .Some(.Link) }) { move x => .HeroEvent { event: .Link { text: move x } } }
+                hero.input(mut v, "name", "What you call it, such as berlin", h.name, t, hero.Input { secondary: true, icon: .Some(.Server) }) { move x => .HeroEvent { event: .Name { text: move x } } }
+                hero.input(mut v, "me", "Who you are, for the people there", h.me, t, hero.Input { secondary: true, icon: .Some(.User) }) { move x => .HeroEvent { event: .Me { text: move x } } }
+                v.row("foot", ui.Box { w: .Fill, justify: .End }) { mut v => hero.button(mut v, "go", "Join", t, hero.Button { size: .Sm, pending: h.busy, disabled: h.busy || std.text.trim(h.link) == "" }, .HeroEvent { event: .Join }) }
+            }
+            hero.card(mut v, "let_in", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
+                hero.card_title(mut v, "Let somebody in here", t)
+                hero.card_description(mut v, "Makes a link that works once, for an hour. Who uses it is a full admin of this Hero: give it only to somebody you trust.", t)
+                if h.made != "" { hero.text(mut v, "made", h.made, t, hero.Text { width: .Fill }) }
+                v.row("foot", ui.Box { w: .Fill, justify: .End, gap: 10.0 }) { mut v =>
+                    if h.made != "" { hero.button(mut v, "copy", "Copy link", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Copy) }, .HeroEvent { event: .Copy }) }
+                    hero.button(mut v, "make", if h.made == "" { "Make a link" } else { "Make another" }, t, hero.Button { variant: if h.made == "" { .Primary } else { .Secondary }, size: .Sm, pending: h.busy, disabled: h.busy }, .HeroEvent { event: .Invite })
+                }
+            }
+        }
+        let others = [f.clone() for f in h.all if f.rank() != 0 && f.name != h.chosen]
+        if !others.is_empty() {
+            hero.heading(mut v, "others_title", "Heroes where you are no admin", t, .H4)
+            hero.columns(mut v, "others", hero.Columns { min_width: 280.0, gap: 14.0, most: 3 }) { mut v => for f in others { hero_card(mut v, t, f, h.chosen) } }
+        }
+    }
+}
+
+priv fn hero_card(mut v: ui.View<Msg>, t: hero.theme.Theme, f: Far, chosen: str) {
+    let mine = f.name == chosen
+    hero.card(mut v, "hero_${f.name}", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            hero.hero_icon(mut v, "icon", if f.name == "local" { .Server } else { .Globe }, 20.0, if mine { t.accent } else { t.muted }, "")
+            v.col("title", ui.Box { w: .Fill }) { mut v => hero.card_title(mut v, f.name, t) }
+            if f.name != "local" { let (word, color) = rights(f); hero.chip(mut v, "rights", word, t, hero.Chip { color, size: .Sm }) }
+        }
+        hero.card_description(mut v, if f.label != "" { f.label } else if f.key != "" { "Key ${f.key[0..std.num.min(12, f.key.len())]}…" } else { "" }, t)
+        v.row("foot", ui.Box { w: .Fill, justify: .End }) { mut v =>
+            if mine { hero.chip(mut v, "now", "In use", t, hero.Chip { color: .Accent, size: .Sm }) }
+            else { hero.button(mut v, "use", "Use ${f.name}", t, hero.Button { variant: .Secondary, size: .Sm, disabled: f.name != "local" && !f.answers }, .HeroEvent { event: .Pick { name: f.name.clone() } }) }
+        }
+    }
+}

@@ -1,0 +1,87 @@
+namespace navigator
+
+priv const KEY: str = "a9edcc34f88230af7c0644f92ccfa8f3d609246aa4454bc1ab50840ee7694316"
+priv const FARS: str = """
+{"id":1,"result":[
+ {"remote":{"sid":"1","pubkey":"bb","name":"zeta"},"admin":false,"state":{"pubkey":"bb","reachable":false,"error":"gone","rtt_ms":0}},
+ {"remote":{"sid":"","pubkey":"cc","name":""},"admin":false},
+ {"remote":{"sid":"2","pubkey":"aa","name":"berlin","label":"Berlin"},"admin":false,"state":{"pubkey":"aa","reachable":true,"rtt_ms":3,"granted":{"role":"admin","rules":[],"services":[]}}}]}
+"""
+
+test "an invitation is read as a link, as the line of hero_router and as two words" {
+    let .Ok(a) = read_invitation(" hero://pair/v1/$KEY/ABCD-EFGH?name=berlin&x=1 ") else { assert false; return }
+    assert a.key == KEY && a.secret == "ABCD-EFGH" && a.name == "berlin" && a.link() == "hero://pair/v1/$KEY/ABCD-EFGH?name=berlin"
+    let .Ok(b) = read_invitation("hero-pair:v1:$KEY:ABCD") else { assert false; return }
+    assert b.key == KEY && b.secret == "ABCD" && b.name == ""
+    let .Ok(c) = read_invitation("$KEY  ABCD") else { assert false; return }
+    assert c.link() == "hero://pair/v1/$KEY/ABCD"
+}
+
+test "what is no invitation is refused, and a name that is none is left out" {
+    for x in ["", KEY, "hero://pair/v1/$KEY", "hero://pair/v1/a9ed/ABCD", "https://x/y", "$KEY a b"] { assert read_invitation(x) is .Err(_) }
+    let .Ok(a) = read_invitation("hero://pair/v1/$KEY/AB?name=../x") else { assert false; return }
+    assert a.name == ""
+}
+
+test "the Heroes of the router are read, by name, without keys that have none" {
+    let .Ok(all) = read_fars(FARS) else { assert false; return }
+    assert all.len() == 2 && all[0].name == "berlin" && all[0].role == "admin" && all[0].answers
+    assert all[1].name == "zeta" && !all[1].answers && all[1].trouble == "gone"
+    assert read_fars("{\"error\":{\"message\":\"no\"}}") is .Err(_)
+}
+
+test "a happ of another Hero is named with a colon" {
+    let .Some((h, rest)) = split_hero("berlin:hero_proc/proc") else { assert false; return }
+    assert h == "berlin" && rest == "hero_proc/proc"
+    for x in ["hero_proc/proc", "C:x", "/a:b/c", "../x:hero_proc/proc", "Berlin:hero_proc/proc"] { assert split_hero(x) is .None }
+}
+
+test "how long an invitation works" {
+    assert seconds_of("1h") == .Some(3600) && seconds_of("30d") == .Some(2592000) && seconds_of("90s") == .Some(90)
+    for x in ["", "h", "5", "59s", "31d", "0h", "-1h", "99999999999999999d"] { assert seconds_of(x) == .None }
+}
+
+priv fn page() -> hero.scene.Harness<Model, Msg> {
+    let m = Model.new(true, true, router_client.standalone_snapshot("test"))
+    m.screen = .Heroes
+    let _ = m.heroes.heard(.List(read_fars(FARS)))
+    let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 1400.0, true)
+    h.redraw()
+    move h
+}
+
+test "another Hero is chosen, and the list of happs of the old one goes" {
+    let h = page()
+    h.model.market.known = true
+    let at = "root/shell/workspace/stage_scroll/heroes/all"
+    assert h.click("$at/hero_berlin/foot/use")
+    assert h.model.heroes.chosen == "berlin" && h.model.heroes.save && !h.model.market.known && h.model.market.wanted
+    assert hero_of(h.model) == "berlin"
+    h.model.screen = .Files
+    assert hero_of(h.model) == "local"
+    h.model.screen = .Heroes
+    h.redraw()
+    // One that does not answer cannot be chosen.
+    let _ = h.click("root/shell/workspace/stage_scroll/heroes/others/hero_zeta/foot/use")
+    assert h.model.heroes.chosen == "berlin"
+    assert h.click("$at/hero_local/foot/use") && h.model.heroes.chosen == "local"
+}
+
+test "a link fills in the name, and nothing is joined before the button" {
+    let h = page()
+    let _ = h.model.heroes.on(.Link { text: "hero://pair/v1/$KEY/ABCD?name=ghent" })
+    assert h.model.heroes.name == "ghent" && h.model.heroes.asks.is_empty()
+    h.redraw()
+    assert h.click("root/shell/workspace/stage_scroll/heroes/more/join/foot/go")
+    assert h.model.heroes.busy && h.model.heroes.asks.len() == 1
+    // Who joined a Hero wants to use it.
+    assert h.model.heroes.heard(.Joined(.Ok(Far { name: "ghent", role: "admin", answers: true })))
+    assert h.model.heroes.chosen == "ghent" && h.model.heroes.link == "" && !h.model.heroes.busy
+}
+
+test "a bad link says what is wrong" {
+    let h = page()
+    let _ = h.model.heroes.on(.Link { text: "nonsense" })
+    let _ = h.model.heroes.on(.Join)
+    assert h.model.heroes.bad.contains("no invitation") && !h.model.heroes.busy
+}

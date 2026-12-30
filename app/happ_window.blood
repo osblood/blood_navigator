@@ -45,8 +45,8 @@ pub fn resolve_open_other(address: str, offers_res: std.Result<Vec<Offer>, str>)
 }
 
 /// Opens the happ with this id in a window of its own: `hero.files/?file=a`, `hero.router/ai_models`.
-priv fn open_other(address: str, socket: str, at: Places, dark: bool, accent_hex: str) -> str needs { std.sys.Net, std.sys.Process } {
-    match resolve_open_other(address, ask_offers(socket)) {
+priv fn open_other(address: str, door: router_client.Door, at: Places, dark: bool, accent_hex: str) -> str needs { std.sys.Net, std.sys.Process } {
+    match resolve_open_other(address, ask_offers(door)) {
         .Happ { from, page } => launch_happ(from, at, dark, page, accent_hex)
         .OpenRouterAi => launch_navigator_ai(at, dark, accent_hex)
         .Failed { message } => message
@@ -64,11 +64,25 @@ pub fn of_program(name: str) -> Option<(str, str)> {
     .Some((parts[0].clone(), parts[1].clone()))
 }
 
+/// `berlin:hero_proc/proc` is `hero_proc/proc` of the Hero berlin.
+pub fn split_hero(name: str) -> Option<(str, str)> {
+    let cut = name.find(":") catch { std.NotFound { .. } => return .None }
+    let (h, rest) = (name[0..cut].clone(), name[cut + 1..name.len()].clone())
+    if router_client.good_hero(h) && of_program(rest) is .Some(_) { .Some((h, rest)) } else { .None }
+}
+
+/// The happ, and above it whose services it talks to.
+priv fn with_bar(door: router_client.Door, a: happ.App, mut v: ui.View<happ.Msg>) {
+    v.col("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        hero_bar(door.hero, a.theme, mut v)
+        v.col("happ", ui.Box { w: .Fill, h: .Fill }) { mut v => happ.draw(a, mut v) }
+    }
+}
+
 /// Opens the window, and returns when it closes. `root`: the folder whose things are listed, "" for a happ.
-pub fn run_happ(dir: str, root: str, address: str, dark: bool, accent: hero.core.PickerColor, watch: std.sys.SignalWatcher) -> u8
+pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dark: bool, accent: hero.core.PickerColor, watch: std.sys.SignalWatcher) -> u8
     needs { ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
-    let socket = router_client.router_socket()
     let folder = if root != "" { folder_screen(root) } else if is_happ(dir) {
         happ.open_folder(dir) catch {
             std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("hnav: cannot read $path: $kind"); return 1 }
@@ -76,7 +90,7 @@ pub fn run_happ(dir: str, root: str, address: str, dark: bool, accent: hero.core
         }
     } else {
         let .Some((service, name)) = of_program(dir) else { std.sys.Stdio.eprintln("hnav: $dir is no folder with a happ, and not <service>/<happ>"); return 1 }
-        match ask_happ(socket, service, name) { .Ok(f) => f, .Err(why) => { std.sys.Stdio.eprintln("hnav: $why"); return 1 } }
+        match ask_happ(door, service, name) { .Ok(f) => f, .Err(why) => { std.sys.Stdio.eprintln("hnav: $why"); return 1 } }
     }
     for x in folder.prog.problems { std.sys.Stdio.eprintln("${x.file}:${x.line}: ${x.text}") }
     let title = folder.about.title.clone()
@@ -86,6 +100,7 @@ pub fn run_happ(dir: str, root: str, address: str, dark: bool, accent: hero.core
     app.rt.offset = ahead_of_utc()
     app.rt.service = if root == "" { carrier(dir) } else { "" }
     let at = places()
+    at.hero = door.hero.clone()
     let jobs = std.sync.Channel.unbounded<Job>()
     let follows = std.sync.Channel.unbounded<Job>()
     let news = std.sync.Channel.unbounded<Came>()
@@ -95,10 +110,10 @@ pub fn run_happ(dir: str, root: str, address: str, dark: bool, accent: hero.core
     let code: u8 = 0
     scope {
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
-        for _ in 0..CALLERS { tasks.push_linear(fork { work(socket, root, going, jobs, news) }) }
-        for _ in 0..FOLLOWERS { tasks.push_linear(fork { listen(socket, follows, news, left) }) }
+        for _ in 0..CALLERS { tasks.push_linear(fork { work(door, root, going, jobs, news) }) }
+        for _ in 0..FOLLOWERS { tasks.push_linear(fork { listen(door, follows, news, left) }) }
         code = ui_debug.run_with(
-            title, 1240.0, 820.0, if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, watch, mut app, { a, mut v => happ.draw(a, mut v) },
+            if door.is_local() { title } else { "$title — ${door.hero}" }, 1240.0, 820.0, if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, watch, mut app, { a, mut v => with_bar(door, a, mut v) },
             { mut a, move msg, move cmds => { a.on(move msg, mut cmds); cmds } },
             { mut a =>
                 let heard = false
@@ -109,7 +124,7 @@ pub fn run_happ(dir: str, root: str, address: str, dark: bool, accent: hero.core
                     if w is .Launch { address } && root != "" && address.starts_with("here/") { a.rt.notify(launch_path(root, address[5..address.len()].clone(), at, a.rt.dark), "info") }
                     else if w is .Launch { address } {
                         let accent_hex = hero.core.PickerColor.from_linear(a.theme.accent).to_hex()
-                        a.rt.notify(open_other(address, socket, at, a.rt.dark, accent_hex), "info")
+                        a.rt.notify(open_other(address, door, at, a.rt.dark, accent_hex), "info")
                     }
                     else if !send(w, jobs, follows, left) { machine(w, home, mut a) }
                 }
@@ -199,18 +214,18 @@ priv fn shell(script: str, arg: str) -> bool needs { std.sys.Process } {
     try { let _ = std.sys.Process.run(cmd)?; true } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => false }
 }
 
-priv fn work(socket: str, root: str, going: std.sync.Mutex<Going>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<Came>) needs { std.sys.Fs, std.sys.Net } {
+priv fn work(door: router_client.Door, root: str, going: std.sync.Mutex<Going>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<Came>) needs { std.sys.Fs, std.sys.Net } {
     while (try jobs.recv()) is .Ok(j) {
         // Only the screen of a folder may ask for what is on disk.
-        let body = if root != "" && j.service == "here" { folder_answer(socket, root, j.method, j.params, going) } else { router_client.call(socket, j.service, j.domain, j.method, j.params) }
+        let body = if root != "" && j.service == "here" { folder_answer(door, root, j.method, j.params, going) } else { router_client.call(door, j.service, j.domain, j.method, j.params) }
         let _ = news.send(.Reply { id: j.id, body })
     }
 }
 
-priv fn listen(socket: str, follows: std.sync.Channel<Job>, news: std.sync.Channel<Came>, left: std.sync.Mutex<Vec<u64>>) needs { std.sys.Net, std.sys.Poll } {
+priv fn listen(door: router_client.Door, follows: std.sync.Channel<Job>, news: std.sync.Channel<Came>, left: std.sync.Mutex<Vec<u64>>) needs { std.sys.Net, std.sys.Poll } {
     while (try follows.recv()) is .Ok(j) {
         let id = j.id
-        router_client.follow(socket, j.service, j.domain, j.params, { h =>
+        router_client.follow(door, j.service, j.domain, j.params, { h =>
             let _ = news.send(match h { .Open => .Open { id }, .Event { name, data } => .Event { id, name: name.clone(), data: data.clone() }, .Over { why } => .Over { id, why: why.clone() } })
         }, { => left.with { mut l => !l.contains(id) && !l.contains(0) } })
     }
@@ -253,7 +268,7 @@ priv fn bare_path(args: [str]) -> Option<str> {
     while i < args.len() {
         let a = args[i]
         if a == "--light" || a == "--dark" { i += 1; continue }
-        if a == "--page" || a == "--debug" || a == "--reading" || a == "--accent" { i += 2; continue }
+        if a == "--page" || a == "--hero" || a == "--debug" || a == "--reading" || a == "--accent" { i += 2; continue }
         // With any other option it is not for these windows.
         if a.starts_with("-") { return .None }
         return .Some(a.clone())
@@ -267,18 +282,24 @@ pub fn happ_from_args(args: [str]) -> Option<u8> needs { ui.WindowHost, std.sys.
     let .Some(dir) = (if named is .Some(_) { named } else { bare_path(args) }) else { return .None }
     let page = after(args, "--page") ?? ""
     let root = ""
+    let hero_name = after(args, "--hero") ?? "local"
+    // `berlin:hero_proc/proc`: that happ of the Hero berlin.
+    let far = split_hero(dir)
+    if far is .Some((h, rest)) { hero_name = h.clone(); dir = rest.clone() }
     match target_of(whole_path(dir)) {
         .Happ { dir: d } => dir = d.clone()
         .PassedOver => { std.sys.Stdio.eprintln("$dir: a name that starts with . or _ is passed over. Rename it to run it."); return .Some(1) }
         .Folder { root: r, picked } => { root = r.clone(); if page == "" && picked != "" { page = "main?picked=${quoted(picked)}" } }
         // `SERVICE/HAPP` only after `--app`: anything else can be a book.
-        .Other => if named is .None || path_exists(dir) || is_dir(dir) || of_program(dir) is .None { return .None }
+        .Other => if (named is .None && far is .None) || path_exists(dir) || is_dir(dir) || of_program(dir) is .None { return .None }
     }
+    let door = router_client.door_to(hero_name)
+    if known_hero(door) is .Err(why) { std.sys.Stdio.eprintln("hnav: $why"); return .Some(1) }
     let saved = load_theme_settings(theme_env_path())
     let (dark, accent) = resolve_startup_theme(args, saved)
     // Before the first task: one that was made earlier is ended by a signal, and all with it.
     let watch = rpcbin.stop_signals() catch { e => { std.sys.Stdio.eprintln("signals: ${e.kind}"); return .Some(1) } }
-    let code = run_happ(dir, root, page, dark, accent, watch)
+    let code = run_happ(door, dir, root, page, dark, accent, watch)
     std.sys.Signals.close(move watch) ?? ()
     .Some(code)
 }
@@ -307,7 +328,7 @@ pub fn check_from_args(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys.F
     if at >= args.len() { return .None }
     if at + 1 == args.len() { std.sys.Stdio.eprintln("hnav --check FOLDER...: the folder of a happ, or one with happs, flows or screens in it"); return .Some(2) }
     let bad: u64 = 0
-    for dir in args[at + 1..args.len()] { bad += if is_happ(dir) { check_happ(dir) } else { check_folder(router_client.router_socket(), whole_path(dir)) } }
+    for dir in args[at + 1..args.len()] { bad += if is_happ(dir) { check_happ(dir) } else { check_folder(router_client.door_to("local"), whole_path(dir)) } }
     .Some(if bad > 0 { 1 } else { 0 })
 }
 

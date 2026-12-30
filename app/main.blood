@@ -103,12 +103,13 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
 
         v.spacer("brand_sp", .Hug, .Fixed(10.0))
 
-        let nav_keys = ["nav_desktop", "nav_ask_ai", "nav_market", "nav_studio", "nav_files", "nav_markdown", "nav_books", "nav_browser", "nav_system", "nav_settings"]
-        let nav_labels = ["Desktop", "Ask AI", "Marketplace", "UI Studio", "Files", "Markdown", "Books", "Browser", "System", "Settings"]
+        let nav_keys = ["nav_desktop", "nav_ask_ai", "nav_market", "nav_heroes", "nav_studio", "nav_files", "nav_markdown", "nav_books", "nav_browser", "nav_system", "nav_settings"]
+        let nav_labels = ["Desktop", "Ask AI", "Marketplace", "Heroes", "UI Studio", "Files", "Markdown", "Books", "Browser", "System", "Settings"]
         let nav_icons = [
             hero.theme.IconName.LayoutDashboard,
             .Bot,
             .Package,
+            .Wifi,
             .Sparkles,
             .Folder,
             .FileText,
@@ -121,6 +122,7 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
             Screen.Desktop,
             .AskAi,
             .Market,
+            .Heroes,
             .Studio,
             .Files,
             .Markdown,
@@ -130,7 +132,7 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
             .Settings,
         ]
 
-        for i in 0..10 {
+        for i in 0..nav_keys.len() {
             let active = s.screen == nav_screens[i]
             draw_rail_item(mut v, nav_keys[i], nav_labels[i], nav_icons[i], active, narrow, "", t, .Navigate { screen: nav_screens[i] })
         }
@@ -200,12 +202,15 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
             hero.breadcrumbs(mut v, "topbar_crumbs", crumbs.view_of(), t) { idx => .BreadcrumbClicked { index: idx } }
 
             v.row("topbar_right", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-                hero.chip(
+                // Whose services and happs this screen is about.
+                let at = hero_of(s)
+                hero.button(
                     mut v,
-                    "topbar_router_chip",
-                    if is_connected { "Connected" } else { "Standalone" },
+                    "topbar_hero",
+                    if !is_connected { "No router" } else if at == "local" { "This Hero (local)" } else { "Hero $at" },
                     t,
-                    hero.Chip { color: if is_connected { .Success } else { .Warning }, size: .Sm },
+                    hero.Button { variant: if at == "local" { .Outline } else { .Primary }, size: .Sm, icon: .Some(if at == "local" { .Server } else { .Globe }) },
+                    .Navigate { screen: .Heroes },
                 )
                 let parent = v.scope_id()
                 hero.button(
@@ -257,6 +262,7 @@ priv fn draw_stage(s: Model, mut v: ui.View<Msg>) {
                 match s.screen {
                     .Desktop => draw_desktop(s, mut v)
                     .Market => draw_market(s, mut v)
+                    .Heroes => draw_heroes(s, mut v)
                     .Studio => draw_studio(s, mut v)
                     .System => draw_system(s, mut v)
                     .Settings => draw_settings(s, mut v)
@@ -549,6 +555,7 @@ impl ui.App<Msg> for Model {
                 s.launches.push(Launch { app: app.clone(), file: file.clone() })
             }
 
+            .HeroEvent { event } => if s.heroes.on(event) { other_hero(mut s) }
             .MarketAsk => { s.market.wanted = true; s.market.busy = true }
             .MarketFind { text } => s.market.find = text.clone()
 
@@ -825,7 +832,7 @@ priv fn parse_app_cli_arg(args: [str]) -> Option<str> {
             }
             return .None
         }
-        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--books" || a == "--book" || a == "--reading" || a == "--page" || a == "--debug" {
+        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--books" || a == "--book" || a == "--reading" || a == "--page" || a == "--debug" || a == "--hero" {
             i += 2
             continue
         }
@@ -847,11 +854,11 @@ priv fn parse_books_cli_arg(args: [str]) -> Option<str> {
             }
             return .None
         }
-        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--app" || a == "--page" || a == "--debug" || a == "--reading" {
+        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--app" || a == "--page" || a == "--debug" || a == "--reading" || a == "--hero" {
             i += 2
             continue
         }
-        if !a.starts_with("-") && !a.ends_with(".hflow") {
+        if !a.starts_with("-") && !a.starts_with("hero://") && !a.ends_with(".hflow") {
             return .Some(a.clone())
         }
         i += 1
@@ -914,6 +921,9 @@ priv fn wants_capture(args: [str]) -> bool {
     false
 }
 
+/// Another Hero was chosen: what is listed belongs to the old one.
+priv fn other_hero(mut s: Model) { s.market = Market { find: s.market.find.clone() } }
+
 /// How long a list of the marketplace is good, in milliseconds.
 priv const MARKET_FRESH: i64 = 10000
 
@@ -928,8 +938,14 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     let theme = if m.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     let at = places()
     let socket = router_client.router_socket()
-    let asks = std.sync.Channel.unbounded<()>()
-    let lists = std.sync.Channel.unbounded<std.Result<Vec<Offer>, str>>()
+    // With each list goes whose it is.
+    let asks = std.sync.Channel.unbounded<router_client.Door>()
+    let lists = std.sync.Channel.unbounded<(str, std.Result<Vec<Offer>, str>)>()
+    let hero_asks = std.sync.Channel.unbounded<HeroAsk>()
+    let hero_answers = std.sync.Channel.unbounded<HeroAnswer>()
+    let here = router_client.Door { socket: socket.clone() }
+    let chosen_file = chosen_path()
+    m.heroes.asks.push(.List)
     let doc_asks = std.sync.Channel.unbounded<docs_view.Ask>()
     let doc_answers = std.sync.Channel.unbounded<docs_view.Answer>()
     let or_asks = std.sync.Channel.unbounded<OpenRouterAsk>()
@@ -948,7 +964,14 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         // Books are found and read beside the window too.
         let reader = fork { provide { std.sys.Env.Fixed(env.clone()) } { provide { docgen_live.Services("hnav") } { docs_view.serve(doc_asks, doc_answers, reading) } } }
         // The router is asked beside the window, which goes on meanwhile.
-        let task = fork { while (try asks.recv()) is .Ok(_) { let _ = lists.send(ask_offers(socket)) } }
+        let task = fork { while (try asks.recv()) is .Ok(d) { let _ = lists.send((d.hero.clone(), ask_offers(d))) } }
+        let hero_task = fork {
+            provide { std.sys.Env.Fixed(env.clone()) } {
+                let name = own_name()
+                let _ = hero_answers.send(.Me { text: who_we_are(here) })
+                while (try hero_asks.recv()) is .Ok(a) { let _ = hero_answers.send(answer_hero(here, a, name, "hnav-${millis()}")) }
+            }
+        }
         // OpenRouter network requests run in a dedicated background task via typed effect layer.
         let or_task = fork { provide { OpenRouterIo.Live(allow_test_http) } { serve_openrouter(or_asks, or_answers) } }
         // Ask AI tool-calling and Voice STT/TTS run in a dedicated background task.
@@ -968,8 +991,9 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
             { mut s, move news =>
                 let asked: Vec<Launch> = std.mem.take(mut s.launches)
                 let accent_hex = s.accent_color.to_hex()
+                let from = Places { home: at.home.clone(), own: at.own.clone(), hidden: at.hidden.clone(), hero: s.heroes.chosen.clone(), child_env: at.child_env.clone() }
                 for x in asked {
-                    let res = launch_external(x.app, x.file, at, s.dark, accent_hex)
+                    let res = launch_external(x.app, x.file, from, s.dark, accent_hex)
                     let ok = res.starts_with("Launched ") || res.starts_with("Opened ")
                     let tone: hero.core.Color = if ok { .Success } else { .Danger }
                     push_toast(mut s, "Launcher", res.clone(), tone)
@@ -1048,11 +1072,15 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                     apply_ai_answer(mut s, move ans)
                     changed = true
                 }
-                while lists.try_recv() is .Ok(got) { s.market.heard(got); changed = true }
+                while lists.try_recv() is .Ok((whose, got)) { if whose == s.heroes.chosen { s.market.heard(got); changed = true } }
+                while hero_answers.try_recv() is .Ok(a) { if s.heroes.heard(a) { other_hero(mut s) }; changed = true }
+                for a in std.mem.take(mut s.heroes.asks) { let _ = hero_asks.send(a.clone()) }
+                if std.mem.replace(mut s.heroes.save, false) { let _ = save_chosen(chosen_file, s.heroes.chosen) }
                 let now = millis()
                 // A program that starts or stops shows by itself, while somebody looks.
-                if s.market.wanted || (s.screen == .Market && now - last > MARKET_FRESH) { s.market.wanted = false; last = now; let _ = asks.send(()) }
+                if s.market.wanted || (s.screen == .Market && now - last > MARKET_FRESH) { s.market.wanted = false; last = now; let _ = asks.send(router_client.Door { socket: socket.clone(), hero: s.heroes.chosen.clone() }) }
                 let copy: Option<str> = fs_copy
+                if std.mem.replace(mut s.heroes.copy, false) { copy = .Some(s.heroes.made.clone()) }
                 for ask in std.mem.replace(mut s.docs.asks, []) {
                     match ask {
                         .Web(to) => show_in_browser(to),
@@ -1075,9 +1103,11 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         for ask in std.mem.replace(mut m.docs.asks, []) { if ask is .Keep(_) { let _ = doc_asks.send(ask.clone()) } }
         doc_asks.close()
         asks.close()
+        hero_asks.close()
         or_asks.close()
         ai_asks.close()
         std.tasks.Task.join_ok(move task)
+        std.tasks.Task.join_ok(move hero_task)
         std.tasks.Task.join_ok(move reader)
         std.tasks.Task.join_ok(move or_task)
         std.tasks.Task.join_ok(move ai_task)
@@ -1086,6 +1116,8 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     std.sync.Channel.release(move doc_answers)
     std.sync.Channel.release(move asks)
     std.sync.Channel.release(move lists)
+    std.sync.Channel.release(move hero_asks)
+    std.sync.Channel.release(move hero_answers)
     std.sync.Channel.release(move or_asks)
     std.sync.Channel.release(move or_answers)
     std.sync.Channel.release(move ai_asks)
@@ -1101,6 +1133,7 @@ pub fn main() -> u8 {
         if maybe_handle_external_launch_cli(args.view_of()) is .Some(code) {
             return code
         }
+        if connect_from_args(args.view_of()) is .Some(code) { return code }
         if check_from_args(args.view_of()) is .Some(code) { return code }
         if happ_from_args(args.view_of()) is .Some(code) { return code }
         let cli_app_path = parse_app_cli_arg(args.view_of())
@@ -1137,6 +1170,12 @@ pub fn main() -> u8 {
             let (dark, accent) = resolve_startup_theme(args.view_of(), saved_theme)
             let m = Model.new_with_accent(dark, accent, router)
             init_real_files(mut m)
+            // Which Hero: said on the command line, else the one of last time.
+            m.heroes.chosen = if after(args.view_of(), "--hero") is .Some(h) { h } else { load_chosen(chosen_path()) }
+            if after(args.view_of(), "--hero") is .Some(_) && known_hero(router_client.door_to(m.heroes.chosen)) is .Err(why) { std.sys.Stdio.eprintln("hnav: $why"); return 1 }
+            let link = clicked_link(args.view_of())
+            // A click fills the form in. To join, a person has to press the button.
+            if link != "" { let _ = m.heroes.on(.Link { text: link }); m.screen = .Heroes }
             if cli_app_rt is .Some(rt) { m.hflow_rt = rt.clone(); m.screen = .Happ }
             else if cli_book is .Some(p) { m.docs.on(.Open(p.clone())); m.screen = .Books }
             else if parse_page_cli_arg(args.view_of()) is .Some(page) {
@@ -1149,6 +1188,7 @@ pub fn main() -> u8 {
                     }
                     "desktop" => m.screen = .Desktop
                     "market" | "marketplace" => m.screen = .Market
+                    "heroes" => m.screen = .Heroes
                     "studio" => m.screen = .Studio
                     "files" => m.screen = .Files
                     "markdown" => m.screen = .Markdown
