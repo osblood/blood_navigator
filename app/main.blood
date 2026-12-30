@@ -500,7 +500,7 @@ impl ui.App<Msg> for Model {
                     _ => ()
                 }
             }
-            .OpenRouterKeyChanged { value } => s.openrouter_key = value.clone()
+            .OpenRouterKeyChanged { value } => s.openrouter_key = happ.unmask(s.openrouter_key, value)
             .OpenRouterModelChanged { value } => s.openrouter_model = value.clone()
             .SaveOpenRouter => s.openrouter_save_pending = .Some(true)
             .ClearOpenRouter => s.openrouter_save_pending = .Some(false)
@@ -699,6 +699,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     let or_answers = std.sync.Channel.unbounded<OpenRouterAnswer>()
     // A task does not read the environment by itself: it gets it as it is now.
     let env = std.sys.Env.snapshot()
+    let allow_test_http = test_http_allowed()
     let code: u8 = 0
     scope {
         // Books are found and read beside the window too.
@@ -706,7 +707,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         // The router is asked beside the window, which goes on meanwhile.
         let task = fork { while (try asks.recv()) is .Ok(_) { let _ = lists.send(ask_offers(socket)) } }
         // OpenRouter network requests run in a dedicated background task.
-        let or_task = fork { serve_openrouter(or_asks, or_answers) }
+        let or_task = fork { serve_openrouter(or_asks, or_answers, allow_test_http) }
         let last: i64 = 0
         code = ui_debug.run_with_window(
             "Blood Navigator", 1280.0, 820.0, theme, watch, mut m, { s, mut v => ui.App.draw(s, mut v) },
@@ -716,7 +717,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                 for x in asked { push_toast(mut s, "Launcher", launch_external(x.app, x.file, at, s.dark), .Default) }
                 let changed = asked.len() > 0
                 if std.mem.replace(mut s.openrouter_save_pending, .None) is .Some(save) {
-                    apply_openrouter_save(mut s, save, or_path.clone())
+                    apply_openrouter_save_with(mut s, save, or_path.clone(), allow_test_http)
                     changed = true
                 }
                 if std.mem.replace(mut s.openrouter_test_pending, false) {

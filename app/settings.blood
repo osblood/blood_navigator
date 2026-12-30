@@ -79,11 +79,15 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                 "Minimal local Hero connects exclusively to OpenRouter. Saved locally to ~/.config/hero-blood/openrouter.env (chmod 600).",
                 t,
             )
+            // hero.Input / ui.FieldSpec have no native password-masking property; mask live input
+            // with bullet characters (`•`) and unmask in `Model.on`, while clearing `openrouter_key`
+            // after save and displaying only the masked summary (`openrouter_mask`).
+            let masked_key_input = mask_key_dots(s.openrouter_key)
             hero.input(
                 mut v,
                 "or_key_in",
                 "OpenRouter API key (sk-or-...)",
-                s.openrouter_key,
+                masked_key_input,
                 t,
                 hero.Input { width: .Fill, secondary: true, icon: .Some(.Key) },
             ) { move val => .OpenRouterKeyChanged { value: move val } }

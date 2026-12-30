@@ -411,3 +411,144 @@ test "settings openrouter ui workflow in harness" {
     assert h.model.openrouter_chat_busy
     assert h.model.openrouter_chat_pending
 }
+
+test "openrouter hardening validates URLs, redacts before truncation, fails closed on 404, and fixes chat timeout wording" {
+    // Destination pinning
+    assert validate_base_url("", false) is .Ok(u) && u == "https://openrouter.ai/api/v1"
+    assert validate_base_url("https://openrouter.ai/api/v1///", false) is .Ok(u2) && u2 == "https://openrouter.ai/api/v1"
+    assert validate_base_url("http://openrouter.ai/api/v1", false) is .Err(_)
+    assert validate_base_url("http://127.0.0.1:8080/api/v1", false) is .Err(_)
+    assert validate_base_url("http://localhost:8080/api/v1", false) is .Err(_)
+    assert validate_base_url("https://evil.example/api/v1", false) is .Err(_)
+    assert validate_base_url("https://evil.example/api/v1", true) is .Err(_)
+    assert validate_base_url("http://127.0.0.1.evil.com/v1", true) is .Err(_)
+    assert validate_base_url("http://localhost.evil.com/v1", true) is .Err(_)
+    assert validate_base_url("https://openrouter.ai@evil.com/api/v1", true) is .Err(_)
+    assert validate_base_url("http://127.0.0.1:18080/api/v1", true) is .Ok(lu1) && lu1 == "http://127.0.0.1:18080/api/v1"
+    assert validate_base_url("http://localhost:18080/api/v1", true) is .Ok(lu2) && lu2 == "http://localhost:18080/api/v1"
+
+    // Stdin config keeps bearer token and prompt JSON off argv
+    let secret = "sk-or-v1-very-long-secret-token-for-truncation-check-9999"
+    let payload = build_chat_request_json("anthropic/claude-sonnet-4", "hello \"world\"")
+    let cfg = curl_chat_config(secret, payload)
+    assert cfg.contains("header = \"Authorization: Bearer $secret\"")
+    assert cfg.contains("data-raw = \"")
+    assert cfg.contains("hello \\\\\\\"world\\\\\\\"")
+
+    // Fail closed on /auth/key 404
+    assert !auth_key_status_ok(404, false)
+    assert !auth_key_status_ok(401, false)
+    assert !auth_key_status_ok(200, true)
+    assert auth_key_status_ok(200, false)
+
+    // Timeout wording matches actual 10s test / 30s chat limits
+    let test_to = format_test_response(0, "", "", true, secret)
+    assert test_to is .TestResult { ok: false, message } && message.contains("10s")
+    let chat_to = format_chat_response(0, "", "", true, "anthropic/claude-sonnet-4", secret)
+    assert chat_to is .ChatResult { ok: false, model: _, reply: _, error } && error.contains("30s")
+
+    // Redact secret BEFORE truncation across error body, stderr, and returned model name
+    let pad = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    let long_err_json = "{\"error\":{\"message\":\"$pad $secret tail\"}}"
+    let err_ans = format_test_response(500, long_err_json, "", false, secret)
+    assert err_ans is .TestResult { ok: false, message } && !message.contains("sk-or-v1") && !message.contains(secret)
+
+    let long_stderr = "$pad $secret tail"
+    let net_ans = format_chat_response(0, "", long_stderr, false, "anthropic/claude-sonnet-4", secret)
+    assert net_ans is .ChatResult { ok: false, model: _, reply: _, error } && !error.contains("sk-or-v1") && !error.contains(secret)
+
+    let model_leak_json = "{\"model\":\"bad-$secret\",\"choices\":[{\"message\":{\"content\":\"ok $secret\"}}]}"
+    let chat_ok = format_chat_response(200, model_leak_json, "", false, "anthropic/claude-sonnet-4", secret)
+    assert chat_ok is .ChatResult { ok: true, model, reply, error: _ } && !model.contains(secret) && model.contains("***") && !reply.contains(secret) && reply.contains("***")
+}
+
+test "openrouter env save rejects shell metacharacters and writes pure data" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
+        let path = "/home/test/.config/hero-blood/openrouter.env"
+
+        // Reject unsafe key chars (newline, quote, $, backtick, control char)
+        for bad_key in ["sk-or-bad\nEVIL=1", "sk-or-\"bad\"", "sk-or-$(whoami)", "sk-or-`id`", "sk-or-\u{7}"] {
+            let m = Model.new(true, true, router)
+            m.openrouter_key = bad_key.clone()
+            apply_openrouter_save_with(mut m, true, path, false)
+            assert !m.openrouter_configured
+            assert m.openrouter_note.contains("invalid characters")
+            assert !(std.sys.Fs.exists(path) ?? true)
+        }
+
+        // Reject unsafe model chars
+        let m_bad_model = Model.new(true, true, router)
+        m_bad_model.openrouter_key = "sk-or-v1-valid-123456"
+        m_bad_model.openrouter_model = "anthropic/claude;rm -rf /"
+        apply_openrouter_save_with(mut m_bad_model, true, path, false)
+        assert !m_bad_model.openrouter_configured
+        assert m_bad_model.openrouter_note.contains("invalid characters")
+
+        // Reject non-OpenRouter URL on save
+        let m_bad_url = Model.new(true, true, router)
+        m_bad_url.openrouter_key = "sk-or-v1-valid-123456"
+        m_bad_url.openrouter_base_url = "http://127.0.0.1:9000/v1"
+        apply_openrouter_save_with(mut m_bad_url, true, path, false)
+        assert !m_bad_url.openrouter_configured
+        assert m_bad_url.openrouter_note.contains("pinned")
+
+        // Valid pure-data save succeeds and clears live key field
+        let m_ok = Model.new(true, true, router)
+        m_ok.openrouter_key = "sk-or-v1-valid-123456"
+        m_ok.openrouter_model = "anthropic/claude-sonnet-4"
+        apply_openrouter_save_with(mut m_ok, true, path, false)
+        assert m_ok.openrouter_configured
+        assert m_ok.openrouter_key == ""
+        assert m_ok.openrouter_mask == "sk-or-...3456"
+        let written = std.sys.Fs.read_text(path) ?? ""
+        assert written.contains("OPENROUTER_API_KEY=sk-or-v1-valid-123456\n")
+        assert written.contains("OPENROUTER_BASE_URL=https://openrouter.ai/api/v1\n")
+        assert written.contains("OPENROUTER_MODEL=anthropic/claude-sonnet-4\n")
+    }
+}
+
+test "launcher resolves sibling dir and /opt/hero-blood/bin before ~/hero/bin and checkout target" {
+    provide { std.sys.MemFs } {
+        let home = "/home/tester"
+        let own = "/opt/extracted/bundle/bin/hnav"
+        std.sys.Fs.make_dir_all("/opt/extracted/bundle/bin")?
+        std.sys.Fs.make_dir_all("/opt/hero-blood/bin")?
+        std.sys.Fs.make_dir_all("$home/hero/bin")?
+        std.sys.Fs.make_dir_all("$home/hero/code/blood_office/target")?
+
+        std.sys.write_text("$home/hero/code/blood_office/target/hoffice", "target")?
+        assert resolve_external_binary("blood_office", home, own) == .Some("$home/hero/code/blood_office/target/hoffice")
+
+        std.sys.write_text("$home/hero/bin/hoffice", "user")?
+        assert resolve_external_binary("blood_office", home, own) == .Some("$home/hero/bin/hoffice")
+
+        std.sys.write_text("/opt/hero-blood/bin/hoffice", "opt")?
+        assert resolve_external_binary("blood_office", home, own) == .Some("/opt/hero-blood/bin/hoffice")
+        assert resolve_external_binary("blood_office", home, "") == .Some("/opt/hero-blood/bin/hoffice")
+
+        std.sys.write_text("/opt/extracted/bundle/bin/hoffice", "sibling")?
+        assert resolve_external_binary("blood_office", home, own) == .Some("/opt/extracted/bundle/bin/hoffice")
+    }
+}
+
+test "settings masks api key input with bullets while unmasking on edit" {
+    assert mask_key_dots("sk-or-abc") == "•••••••••"
+    let h = test_harness()
+    assert h.click("root/shell/nav_rail/nav_settings")
+    h.redraw()
+    assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_openrouter/or_key_in/edit")
+    h.redraw()
+    h.input(.Commit { text: "sk-or-abc" })
+    h.redraw()
+    assert h.model.openrouter_key == "sk-or-abc"
+    let spoken = h.speak("root/shell/workspace/stage_scroll/settings_root/settings_openrouter/or_key_in/edit")
+    assert !spoken.contains("sk-or-abc")
+    assert spoken.contains("text field, ")
+    h.input(.Commit { text: "d" })
+    h.redraw()
+    assert h.model.openrouter_key == "sk-or-abcd"
+    let spoken2 = h.speak("root/shell/workspace/stage_scroll/settings_root/settings_openrouter/or_key_in/edit")
+    assert !spoken2.contains("sk-or-abcd")
+    assert spoken2.len() > spoken.len()
+}

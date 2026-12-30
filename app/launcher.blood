@@ -2,12 +2,14 @@ namespace navigator
 
 priv fn path_exists(path: str) -> bool needs { std.sys.Fs } {
     try {
-        let _ = std.sys.Fs.lstat(path)?
-        true
+        let st = std.sys.Fs.stat(path)?
+        st.kind is .File
     } catch {
         std.sys.IoError { .. } => false
     }
 }
+
+pub const OPT_HERO_BIN: str = "/opt/hero-blood/bin"
 
 priv fn user_home() -> str needs { std.sys.Env } {
     if std.sys.Env.var("HOME") is .Some(raw) {
@@ -19,76 +21,66 @@ priv fn user_home() -> str needs { std.sys.Env } {
     "/home/builder"
 }
 
-/// Resolve the local executable path for an external Blood desktop app.
-/// Checks `~/hero/bin/<h-name>` first, then falls back to repo `target/` paths.
-pub fn resolve_external_binary(app_name: str, home: str) -> Option<str> needs { std.sys.Fs } {
+priv fn binary_candidates(app_name: str) -> (Vec<str>, str) {
     match app_name {
-        "hoffice" | "blood_office" => {
-            let installed = std.path.join(home, "hero/bin/hoffice")
-            if path_exists(installed) { return .Some(installed) }
-            let ui_bin = std.path.join(home, "hero/code/blood_office/target/hoffice")
-            if path_exists(ui_bin) { return .Some(ui_bin) }
-            .None
-        }
-        "hbiz" | "hbiz_ui" | "blood_business" => {
-            let ui_installed = std.path.join(home, "hero/bin/hbiz_ui")
-            if path_exists(ui_installed) { return .Some(ui_installed) }
-            let installed = std.path.join(home, "hero/bin/hbiz")
-            if path_exists(installed) { return .Some(installed) }
-            let bin = std.path.join(home, "hero/code/blood_business/target/biz_ui")
-            if path_exists(bin) { .Some(bin) } else { .None }
-        }
-        "hplanner" | "hplanner_ui" | "blood_planner" => {
-            let ui_installed = std.path.join(home, "hero/bin/hplanner_ui")
-            if path_exists(ui_installed) { return .Some(ui_installed) }
-            let installed = std.path.join(home, "hero/bin/hplanner")
-            if path_exists(installed) { return .Some(installed) }
-            let bin = std.path.join(home, "hero/code/blood_planner/target/planner_ui")
-            if path_exists(bin) { .Some(bin) } else { .None }
-        }
-        "hcode" | "hcode_ui" | "blood_code" => {
-            let ui_installed = std.path.join(home, "hero/bin/hcode_ui")
-            if path_exists(ui_installed) { return .Some(ui_installed) }
-            let installed = std.path.join(home, "hero/bin/hcode")
-            if path_exists(installed) { return .Some(installed) }
-            let bin = std.path.join(home, "hero/code/blood_code/target/hcode_ui")
-            if path_exists(bin) { .Some(bin) } else { .None }
-        }
-        "hboard" | "hboard_ui" | "blood_whiteboard" => {
-            let ui_installed = std.path.join(home, "hero/bin/hboard_ui")
-            if path_exists(ui_installed) { return .Some(ui_installed) }
-            let installed = std.path.join(home, "hero/bin/hboard")
-            if path_exists(installed) { return .Some(installed) }
-            let bin = std.path.join(home, "hero/code/blood_whiteboard/target/hboard_ui")
-            if path_exists(bin) { .Some(bin) } else { .None }
-        }
-        "hfoundry" | "hfoundry_ui" | "blood_foundry" => {
-            let ui_installed = std.path.join(home, "hero/bin/hfoundry_ui")
-            if path_exists(ui_installed) { return .Some(ui_installed) }
-            let installed = std.path.join(home, "hero/bin/hfoundry")
-            if path_exists(installed) { .Some(installed) } else { .None }
-        }
-        "hlab" | "hlab_ui" | "blood_lab" => {
-            let ui_installed = std.path.join(home, "hero/bin/hlab_ui")
-            if path_exists(ui_installed) { return .Some(ui_installed) }
-            let installed = std.path.join(home, "hero/bin/hlab")
-            if path_exists(installed) { .Some(installed) } else { .None }
-        }
-        "hdocs2" | "hdocs2_ui" | "blood_doc_generator" => {
-            let ui_installed = std.path.join(home, "hero/bin/hdocs2_ui")
-            if path_exists(ui_installed) { return .Some(ui_installed) }
-            let installed = std.path.join(home, "hero/bin/hdocs2")
-            if path_exists(installed) { .Some(installed) } else { .None }
-        }
-        "hchat" | "hmail" | "hcal" | "hcontacts" | "hcommunicator" | "hpub" => {
-            let installed = std.path.join(home, "hero/bin/$app_name")
-            if path_exists(installed) { .Some(installed) } else { .None }
-        }
-        _ => .None
+        "hoffice" | "blood_office" => (["hoffice"], "hero/code/blood_office/target/hoffice")
+        "hbiz" | "hbiz_ui" | "blood_business" => (["hbiz_ui", "hbiz"], "hero/code/blood_business/target/biz_ui")
+        "hplanner" | "hplanner_ui" | "blood_planner" => (["hplanner_ui", "hplanner"], "hero/code/blood_planner/target/planner_ui")
+        "hcode" | "hcode_ui" | "blood_code" => (["hcode_ui", "hcode"], "hero/code/blood_code/target/hcode_ui")
+        "hboard" | "hboard_ui" | "blood_whiteboard" => (["hboard_ui", "hboard"], "hero/code/blood_whiteboard/target/hboard_ui")
+        "hfoundry" | "hfoundry_ui" | "blood_foundry" => (["hfoundry_ui", "hfoundry"], "")
+        "hlab" | "hlab_ui" | "blood_lab" => (["hlab_ui", "hlab"], "")
+        "hdocs2" | "hdocs2_ui" | "blood_doc_generator" => (["hdocs2_ui", "hdocs2"], "")
+        "hchat" | "hmail" | "hcal" | "hcontacts" | "hcommunicator" | "hpub" => ([app_name.clone()], "")
+        _ => ([], "")
     }
 }
 
-/// Spawn an external Blood desktop app non-blocking and return a human-readable status message.
+/// Resolve the local executable path for an external Blood desktop app.
+/// Checks sibling binaries next to `own_exe`, then `/opt/hero-blood/bin`,
+/// then `~/hero/bin/<h-name>`, and finally repo `target/` paths.
+pub fn resolve_external_binary(app_name: str, home: str, own_exe: str) -> Option<str> needs { std.sys.Fs } {
+    let (candidates, target_fallback) = binary_candidates(app_name)
+    if candidates.len() == 0 {
+        return .None
+    }
+    let dirs: Vec<str> = []
+    let clean_own = own_exe.trim()
+    if !clean_own.is_empty() {
+        if (try std.path.parent(clean_own)) is .Ok(sib_dir) {
+            let clean_sib = sib_dir.trim()
+            if !clean_sib.is_empty() {
+                dirs.push(clean_sib)
+            }
+        }
+    }
+    if !dirs.contains(OPT_HERO_BIN) {
+        dirs.push(OPT_HERO_BIN.clone())
+    }
+    let clean_home = home.trim()
+    if !clean_home.is_empty() {
+        let user_bin = std.path.join(clean_home, "hero/bin")
+        if !dirs.contains(user_bin) {
+            dirs.push(user_bin)
+        }
+    }
+    for dir in dirs {
+        for cand in candidates {
+            let candidate = std.path.join(dir, cand)
+            if path_exists(candidate) {
+                return .Some(candidate)
+            }
+        }
+    }
+    if !target_fallback.is_empty() && !clean_home.is_empty() {
+        let fallback = std.path.join(clean_home, target_fallback)
+        if path_exists(fallback) {
+            return .Some(fallback)
+        }
+    }
+    .None
+}
+
 pub fn launch_external(
     app_name: str,
     file_arg: Option<str>,
@@ -96,7 +88,7 @@ pub fn launch_external(
     dark: bool,
 ) -> str needs { std.sys.Fs, std.sys.Process } {
     if app_name.starts_with("happ:") { return launch_happ(app_name[5..app_name.len()], at, dark, "") }
-    let bin = match resolve_external_binary(app_name, at.home) {
+    let bin = match resolve_external_binary(app_name, at.home, at.own) {
         .Some(p) => p
         .None => return "External app '$app_name' binary not found."
     }
@@ -117,11 +109,18 @@ pub fn launch_external(
 /// `hidden`: the name of this window when it is one for a test; what it starts is then out of sight too.
 pub struct Places { pub home: str, pub own: str, pub hidden: str = "" }
 
-pub fn places() -> Places needs { std.sys.Env } {
+pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
     let home = user_home()
     let args = std.os.args()
+    let self_exe = std.sys.Process.self_path() ?? ""
     let called = if std.os.argv0_bytes() is .Some(b) { std.bytes.Bytes.to_str(b) ?? "" } else { "" }
-    let own = if called.contains("/") { called } else { std.path.join(home, "hero/bin/hnav") }
+    let own = if self_exe != "" {
+        self_exe
+    } else if called.contains("/") {
+        called
+    } else {
+        std.path.join(home, "hero/bin/hnav")
+    }
     let hidden = if command_line.debug_of(args, "hnav") is .Some(d) { d.name } else { "" }
     Places { home, own, hidden }
 }
