@@ -14,6 +14,7 @@ pub enum Screen {
     Market
     Heroes
     Happ
+    AppTab
 }
 
 @derive(Copy, Eq)
@@ -125,6 +126,15 @@ pub enum Msg {
     WelcomeSaveKey
     WelcomeSaveAndStart
 
+    // Browser-style app tabs & workspace preferences
+    ToggleOpenAppsInTabs
+    SelectDesktopTab
+    SelectAppTab { id: u64 }
+    CloseAppTab { id: u64 }
+    PopOutAppTab { id: u64 }
+    ActiveTabHapp { id: u64, msg: happ.Msg }
+    ActiveTabHflow { id: u64, event: hflow_ui.Event }
+
     // Ask AI conversational assistant, right-side drawer, & Voice (STT/TTS/Talk Mode)
     ToggleAskDrawer
     OpenAskDrawer
@@ -194,6 +204,18 @@ pub struct Model {
     pub happ_return_screen: Screen = .Desktop
     pub os_fullscreen: bool = false
     pub ai_drawer_open: bool = false
+
+    // Browser-style app tabs (OPEN_APPS_IN_TABS default true)
+    pub open_apps_in_tabs: bool = true
+    pub prefs_save_pending: bool = false
+    pub app_tabs: Vec<AppTabMeta> = []
+    pub happ_tab_slots: Vec<HappTabSlot> = []
+    pub hflow_tab_slots: Vec<HflowTabSlot> = []
+    pub active_tab_id: Option<u64> = .None
+    pub next_tab_id: u64 = 1u64
+    pub last_nav_screen: Screen = .Desktop
+    pub tab_open_queue: Vec<TabOpenReq> = []
+    pub tab_close_ids: Vec<u64> = []
 
     pub docs: docs_view.Reader
     pub browser: browser.BrowserState
@@ -325,6 +347,11 @@ pub struct Model {
     pub ai_stt_duration_secs: u64
     pub ai_last_spoken: str
     pub ai_scroll_to_bottom: bool = false
+    pub ai_orb_hovered: bool = false
+    pub ai_orb_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    pub ai_model_chip_hovered: bool = false
+    pub ai_model_chip_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    pub ai_pending_open_apps: Vec<(str, str)> = []
 }
 
 pub fn screen_title(screen: Screen) -> str {
@@ -341,6 +368,7 @@ pub fn screen_title(screen: Screen) -> str {
         .Market => "Marketplace"
         .Heroes => "Heroes"
         .Happ => "Happ"
+        .AppTab => "App"
     }
 }
 
@@ -997,11 +1025,7 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
             })
         }
         "happ_business" => {
-            m.active_app_name = "Blood Business"
-            m.hflow_source = sample_business_hflow()
-            m.hflow_rt = initial_hflow_runtime(m.hflow_source)
-            m.happ_return_screen = .Desktop
-            m.screen = .Happ
+            open_or_focus_hflow_tab(mut m, "Blood Business", sample_business_hflow())
         }
         "desktop_drawer" => {
             m.screen = .Desktop
@@ -1025,17 +1049,21 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
             })
         }
         "happ_drawer" => {
-            m.active_app_name = "Blood Business"
-            m.hflow_source = sample_business_hflow()
-            m.hflow_rt = initial_hflow_runtime(m.hflow_source)
-            m.happ_return_screen = .Desktop
-            m.screen = .Happ
+            open_or_focus_hflow_tab(mut m, "Blood Business", sample_business_hflow())
             m.ai_drawer_open = true
             m.openrouter_configured = true
             m.openrouter_mask = "sk-or-...demo"
             m.ai_turns.push(AiTurn {
                 user_text: "Summarize Acme Q1 campaign"
-                tools: []
+                tools: [ToolCallInfo {
+                    id: "call_happ_1"
+                    name: "navigator_open_app"
+                    args_compact: "{\"app\":\"business\"}"
+                    ok: true
+                    status: "done"
+                    summary: "Opened Blood Business."
+                    result_json: "{\"ok\":true,\"action\":\"open_app\"}"
+                }]
                 assistant_text: "## Summary\n\n- **Acme** Q1 Launch is active.\n\n```\nhbiz campaign list\n```"
                 model: DEFAULT_OPENROUTER_MODEL.clone()
                 error: ""
@@ -1114,7 +1142,11 @@ pub fn load_hflow_app(mut s: Model, name: str, source: str) {
     s.studio_tab = .Playground
 }
 
-pub fn open_hflow_fullscreen(mut s: Model, name: str, source: str, mut cmds: ui.Cmds<Msg>) {
+pub fn open_hflow_fullscreen(mut s: Model, name: str, source: str, mut _cmds: ui.Cmds<Msg>) {
+    if s.open_apps_in_tabs {
+        open_or_focus_hflow_tab(mut s, name, source)
+        return
+    }
     s.active_app_name = name.clone()
     s.hflow_source = source.clone()
     s.hflow_editor = hero.TextAreaState.new(source.clone())
@@ -1130,10 +1162,6 @@ pub fn open_hflow_fullscreen(mut s: Model, name: str, source: str, mut cmds: ui.
     }
     s.happ_return_screen = if s.screen == .Studio { .Studio } else { .Desktop }
     s.screen = .Happ
-    if !s.os_fullscreen {
-        s.os_fullscreen = true
-        cmds.fullscreen()
-    }
 }
 
 pub fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui.Cmds<Msg>) {

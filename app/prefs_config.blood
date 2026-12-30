@@ -1,0 +1,72 @@
+/// Workspace behavior preferences (~/.config/hero-blood/navigator.env).
+namespace navigator
+
+@derive(Copy)
+pub struct NavigatorPrefs {
+    pub open_apps_in_tabs: bool = true
+}
+
+pub fn navigator_env_path() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("HERO_NAVIGATOR_ENV") is .Some(p) && std.text.trim(p).len() > 0 {
+        return p
+    }
+    let home = std.sys.Env.var("HOME") ?? "."
+    "$home/.config/hero-blood/navigator.env"
+}
+
+priv fn parse_pref_bool(raw: str) -> Option<bool> {
+    match std.text.trim(raw).lower() {
+        "true" | "1" | "yes" | "on" => .Some(true)
+        "false" | "0" | "no" | "off" => .Some(false)
+        _ => .None
+    }
+}
+
+pub fn parse_navigator_prefs_text(raw: str) -> NavigatorPrefs {
+    let out = NavigatorPrefs {}
+    for line_raw in raw.split("\n") {
+        let line = std.text.trim(line_raw)
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        let key_prefix = "OPEN_APPS_IN_TABS="
+        if line.starts_with(key_prefix) {
+            if parse_pref_bool(line[key_prefix.len()..line.len()]) is .Some(b) {
+                out.open_apps_in_tabs = b
+            }
+        }
+    }
+    out
+}
+
+pub fn format_navigator_prefs_text(open_apps_in_tabs: bool) -> str {
+    let val = if open_apps_in_tabs { "true" } else { "false" }
+    "# Blood Navigator workspace preferences.\nOPEN_APPS_IN_TABS=$val\n"
+}
+
+pub fn load_navigator_prefs(path: str) -> NavigatorPrefs needs { std.sys.Fs } {
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(path)
+    match raw_opt {
+        .Some(raw) => parse_navigator_prefs_text(raw)
+        .None => NavigatorPrefs {}
+    }
+}
+
+pub fn save_navigator_prefs(path: str, open_apps_in_tabs: bool) -> std.Result<(), str> needs { std.sys.Fs } {
+    let slash = path.rfind("/") catch { std.NotFound { .. } => 0u64 }
+    if slash > 0 {
+        std.sys.Fs.make_dir_all(path[0..slash].clone()) catch {
+            e => return .Err("Could not create navigator config directory: ${e.kind}")
+        }
+    }
+    if (try std.sys.Fs.lstat(path)) is .Ok(st) {
+        if st.kind is .Symlink {
+            return .Err("Refusing to write navigator config through symlink $path.")
+        }
+    }
+    let content = format_navigator_prefs_text(open_apps_in_tabs)
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(content)) catch {
+        e => return .Err("Could not save navigator settings $path: ${e.kind}")
+    }
+    .Ok(())
+}

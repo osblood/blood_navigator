@@ -94,10 +94,9 @@ pub fn scrubbed_child_env_pairs(vars: Vec<(str, str)>) -> Vec<str> {
 
 /// Launch a standalone native Blood desktop binary (`hoffice`, `hbiz_ui`, `hplanner_ui`,
 /// `hfoundry_ui`, `hchat`, `hmail`, `hcal`, `hcontacts`, `hlab_ui`).
-/// Standalone binaries open in their built-in desktop window geometry (`hoffice` 1240x860 with
-/// F11 fullscreen, `hbiz_ui` 1320x860, `hplanner_ui` 1240x820, `hfoundry_ui` 1320x880, `hchat`
-/// 1160x820) and reject unrecognized CLI flags such as `--fullscreen`; `hnav --app` happ windows
-/// open full screen via `happ_launch_args`.
+/// Standalone binaries open as maximized desktop windows by default (never borderless
+/// fullscreen unless explicitly requested); `hnav --app` happ windows also open maximized
+/// by default via `happ_launch_args`.
 pub fn launch_external(
     app_name: str,
     file_arg: Option<str>,
@@ -152,7 +151,7 @@ pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
 }
 
 pub fn happ_launch_args(from: str, dark: bool, page: str, accent_hex: str, hidden: str) -> Vec<str> {
-    let args: Vec<str> = ["--app", from.clone(), "--fullscreen"]
+    let args: Vec<str> = ["--app", from.clone()]
     if page != "" { args.push("--page"); args.push(page.clone()) }
     if !dark { args.push("--light") }
     if parse_accent_color(accent_hex) is .Some(c) {
@@ -166,6 +165,30 @@ pub fn happ_launch_args(from: str, dark: bool, page: str, accent_hex: str, hidde
         }
     }
     args
+}
+
+pub fn hflow_sample_launch_args(sample_name: str, dark: bool, accent_hex: str, hidden: str) -> Vec<str> {
+    let args: Vec<str> = ["--hflow-sample", sample_name.clone()]
+    if !dark { args.push("--light") }
+    if parse_accent_color(accent_hex) is .Some(c) {
+        args.push("--accent")
+        args.push(c.to_hex())
+    }
+    if hidden != "" {
+        let slug = std.text.replace(std.text.trim(sample_name).lower(), " ", "_")
+        args.push("--debug")
+        args.push("${hidden}_$slug")
+    }
+    args
+}
+
+pub fn launch_hflow_sample(sample_name: str, at: Places, dark: bool, accent_hex: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(at.own)
+    for a in hflow_sample_launch_args(sample_name, dark, accent_hex, at.hidden) {
+        cmd.args.push(a.clone())
+    }
+    if at.hero != "local" { cmd.args.push("--hero"); cmd.args.push(at.hero.clone()) }
+    spawn_window(sample_name, mut cmd, at.child_env)
 }
 
 pub fn navigator_page_launch_args(page: str, dark: bool, accent_hex: str, hidden: str, debug_suffix: str) -> Vec<str> {
@@ -229,7 +252,6 @@ pub fn launch_path(root: str, path: str, at: Places, dark: bool) -> str needs { 
     let cmd = std.sys.command(at.own)
     cmd.args.push("--app")
     cmd.args.push(full)
-    cmd.args.push("--fullscreen")
     if !dark { cmd.args.push("--light") }
     if at.hero != "local" { cmd.args.push("--hero"); cmd.args.push(at.hero.clone()) }
     if at.hidden != "" { cmd.args.push("--debug"); cmd.args.push("${at.hidden}_${name.replace(".hflow", "")}") }

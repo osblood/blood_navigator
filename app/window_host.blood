@@ -1,0 +1,175 @@
+/// Window startup sizing and debug/event loop with default maximized work-area sizing.
+/// Borderless fullscreen remains strictly opt-in via `--fullscreen` or `F11`.
+namespace navigator
+
+priv fn cli_wants_fullscreen(args: Vec<str>) -> bool {
+    for a in args {
+        if a == "--fullscreen" {
+            return true
+        }
+    }
+    false
+}
+
+/// Resize a Standard OS window to the display's usable work area (`visible_rect`)
+/// so the OS top bar and minimize/maximize/close window controls remain visible.
+pub fn maximize_window_to_display(mut sh: ui.Window, fallback_w: f32, fallback_h: f32) -> ui.Size needs { ui.WindowHost } {
+    let dm_opt: Option<ui.DisplayMetrics> = if sh.window_display() is .Some(d) { .Some(d) } else { sh.display_at_pointer() }
+    if dm_opt is .Some(dm) {
+        let vis = dm.visible_rect()
+        if vis.w >= 640.0 && vis.h >= 480.0 {
+            sh.set_logical_size(vis.w.to_u32(), vis.h.to_u32())
+            return ui.Size { w: vis.w, h: vis.h }
+        }
+    }
+    ui.Size { w: fallback_w, h: fallback_h }
+}
+
+priv fn take_window_turns<S>(
+    mut sh: ui.Window,
+    w: f32,
+    h: f32,
+    mut state: S,
+    turn: |mut S, move ui_debug.News| -> ui_debug.Turn from {},
+) -> ui_debug.Turn needs { ui.WindowHost } {
+    let pixels = sh.pixel_size()
+    let scale: f32 = if pixels.w > 0 && w > 0.0 { std.num.clamp(pixels.w.to_f32() / w, 1.0, 4.0) } else { 1.0 }
+    let widths: Vec<f32> = []
+    let images: Vec<ui.ImageId> = []
+    let out = ui_debug.Turn {}
+    for _ in 0..12u64 {
+        let t = turn(mut state, ui_debug.News { w, h, scale, widths: std.mem.replace(mut widths, []), images: std.mem.replace(mut images, []) })
+        if t.changed { out.changed = true }
+        if t.then is .Some(e) { out.then = .Some(e.clone()) }
+        for f in t.wish.fonts {
+            for name in f.sources {
+                if sh.font(f.face, name, f.weight) { break }
+            }
+        }
+        for i in t.wish.release { sh.release_image(i) }
+        if t.wish.copy is .Some(text) { let _ = sh.clipboard_write(text) }
+        if t.wish.theme is .Some(x) { let _ = sh.set_theme(x) }
+        if t.wish.measure.len() == 0 && t.wish.images.len() == 0 { break }
+        for m in t.wish.measure {
+            let real = std.num.max(m.size, 6.0)
+            widths.push(sh.measure_text(m.text, real, m.face, "") * m.size / real)
+        }
+        for p in t.wish.images { images.push(sh.upload_image(p.rgba, p.wide, p.high)) }
+    }
+    out
+}
+
+priv fn run_rounds_direct<S, Msg: std.Clone + std.Storable>(
+    mut sh: ui.Window,
+    first: ui.Size,
+    mut state: S,
+    watch: std.sys.SignalWatcher,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+    turn: |mut S, move ui_debug.News| -> ui_debug.Turn from {},
+) needs { ui.WindowHost, std.sys.Signals } {
+    let scene = ui.Scene.new<Msg>(first.w, first.h)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let open = true
+    while open {
+        let (wide, high) = (scene.vp().w, scene.vp().h)
+        let t = take_window_turns(mut sh, wide, high, mut state, turn)
+        if t.changed { scene.invalidate() }
+        let kind = scene.step_host_with(state, mut sh, draw)
+        if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() {
+            let _ = sh.present(mut scene, kind, scene.wants_frame())
+        }
+        if t.then is .Some(e) { scene.input_with(mut state, e, draw, on) }
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+        open = sh.poll_inputs_with(16, mut into, mut scene, mut state, ui.OutlineText {}, draw, on)
+        if (std.sys.Signals.wait(watch, .Some(0)) ?? .None) is .Some(_) { open = false }
+    }
+}
+
+priv fn run_rounds_debug<S, Msg: std.Clone + std.Storable>(
+    mut probe: ui_debug.Probe,
+    asks: std.sync.Channel<ui_debug_api.debug.Ask>,
+    answers: std.sync.Channel<ui_debug_api.debug.Answer>,
+    mut sh: ui.Window,
+    first: ui.Size,
+    mut state: S,
+    watch: std.sys.SignalWatcher,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+    turn: |mut S, move ui_debug.News| -> ui_debug.Turn from {},
+) needs { ui.WindowHost, std.sys.Signals } {
+    let scene = ui.Scene.new<Msg>(first.w, first.h)
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
+    let open = true
+    while open {
+        let (wide, high) = (scene.vp().w, scene.vp().h)
+        let t = take_window_turns(mut sh, wide, high, mut state, turn)
+        if t.changed { scene.invalidate() }
+        let kind = scene.step_host_with(state, mut sh, draw)
+        if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() {
+            let _ = sh.present(mut scene, kind, scene.wants_frame())
+        }
+        if t.then is .Some(e) { scene.input_with(mut state, e, draw, on) }
+        let size = scene.vp()
+        probe.turn(asks, answers, mut sh, mut scene, || [])
+        if probe.copy.take() is .Some(copy) {
+            let again = ui.Scene.new<Msg>(size.w, size.h)
+            let copy_kind = again.step_host_with(state, mut copy, draw)
+            let _ = copy.present(mut again, copy_kind, false)
+            probe.copy = .Some(copy)
+        }
+        if scene.wants_frame() { scene.input_with(mut state, .Tick { now_ns: std.perf.now_ns() }, draw, on) }
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
+        open = sh.poll_inputs_with(16, mut into, mut scene, mut state, ui.OutlineText {}, draw, on)
+        if (std.sys.Signals.wait(watch, .Some(0)) ?? .None) is .Some(_) { open = false }
+    }
+}
+
+/// Open a desktop window maximized to the display work area by default (unless headless `--debug`
+/// or explicit `--fullscreen` is passed), keeping OS window controls and top bar visible.
+pub fn run_maximized_with_window<S, Msg: std.Clone + std.Storable>(
+    title: str,
+    w: f32,
+    h: f32,
+    theme: ui.tokens.Theme,
+    watch: std.sys.SignalWatcher,
+    mut state: S,
+    draw: |S, mut ui.View<Msg>| -> () from { draw },
+    on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
+    turn: |mut S, move ui_debug.News| -> ui_debug.Turn from {},
+) -> u8 needs { ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } {
+    let args = std.os.args()
+    let debug = command_line.debug_of(args, std.text.replace(title.lower(), " ", "_"))
+    let mode = if debug is .Some(a) { ui_debug.surface(a) } else { ui.SurfaceMode.Standard {} }
+    let sh = ui.Window.open(w, h, title, theme, mode)
+    if !sh.is_open() { std.sys.Stdio.eprintln("cannot open a window"); return 2 }
+    defer sh.close()
+    let init_size = ui.Size { w, h }
+    if !(mode is ui.SurfaceMode.Headless) {
+        if cli_wants_fullscreen(args) {
+            let _ = ui.WindowHost.toggle_fullscreen(sh.host_handle())
+        } else {
+            init_size = maximize_window_to_display(mut sh, w, h)
+        }
+    }
+    let .Some(a) = debug else {
+        run_rounds_direct(mut sh, init_size, mut state, watch, draw, on, turn)
+        return 0
+    }
+    let asks = ui_debug_api.debug.asks()
+    defer std.sync.Channel.release(move asks)
+    let answers = ui_debug_api.debug.answers()
+    defer std.sync.Channel.release(move answers)
+    let turns = ui_debug_api.debug.turns()
+    defer { let _ = std.sync.Mutex.into_inner(move turns) }
+    let server = ui_debug_api.debug.server_of(a.name)
+    let probe = ui_debug.Probe.new(a, theme)
+    scope {
+        let task = fork { ui_debug_api.debug.serve(asks, answers, turns, server) }
+        run_rounds_debug(mut probe, asks, answers, mut sh, init_size, mut state, watch, draw, on, turn)
+        asks.close()
+        answers.close()
+        std.tasks.Task.cancel(move task)
+    }
+    0
+}

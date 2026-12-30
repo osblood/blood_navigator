@@ -76,6 +76,7 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let width = rail_width(s.compact_rail, v.width())
     let narrow = width < 100.0
+    let top_inset: f32 = if s.app_tabs.is_empty() { s.control_height } else { 0.0 }
 
     let rail_clip_st = v.style(ui.Style { clip_children: true })
     hero.surface(
@@ -87,7 +88,7 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
             w: .Fixed(width)
             h: .Fill
             gap: 6.0
-            pad: ui.Insets { top: 14.0 + s.control_height, left: 12.0, right: 12.0, bottom: 14.0 }
+            pad: ui.Insets { top: 14.0 + top_inset, left: 12.0, right: 12.0, bottom: 14.0 }
             style: rail_clip_st
         },
     ) { mut v =>
@@ -251,13 +252,13 @@ priv fn draw_stage(s: Model, mut v: ui.View<Msg>) {
         }
         .Files => {
             let files_clip_st = v.style(ui.Style { clip_children: true })
-            v.scroll("stage_files", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), style: files_clip_st }) { mut v =>
+            v.scroll("stage_files", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom: 72.0 }, style: files_clip_st }) { mut v =>
                 widgets.file_manager(mut v, "files_mgr", s.file_manager, s.theme) { move ev => .FileManagerEvent { event: move ev } }
             }
         }
         .Markdown => {
             let md_clip_st = v.style(ui.Style { clip_children: true })
-            v.scroll("stage_markdown", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), style: md_clip_st }) { mut v =>
+            v.scroll("stage_markdown", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom: 72.0 }, style: md_clip_st }) { mut v =>
                 widgets.markdown_editor(mut v, "md_studio", s.markdown_editor, s.theme) { move ev => .MarkdownEditorEvent { event: move ev } }
             }
         }
@@ -268,7 +269,7 @@ priv fn draw_stage(s: Model, mut v: ui.View<Msg>) {
             }
         }
         _ => {
-            v.scroll("stage_scroll", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets.all(20.0) }) { mut v =>
+            v.scroll("stage_scroll", ui.Box { w: .Fill, h: .Fill, gap: 18.0, pad: ui.Insets { left: 20.0, right: 20.0, top: 20.0, bottom: 72.0 } }) { mut v =>
                 match s.screen {
                     .Desktop => draw_desktop(s, mut v)
                     .Market => draw_market(s, mut v)
@@ -374,25 +375,8 @@ priv fn draw_happ_bar(s: Model, mut v: ui.View<Msg>) {
         v.row("happ_bar_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
             v.row("happ_bar_left", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
                 hero.card_title(mut v, title, t)
-                hero.chip(mut v, "happ_fs_chip", if s.os_fullscreen { "Fullscreen" } else { "Full View" }, t, hero.Chip { color: .Accent, size: .Sm })
             }
             v.row("happ_bar_right", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                hero.button(
-                    mut v,
-                    "happ_ask_ai",
-                    if s.ai_drawer_open { "Hide Ask AI" } else { "Ask AI (Ctrl+/)" },
-                    t,
-                    hero.Button { variant: if s.ai_drawer_open { .Primary } else { .Outline }, size: .Sm, icon: .Some(.Bot) },
-                    .ToggleAskDrawer,
-                )
-                hero.button(
-                    mut v,
-                    "happ_toggle_fs",
-                    if s.os_fullscreen { "Exit OS Fullscreen (F11)" } else { "OS Fullscreen (F11)" },
-                    t,
-                    hero.Button { variant: .Outline, size: .Sm, icon: .Some(if s.os_fullscreen { .Minimize2 } else { .Maximize2 }) },
-                    .ToggleOsFullscreen,
-                )
                 hero.button(
                     mut v,
                     "happ_exit_btn",
@@ -402,6 +386,25 @@ priv fn draw_happ_bar(s: Model, mut v: ui.View<Msg>) {
                     .ExitHappFullscreen,
                 )
             }
+        }
+    }
+}
+
+priv fn draw_shell_row(s: Model, mut v: ui.View<Msg>) {
+    v.row("shell", ui.Box { w: .Fill, min_w: 0.0, h: .Fill }) { mut v =>
+        if s.screen == .AppTab {
+            draw_active_app_tab(s, mut v)
+        } else {
+            draw_sidebar(s, mut v)
+            let ws_clip_st = v.style(ui.Style { clip_children: true })
+            v.col("workspace", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, style: ws_clip_st }) { mut v =>
+                draw_topbar(s, mut v)
+                hero.separator(mut v, "top_sep", .Horizontal, s.theme)
+                draw_stage(s, mut v)
+            }
+        }
+        if s.ai_drawer_open && s.screen != .AskAi {
+            draw_model_ask_ai_drawer(s, mut v)
         }
     }
 }
@@ -416,7 +419,7 @@ impl ui.App<Msg> for Model {
                     hero.separator(mut v, "happ_sep", .Horizontal, s.theme)
                     v.row("happ_body", ui.Box { w: .Fill, min_w: 0.0, h: .Fill }) { mut v =>
                         let happ_clip_st = v.style(ui.Style { clip_children: true })
-                        v.scroll("happ_full", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, pad: ui.Insets.all(20.0), style: happ_clip_st }) { mut v =>
+                        v.scroll("happ_full", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, pad: ui.Insets { left: 20.0, right: 20.0, top: 20.0, bottom: 72.0 }, style: happ_clip_st }) { mut v =>
                             hflow_ui.render(s.hflow_rt, s.theme, mut v) { move ev => .HflowEvent { event: move ev } }
                         }
                         if s.ai_drawer_open {
@@ -424,22 +427,17 @@ impl ui.App<Msg> for Model {
                         }
                     }
                 }
-            } else {
-                v.row("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    draw_sidebar(s, mut v)
-                    let ws_clip_st = v.style(ui.Style { clip_children: true })
-                    v.col("workspace", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, style: ws_clip_st }) { mut v =>
-                        draw_topbar(s, mut v)
-                        hero.separator(mut v, "top_sep", .Horizontal, s.theme)
-                        draw_stage(s, mut v)
-                    }
-                    if s.ai_drawer_open && s.screen != .AskAi {
-                        draw_model_ask_ai_drawer(s, mut v)
-                    }
+            } else if s.app_tabs.len() > 0 {
+                v.col("shell_outer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    draw_app_tab_bar(s, mut v)
+                    hero.separator(mut v, "tab_bar_sep", .Horizontal, s.theme)
+                    draw_shell_row(s, mut v)
                 }
+            } else {
+                draw_shell_row(s, mut v)
             }
             if s.overlay == .None && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) {
-                draw_ask_ai_bubble(s.theme, mut v, .OpenAskDrawer)
+                draw_ask_ai_bubble(s.to_ai_state(), s.theme, mut v, .OpenAskDrawer) { move am => .AiDrawer { msg: move am } }
             }
             draw_overlays(s, mut v)
             if s.overlay == .None {
@@ -452,8 +450,13 @@ impl ui.App<Msg> for Model {
                 }
                 if s.screen == .Happ {
                     v.key(.Escape, ui.Mods {}, .ExitHappFullscreen)
-                } else {
-                    let owner = ui.key("root").child("shell").child("workspace").child("topbar").child("topbar_row").child("topbar_right").child("topbar_commands").child("action")
+                } else if s.screen != .AppTab {
+                    let shell_prefix = if s.app_tabs.len() > 0 {
+                        ui.key("root").child("shell_outer").child("shell")
+                    } else {
+                        ui.key("root").child("shell")
+                    }
+                    let owner = shell_prefix.child("workspace").child("topbar").child("topbar_row").child("topbar_right").child("topbar_commands").child("action")
                     for i in 0..2 {
                         let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
                         v.key(.Char(107), mods, .OpenOverlay { kind: .CommandPalette, owner: owner })
@@ -663,10 +666,7 @@ impl ui.App<Msg> for Model {
                 s.markdown_editor.apply(event.clone())
             }
             .LaunchExternalApp { app, file } => {
-                let desc = if file is .Some(f) { "$app $f" } else { app.clone() }
-                s.last_launch = desc.clone()
-                push_notification(mut s, "[Launcher] $desc")
-                s.launches.push(Launch { app: app.clone(), file: file.clone() })
+                launch_app_request(mut s, app, file)
             }
 
             .HeroEvent { event } => if s.heroes.on(event) { other_hero(mut s) }
@@ -791,6 +791,78 @@ impl ui.App<Msg> for Model {
             .ToggleShowWelcomeOnStartup => {
                 s.show_welcome_on_startup = !s.show_welcome_on_startup
                 s.welcome_save_pending = true
+            }
+            .ToggleOpenAppsInTabs => {
+                s.open_apps_in_tabs = !s.open_apps_in_tabs
+                s.prefs_save_pending = true
+            }
+            .SelectDesktopTab => {
+                if s.screen == .AppTab {
+                    s.screen = if s.last_nav_screen == .AppTab { .Desktop } else { s.last_nav_screen }
+                }
+            }
+            .SelectAppTab { id } => {
+                if s.screen != .AppTab {
+                    s.last_nav_screen = s.screen
+                }
+                s.active_tab_id = .Some(id)
+                s.screen = .AppTab
+                for tab in s.app_tabs {
+                    if tab.id == id {
+                        s.active_app_name = tab.title.clone()
+                        break
+                    }
+                }
+            }
+            .CloseAppTab { id } => {
+                close_app_tab(mut s, id)
+            }
+            .PopOutAppTab { id } => {
+                pop_out_app_tab(mut s, id)
+            }
+            .ActiveTabHapp { id, msg: hm } => {
+                for j in 0..s.happ_tab_slots.len() {
+                    if s.happ_tab_slots[j].id != id { continue }
+                    let child = ui.Cmds.new<happ.Msg>()
+                    s.happ_tab_slots[j].app.on(hm.clone(), mut child)
+                    let tmp = ui.Cmds.new<Msg>()
+                    while child.pop() is .Some(e) {
+                        tmp.push(e.map { move cm => Msg.ActiveTabHapp { id: id, msg: move cm } })
+                    }
+                    while tmp.pop() is .Some(e) {
+                        cmds.push(move e)
+                    }
+                    break
+                }
+            }
+            .ActiveTabHflow { id, event } => {
+                for j in 0..s.hflow_tab_slots.len() {
+                    if s.hflow_tab_slots[j].id != id { continue }
+                    let tab_title = "App"
+                    for tmeta in s.app_tabs {
+                        if tmeta.id == id { tab_title = tmeta.title.clone(); break }
+                    }
+                    let effects = s.hflow_tab_slots[j].rt.dispatch(event.clone())
+                    for eff in effects {
+                        match eff {
+                            .Toast(text) => {
+                                push_toast(mut s, tab_title.clone(), text.clone(), .Accent)
+                                push_notification(mut s, "[$tab_title] $text")
+                            }
+                            .Navigate(target) => {
+                                open_navigator_app(mut s, target, "")
+                            }
+                            .RpcCall { target, payload } => {
+                                let req = router_client.format_jsonrpc_request(1, target, payload)
+                                s.rpc_method = target.clone()
+                                s.rpc_preview = req
+                                push_notification(mut s, "RPC queued: $target ($payload)")
+                                push_toast(mut s, "RPC Dispatch", target, .Success)
+                            }
+                        }
+                    }
+                    break
+                }
             }
             .OpenWelcome => {
                 s.overlay = .Welcome
@@ -975,7 +1047,7 @@ priv fn parse_app_cli_arg(args: [str]) -> Option<str> {
             }
             return .None
         }
-        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--books" || a == "--book" || a == "--reading" || a == "--page" || a == "--debug" || a == "--hero" {
+        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--hflow-sample" || a == "--books" || a == "--book" || a == "--reading" || a == "--page" || a == "--debug" || a == "--hero" {
             i += 2
             continue
         }
@@ -997,7 +1069,7 @@ priv fn parse_books_cli_arg(args: [str]) -> Option<str> {
             }
             return .None
         }
-        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--app" || a == "--page" || a == "--debug" || a == "--reading" || a == "--hero" {
+        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--hflow-sample" || a == "--app" || a == "--page" || a == "--debug" || a == "--reading" || a == "--hero" {
             i += 2
             continue
         }
@@ -1067,8 +1139,274 @@ priv fn wants_capture(args: [str]) -> bool {
 /// Another Hero was chosen: what is listed belongs to the old one.
 priv fn other_hero(mut s: Model) { s.market = Market { find: s.market.find.clone() } }
 
+priv fn tab_fetch_work(asks: std.sync.Channel<TabOpenReq>, move answers: std.sync.Sink<TabOpenResult>, socket: str) needs { std.sys.Net } {
+    while (try asks.recv()) is .Ok(req) {
+        let _ = answers.send(fetch_tab_open(move req, socket))
+    }
+    std.sync.Sink.release(move answers)
+}
+
+priv fn tab_work(jobs: std.sync.Channel<TabJob>, move news: std.sync.Sink<TabCame>) needs { std.sys.Net } {
+    while (try jobs.recv()) is .Ok(j) {
+        let body = router_client.call(j.door, j.service, j.domain, j.method, j.params)
+        let _ = news.send(.Reply { tab_id: j.tab_id, id: j.id, body })
+    }
+    std.sync.Sink.release(move news)
+}
+
+priv fn tab_listen(follows: std.sync.Channel<TabJob>, move news: std.sync.Sink<TabCame>, left: std.sync.Mutex<Vec<(u64, u64)>>) needs { std.sys.Net, std.sys.Poll } {
+    while (try follows.recv()) is .Ok(j) {
+        let tid = j.tab_id
+        let fid = j.id
+        router_client.follow(j.door, j.service, j.domain, j.params, { h =>
+            let _ = news.send(match h {
+                .Open => .Open { tab_id: tid, id: fid }
+                .Event { name, data } => .Event { tab_id: tid, id: fid, name: name.clone(), data: data.clone() }
+                .Over { why } => .Over { tab_id: tid, id: fid, why: why.clone() }
+            })
+        }, { => left.with { mut l => !l.contains((tid, fid)) && !l.contains((tid, 0u64)) && !l.contains((0u64, 0u64)) } })
+    }
+    std.sync.Sink.release(move news)
+}
+
+priv fn pump_app_tabs(
+    mut s: Model,
+    socket: str,
+    home: str,
+    tab_open_asks: std.sync.Sink<TabOpenReq>,
+    tab_open_answers: std.sync.Channel<TabOpenResult>,
+    tab_jobs: std.sync.Sink<TabJob>,
+    tab_follows: std.sync.Sink<TabJob>,
+    tab_news: std.sync.Channel<TabCame>,
+    tab_left: std.sync.Mutex<Vec<(u64, u64)>>,
+) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let changed = false
+    for closed_tid in std.mem.take(mut s.tab_close_ids) {
+        tab_left.with { mut l => l.push((closed_tid, 0u64)) }
+        changed = true
+    }
+    for req in std.mem.take(mut s.tab_open_queue) {
+        let _ = tab_open_asks.send(req.clone())
+        changed = true
+    }
+    while tab_open_answers.try_recv() is .Ok(res) {
+        apply_tab_open_result(mut s, move res, millis())
+        changed = true
+    }
+    while tab_news.try_recv() is .Ok(tc) {
+        let tid = match tc {
+            .Reply { tab_id, .. } => tab_id
+            .Open { tab_id, .. } => tab_id
+            .Event { tab_id, .. } => tab_id
+            .Over { tab_id, .. } => tab_id
+        }
+        for j in 0..s.happ_tab_slots.len() {
+            if s.happ_tab_slots[j].id != tid { continue }
+            match tc {
+                .Reply { id, body, .. } => s.happ_tab_slots[j].app.reply(id, body)
+                .Open { id, .. } => s.happ_tab_slots[j].app.stream_open(id)
+                .Event { id, name, data, .. } => s.happ_tab_slots[j].app.heard(id, name, data)
+                .Over { id, why, .. } => s.happ_tab_slots[j].app.stream_end(id, why)
+            }
+            changed = true
+            break
+        }
+    }
+    let now_ms = millis()
+    for j in 0..s.happ_tab_slots.len() {
+        let tid = s.happ_tab_slots[j].id
+        let hero_name = s.happ_tab_slots[j].hero_name.clone()
+        let tab_tick = s.happ_tab_slots[j].app.tick(now_ms)
+        if s.happ_tab_slots[j].app.rt.dirty {
+            s.happ_tab_slots[j].app.renew()
+            tab_tick = true
+        }
+        if tab_tick { changed = true }
+        let door = router_client.Door { socket: socket.clone(), hero: hero_name }
+        let pending_wants = std.mem.take(mut s.happ_tab_slots[j].app.rt.want)
+        for w in move pending_wants {
+            match w {
+                .Call { id, service, domain, method, params } => {
+                    let _ = tab_jobs.send(TabJob { tab_id: tid, door: door.clone(), id, service, domain, method, params })
+                }
+                .Follow { id, service, domain, args } => {
+                    let _ = tab_follows.send(TabJob { tab_id: tid, door: door.clone(), id, service, domain, method: "", params: args })
+                }
+                .Leave { id } => tab_left.with { mut l => l.push((tid, id)) }
+                .Launch { address: target } => {
+                    if is_ask_hero_address(target) {
+                        s.ai_drawer_open = true
+                        if s.ai_turns.len() > 0 { s.ai_scroll_to_bottom = true }
+                    } else {
+                        match resolve_open_other(target, .Ok(s.market.offers.clone())) {
+                            .Happ { from: hf, page: hp } => {
+                                if s.open_apps_in_tabs {
+                                    if of_program(hf) is .Some((svc, hname)) {
+                                        queue_happ_tab_open(mut s, svc, hname, "", hp)
+                                    }
+                                } else {
+                                    s.launches.push(Launch { app: "happ:$hf", file: .None })
+                                }
+                            }
+                            .OpenRouterAi => {
+                                s.ai_drawer_open = true
+                            }
+                            .Failed { .. } => {
+                                open_navigator_app(mut s, target, "")
+                            }
+                        }
+                    }
+                    changed = true
+                }
+                other => {
+                    machine(other, home, mut s.happ_tab_slots[j].app)
+                }
+            }
+        }
+    }
+    changed
+}
+
 /// How long a list of the marketplace is good, in milliseconds.
 priv const MARKET_FRESH: i64 = 10000
+
+priv struct RunPaths {
+    at: Places
+    socket: str
+    theme_path: str
+    welcome_path: str
+    nav_prefs_path: str
+    or_path: str
+    or_fallback: OpenRouterConfig
+    allow_test_http: bool
+    chosen_file: str
+}
+
+priv fn run_window_turn(
+    mut s: Model,
+    news: ui_debug.News,
+    p: RunPaths,
+    tab_open_asks: std.sync.Sink<TabOpenReq>,
+    tab_open_answers: std.sync.Channel<TabOpenResult>,
+    tab_jobs: std.sync.Sink<TabJob>,
+    tab_follows: std.sync.Sink<TabJob>,
+    tab_news: std.sync.Channel<TabCame>,
+    tab_left: std.sync.Mutex<Vec<(u64, u64)>>,
+    or_asks: std.sync.Channel<OpenRouterAsk>,
+    or_answers: std.sync.Channel<OpenRouterAnswer>,
+    ai_asks: std.sync.Channel<AiAsk>,
+    ai_answers: std.sync.Channel<AiAnswer>,
+    lists: std.sync.Channel<(str, std.Result<Vec<Offer>, str>)>,
+    hero_answers: std.sync.Channel<HeroAnswer>,
+    hero_asks: std.sync.Channel<HeroAsk>,
+    asks: std.sync.Channel<router_client.Door>,
+    doc_asks: std.sync.Channel<docs_view.Ask>,
+    doc_answers: std.sync.Channel<docs_view.Answer>,
+    last_dark: bool,
+    last: i64,
+) -> (ui_debug.Turn, bool, i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, assets.Inside } {
+    let asked: Vec<Launch> = std.mem.take(mut s.launches)
+    let accent_hex = s.accent_color.to_hex()
+    let from = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: s.heroes.chosen.clone(), child_env: p.at.child_env.clone() }
+    for x in asked {
+        let res = if x.app.starts_with("hflow:") {
+            launch_hflow_sample(x.app[6..x.app.len()].clone(), from, s.dark, accent_hex)
+        } else {
+            launch_external(x.app, x.file, from, s.dark, accent_hex)
+        }
+        let ok = res.starts_with("Launched ") || res.starts_with("Opened ")
+        let tone: hero.core.Color = if ok { .Success } else { .Danger }
+        push_toast(mut s, "Launcher", res.clone(), tone)
+        push_notification(mut s, "[Launcher] $res")
+        if x.app == "blood_office" {
+            s.file_manager.status_note = res
+        }
+    }
+    let changed = asked.len() > 0
+    if pump_app_tabs(mut s, p.socket.clone(), p.at.home.clone(), tab_open_asks, tab_open_answers, tab_jobs, tab_follows, tab_news, tab_left) {
+        changed = true
+    }
+    let (fs_changed, fs_copy) = run_pending_file_ops(mut s)
+    if fs_changed { changed = true }
+    let wish_theme: Option<ui.tokens.Theme> = .None
+    let next_dark = last_dark
+    if s.dark != last_dark {
+        next_dark = s.dark
+        wish_theme = .Some(if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
+    }
+    if std.mem.replace(mut s.theme_save_pending, false) {
+        let _ = save_theme_settings(p.theme_path, s.dark, s.accent_color)
+    }
+    if std.mem.replace(mut s.welcome_save_pending, false) {
+        let _ = save_welcome_settings(p.welcome_path, s.show_welcome_on_startup)
+    }
+    if std.mem.replace(mut s.prefs_save_pending, false) {
+        let _ = save_navigator_prefs(p.nav_prefs_path.clone(), s.open_apps_in_tabs)
+    }
+    if std.mem.replace(mut s.openrouter_save_pending, .None) is .Some(save) {
+        apply_openrouter_save_with(mut s, save, p.or_path.clone(), p.allow_test_http)
+        changed = true
+    }
+    if std.mem.replace(mut s.stt_engine_save_pending, false) {
+        save_stt_engine_only(mut s, p.or_path.clone(), p.allow_test_http)
+        changed = true
+    }
+    if std.mem.replace(mut s.openrouter_test_pending, false) {
+        let cfg = read_openrouter_config(p.or_path, p.or_fallback.clone())
+        let base_url = if s.openrouter_base_url.len() > 0 { s.openrouter_base_url.clone() } else { cfg.base_url }
+        let _ = or_asks.send(.TestConnection { base_url: base_url, api_key: cfg.api_key })
+        changed = true
+    }
+    if std.mem.replace(mut s.openrouter_chat_pending, false) {
+        let cfg = read_openrouter_config(p.or_path, p.or_fallback.clone())
+        let base_url = if s.openrouter_base_url.len() > 0 { s.openrouter_base_url.clone() } else { cfg.base_url }
+        let model = std.text.trim(s.openrouter_model)
+        if model.len() == 0 { model = cfg.model }
+        let prompt = std.text.trim(s.openrouter_prompt)
+        let _ = or_asks.send(.SendPrompt { base_url: base_url, api_key: cfg.api_key, model: model, prompt: prompt })
+        changed = true
+    }
+    while or_answers.try_recv() is .Ok(ans) {
+        apply_openrouter_answer(mut s, move ans)
+        changed = true
+    }
+    let ai_st = s.to_ai_state()
+    if pump_ai_state(mut ai_st, p.or_path, p.or_fallback.clone(), ai_asks, ai_answers) {
+        s.sync_ai_state(move ai_st)
+        apply_pending_ai_open_apps(mut s)
+        changed = true
+    }
+    while lists.try_recv() is .Ok((whose, got)) { if whose == s.heroes.chosen { s.market.heard(got); changed = true } }
+    while hero_answers.try_recv() is .Ok(a) { if s.heroes.heard(a) { other_hero(mut s) }; changed = true }
+    for a in std.mem.take(mut s.heroes.asks) { let _ = hero_asks.send(a.clone()) }
+    if std.mem.replace(mut s.heroes.save, false) { let _ = save_chosen(p.chosen_file, s.heroes.chosen) }
+    let now = millis()
+    let next_last = last
+    // A program that starts or stops shows by itself, while somebody looks.
+    if s.market.wanted || (s.screen == .Market && now - last > MARKET_FRESH) { s.market.wanted = false; next_last = now; let _ = asks.send(router_client.Door { socket: p.socket.clone(), hero: s.heroes.chosen.clone() }) }
+    let copy: Option<str> = fs_copy
+    if std.mem.replace(mut s.heroes.copy, false) { copy = .Some(s.heroes.made.clone()) }
+    for ask in std.mem.replace(mut s.docs.asks, []) {
+        match ask {
+            .Web(to) => show_in_browser(to),
+            .Copy(text) => copy = .Some(text.clone()),
+            .Dark => {},
+            _ => { let _ = doc_asks.send(ask.clone()) },
+        }
+    }
+    while doc_answers.try_recv() is .Ok(got) { s.docs.heard(got); changed = true }
+    // Nothing is laid out for a screen that nobody sees.
+    let room = docs_room(s, news.w, news.h)
+    let t = if s.screen == .Books { s.docs.turn(news, room) } else { ui_debug.Turn {} }
+    if take_ai_scroll_input(mut s, news.w, news.h) is .Some(wheel) {
+        t.then = .Some(wheel)
+        changed = true
+    }
+    if changed { t.changed = true }
+    t.wish.copy = copy
+    if wish_theme is .Some(_) { t.wish.theme = wish_theme }
+    (t, next_dark, next_last)
+}
 
 /// The window of the Navigator. `--debug NAME` opens it out of sight, for a test.
 priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, assets.Inside } {
@@ -1076,6 +1414,8 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     let or_path = openrouter_env_path()
     let theme_path = theme_env_path()
     let welcome_path = welcome_env_path()
+    let nav_prefs_path = navigator_env_path()
+    m.open_apps_in_tabs = load_navigator_prefs(nav_prefs_path.clone()).open_apps_in_tabs
     let or_fallback = read_openrouter_env_fallback()
     let watch = rpcbin.stop_signals() catch { e => { std.sys.Stdio.eprintln("signals: ${e.kind}"); return 1 } }
     let last_dark = m.dark
@@ -1099,6 +1439,12 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     let or_answers = std.sync.Channel.unbounded<OpenRouterAnswer>()
     let ai_asks = std.sync.Channel.unbounded<AiAsk>()
     let ai_answers = std.sync.Channel.unbounded<AiAnswer>()
+    let tab_open_asks = std.sync.Channel.unbounded<TabOpenReq>()
+    let tab_open_answers = std.sync.Channel.unbounded<TabOpenResult>()
+    let tab_jobs = std.sync.Channel.unbounded<TabJob>()
+    let tab_follows = std.sync.Channel.unbounded<TabJob>()
+    let tab_news = std.sync.Channel.unbounded<TabCame>()
+    let tab_left = std.sync.Mutex.new<Vec<(u64, u64)>>([])
     let sockets_root = router_client.resolve_socket_paths().root
     let voice_cache = voice_cache_dir(at.home)
     let init_dark = m.dark
@@ -1123,113 +1469,69 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         }
         // OpenRouter network requests run in a dedicated background task via typed effect layer.
         let or_task = fork { provide { OpenRouterIo.Live(allow_test_http) } { serve_openrouter(or_asks, or_answers) } }
+        let at_ai = at.clone()
+        let home_ai = at.home.clone()
+        let own_ai = at.own.clone()
+        let socket_ai = socket.clone()
+        let socket_fetch = socket.clone()
         // Ask AI tool-calling and Voice STT/TTS run in a dedicated background task.
         let ai_task = fork {
             provide { OpenRouterIo.Live(allow_test_http) } {
-                provide { ToolBridge.Live(socket.clone(), sockets_root.clone(), at, init_dark, init_accent.clone()) } {
-                    provide { VoiceIo.Live(voice_cache.clone(), at.home.clone(), at.own.clone(), voice_bin_ov.clone(), voice_models_ov.clone(), allow_test_http) } {
+                provide { ToolBridge.Live(socket_ai.clone(), sockets_root.clone(), at_ai.clone(), init_dark, init_accent.clone()) } {
+                    provide { VoiceIo.Live(voice_cache.clone(), home_ai.clone(), own_ai.clone(), voice_bin_ov.clone(), voice_models_ov.clone(), allow_test_http) } {
                         serve_ai(ai_asks, ai_answers)
                     }
                 }
             }
         }
+        // Hosted app tabs: fetch happ folders and dispatch RPC / SSE calls concurrently.
+        let tab_open_req_sink = tab_open_asks.sink()
+        let tab_jobs_sink = tab_jobs.sink()
+        let tab_follows_sink = tab_follows.sink()
+        let tab_fetch_task = fork { tab_fetch_work(tab_open_asks, move tab_open_answers.sink(), socket_fetch.clone()) }
+        let tab_workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        for _ in 0..4u64 {
+            tab_workers.push_linear(fork { tab_work(tab_jobs, move tab_news.sink()) })
+        }
+        for _ in 0..6u64 {
+            tab_workers.push_linear(fork { tab_listen(tab_follows, move tab_news.sink(), tab_left) })
+        }
         let last: i64 = 0
-        code = ui_debug.run_with_window(
+        let run_paths = RunPaths {
+            at: at.clone()
+            socket: socket.clone()
+            theme_path: theme_path
+            welcome_path: welcome_path
+            nav_prefs_path: nav_prefs_path.clone()
+            or_path: or_path
+            or_fallback: or_fallback.clone()
+            allow_test_http: allow_test_http
+            chosen_file: chosen_file
+        }
+        code = run_maximized_with_window(
             "Blood Navigator", 1280.0, 820.0, theme, watch, mut m, { s, mut v => ui.App.draw(s, mut v) },
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s, move news =>
-                let asked: Vec<Launch> = std.mem.take(mut s.launches)
-                let accent_hex = s.accent_color.to_hex()
-                let from = Places { home: at.home.clone(), own: at.own.clone(), hidden: at.hidden.clone(), hero: s.heroes.chosen.clone(), child_env: at.child_env.clone() }
-                for x in asked {
-                    let res = launch_external(x.app, x.file, from, s.dark, accent_hex)
-                    let ok = res.starts_with("Launched ") || res.starts_with("Opened ")
-                    let tone: hero.core.Color = if ok { .Success } else { .Danger }
-                    push_toast(mut s, "Launcher", res.clone(), tone)
-                    push_notification(mut s, "[Launcher] $res")
-                    if x.app == "blood_office" {
-                        s.file_manager.status_note = res
-                    }
-                }
-                let changed = asked.len() > 0
-                let (fs_changed, fs_copy) = run_pending_file_ops(mut s)
-                if fs_changed { changed = true }
-                let wish_theme: Option<ui.tokens.Theme> = .None
-                if s.dark != last_dark {
-                    last_dark = s.dark
-                    wish_theme = .Some(if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
-                }
-                if std.mem.replace(mut s.theme_save_pending, false) {
-                    let _ = save_theme_settings(theme_path, s.dark, s.accent_color)
-                }
-                if std.mem.replace(mut s.welcome_save_pending, false) {
-                    let _ = save_welcome_settings(welcome_path, s.show_welcome_on_startup)
-                }
-                if std.mem.replace(mut s.openrouter_save_pending, .None) is .Some(save) {
-                    apply_openrouter_save_with(mut s, save, or_path.clone(), allow_test_http)
-                    changed = true
-                }
-                if std.mem.replace(mut s.stt_engine_save_pending, false) {
-                    save_stt_engine_only(mut s, or_path.clone(), allow_test_http)
-                    changed = true
-                }
-                if std.mem.replace(mut s.openrouter_test_pending, false) {
-                    let cfg = read_openrouter_config(or_path, or_fallback.clone())
-                    let base_url = if s.openrouter_base_url.len() > 0 { s.openrouter_base_url.clone() } else { cfg.base_url }
-                    let _ = or_asks.send(.TestConnection { base_url: base_url, api_key: cfg.api_key })
-                    changed = true
-                }
-                if std.mem.replace(mut s.openrouter_chat_pending, false) {
-                    let cfg = read_openrouter_config(or_path, or_fallback.clone())
-                    let base_url = if s.openrouter_base_url.len() > 0 { s.openrouter_base_url.clone() } else { cfg.base_url }
-                    let model = std.text.trim(s.openrouter_model)
-                    if model.len() == 0 { model = cfg.model }
-                    let prompt = std.text.trim(s.openrouter_prompt)
-                    let _ = or_asks.send(.SendPrompt { base_url: base_url, api_key: cfg.api_key, model: model, prompt: prompt })
-                    changed = true
-                }
-                while or_answers.try_recv() is .Ok(ans) {
-                    apply_openrouter_answer(mut s, move ans)
-                    changed = true
-                }
-                let ai_st = s.to_ai_state()
-                if pump_ai_state(mut ai_st, or_path, or_fallback.clone(), ai_asks, ai_answers) {
-                    s.sync_ai_state(move ai_st)
-                    changed = true
-                }
-                while lists.try_recv() is .Ok((whose, got)) { if whose == s.heroes.chosen { s.market.heard(got); changed = true } }
-                while hero_answers.try_recv() is .Ok(a) { if s.heroes.heard(a) { other_hero(mut s) }; changed = true }
-                for a in std.mem.take(mut s.heroes.asks) { let _ = hero_asks.send(a.clone()) }
-                if std.mem.replace(mut s.heroes.save, false) { let _ = save_chosen(chosen_file, s.heroes.chosen) }
-                let now = millis()
-                // A program that starts or stops shows by itself, while somebody looks.
-                if s.market.wanted || (s.screen == .Market && now - last > MARKET_FRESH) { s.market.wanted = false; last = now; let _ = asks.send(router_client.Door { socket: socket.clone(), hero: s.heroes.chosen.clone() }) }
-                let copy: Option<str> = fs_copy
-                if std.mem.replace(mut s.heroes.copy, false) { copy = .Some(s.heroes.made.clone()) }
-                for ask in std.mem.replace(mut s.docs.asks, []) {
-                    match ask {
-                        .Web(to) => show_in_browser(to),
-                        .Copy(text) => copy = .Some(text.clone()),
-                        .Dark => {},
-                        _ => { let _ = doc_asks.send(ask.clone()) },
-                    }
-                }
-                while doc_answers.try_recv() is .Ok(got) { s.docs.heard(got); changed = true }
-                // Nothing is laid out for a screen that nobody sees.
-                let room = docs_room(s, news.w, news.h)
-                let t = if s.screen == .Books { s.docs.turn(news, room) } else { ui_debug.Turn {} }
-                if take_ai_scroll_input(mut s, news.w, news.h) is .Some(wheel) {
-                    t.then = .Some(wheel)
-                    changed = true
-                }
-                if changed { t.changed = true }
-                t.wish.copy = copy
-                if wish_theme is .Some(_) { t.wish.theme = wish_theme }
+                let (t, next_dark, next_last) = run_window_turn(
+                    mut s, news, run_paths,
+                    tab_open_req_sink, tab_open_answers, tab_jobs_sink, tab_follows_sink, tab_news, tab_left,
+                    or_asks, or_answers, ai_asks, ai_answers, lists, hero_answers, hero_asks, asks, doc_asks, doc_answers,
+                    last_dark, last,
+                )
+                last_dark = next_dark
+                last = next_last
                 t
             })
+        std.sync.Sink.release(move tab_open_req_sink)
+        std.sync.Sink.release(move tab_jobs_sink)
+        std.sync.Sink.release(move tab_follows_sink)
         // The place where the reader stopped is kept too.
         m.docs.keep()
         for ask in std.mem.replace(mut m.docs.asks, []) { if ask is .Keep(_) { let _ = doc_asks.send(ask.clone()) } }
+        tab_left.with { mut l => l.push((0u64, 0u64)) }
+        tab_open_asks.close()
+        tab_jobs.close()
+        tab_follows.close()
         doc_asks.close()
         asks.close()
         hero_asks.close()
@@ -1240,7 +1542,15 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         std.tasks.Task.join_ok(move reader)
         std.tasks.Task.join_ok(move or_task)
         std.tasks.Task.join_ok(move ai_task)
+        std.tasks.Task.join_ok(move tab_fetch_task)
+        for tw in move tab_workers { std.tasks.Task.join_ok(move tw) }
     }
+    std.sync.Channel.release(move tab_open_asks)
+    std.sync.Channel.release(move tab_open_answers)
+    std.sync.Channel.release(move tab_jobs)
+    std.sync.Channel.release(move tab_follows)
+    std.sync.Channel.release(move tab_news)
+    let _ = std.sync.Mutex.into_inner(move tab_left)
     std.sync.Channel.release(move doc_asks)
     std.sync.Channel.release(move doc_answers)
     std.sync.Channel.release(move asks)
@@ -1307,6 +1617,12 @@ pub fn main() -> u8 {
             // A click fills the form in. To join, a person has to press the button.
             if has_link { let _ = m.heroes.on(.Link { text: link }); m.screen = .Heroes }
             if cli_app_rt is .Some(rt) { m.hflow_rt = rt.clone(); m.screen = .Happ }
+            else if after(args.view_of(), "--hflow-sample") is .Some(sname) && hflow_sample_by_name(sname) is .Some(src) {
+                m.active_app_name = sname
+                m.hflow_source = src.clone()
+                m.hflow_rt = initial_hflow_runtime(src)
+                m.screen = .Happ
+            }
             else if cli_book is .Some(p) { m.docs.on(.Open(p.clone())); m.screen = .Books }
             else if parse_page_cli_arg(args.view_of()) is .Some(page) {
                 match std.text.trim(page).lower() {
@@ -1332,7 +1648,7 @@ pub fn main() -> u8 {
                 m.os_fullscreen = true
             }
             let welcome_cfg = load_welcome_settings(welcome_env_path())
-            let suppress_welcome = cli_app_rt is .Some(_) || cli_book is .Some(_) || parse_page_cli_arg(args.view_of()) is .Some(_) || has_link || has_arg(args.view_of(), "--no-welcome")
+            let suppress_welcome = cli_app_rt is .Some(_) || after(args.view_of(), "--hflow-sample") is .Some(_) || cli_book is .Some(_) || parse_page_cli_arg(args.view_of()) is .Some(_) || has_link || has_arg(args.view_of(), "--no-welcome")
             apply_startup_welcome(mut m, welcome_cfg.show_on_startup, suppress_welcome)
             return run_window(mut m, reading)
         }

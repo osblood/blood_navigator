@@ -22,6 +22,67 @@ pub fn openrouter_model_presets() -> Vec<ModelPreset> {
     ]
 }
 
+priv fn title_case_model_token(tok: str) -> str {
+    let low = std.text.trim(tok).lower()
+    match low {
+        "" => ""
+        "gpt" => "GPT"
+        "ai" => "AI"
+        "llm" => "LLM"
+        "deepseek" => "DeepSeek"
+        "qwen" => "Qwen"
+        _ => {
+            let b0 = low.byte(0)
+            if b0 >= 'a' && b0 <= 'z' {
+                let head = std.text.upper(low[0..1])
+                "$head${low[1..low.len()]}"
+            } else {
+                low
+            }
+        }
+    }
+}
+
+/// Human-friendly short display name for an OpenRouter model slug.
+pub fn friendly_model_name(slug: str) -> str {
+    let clean = std.text.trim(slug)
+    if clean.len() == 0 {
+        return "Qwen 4"
+    }
+    match clean {
+        "qwen/qwen4-35b-a3b" => return "Qwen 4"
+        "deepseek/deepseek-v4.1-flash" => return "DeepSeek V4.1 Flash"
+        "qwen/qwen4-max" => return "Qwen 4 Max"
+        "anthropic/claude-sonnet-5.6" => return "Claude Sonnet 5.6"
+        "google/gemini-3.8-flash" => return "Gemini 3.8 Flash"
+        _ => ()
+    }
+    let cut = clean.find("/") ?? clean.len()
+    let tail = if cut + 1 < clean.len() {
+        clean[cut + 1..clean.len()].clone()
+    } else {
+        clean.clone()
+    }
+    let norm = std.text.replace(std.text.replace(tail, "_", " "), "-", " ")
+    let parts: Vec<str> = []
+    for raw_p in norm.split(" ") {
+        let p = title_case_model_token(raw_p)
+        if p.len() > 0 {
+            parts.push(p)
+        }
+    }
+    if parts.is_empty() {
+        return truncate_text(clean, 28)
+    }
+    let out = ""
+    let cap = std.num.min(parts.len(), 4u64)
+    for i in 0..cap {
+        if i > 0 { out.push(" ") }
+        out.push(parts[i])
+    }
+    truncate_text(out, 28)
+}
+
 pub fn is_preset_model(model: str) -> bool {
     let clean = std.text.trim(model)
     if clean.is_empty() || clean == CUSTOM_MODEL_KEY {
@@ -1177,6 +1238,12 @@ priv fn preview_agent_step(scenario: OpenRouterScenario, cfg: OpenRouterConfig, 
     if last_role == "tool" {
         let reply = if last_content.contains("Cancelled by user") {
             "Cancelled the destructive action; no records were modified."
+        } else if last_content.contains("\"action\":\"open_app\"") {
+            if (try std.json.Value.parse(last_content)) is .Ok(v) && v.get_view("message") is .Some(mv) {
+                mv.as_str() ?? "Opened app."
+            } else {
+                "Opened app."
+            }
         } else if last_content.contains("offline") || last_content.contains("Start Blood") {
             "A local service appears offline: $last_content"
         } else if last_content.contains("Q1 Launch") {
@@ -1190,6 +1257,17 @@ priv fn preview_agent_step(scenario: OpenRouterScenario, cfg: OpenRouterConfig, 
         return parse_agent_step_redacted(body, clean_model, key)
     }
     let low = last_content.lower()
+    if low.starts_with("open ") {
+        let target = std.text.trim(low[5..low.len()])
+        let args_w = std.json.Writer.new()
+        args_w.begin_object()
+        args_w.field_str("app", target)
+        args_w.end_object()
+        let tc_args = args_w.finish()
+        let tc = "{\"id\":\"call_open_1\",\"type\":\"function\",\"function\":{\"name\":\"navigator_open_app\",\"arguments\":${std.json.encode(tc_args)}}}"
+        let body = "{\"model\":${std.json.encode(clean_model)},\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[$tc]}}]}"
+        return parse_agent_step_redacted(body, clean_model, key)
+    }
     if low.contains("delete") {
         let tc = "{\"id\":\"call_del_1\",\"type\":\"function\",\"function\":{\"name\":\"business_company_delete\",\"arguments\":\"{\\\"sid\\\":\\\"0101\\\"}\"}}"
         let body = "{\"model\":${std.json.encode(clean_model)},\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[$tc]}}]}"
@@ -1292,7 +1370,7 @@ priv fn make_tool_result_msg_json(tool_call_id: str, content: str) -> str {
 }
 
 priv fn agent_system_prompt() -> str {
-    "You are Hero, the local Blood OS assistant. Use the provided Blood OS tools to inspect and update Blood Business (companies, campaigns, deals, people), Blood Planner (projects, tasks), Blood Foundry (repositories), Blood Communicator (conversations/groups), and Blood Office (launch hoffice). Be concise, accurate, and report actual tool outcomes without inventing IDs or records."
+    "You are Hero, the local Blood OS assistant. Use the provided Blood OS tools to inspect and update Blood Business (companies, campaigns, deals, people), Blood Planner (projects, tasks), Blood Foundry (repositories), Blood Communicator (conversations/groups), Blood Office (hoffice), and `navigator_open_app` to open any Blood OS app or Navigator screen (`business`, `planner`, `office`, `foundry`, `chat`, `mail`, `calendar`, `contacts`, `files`, `books`, `markdown`, `settings`, `marketplace`, `processes`). Be concise, accurate, and report actual tool outcomes without inventing IDs or records."
 }
 
 priv fn run_agent_loop(

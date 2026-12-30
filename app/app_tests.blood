@@ -88,32 +88,64 @@ test "open notifications drawer and dismiss" {
     assert h.model.overlay == .None
 }
 
-test "launch hflow app from desktop opens full-screen stage and exits back cleanly" {
+test "launch hflow app from desktop opens tab by default and respects open_apps_in_tabs off" {
     let h = test_harness()
     assert h.model.screen == .Desktop
     assert !h.model.os_fullscreen
+    assert h.model.open_apps_in_tabs
 
-    // Launch Task Board from Desktop pinned h-apps grid -> enters full-screen stage
+    // Launch Task Board from Desktop pinned h-apps grid -> opens in-window tab by default
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/apps_section/apps_grid/app_tasks/foot/launch")
     h.redraw()
 
+    assert h.model.screen == .AppTab
+    assert !h.model.os_fullscreen
+    assert h.model.app_tabs.len() == 1
+    assert h.model.active_tab_id == .Some(1u64)
+    assert h.find("root/shell_outer/app_tab_bar/app_tab_1/select").is_some()
+
+    // Switching back to Desktop, re-clicking tab, and closing tab
+    assert h.click("root/shell_outer/app_tab_bar/tab_desktop_wrap/tab_desktop")
+    h.redraw()
+    assert h.model.screen == .Desktop
+    assert h.click("root/shell_outer/app_tab_bar/app_tab_1/select")
+    h.redraw()
+    assert h.model.screen == .AppTab
+    assert h.click("root/shell_outer/app_tab_bar/app_tab_1/close")
+    h.redraw()
+    assert h.model.screen == .Desktop
+    assert h.model.app_tabs.len() == 0
+
+    // Turning open_apps_in_tabs off switches back to full-window stage (maximized, not borderless fullscreen)
+    assert h.click("root/shell/nav_rail/nav_settings")
+    h.redraw()
+    assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_appearance/set_app_tabs")
+    h.redraw()
+    assert !h.model.open_apps_in_tabs
+    assert h.click("root/shell/nav_rail/nav_desktop")
+    h.redraw()
+
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/apps_section/apps_grid/app_tasks/foot/launch")
+    h.redraw()
     assert h.model.screen == .Happ
-    assert h.model.os_fullscreen
+    assert !h.model.os_fullscreen
     assert h.model.active_app_name == "Task Board"
     assert h.model.hflow_error.is_empty()
     assert h.find("root/shell/nav_rail").is_none()
     assert h.find("root/happ_stage/happ_bar/happ_bar_row/happ_bar_right/happ_exit_btn").is_some()
+    assert h.find("root/happ_stage/happ_bar/happ_bar_row/happ_bar_right/happ_ask_ai").is_none()
+    assert h.find("root/happ_stage/happ_bar/happ_bar_row/happ_bar_right/happ_toggle_fs").is_none()
 
-    // F11 toggles OS fullscreen off and on without leaving the app
+    // F11 toggles OS fullscreen on and off without leaving the app
     h.input(.Key { key: .F { n: 11u8 }, mods: ui.Mods {} })
     h.redraw()
     assert h.model.screen == .Happ
-    assert !h.model.os_fullscreen
+    assert h.model.os_fullscreen
     h.input(.Key { key: .F { n: 11u8 }, mods: ui.Mods {} })
     h.redraw()
-    assert h.model.os_fullscreen
+    assert !h.model.os_fullscreen
 
-    // Esc exits full-screen stage back to Desktop and restores normal window state
+    // Esc exits full-window stage back to Desktop and restores normal window state
     h.key(.Escape)
     h.redraw()
     assert h.model.screen == .Desktop
@@ -264,28 +296,40 @@ test "launch blood business and blood planner happs from desktop full-screen and
     let h = test_harness()
     assert h.model.screen == .Desktop
 
-    // Launch Blood Business -> opens full-screen stage hiding desktop chrome
+    // With open_apps_in_tabs enabled (default), Business and Planner open as tabs
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/apps_section/apps_grid/app_business/foot/launch")
+    h.redraw()
+    assert h.model.screen == .AppTab
+    assert !h.model.os_fullscreen
+    assert h.model.active_app_name == "Blood Business"
+    assert h.model.app_tabs.len() == 1
+    assert h.click("root/shell_outer/app_tab_bar/app_tab_1/close")
+    h.redraw()
+    assert h.model.screen == .Desktop
+
+    // When open_apps_in_tabs is false, opens full-window maximized stage (not borderless fullscreen)
+    h.model.open_apps_in_tabs = false
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/apps_section/apps_grid/app_business/foot/launch")
     h.redraw()
     assert h.model.screen == .Happ
-    assert h.model.os_fullscreen
+    assert !h.model.os_fullscreen
     assert h.model.active_app_name == "Blood Business"
     assert h.model.hflow_error.is_empty()
     assert h.find("root/shell/nav_rail").is_none()
     let .Some(stage_box) = h.find("root/happ_stage") else { assert false; return }
     assert stage_box.x == 0.0 && stage_box.y == 0.0 && stage_box.w == 1280.0 && stage_box.h == 1000.0
 
-    // Click Back to Desktop button -> returns cleanly to Desktop and clears OS fullscreen
+    // Click Back to Desktop button -> returns cleanly to Desktop
     assert h.click("root/happ_stage/happ_bar/happ_bar_row/happ_bar_right/happ_exit_btn")
     h.redraw()
     assert h.model.screen == .Desktop
     assert !h.model.os_fullscreen
 
-    // Launch Blood Planner -> opens full-screen stage
+    // Launch Blood Planner -> opens full-window maximized stage
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/apps_section/apps_grid/app_planner/foot/launch")
     h.redraw()
     assert h.model.screen == .Happ
-    assert h.model.os_fullscreen
+    assert !h.model.os_fullscreen
     assert h.model.active_app_name == "Blood Planner"
     assert h.model.hflow_error.is_empty()
 }
@@ -360,15 +404,21 @@ test "desktop native blood app launcher buttons record launch requests" {
     assert h.model.last_launch == "blood_office" || h.model.last_launch.starts_with("blood_office ")
     assert h.model.launches.len() == 1
 
+    // When open_apps_in_tabs is true, Business/Planner queue in-window tabs
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_business")
+    h.redraw()
+    assert h.model.tab_open_queue.len() == 1 && h.model.tab_open_queue[0].service == "blood_business"
+
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_planner")
+    h.redraw()
+    assert h.model.tab_open_queue.len() == 2 && h.model.tab_open_queue[1].service == "blood_planner"
+
+    // When open_apps_in_tabs is false, external launches are queued directly
+    h.model.open_apps_in_tabs = false
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_business")
     h.redraw()
     assert h.model.last_launch == "blood_business"
     assert h.model.launches.len() == 2
-
-    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_planner")
-    h.redraw()
-    assert h.model.last_launch == "blood_planner"
-    assert h.model.launches.len() == 3
 }
 
 test "the happs of the desktop are those of the router, and are handed to the window to start" {
@@ -376,6 +426,10 @@ test "the happs of the desktop are those of the router, and are handed to the wi
     assert !h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/happs_btns/happ_test_b_two")
     h.model.market.heard(read_offers(LIST))
     h.redraw()
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/happs_btns/happ_test_b_two")
+    h.redraw()
+    assert h.model.tab_open_queue.len() == 1 && h.model.tab_open_queue[0].service == "test_b" && h.model.tab_open_queue[0].happ_name == "two"
+    h.model.open_apps_in_tabs = false
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/happs_btns/happ_test_b_two")
     h.redraw()
     assert h.model.launches.len() == 1 && h.model.launches[0].app == "happ:test_b/two"
@@ -442,7 +496,7 @@ test "settings openrouter ui workflow in harness" {
     assert h.find("root/shell/workspace/stage_scroll/settings_root/settings_openrouter_chat").is_some()
 
     // Clicking Test connection sets testing state without blocking
-    assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_openrouter/or_actions/or_test")
+    assert click_scrolled(mut h, "root/shell/workspace/stage_scroll/settings_root/settings_openrouter/or_actions/or_test", 1280.0, 900.0)
     h.redraw()
     assert h.model.openrouter_testing
     assert h.model.openrouter_test_pending
@@ -450,7 +504,7 @@ test "settings openrouter ui workflow in harness" {
     // Entering a prompt and clicking Send queues chat request
     h.model.openrouter_prompt = "Say hi"
     h.redraw()
-    assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_openrouter_chat/or_chat_actions/or_send_btn")
+    assert click_scrolled(mut h, "root/shell/workspace/stage_scroll/settings_root/settings_openrouter_chat/or_chat_actions/or_send_btn", 1280.0, 900.0)
     h.redraw()
     assert h.model.openrouter_chat_busy
     assert h.model.openrouter_chat_pending
@@ -987,14 +1041,14 @@ test "launch_happ forwards --accent and --light and happ applies inherited accen
     let args_light = happ_launch_args("blood_business/business", false, "", "#059669", "")
     assert args_light.contains("--app")
     assert args_light.contains("blood_business/business")
-    assert args_light.contains("--fullscreen")
+    assert !args_light.contains("--fullscreen")
     assert args_light.contains("--light")
     assert args_light.contains("--accent")
     assert args_light.contains("#059669")
 
     let args_dark = happ_launch_args("hero_proc/proc", true, "service?name=hero_router", "#059669", "test_win")
     assert !args_dark.contains("--light")
-    assert args_dark.contains("--fullscreen")
+    assert !args_dark.contains("--fullscreen")
     assert args_dark.contains("--accent")
     assert args_dark.contains("#059669")
     assert args_dark.contains("--page")
@@ -1216,7 +1270,7 @@ test "ask ai 4-state x theme x size harness matrix and hero.hero command routing
 
             // State 1: Empty / unconfigured
             assert !h.model.openrouter_configured
-            assert h.speak("$hdr_card/ai_hdr_top/ai_pills/ai_status_chip").contains("Not configured")
+            assert h.speak("$hdr_card/ai_hdr_top/ai_titles/ai_status_chip").contains("Not configured")
             assert h.find("$hdr_card/ai_setup_row/ai_go_settings_btn").is_some()
             assert h.find("$timeline/ai_empty_card/ai_chips_col/ai_chip_0").is_some()
             let .Some(comp_box) = h.find(composer) else { assert false; return }
@@ -1238,7 +1292,7 @@ test "ask ai 4-state x theme x size harness matrix and hero.hero command routing
             h.model.openrouter_configured = true
             h.model.openrouter_mask = "sk-or-...5678"
             h.redraw()
-            assert h.speak("$hdr_card/ai_hdr_top/ai_pills/ai_status_chip").contains("Ready")
+            assert h.speak("$hdr_card/ai_hdr_top/ai_titles/ai_status_chip").contains("Ready")
 
             // State 2: Tool-call success via prompt chip
             assert click_scrolled(mut h, "$timeline/ai_empty_card/ai_chips_col/ai_chip_0", w, hh)
@@ -1264,7 +1318,7 @@ test "ask ai 4-state x theme x size harness matrix and hero.hero command routing
             // Destructive tool confirmation bar: never execute deletes silently!
             h.model.ai_prompt = "Delete company 0101"
             h.redraw()
-            assert click_scrolled(mut h, "$composer/ai_actions_row/ai_btns_left/ai_send_btn", w, hh) || click_scrolled(mut h, "$composer/ai_actions_col/ai_btns_row/ai_send_btn", w, hh)
+            assert click_scrolled(mut h, "$composer/ai_input_row/ai_send_btn", w, hh)
             h.redraw()
             provide { OpenRouterIo.Preview(.ReplyOk) } {
                 provide { ToolBridge.Preview(.Ready) } {
@@ -1290,12 +1344,12 @@ test "ask ai 4-state x theme x size harness matrix and hero.hero command routing
             assert h.speak("$timeline/ai_turn_1/assistant_box/reply_md/reply_md_p_0").contains("Cancelled")
 
             // State 3: Voice + Talk Mode active loop (STT -> tool-calling chat -> TTS -> ready)
-            assert click_scrolled(mut h, "$composer/ai_actions_row/ai_toggles_right/ai_talk_toggle", w, hh) || click_scrolled(mut h, "$composer/ai_actions_col/ai_toggles_row/ai_talk_toggle", w, hh)
+            assert click_scrolled(mut h, "$composer/ai_toggles_row/ai_voice_switches/ai_talk_toggle", w, hh)
             h.redraw()
             assert h.model.ai_talk_mode
             assert h.model.ai_auto_speak
             assert h.model.ai_voice_phase == .Listening
-            assert h.speak("$hdr_card/ai_hdr_top/ai_pills/ai_status_chip").contains("Listening")
+            assert h.speak("$hdr_card/ai_hdr_top/ai_titles/ai_status_chip").contains("Listening")
             provide { OpenRouterIo.Preview(.ReplyOk) } {
                 provide { ToolBridge.Preview(.Ready) } {
                     provide { VoiceIo.Preview(.Ready) } {
@@ -1311,8 +1365,8 @@ test "ask ai 4-state x theme x size harness matrix and hero.hero command routing
             assert h.model.ai_last_spoken.len() > 0
             assert h.model.ai_voice_phase == .Listening
 
-            // Clear stops Talk Mode and resets conversation cleanly
-            assert click_scrolled(mut h, "$composer/ai_actions_row/ai_btns_left/ai_clear_btn", w, hh) || click_scrolled(mut h, "$composer/ai_actions_col/ai_btns_row/ai_clear_btn", w, hh)
+            // Clear in header stops Talk Mode and resets conversation cleanly
+            assert click_scrolled(mut h, "$hdr_card/ai_hdr_top/ai_pills/ai_clear_btn", w, hh)
             h.redraw()
             assert !h.model.ai_talk_mode
             assert h.model.ai_turns.is_empty()
@@ -1320,7 +1374,7 @@ test "ask ai 4-state x theme x size harness matrix and hero.hero command routing
             // State 4: Error state via Fault(.Auth401)
             h.model.ai_prompt = "Check repos"
             h.redraw()
-            assert click_scrolled(mut h, "$composer/ai_actions_row/ai_btns_left/ai_send_btn", w, hh) || click_scrolled(mut h, "$composer/ai_actions_col/ai_btns_row/ai_send_btn", w, hh)
+            assert click_scrolled(mut h, "$composer/ai_input_row/ai_send_btn", w, hh)
             h.redraw()
             provide { OpenRouterIo.Fault(.Auth401) } {
                 provide { ToolBridge.Preview(.Ready) } {
@@ -1347,7 +1401,7 @@ test "ask ai Enter submits prompt while Shift+Enter does not" {
     let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, true)
     h.redraw()
 
-    let prompt_edit = "root/shell/workspace/stage_ask_ai/ask_ai_root/ai_composer/ai_prompt_in/edit"
+    let prompt_edit = "root/shell/workspace/stage_ask_ai/ask_ai_root/ai_composer/ai_input_row/ai_input_wrap/ai_prompt_in/edit"
     assert h.click(prompt_edit)
     h.redraw()
     h.input(.Commit { text: "List Foundry repos" })
@@ -1506,7 +1560,7 @@ test "persistent bottom-right ask ai bubble and right-side drawer in navigator s
     assert ws_box.w > 600.0 && ws_box.x + ws_box.w <= 882.0
 
     // 3. Typing and pressing Enter in the right-side drawer submits and renders Markdown reply within 400px bounds
-    let edit_path = "$drawer_path/ai_composer/ai_prompt_in/edit"
+    let edit_path = "$drawer_path/ai_composer/ai_input_row/ai_input_wrap/ai_prompt_in/edit"
     assert h.click(edit_path)
     h.redraw()
     h.input(.Commit { text: "Create company Acme and campaign Q1 Launch" })
@@ -1636,7 +1690,7 @@ test "happ window opens fullscreen when requested, shows Ask AI bubble, and laun
     assert h.scene.a11y.speak(txt_id).contains("Business Workspace")
 
     // Pressing Enter inside the happ_window Ask AI drawer submits prompt while Business stays visible on left
-    let edit_path = "$drawer_path/ai_composer/ai_prompt_in/edit"
+    let edit_path = "$drawer_path/ai_composer/ai_input_row/ai_input_wrap/ai_prompt_in/edit"
     assert h.click(edit_path)
     h.redraw()
     h.input(.Commit { text: "List my Planner projects" })
@@ -1839,10 +1893,10 @@ test "stt_engine parses, persists across auto/local/openrouter, and preserves op
         assert parse_stt_engine("auto") == .Auto
         assert parse_stt_engine("local") == .Local
         assert parse_stt_engine("OPENROUTER") == .OpenRouter
-        assert stt_badge_label(.Local, false) == "Local STT"
-        assert stt_badge_label(.OpenRouter, true) == "OpenRouter STT"
-        assert stt_badge_label(.Auto, true) == "Local STT"
-        assert stt_badge_label(.Auto, false) == "OpenRouter STT"
+        assert stt_badge_label(.Local, false) == "Local voice"
+        assert stt_badge_label(.OpenRouter, true) == "Cloud voice"
+        assert stt_badge_label(.Auto, true) == "Local voice"
+        assert stt_badge_label(.Auto, false) == "Cloud voice"
 
         let router = router_client.standalone_snapshot("/hero/test/sockets")
         let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
@@ -1903,13 +1957,13 @@ test "settings stt engine dropdown switches modes and updates ask ai voice badge
     assert h.model.stt_engine_save_pending
     assert h.speak(trigger).contains("Local (blood_voice CPU)")
 
-    // Ask AI composer badge shows Local STT
+    // Ask AI composer badge shows Local voice
     assert h.click("root/shell/nav_rail/nav_ask_ai")
     h.redraw()
     let ai_root = "root/shell/workspace/stage_ask_ai/ask_ai_root"
-    assert h.speak("$ai_root/ai_composer/ai_actions_row/ai_toggles_right/ai_stt_engine_badge").contains("Local STT")
+    assert h.speak("$ai_root/ai_composer/ai_toggles_row/ai_stt_engine_badge").contains("Local voice")
 
-    // Switch to Cloud OpenRouter (row 2) in Settings -> Ask AI badge updates to OpenRouter STT
+    // Switch to Cloud OpenRouter (row 2) in Settings -> Ask AI badge updates to Cloud voice
     assert h.click("root/shell/nav_rail/nav_settings")
     h.redraw()
     assert click_scrolled(mut h, trigger, 1280.0, 900.0)
@@ -1919,9 +1973,9 @@ test "settings stt engine dropdown switches modes and updates ask ai voice badge
     assert h.model.stt_engine == .OpenRouter
     assert h.click("root/shell/nav_rail/nav_ask_ai")
     h.redraw()
-    assert h.speak("$ai_root/ai_composer/ai_actions_row/ai_toggles_right/ai_stt_engine_badge").contains("OpenRouter STT")
+    assert h.speak("$ai_root/ai_composer/ai_toggles_row/ai_stt_engine_badge").contains("Cloud voice")
 
-    // Switch back to Auto (row 0) with local_stt_available=false -> Ask AI badge shows OpenRouter STT
+    // Switch back to Auto (row 0) with local_stt_available=false -> Ask AI badge shows Cloud voice
     h.model.local_stt_available = false
     assert h.click("root/shell/nav_rail/nav_settings")
     h.redraw()
@@ -1932,7 +1986,7 @@ test "settings stt engine dropdown switches modes and updates ask ai voice badge
     assert h.model.stt_engine == .Auto
     assert h.click("root/shell/nav_rail/nav_ask_ai")
     h.redraw()
-    assert h.speak("$ai_root/ai_composer/ai_actions_row/ai_toggles_right/ai_stt_engine_badge").contains("OpenRouter STT")
+    assert h.speak("$ai_root/ai_composer/ai_toggles_row/ai_stt_engine_badge").contains("Cloud voice")
 }
 
 test "blood_voice output parsing, local invocation, and graceful fallback when binary is absent" {
@@ -2005,4 +2059,200 @@ test "blood_voice output parsing, local invocation, and graceful fallback when b
             }
         }
     }
+}
+
+test "navigator prefs OPEN_APPS_IN_TABS defaults true, persists in navigator.env, and toggles in Settings" {
+    assert NavigatorPrefs {}.open_apps_in_tabs
+    assert parse_navigator_prefs_text("").open_apps_in_tabs
+    assert parse_navigator_prefs_text("# comment\nOPEN_APPS_IN_TABS=true\n").open_apps_in_tabs
+    assert !parse_navigator_prefs_text("OPEN_APPS_IN_TABS=false\n").open_apps_in_tabs
+    assert format_navigator_prefs_text(true).contains("OPEN_APPS_IN_TABS=true")
+    assert format_navigator_prefs_text(false).contains("OPEN_APPS_IN_TABS=false")
+
+    provide { std.sys.Host } {
+        let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+        let base = "$var_dir/tmp/test_blood_nav_prefs"
+        if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? }
+        defer { try { if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $base: $kind") } }
+        std.sys.Fs.make_dir_all(base)?
+        let path = "$base/navigator.env"
+        assert save_navigator_prefs(path, false) is .Ok(_)
+        assert !load_navigator_prefs(path).open_apps_in_tabs
+        assert save_navigator_prefs(path, true) is .Ok(_)
+        assert load_navigator_prefs(path).open_apps_in_tabs
+    }
+
+    let h = test_harness()
+    assert h.model.open_apps_in_tabs
+    assert h.click("root/shell/nav_rail/nav_settings")
+    h.redraw()
+    let sw = "root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_appearance/set_app_tabs"
+    assert h.find(sw).is_some()
+    assert h.click(sw)
+    h.redraw()
+    assert !h.model.open_apps_in_tabs
+    assert h.model.prefs_save_pending
+}
+
+test "in-window Business and Planner tabs preserve continuous right-side Ask AI drawer, re-focus, pop out, and close cleanly" {
+    let h = test_harness()
+    h.model.openrouter_configured = true
+    h.model.openrouter_mask = "sk-or-...tabs"
+    h.model.ai_turns = [AiTurn { user_text: "Check Q1 launch", tools: [], assistant_text: "Ready across tabs.", model: "qwen/qwen4-35b-a3b", error: "" }]
+    h.model.ai_prompt = "Draft next note"
+    h.model.ai_drawer_open = true
+
+    // Open a live Business happ tab
+    let biz_folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"Blood Business\"\nentry = \"main\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"Business\"\nColumn gap=8\n    Text \"Business Deals\"\n" }
+    ])
+    let biz_req = TabOpenReq {
+        key: "happ:blood_business/business"
+        service: "blood_business"
+        happ_name: "business"
+        title: "Blood Business"
+        icon: .Wallet
+        page: ""
+        hero_name: "local"
+        fallback_hflow: .None
+    }
+    apply_tab_open_result(mut h.model, .OpenedHapp { req: move biz_req, folder: move biz_folder }, 100)
+    h.redraw()
+    assert h.model.screen == .AppTab
+    assert h.model.app_tabs.len() == 1
+    assert h.model.active_tab_id == .Some(1u64)
+
+    // Re-queueing Business focuses existing tab instead of duplicating
+    queue_happ_tab_open(mut h.model, "blood_business", "business", "Blood Business", "")
+    assert h.model.tab_open_queue.is_empty()
+    assert h.model.app_tabs.len() == 1
+
+    // Open Planner as a second tab
+    let plan_folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"Blood Planner\"\nentry = \"main\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"Planner\"\nColumn gap=8\n    Text \"Planner Tasks\"\n" }
+    ])
+    let plan_req = TabOpenReq {
+        key: "happ:blood_planner/planner"
+        service: "blood_planner"
+        happ_name: "planner"
+        title: "Blood Planner"
+        icon: .Sparkles
+        page: ""
+        hero_name: "local"
+        fallback_hflow: .None
+    }
+    apply_tab_open_result(mut h.model, .OpenedHapp { req: move plan_req, folder: move plan_folder }, 101)
+    h.redraw()
+    assert h.model.app_tabs.len() == 2
+    assert h.model.active_tab_id == .Some(2u64)
+
+    // Switch Desktop <-> Business <-> Planner and verify continuous Ask AI drawer state + flush geometry
+    assert h.click("root/shell_outer/app_tab_bar/tab_desktop_wrap/tab_desktop")
+    h.redraw()
+    assert h.model.screen == .Desktop
+    assert h.model.ai_drawer_open
+    assert h.model.ai_turns.len() == 1 && h.model.ai_prompt == "Draft next note"
+
+    assert h.click("root/shell_outer/app_tab_bar/app_tab_1/select")
+    h.redraw()
+    assert h.model.screen == .AppTab && h.model.active_tab_id == .Some(1u64)
+    assert h.model.ai_drawer_open
+    let drawer = "root/shell_outer/shell/ask_ai_drawer_wrap/ai_drawer_surface/ask_ai_drawer"
+    assert h.find(drawer).is_some()
+    assert h.speak("$drawer/ai_hdr_card/ai_hdr_top/ai_titles/ai_status_chip").contains("Ready")
+    assert h.find("$drawer/ai_hdr_card/ai_hdr_top/ai_pills/ai_clear_btn").is_some()
+    assert h.find("$drawer/ai_hdr_card/ai_hdr_top/ai_pills/ai_drawer_close").is_some()
+    assert h.speak("$drawer/ai_hdr_card/ai_model_row/ai_model_chip/action").contains("Qwen 4")
+    assert h.speak("$drawer/ai_composer/ai_toggles_row/ai_voice_switches/ai_tts_toggle/action").contains("Read aloud")
+
+    // Clicking friendly model chip jumps straight to Settings -> AI Model
+    assert h.click("$drawer/ai_hdr_card/ai_model_row/ai_model_chip/action")
+    h.redraw()
+    assert h.model.screen == .Settings
+
+    // Return to Desktop, focus Business tab, pop out Planner tab -> launches separate window; close active Business tab -> returns to Desktop
+    assert h.click("root/shell_outer/shell/nav_rail/nav_desktop")
+    h.redraw()
+    assert h.model.screen == .Desktop
+    assert h.click("root/shell_outer/app_tab_bar/app_tab_1/select")
+    h.redraw()
+    assert h.model.screen == .AppTab && h.model.active_tab_id == .Some(1u64)
+    assert h.click("root/shell_outer/app_tab_bar/app_tab_2/popout")
+    h.redraw()
+    assert h.model.launches.len() == 1 && h.model.launches[0].app == "happ:blood_planner/planner"
+    assert h.model.app_tabs.len() == 1
+    assert h.click("root/shell_outer/app_tab_bar/app_tab_1/close")
+    h.redraw()
+    assert h.model.screen == .Desktop
+    assert h.model.app_tabs.is_empty()
+}
+
+test "compact 48x48 circular Sparkles Ask AI orb, friendly model names, and maximized default in HappWin" {
+    assert friendly_model_name("") == "Qwen 4"
+    assert friendly_model_name("qwen/qwen4-35b-a3b") == "Qwen 4"
+    assert friendly_model_name("deepseek/deepseek-v4.1-flash") == "DeepSeek V4.1 Flash"
+    assert friendly_model_name("anthropic/claude-sonnet-5.6") == "Claude Sonnet 5.6"
+    assert friendly_model_name("google/gemini-3.8-flash") == "Gemini 3.8 Flash"
+
+    let h = test_harness()
+    let orb = "root/ask_bubble_slot/ask_bubble_btn"
+    let .Some(orb_box) = h.find(orb) else { assert false; return }
+    assert orb_box.w == 48.0 && orb_box.h == 48.0
+    assert h.speak("$orb/action").contains("Ask AI (Ctrl+/)")
+
+    let green = default_accent_for_skin(true)
+    let themed = resolve_theme(true, true, green)
+    let folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"Business\"\nentry = \"main\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"Business\"\nText \"Hi\"\n" }
+    ])
+    let app = happ.App.new_themed(move folder, "", 0, true, themed)
+    let hw = HappWin.new("local", move app, false)
+    assert !hw.os_fullscreen
+    let wh = hero.scene.Harness.open<TestHappWin, HappWinMsg>(TestHappWin { win: move hw }, 1240.0, 820.0, true)
+    wh.redraw()
+    let .Some(w_orb) = wh.find("window/ask_bubble_slot/ask_bubble_btn") else { assert false; return }
+    assert w_orb.w == 48.0 && w_orb.h == 48.0
+    assert wh.find("window/layout/hero_bar/hero_bar_row/hero_bar_right/hero_ask_ai").is_none()
+    assert wh.find("window/layout/hero_bar/hero_bar_row/hero_bar_right/hero_toggle_fs").is_none()
+}
+
+test "navigator_open_app tool opens business tab, settings screen, office window, and processes" {
+    assert resolve_navigator_app_spec("business", "") is .Some(s1) && s1.target == "blood_business/business"
+    assert resolve_navigator_app_spec("office", "") is .Some(s2) && s2.target == "hoffice" && s2.kind == "external"
+    assert resolve_navigator_app_spec("processes", "") is .Some(s3) && s3.target == "hero_proc/proc"
+    assert resolve_navigator_app_spec("settings", "") is .Some(s4) && s4.kind == "screen" && s4.target == "settings"
+
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let model = Model.new(true, true, router)
+    model.openrouter_configured = true
+    model.openrouter_mask = "sk-or-...open"
+    let cfg = OpenRouterConfig {
+        api_key: "sk-or-v1-open-app"
+        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
+        model: DEFAULT_OPENROUTER_MODEL.clone()
+    }
+    model.ai_prompt = "open business"
+    let cmds = ui.Cmds.new<Msg>()
+    ui.App.on(mut model, .AiDrawer { msg: .SendPrompt }, mut cmds)
+    provide { OpenRouterIo.Preview(.ReplyOk) } {
+        provide { ToolBridge.Preview(.Ready) } {
+            provide { VoiceIo.Preview(.Ready) } {
+                assert step_ai_with_effect(mut model, cfg)
+            }
+        }
+    }
+    apply_pending_ai_open_apps(mut model)
+    assert model.tab_open_queue.len() == 1
+    assert model.tab_open_queue[0].service == "blood_business"
+    assert model.ai_turns[0].tools[0].name == "navigator_open_app"
+    assert model.ai_turns[0].assistant_text.contains("Blood Business")
+
+    open_navigator_app(mut model, "settings", "")
+    assert model.screen == .Settings
+
+    open_navigator_app(mut model, "office", "")
+    assert model.launches.len() == 1 && model.launches[0].app == "hoffice"
 }

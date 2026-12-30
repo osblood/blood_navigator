@@ -30,6 +30,8 @@ pub enum AiMsg {
     ClearChat
     Close
     OpenSettings
+    OrbHover { event: hero.HoverEvent }
+    ModelChipHover { event: hero.HoverEvent }
 }
 
 pub struct AiState {
@@ -56,6 +58,11 @@ pub struct AiState {
     pub stt_engine: SttEngine = .Auto
     pub local_stt_available: bool = false
     pub last_stt_engine: Option<SttEngine> = .None
+    pub orb_hovered: bool = false
+    pub orb_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    pub model_chip_hovered: bool = false
+    pub model_chip_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    pub pending_open_apps: Vec<(str, str)> = []
 }
 
 pub const ASK_DRAWER_WIDTH: f32 = 400.0
@@ -217,7 +224,7 @@ priv fn draw_tool_card<M: std.Clone + std.Storable>(
                     hero.hero_icon(mut v, "ico", .Wrench, 14.0, t.accent, "")
                     hero.card_title(mut v, tc.name.clone(), t)
                 }
-                hero.chip(mut v, "status", st_label, st_theme, hero.Chip { color: st_color, variant: .Primary, size: .Md })
+                hero.chip(mut v, "status", st_label, st_theme, hero.Chip { color: st_color, variant: .Soft, size: .Sm })
             }
         } else {
             v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
@@ -225,7 +232,7 @@ priv fn draw_tool_card<M: std.Clone + std.Storable>(
                     hero.hero_icon(mut v, "ico", .Wrench, 14.0, t.accent, "")
                     hero.card_title(mut v, tc.name.clone(), t)
                 }
-                hero.chip(mut v, "status", st_label, st_theme, hero.Chip { color: st_color, variant: .Primary, size: .Md })
+                hero.chip(mut v, "status", st_label, st_theme, hero.Chip { color: st_color, variant: .Soft, size: .Sm })
             }
         }
         if tc.args_compact.len() > 0 && tc.args_compact != "{}" {
@@ -304,7 +311,7 @@ priv fn draw_ai_prompt_input<M: std.Clone + std.Storable>(
     busy: bool,
     drawer_mode: bool,
     send_msg: M,
-    wrap: (move AiMsg) -> M,
+    on_prompt: (move str) -> M,
 ) {
     let h = hero.control_height(.Md)
     let rest_bg = hero.for_blend(t.fill, t.surface)
@@ -340,7 +347,7 @@ priv fn draw_ai_prompt_input<M: std.Clone + std.Storable>(
             hint,
             value.clone(),
             ui.FieldSpec { w: .Fill, h: .Fixed(h), style: v.style(style) },
-        ) { move val => wrap(.PromptChanged { value: move val }) }
+        ) { move val => on_prompt(move val) }
         if busy {
             v.describe(ui.DISABLED, value)
         } else {
@@ -356,12 +363,34 @@ priv fn draw_ai_prompt_input<M: std.Clone + std.Storable>(
     }
 }
 
-/// Persistent floating bottom-right crimson Ask AI bubble.
+/// Persistent floating bottom-right circular crimson Ask AI orb (48x48, Sparkles icon only)
+/// with a hover tooltip `"Ask AI (Ctrl+/)"`.
 pub fn draw_ask_ai_bubble<M: std.Clone + std.Storable>(
+    st: AiState,
     t: hero.theme.Theme,
     mut v: ui.View<M>,
     move on_open: M,
+    wrap: (move AiMsg) -> M,
 ) {
+    let crimson = hero.core.PickerColor.from_hex("#DC2626") ?? hero.core.PickerColor.hsb(0.0, 0.82, 0.86)
+    let rest_bg = crimson.linear()
+    let hover_bg = hero.core.mix_oklab(rest_bg, hero.core.RgbaColor { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, 0.14)
+    let down_bg = hero.core.mix_oklab(rest_bg, hero.core.RgbaColor { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, 0.24)
+    let white = hero.core.RgbaColor { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    let owner = v.scope_id().child("ask_bubble_slot").child("ask_bubble_btn").child("action")
+    let orb_style = ui.Style {
+        color: .Some(ui.Color.clear())
+        bg: .Some(hero.ink(rest_bg))
+        hover_bg: .Some(hero.ink(hover_bg))
+        pressed_bg: .Some(hero.ink(down_bg))
+        border: .Some(hero.ink(hero.core.soft_mix(white, 0.18)))
+        border_w: 1.0
+        corners: .Circle
+        shadow_blur: 14.0
+        shadow_dy: 4.0
+        shadow_alpha: if t.is_dark() { 0.42 } else { 0.22 }
+        focus_for: owner
+    }
     let wrap_st = v.style(ui.Style { overlay: true, blocks_input: false })
     v.col(
         "ask_bubble_slot",
@@ -374,13 +403,165 @@ pub fn draw_ask_ai_bubble<M: std.Clone + std.Storable>(
             style: wrap_st
         },
     ) { mut v =>
+        v.stack("ask_bubble_btn", ui.Box { w: .Fixed(48.0), h: .Fixed(48.0) }) { mut v =>
+            v.button_box("action", "Ask AI (Ctrl+/)", .Fixed(48.0), .Fixed(48.0), v.style(orb_style), move on_open)
+            hero.hover_target(mut v, st.orb_hovered) { e => wrap(.OrbHover { event: e }) }
+            v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+                v.decorative()
+                hero.hero_icon(mut v, "icon", .Sparkles, 22.0, white, "")
+            }
+        }
+    }
+    if st.orb_hovered {
+        let anchor = if st.orb_rect.w > 0.0 {
+            st.orb_rect
+        } else {
+            ui.Rect.new(std.f32.max(0.0, v.width() - 68.0), std.f32.max(0.0, v.height() - 66.0), 48.0, 48.0)
+        }
+        hero.tooltip(
+            mut v,
+            "ask_orb_tooltip",
+            "Ask AI (Ctrl+/)",
+            t,
+            hero.Popover { anchor: anchor, placement: .TopEnd },
+            wrap(.OrbHover { event: .Leave }),
+        )
+    }
+}
+
+priv fn draw_calm_status_pill<M: std.Clone + std.Storable>(
+    mut v: ui.View<M>,
+    key: str,
+    label: str,
+    phase: VoicePhase,
+    configured: bool,
+    has_error: bool,
+    t: hero.theme.Theme,
+) {
+    let bg = hero.for_blend(t.default, t.surface)
+    let dot_color = if !configured {
+        hero.core.mix_oklab(t.warning, t.muted, 0.25)
+    } else {
+        match phase {
+            .Listening => hero.core.mix_oklab(t.warning, t.muted, 0.15)
+            .Transcribing | .Thinking => t.accent
+            .Speaking => hero.core.mix_oklab(t.success, t.muted, 0.22)
+            .Idle => if has_error { t.danger } else { hero.core.mix_oklab(t.success, t.muted, 0.28) }
+        }
+    }
+    let pill_st = v.style(ui.Style {
+        bg: .Some(hero.ink(bg))
+        border: .Some(hero.ink(t.border))
+        border_w: t.border_width
+        corners: .Capsule
+    })
+    let dot_st = v.style(ui.Style {
+        bg: .Some(hero.ink(dot_color))
+        corners: .Circle
+    })
+    let txt_st = v.style(ui.Style {
+        color: .Some(hero.ink(t.default_foreground))
+        font: ui.Font { size_pt: t.font_xs, face: ui.FACE_MEDIUM, explicit_face: true }
+        text_trim: .Cap
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: pill_st }) { mut v =>
+        v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: dot_st })
+        v.text("label", label.clone(), txt_st)
+    }
+    v.describe(ui.READ_ONLY, label)
+}
+
+priv fn draw_clickable_model_chip<M: std.Clone + std.Storable>(
+    mut v: ui.View<M>,
+    key: str,
+    friendly_name: str,
+    _full_slug: str,
+    t: hero.theme.Theme,
+    hovered: bool,
+    move on_click: M,
+    on_hover: (hero.HoverEvent) -> M,
+) {
+    hero.button_with_target(
+        mut v,
+        key,
+        friendly_name,
+        t,
+        hero.Button {
+            variant: .Outline
+            size: .Sm
+            radius: .Full
+            icon: .Some(.SlidersHorizontal)
+        },
+        move on_click,
+    ) { mut v =>
+        hero.hover_target(mut v, hovered, on_hover)
+    }
+}
+
+priv fn draw_ai_composer_inner<M: std.Clone + std.Storable>(
+    mut v: ui.View<M>,
+    t: hero.theme.Theme,
+    busy: bool,
+    drawer_mode: bool,
+    avail: f32,
+    prompt_val: str,
+    has_pending_confirm: bool,
+    is_thinking: bool,
+    is_voice_active: bool,
+    auto_speak: bool,
+    talk_mode: bool,
+    stt_engine: SttEngine,
+    local_stt_available: bool,
+    msg_send: M,
+    msg_record: M,
+    msg_tts: M,
+    msg_talk: M,
+    on_prompt: (move str) -> M,
+) {
+    let send_disabled = busy || std.text.trim(prompt_val).len() == 0 || has_pending_confirm
+    let stt_badge = stt_badge_label(stt_engine, local_stt_available)
+    let stt_is_local = effective_stt_is_local(stt_engine, local_stt_available)
+    let stt_badge_theme = pill_theme(t)
+    let compact_send = drawer_mode || avail < 540.0
+
+    v.row("ai_input_row", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+        v.col("ai_input_wrap", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
+            draw_ai_prompt_input(mut v, prompt_val.clone(), t, busy, drawer_mode, msg_send.clone(), on_prompt)
+        }
         hero.button(
             mut v,
-            "ask_bubble_btn",
-            "Ask AI",
+            "ai_stt_btn",
+            "Voice input",
             t,
-            hero.Button { variant: .Primary, color: .Accent, size: .Md, radius: .Full, icon: .Some(.Bot) },
-            move on_open,
+            hero.Button { variant: .Secondary, size: .Md, icon: .Some(.Mic), icon_only: true, pending: is_voice_active, disabled: busy || has_pending_confirm },
+            msg_record.clone(),
+        )
+        hero.button(
+            mut v,
+            "ai_send_btn",
+            if is_thinking { "Thinking..." } else { "Send" },
+            t,
+            hero.Button { variant: .Primary, size: .Md, icon: .Some(.Send), icon_only: compact_send, pending: is_thinking, disabled: send_disabled },
+            msg_send.clone(),
+        )
+    }
+
+    v.row("ai_toggles_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 4.0 }) { mut v =>
+        v.row("ai_voice_switches", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            hero.switch(mut v, "ai_tts_toggle", "Read aloud", auto_speak, t, hero.Choice { color: .Success }, msg_tts.clone())
+            hero.switch(mut v, "ai_talk_toggle", "Talk Mode", talk_mode, t, hero.Choice { color: .Success }, msg_talk.clone())
+        }
+        hero.chip(
+            mut v,
+            "ai_stt_engine_badge",
+            stt_badge,
+            stt_badge_theme,
+            hero.Chip {
+                color: if stt_is_local { .Success } else { .Default }
+                variant: .Secondary
+                size: .Sm
+                icon: .Some(if stt_is_local { .Cpu } else { .Cloud })
+            },
         )
     }
 }
@@ -402,111 +583,28 @@ priv fn draw_ai_composer<M: std.Clone + std.Storable>(
     local_stt_available: bool,
     msg_send: M,
     msg_record: M,
-    msg_clear: M,
     msg_tts: M,
     msg_talk: M,
-    wrap: (move AiMsg) -> M,
+    on_prompt: (move str) -> M,
 ) {
-    hero.card(mut v, "ai_composer", t, hero.Card { padding: card_pad, gap: 10.0, clip: true }) { mut v =>
-        draw_ai_prompt_input(mut v, prompt_val.clone(), t, busy, drawer_mode, msg_send.clone(), wrap)
-
-        let send_disabled = busy || std.text.trim(prompt_val).len() == 0 || has_pending_confirm
-        let stt_label = if drawer_mode { "Mic" } else { "Mic (STT)" }
-        let stt_badge = stt_badge_label(stt_engine, local_stt_available)
-        let stt_is_local = effective_stt_is_local(stt_engine, local_stt_available)
-        let stt_badge_theme = pill_theme(t)
-
-        if drawer_mode || avail < 680.0 {
-            v.col("ai_actions_col", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                v.row("ai_btns_row", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    hero.button(
-                        mut v,
-                        "ai_send_btn",
-                        if is_thinking { "Thinking..." } else { "Send" },
-                        t,
-                        hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Send), pending: is_thinking, disabled: send_disabled },
-                        msg_send.clone(),
-                    )
-                    hero.button(
-                        mut v,
-                        "ai_stt_btn",
-                        stt_label.clone(),
-                        t,
-                        hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Mic), pending: is_voice_active, disabled: busy || has_pending_confirm },
-                        msg_record.clone(),
-                    )
-                    hero.button(
-                        mut v,
-                        "ai_clear_btn",
-                        "Clear",
-                        t,
-                        hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Trash2), disabled: busy && !talk_mode },
-                        msg_clear.clone(),
-                    )
-                }
-                v.row("ai_toggles_row", ui.Box { gap: 10.0, align: .Center }) { mut v =>
-                    hero.chip(
-                        mut v,
-                        "ai_stt_engine_badge",
-                        stt_badge.clone(),
-                        stt_badge_theme,
-                        hero.Chip {
-                            color: if stt_is_local { .Success } else { .Default }
-                            variant: .Secondary
-                            size: .Sm
-                            icon: .Some(if stt_is_local { .Cpu } else { .Cloud })
-                        },
-                    )
-                    hero.switch(mut v, "ai_tts_toggle", if drawer_mode { "TTS" } else { "Auto-Speak (TTS)" }, auto_speak, t, hero.Choice { color: .Success }, msg_tts.clone())
-                    hero.switch(mut v, "ai_talk_toggle", "Talk Mode", talk_mode, t, hero.Choice { color: .Success }, msg_talk.clone())
-                }
-            }
-        } else {
-            v.row("ai_actions_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                v.row("ai_btns_left", ui.Box { gap: 8.0, align: .Center }) { mut v =>
-                    hero.button(
-                        mut v,
-                        "ai_send_btn",
-                        if is_thinking { "Thinking..." } else { "Send" },
-                        t,
-                        hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Send), pending: is_thinking, disabled: send_disabled },
-                        msg_send.clone(),
-                    )
-                    hero.button(
-                        mut v,
-                        "ai_stt_btn",
-                        stt_label,
-                        t,
-                        hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Mic), pending: is_voice_active, disabled: busy || has_pending_confirm },
-                        msg_record.clone(),
-                    )
-                    hero.button(
-                        mut v,
-                        "ai_clear_btn",
-                        "Clear",
-                        t,
-                        hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Trash2), disabled: busy && !talk_mode },
-                        msg_clear.clone(),
-                    )
-                }
-                v.row("ai_toggles_right", ui.Box { gap: 12.0, align: .Center }) { mut v =>
-                    hero.chip(
-                        mut v,
-                        "ai_stt_engine_badge",
-                        stt_badge,
-                        stt_badge_theme,
-                        hero.Chip {
-                            color: if stt_is_local { .Success } else { .Default }
-                            variant: .Secondary
-                            size: .Sm
-                            icon: .Some(if stt_is_local { .Cpu } else { .Cloud })
-                        },
-                    )
-                    hero.switch(mut v, "ai_tts_toggle", "Auto-Speak (TTS)", auto_speak, t, hero.Choice { color: .Success }, msg_tts.clone())
-                    hero.switch(mut v, "ai_talk_toggle", "Talk Mode", talk_mode, t, hero.Choice { color: .Success }, msg_talk.clone())
-                }
-            }
+    if drawer_mode {
+        hero.separator(mut v, "ai_composer_sep", .Horizontal, t)
+        let flat_clip = v.style(ui.Style { clip_children: true })
+        v.col("ai_composer", ui.Box { w: .Fill, min_w: 0.0, pad: ui.Insets { left: 12.0, right: 12.0, top: 10.0, bottom: 12.0 }, gap: 8.0, style: flat_clip }) { mut v =>
+            draw_ai_composer_inner(
+                mut v, t, busy, drawer_mode, avail, prompt_val, has_pending_confirm,
+                is_thinking, is_voice_active, auto_speak, talk_mode, stt_engine, local_stt_available,
+                msg_send.clone(), msg_record.clone(), msg_tts.clone(), msg_talk.clone(), on_prompt,
+            )
         }
+        return
+    }
+    hero.card(mut v, "ai_composer", t, hero.Card { padding: card_pad, gap: 10.0, clip: true }) { mut v =>
+        draw_ai_composer_inner(
+            mut v, t, busy, drawer_mode, avail, prompt_val, has_pending_confirm,
+            is_thinking, is_voice_active, auto_speak, talk_mode, stt_engine, local_stt_available,
+            msg_send.clone(), msg_record.clone(), msg_tts.clone(), msg_talk.clone(), on_prompt,
+        )
     }
 }
 
@@ -536,6 +634,132 @@ priv fn draw_ai_empty_card<M: std.Clone + std.Storable>(
     }
 }
 
+priv fn draw_ai_header<M: std.Clone + std.Storable>(
+    mut v: ui.View<M>,
+    drawer_mode: bool,
+    avail: f32,
+    card_pad: f32,
+    openrouter_configured: bool,
+    busy: bool,
+    talk_mode: bool,
+    status_label: str,
+    voice_phase: VoicePhase,
+    has_err: bool,
+    model_chip: str,
+    active_model: str,
+    model_chip_hovered: bool,
+    t: hero.theme.Theme,
+    msg_close: M,
+    msg_clear: M,
+    msg_settings: M,
+    on_chip_hover: (hero.HoverEvent) -> M,
+) {
+    if drawer_mode {
+        // Flat flush header matching the left sidebar geometry (zero rounded card inside drawer)
+        v.col("ai_hdr_card", ui.Box { w: .Fill, pad: ui.Insets.xy(14.0, 12.0), gap: 8.0 }) { mut v =>
+            v.row("ai_hdr_top", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                v.row("ai_titles", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    hero.hero_icon(mut v, "bot_ico", .Sparkles, 17.0, t.accent, "")
+                    let title_st = v.style(ui.Style {
+                        color: .Some(hero.ink(t.foreground))
+                        font: ui.Font { size_pt: t.font_md, face: ui.FACE_MEDIUM, explicit_face: true }
+                        text_trim: .Cap
+                    })
+                    v.text("ai_h", "Ask AI", title_st)
+                    draw_calm_status_pill(mut v, "ai_status_chip", status_label.clone(), voice_phase, openrouter_configured, has_err, t)
+                }
+                v.spacer("ai_hdr_sp", .Fill, .Hug)
+                v.row("ai_pills", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
+                    hero.button(
+                        mut v,
+                        "ai_clear_btn",
+                        "Clear chat",
+                        t,
+                        hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Trash2), icon_only: true, disabled: busy && !talk_mode },
+                        msg_clear.clone(),
+                    )
+                    hero.button(
+                        mut v,
+                        "ai_drawer_close",
+                        "Close Ask AI drawer",
+                        t,
+                        hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.X), icon_only: true },
+                        msg_close.clone(),
+                    )
+                }
+            }
+            v.row("ai_model_row", ui.Box { w: .Fill, align: .Center }) { mut v =>
+                draw_clickable_model_chip(mut v, "ai_model_chip", model_chip.clone(), active_model.clone(), t, model_chip_hovered, msg_settings.clone(), on_chip_hover)
+            }
+            if !openrouter_configured {
+                v.col("ai_setup_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    hero.text(mut v, "ai_setup_hint", "Add an OpenRouter API key to chat, run Blood OS tools, and use Voice.", t, hero.Text { muted: true, size: t.font_xs, width: .Fill })
+                    hero.button(
+                        mut v,
+                        "ai_go_settings_btn",
+                        "Configure OpenRouter in Settings",
+                        t,
+                        hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Settings) },
+                        msg_settings.clone(),
+                    )
+                }
+            }
+        }
+        hero.separator(mut v, "ai_hdr_sep", .Horizontal, t)
+        return
+    }
+    hero.card(mut v, "ai_hdr_card", t, hero.Card { padding: card_pad, gap: 8.0, clip: true }) { mut v =>
+        v.row("ai_hdr_top", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+            v.row("ai_titles", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+                hero.heading(mut v, "ai_h", "Ask AI", t, .H2)
+                draw_calm_status_pill(mut v, "ai_status_chip", status_label.clone(), voice_phase, openrouter_configured, has_err, t)
+            }
+            v.spacer("ai_hdr_sp", .Fill, .Hug)
+            v.row("ai_pills", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                draw_clickable_model_chip(mut v, "ai_model_chip", model_chip.clone(), active_model.clone(), t, model_chip_hovered, msg_settings.clone(), on_chip_hover)
+                hero.button(
+                    mut v,
+                    "ai_clear_btn",
+                    "Clear chat",
+                    t,
+                    hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Trash2), icon_only: true, disabled: busy && !talk_mode },
+                    msg_clear.clone(),
+                )
+            }
+        }
+        if avail >= 520.0 {
+            hero.description(mut v, "ai_desc", "Blood OS tool-calling assistant & Voice.", t)
+        }
+        if !openrouter_configured {
+            if avail < 520.0 {
+                v.col("ai_setup_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    hero.text(mut v, "ai_setup_hint", "Add an OpenRouter API key to chat, run Blood OS tools, and use Voice.", t, hero.Text { muted: true, size: t.font_xs, width: .Fill })
+                    hero.button(
+                        mut v,
+                        "ai_go_settings_btn",
+                        "Configure OpenRouter in Settings",
+                        t,
+                        hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Settings) },
+                        msg_settings.clone(),
+                    )
+                }
+            } else {
+                v.row("ai_setup_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                    hero.text(mut v, "ai_setup_hint", "Add an OpenRouter API key to chat, run Blood OS tools, and use Voice.", t, hero.Text { muted: true, width: .Fill })
+                    hero.button(
+                        mut v,
+                        "ai_go_settings_btn",
+                        "Configure OpenRouter in Settings",
+                        t,
+                        hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Settings) },
+                        msg_settings.clone(),
+                    )
+                }
+            }
+        }
+    }
+}
+
 /// Shared Ask AI panel rendered either as the full Navigator screen (`drawer_mode = false`)
 /// or as the docked right-side drawer (`drawer_mode = true`, `ASK_DRAWER_WIDTH` wide).
 pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
@@ -544,6 +768,8 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
     drawer_mode: bool,
     mut v: ui.View<M>,
     wrap: (move AiMsg) -> M,
+    on_chip_hover: (hero.HoverEvent) -> M,
+    on_prompt: (move str) -> M,
 ) {
     let t = readable_ai_theme(raw_theme)
     let avail = hero.available_width(mut v)
@@ -556,14 +782,14 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
     let talk_mode = st.talk_mode
     let pending_opt = st.pending_confirm.clone()
     let active_model = if std.text.trim(st.openrouter_model).len() > 0 { std.text.trim(st.openrouter_model) } else { DEFAULT_OPENROUTER_MODEL.clone() }
-    let model_chip = format_model_chip(active_model, avail)
+    let model_chip = friendly_model_name(active_model)
     let status_label = voice_phase_label(st.voice_phase, openrouter_configured, st.error.len() > 0)
     let status_color = voice_phase_color(st.voice_phase, openrouter_configured, st.error.len() > 0)
     let status_theme = pill_theme(t)
     let busy = st.busy || st.voice_phase != .Idle
     let root_key = if drawer_mode { "ask_ai_drawer" } else { "ask_ai_root" }
     let card_pad: f32 = if drawer_mode { 12.0 } else { 18.0 }
-    let gap_val: f32 = if drawer_mode { 10.0 } else { 14.0 }
+    let gap_val: f32 = if drawer_mode { 0.0 } else { 14.0 }
     let msg_close = wrap(.Close)
     let msg_settings = wrap(.OpenSettings)
     let msg_confirm_yes = wrap(.ConfirmDestructive { approved: true })
@@ -573,86 +799,42 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
     let msg_clear = wrap(.ClearChat)
     let msg_tts = wrap(.ToggleAutoSpeak)
     let msg_talk = wrap(.ToggleTalkMode)
+    let msg_tooltip_leave = wrap(.ModelChipHover { event: .Leave })
+    let stt_eng = st.stt_engine
+    let local_stt_ok = st.local_stt_available
+    let show_model_tip = st.model_chip_hovered && st.model_chip_rect.w > 0.0
+    let model_tip_rect = st.model_chip_rect
+    let model_tip_msg = "$active_model - Click to switch in Settings"
     let chips = prompt_chips()
     let chip_msgs: Vec<M> = []
     for i in 0..chips.len() {
         chip_msgs.push(wrap(.UsePromptChip { prompt: chips[i].clone() }))
     }
 
+    let has_err = st.error.len() > 0
+    let voice_phase = st.voice_phase
+    let chip_hovered = st.model_chip_hovered
     v.col(root_key, ui.Box { w: .Fill, min_w: 0.0, h: .Fill, gap: gap_val }) { mut v =>
-        // Header card with status pill, close button in drawer mode, and Settings shortcut if unconfigured
-        hero.card(mut v, "ai_hdr_card", t, hero.Card { padding: card_pad, gap: 8.0, clip: true }) { mut v =>
-            if drawer_mode {
-                v.row("ai_hdr_top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-                    v.row("ai_titles", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                        hero.hero_icon(mut v, "bot_ico", .Bot, 18.0, t.accent, "")
-                        hero.card_title(mut v, "Ask AI", t)
-                    }
-                    v.row("ai_pills", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                        hero.chip(mut v, "ai_status_chip", status_label.clone(), status_theme, hero.Chip { color: status_color, variant: .Primary, size: .Sm })
-                        hero.button(
-                            mut v,
-                            "ai_drawer_close",
-                            "Close Ask AI drawer",
-                            t,
-                            hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.X), icon_only: true },
-                            msg_close.clone(),
-                        )
-                    }
-                }
-                hero.chip(mut v, "ai_model_chip", model_chip.clone(), t, hero.Chip { color: .Default, variant: .Secondary, size: .Sm })
-            } else if avail < 620.0 {
-                v.col("ai_hdr_top", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    v.col("ai_titles", ui.Box { gap: 4.0 }) { mut v =>
-                        hero.heading(mut v, "ai_h", "Ask AI", t, .H2)
-                        hero.description(mut v, "ai_desc", "Blood OS tool-calling assistant & OpenRouter Voice.", t)
-                    }
-                    v.row("ai_pills", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                        hero.chip(mut v, "ai_status_chip", status_label.clone(), status_theme, hero.Chip { color: status_color, variant: .Primary, size: .Md, icon: .Some(.Bot) })
-                        hero.chip(mut v, "ai_model_chip", model_chip.clone(), t, hero.Chip { color: .Default, variant: .Secondary, size: .Md })
-                    }
-                }
-            } else {
-                v.row("ai_hdr_top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
-                    v.col("ai_titles", ui.Box { gap: 4.0 }) { mut v =>
-                        hero.heading(mut v, "ai_h", "Ask AI", t, .H2)
-                        hero.description(mut v, "ai_desc", "Blood OS tool-calling assistant & OpenRouter Voice.", t)
-                    }
-                    v.row("ai_pills", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                        hero.chip(mut v, "ai_model_chip", model_chip.clone(), t, hero.Chip { color: .Default, variant: .Secondary, size: .Md })
-                        hero.chip(mut v, "ai_status_chip", status_label.clone(), status_theme, hero.Chip { color: status_color, variant: .Primary, size: .Md, icon: .Some(.Bot) })
-                    }
-                }
-            }
-
-            if !openrouter_configured {
-                if drawer_mode || avail < 520.0 {
-                    v.col("ai_setup_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                        hero.text(mut v, "ai_setup_hint", "Add an OpenRouter API key to chat, run Blood OS tools, and use Voice STT/TTS.", t, hero.Text { muted: true, size: t.font_xs, width: .Fill })
-                        hero.button(
-                            mut v,
-                            "ai_go_settings_btn",
-                            "Configure OpenRouter in Settings",
-                            t,
-                            hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Settings) },
-                            msg_settings.clone(),
-                        )
-                    }
-                } else {
-                    v.row("ai_setup_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                        hero.text(mut v, "ai_setup_hint", "Add an OpenRouter API key to chat, run Blood OS tools, and use Voice STT/TTS.", t, hero.Text { muted: true, width: .Fill })
-                        hero.button(
-                            mut v,
-                            "ai_go_settings_btn",
-                            "Configure OpenRouter in Settings",
-                            t,
-                            hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Settings) },
-                            msg_settings.clone(),
-                        )
-                    }
-                }
-            }
-        }
+        draw_ai_header(
+            mut v,
+            drawer_mode,
+            avail,
+            card_pad,
+            openrouter_configured,
+            busy,
+            talk_mode,
+            status_label.clone(),
+            voice_phase,
+            has_err,
+            model_chip.clone(),
+            active_model.clone(),
+            chip_hovered,
+            t,
+            msg_close.clone(),
+            msg_clear.clone(),
+            msg_settings.clone(),
+            on_chip_hover,
+        )
 
         // Destructive-tool confirmation bar (never executes deletes silently)
         if pending_opt is .Some(pending) {
@@ -694,7 +876,8 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
 
         // Multi-turn chat timeline (scrollable middle region) + pinned bottom composer
         let timeline_clip_st = v.style(ui.Style { clip_children: true })
-        v.scroll("ai_timeline_scroll", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, gap: 12.0, style: timeline_clip_st }) { mut v =>
+        let timeline_pad = if drawer_mode { ui.Insets.xy(12.0, 10.0) } else { ui.Insets.all(0.0) }
+        v.scroll("ai_timeline_scroll", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, gap: 12.0, pad: timeline_pad, style: timeline_clip_st }) { mut v =>
             v.col("ai_timeline", ui.Box { w: .Fill, min_w: 0.0, gap: 12.0 }) { mut v =>
                 if st.turns.is_empty() && !busy && st.error.len() == 0 {
                     draw_ai_empty_card(mut v, t, card_pad, busy, drawer_mode, avail, chips.clone(), chip_msgs.clone())
@@ -743,6 +926,17 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
             }
         }
 
+        if show_model_tip {
+            hero.tooltip(
+                mut v,
+                "ai_model_tooltip",
+                model_tip_msg.clone(),
+                t,
+                hero.Popover { anchor: model_tip_rect, placement: .BottomStart },
+                msg_tooltip_leave.clone(),
+            )
+        }
+
         // Bottom Composer (pinned to bottom of Ask AI view or drawer)
         draw_ai_composer(
             mut v,
@@ -757,47 +951,60 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
             is_voice_active,
             auto_speak,
             talk_mode,
-            st.stt_engine,
-            st.local_stt_available,
+            stt_eng,
+            local_stt_ok,
             msg_send,
             msg_record,
-            msg_clear,
             msg_tts,
             msg_talk,
-            wrap,
+            on_prompt,
         )
     }
 }
 
-/// Docked right-side Ask AI drawer (`ASK_DRAWER_WIDTH` wide with a clean left border),
-/// usable side-by-side inside both `hnav` screens and `happ_window` app windows.
+/// Docked right-side Ask AI drawer (`ASK_DRAWER_WIDTH` wide) styled as a crisp flat flush panel
+/// (`radius: 0` with a 1px left hairline divider) matching the left sidebar geometry.
 pub fn draw_ask_ai_drawer<M: std.Clone + std.Storable>(
     st: AiState,
     raw_theme: hero.theme.Theme,
     mut v: ui.View<M>,
     wrap: (move AiMsg) -> M,
+    on_chip_hover: (hero.HoverEvent) -> M,
+    on_prompt: (move str) -> M,
 ) {
     let drawer_clip = v.style(ui.Style { clip_children: true })
+    let drawer_flat = v.style(ui.Style {
+        bg: .Some(hero.ink(raw_theme.surface))
+        radius: 0.0
+        clip_children: true
+    })
     v.row("ask_ai_drawer_wrap", ui.Box { w: .Fixed(ASK_DRAWER_WIDTH), h: .Fill, style: drawer_clip }) { mut v =>
         hero.separator(mut v, "ai_drawer_sep", .Vertical, raw_theme)
-        hero.surface(
-            mut v,
+        v.col(
             "ai_drawer_surface",
-            raw_theme,
-            .Default,
-            ui.Box { w: .Fill, min_w: 0.0, h: .Fill, pad: ui.Insets.all(12.0), style: drawer_clip },
+            ui.Box { w: .Fill, min_w: 0.0, h: .Fill, style: drawer_flat },
         ) { mut v =>
-            draw_ask_ai_panel(st, raw_theme, true, mut v, wrap)
+            draw_ask_ai_panel(st, raw_theme, true, mut v, wrap, on_chip_hover, on_prompt)
         }
     }
 }
 
 pub fn draw_ask_ai(s: Model, mut v: ui.View<Msg>) {
-    draw_ask_ai_panel(s.to_ai_state(), s.theme, false, mut v) { move am => .AiDrawer { msg: move am } }
+    draw_ask_ai_panel(
+        s.to_ai_state(), s.theme, false, mut v,
+        { move am => .AiDrawer { msg: move am } },
+        { e => .AiDrawer { msg: .ModelChipHover { event: e } } },
+        { move val => .AiDrawer { msg: .PromptChanged { value: move val } } },
+    )
 }
 
 pub fn draw_model_ask_ai_drawer(s: Model, mut v: ui.View<Msg>) {
-    draw_ask_ai_drawer(s.to_ai_state(), s.theme, mut v) { move am => .AiDrawer { msg: move am } }
+    draw_ask_ai_drawer(
+        s.to_ai_state(), s.theme, mut v,
+        { move am => .AiDrawer { msg: move am } },
+        { e => .AiDrawer { msg: .ModelChipHover { event: e } } },
+        { move val => .AiDrawer { msg: .PromptChanged { value: move val } } },
+    )
 }
 
 /// Compute a scroll-to-bottom wheel input for the docked right-side Ask AI drawer.
@@ -933,6 +1140,18 @@ pub fn AiState.handle(mut s: AiState, msg: AiMsg) {
             s.last_spoken = ""
         }
         .Close | .OpenSettings => ()
+        .OrbHover { event } => {
+            match event {
+                .Enter { rect } => { s.orb_hovered = true; s.orb_rect = rect }
+                .Leave => s.orb_hovered = false
+            }
+        }
+        .ModelChipHover { event } => {
+            match event {
+                .Enter { rect } => { s.model_chip_hovered = true; s.model_chip_rect = rect }
+                .Leave => s.model_chip_hovered = false
+            }
+        }
     }
 }
 
@@ -958,6 +1177,21 @@ priv fn update_last_ai_turn(mut s: AiState, model: str, reply: str, tools: Vec<T
     }
 }
 
+priv fn collect_open_apps_from_tools(tools: Vec<ToolCallInfo>, mut out: Vec<(str, str)>) {
+    for tc in tools {
+        if !tc.ok || tc.name != "navigator_open_app" {
+            continue
+        }
+        if (try std.json.Value.parse(tc.result_json)) is .Ok(v) {
+            let app = if v.get_view("app") is .Some(av) { av.as_str() ?? "" } else { "" }
+            let page = if v.get_view("page") is .Some(pv) { pv.as_str() ?? "" } else { "" }
+            if app.len() > 0 {
+                out.push((app, page))
+            }
+        }
+    }
+}
+
 pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
     match move ans {
         .TurnOutcome { outcome } => {
@@ -969,6 +1203,7 @@ pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
                     s.messages_json = messages_json
                     s.error = ""
                     s.pending_confirm = .None
+                    collect_open_apps_from_tools(tools, mut s.pending_open_apps)
                     update_last_ai_turn(mut s, model, reply.clone(), tools, "")
                     if (s.auto_speak || s.talk_mode) && std.text.trim(reply).len() > 0 {
                         s.busy = true
@@ -982,6 +1217,7 @@ pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
                 }
                 .NeedsConfirm { model, pending, tools } => {
                     s.error = ""
+                    collect_open_apps_from_tools(tools, mut s.pending_open_apps)
                     update_last_ai_turn(mut s, model, "", tools, "")
                     s.pending_confirm = .Some(move pending)
                 }
@@ -990,6 +1226,7 @@ pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
                     s.error = error.clone()
                     s.pending_confirm = .None
                     s.talk_mode = false
+                    collect_open_apps_from_tools(tools, mut s.pending_open_apps)
                     update_last_ai_turn(mut s, "", "", tools, error)
                 }
             }
@@ -1150,6 +1387,11 @@ pub fn Model.to_ai_state(s: Model) -> AiState {
         openrouter_model: s.openrouter_model.clone()
         stt_engine: s.stt_engine
         local_stt_available: s.local_stt_available
+        orb_hovered: s.ai_orb_hovered
+        orb_rect: s.ai_orb_rect
+        model_chip_hovered: s.ai_model_chip_hovered
+        model_chip_rect: s.ai_model_chip_rect
+        pending_open_apps: s.ai_pending_open_apps.clone()
     }
 }
 
@@ -1170,11 +1412,17 @@ pub fn Model.sync_ai_state(mut s: Model, move st: AiState) {
     s.ai_stt_duration_secs = st.stt_duration_secs
     s.ai_last_spoken = move st.last_spoken
     s.ai_scroll_to_bottom = st.scroll_to_bottom
+    s.ai_orb_hovered = st.orb_hovered
+    s.ai_orb_rect = st.orb_rect
+    s.ai_model_chip_hovered = st.model_chip_hovered
+    s.ai_model_chip_rect = st.model_chip_rect
+    s.ai_pending_open_apps = move st.pending_open_apps
 }
 
 pub fn step_ai_with_effect(mut s: Model, cfg: OpenRouterConfig) -> bool needs { OpenRouterIo, ToolBridge, VoiceIo } {
     let st = s.to_ai_state()
     let handled = st.step_with_effect(cfg)
     s.sync_ai_state(move st)
+    apply_pending_ai_open_apps(mut s)
     handled
 }

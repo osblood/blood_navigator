@@ -136,39 +136,28 @@ pub fn HappWin.load_openrouter(mut s: HappWin) needs { std.sys.Env, std.sys.Fs, 
     }
 }
 
-/// Top strip for a happ window: Hero indicator on the left, Ask AI drawer & Fullscreen toggles on the right.
-priv fn happ_top_bar(hero_name: str, ai_open: bool, os_fullscreen: bool, t: hero.theme.Theme, mut v: ui.View<HappWinMsg>) {
-    hero_bar(hero_name, 38.0, t, mut v) { mut v =>
-        v.row("right", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-            hero.button(
-                mut v,
-                "hero_ask_ai",
-                if ai_open { "Hide Ask AI" } else { "Ask AI (Ctrl+/)" },
-                t,
-                hero.Button { variant: if ai_open { .Primary } else { .Outline }, size: .Sm, icon: .Some(.Bot) },
-                .ToggleAskDrawer,
-            )
-            hero.button(
-                mut v,
-                "hero_toggle_fs",
-                if os_fullscreen { "Exit Fullscreen (F11)" } else { "Fullscreen (F11)" },
-                t,
-                hero.Button { variant: .Outline, size: .Sm, icon: .Some(if os_fullscreen { .Minimize2 } else { .Maximize2 }) },
-                .ToggleOsFullscreen,
-            )
-        }
-    }
+/// Clean top strip for a standalone happ window: Hero indicator only (F11 and Ctrl+/ work as shortcuts).
+priv fn happ_top_bar(hero_name: str, t: hero.theme.Theme, mut v: ui.View<HappWinMsg>) {
+    hero_bar(hero_name, 34.0, t, mut v) { mut _v => () }
 }
 
 priv fn wrap_happ_ai(move am: AiMsg) -> HappWinMsg {
     .Ai { msg: move am }
 }
 
+priv fn wrap_happ_hover(e: hero.HoverEvent) -> HappWinMsg {
+    .Ai { msg: .ModelChipHover { event: e } }
+}
+
+priv fn wrap_happ_prompt(move val: str) -> HappWinMsg {
+    .Ai { msg: .PromptChanged { value: move val } }
+}
+
 pub fn draw_happ_win(s: HappWin, mut v: ui.View<HappWinMsg>) {
     let pane_clip = v.style(ui.Style { clip_children: true })
     v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
         v.col("layout", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-            happ_top_bar(s.hero_name, s.ai_open, s.os_fullscreen, s.app.theme, mut v)
+            happ_top_bar(s.hero_name, s.app.theme, mut v)
             hero.separator(mut v, "bar_sep", .Horizontal, s.app.theme)
             v.row("body", ui.Box { w: .Fill, min_w: 0.0, h: .Fill }) { mut v =>
                 v.col("happ_pane", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, style: pane_clip }) { mut v =>
@@ -177,12 +166,12 @@ pub fn draw_happ_win(s: HappWin, mut v: ui.View<HappWinMsg>) {
                     }
                 }
                 if s.ai_open {
-                    draw_ask_ai_drawer(s.ai, s.app.theme, mut v, wrap_happ_ai)
+                    draw_ask_ai_drawer(s.ai, s.app.theme, mut v, wrap_happ_ai, wrap_happ_hover, wrap_happ_prompt)
                 }
             }
         }
         if !s.ai_open {
-            draw_ask_ai_bubble(s.app.theme, mut v, .OpenAskDrawer)
+            draw_ask_ai_bubble(s.ai, s.app.theme, mut v, .OpenAskDrawer, wrap_happ_ai)
         }
         v.key(.F { n: 11u8 }, ui.Mods {}, .ToggleOsFullscreen)
         for i in 0..2 {
@@ -304,7 +293,7 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
                 }
             }
         }
-        code = ui_debug.run_with_window(
+        code = run_maximized_with_window(
             if door.is_local() { title } else { "$title - ${door.hero}" }, 1240.0, 820.0, if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, watch, mut win, { s, mut v => draw_happ_win(s, mut v) },
             { mut s, move msg, move cmds => { happ_win_on(mut s, move msg, mut cmds); cmds } },
             { mut s, move win_news =>
@@ -327,6 +316,26 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
                     changed = true
                 }
                 if pump_ai_state(mut s.ai, or_path, or_fallback.clone(), ai_asks, ai_answers) {
+                    let accent_hex = hero.core.PickerColor.from_linear(s.app.theme.accent).to_hex()
+                    for (app_req, page_req) in std.mem.take(mut s.ai.pending_open_apps) {
+                        if resolve_navigator_app_spec(app_req, page_req) is .Some(spec) {
+                            match spec.kind {
+                                "external" => s.app.rt.notify(launch_external(spec.target, .None, at, s.app.rt.dark, accent_hex), "info")
+                                "happ" => s.app.rt.notify(launch_happ(spec.target, at, s.app.rt.dark, spec.page, accent_hex), "info")
+                                _ => {
+                                    if spec.target == "settings" {
+                                        s.app.rt.notify(launch_navigator_settings(at, s.app.rt.dark, accent_hex), "info")
+                                    } else {
+                                        let cmd = std.sys.command(at.own)
+                                        for a in navigator_page_launch_args(spec.target, s.app.rt.dark, accent_hex, at.hidden, spec.target) {
+                                            cmd.args.push(a.clone())
+                                        }
+                                        s.app.rt.notify(spawn_window(spec.title, mut cmd, at.child_env), "info")
+                                    }
+                                }
+                            }
+                        }
+                    }
                     changed = true
                 }
                 let then: Option<ui.Input> = .None

@@ -30,7 +30,7 @@ pub fn parse_stt_engine(raw: str) -> SttEngine {
 
 pub fn stt_engine_label(e: SttEngine) -> str {
     match e {
-        .Auto => "Auto (Local blood_voice -> OpenRouter)"
+        .Auto => "Auto (Local blood_voice -> Cloud)"
         .Local => "Local (blood_voice CPU)"
         .OpenRouter => "Cloud (OpenRouter)"
     }
@@ -46,9 +46,9 @@ pub fn effective_stt_is_local(engine: SttEngine, local_available: bool) -> bool 
 
 pub fn stt_badge_label(engine: SttEngine, local_available: bool) -> str {
     if effective_stt_is_local(engine, local_available) {
-        "Local STT"
+        "Local voice"
     } else {
-        "OpenRouter STT"
+        "Cloud voice"
     }
 }
 
@@ -64,20 +64,20 @@ pub fn stt_engine_presets() -> Vec<SttEnginePreset> {
         SttEnginePreset {
             engine: .Auto
             key: "auto"
-            label: "Auto (Local blood_voice -> OpenRouter)"
-            detail: "Uses offline CPU blood_voice (hvoice) when installed, else OpenRouter STT"
+            label: "Auto (Local blood_voice -> Cloud)"
+            detail: "Uses offline CPU blood_voice (hvoice) when installed, else Cloud voice"
         }
         SttEnginePreset {
             engine: .Local
             key: "local"
             label: "Local (blood_voice CPU)"
-            detail: "100% offline CPU transcription via hvoice (requires ~/hero/var/voice models)"
+            detail: "100% offline CPU voice transcription via hvoice (requires ~/hero/var/voice models)"
         }
         SttEnginePreset {
             engine: .OpenRouter
             key: "openrouter"
             label: "Cloud (OpenRouter)"
-            detail: "Cloud transcription via OpenRouter ($DEFAULT_OPENROUTER_STT_MODEL)"
+            detail: "Cloud voice input via OpenRouter ($DEFAULT_OPENROUTER_STT_MODEL)"
         }
     ]
 }

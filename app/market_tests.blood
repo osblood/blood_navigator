@@ -33,6 +33,10 @@ test "a router from before happs2 is told apart from other trouble" {
 test "the marketplace opens a happ, finds one and says why there is none" {
     let h = market(read_offers(LIST))
     assert h.click("root/shell/workspace/stage_scroll/market/of_test_b/happs/happ_two/foot/open")
+    assert h.model.tab_open_queue.len() == 1 && h.model.tab_open_queue[0].service == "test_b" && h.model.tab_open_queue[0].happ_name == "two"
+    h.model.tab_open_queue.clear()
+    h.model.open_apps_in_tabs = false
+    assert h.click("root/shell/workspace/stage_scroll/market/of_test_b/happs/happ_two/foot/open")
     assert h.model.launches.len() == 1 && h.model.launches[0].app == "happ:test_b/two"
     h.model.market.find = "FIRST"
     assert h.model.market.shown().len() == 1 && h.model.market.shown()[0].happ.name == "one"

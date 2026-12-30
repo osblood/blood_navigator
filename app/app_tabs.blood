@@ -1,0 +1,569 @@
+/// Browser-style in-window app tabs (`[Desktop] [Business ^ x] [Planner ^ x]`)
+/// hosting live `.happ` sessions and `.hflow` views while keeping Ask AI continuous.
+namespace navigator
+
+pub struct AppTabMeta {
+    pub id: u64
+    pub key: str
+    pub title: str
+    pub icon: hero.theme.IconName
+    pub is_happ: bool = false
+    pub service: str = ""
+    pub happ_name: str = ""
+    pub hero_name: str = "local"
+}
+
+pub struct HappTabSlot {
+    pub id: u64
+    pub hero_name: str
+    pub app: happ.App
+}
+
+pub struct HflowTabSlot {
+    pub id: u64
+    pub source: str
+    pub rt: hflow_ui.Runtime
+}
+
+pub struct TabOpenReq {
+    pub key: str
+    pub service: str
+    pub happ_name: str
+    pub title: str
+    pub icon: hero.theme.IconName
+    pub page: str
+    pub hero_name: str
+    pub fallback_hflow: Option<str>
+}
+
+pub enum TabOpenResult {
+    OpenedHapp {
+        req: TabOpenReq
+        folder: happ.Folder
+    }
+    OpenedHflowFallback {
+        req: TabOpenReq
+        source: str
+        note: str
+    }
+    Failed {
+        req: TabOpenReq
+        error: str
+    }
+}
+
+pub struct TabJob {
+    pub tab_id: u64
+    pub door: router_client.Door
+    pub id: u64
+    pub service: str
+    pub domain: str
+    pub method: str
+    pub params: str
+}
+
+pub enum TabCame {
+    Reply { tab_id: u64, id: u64, body: std.Result<str, str> }
+    Open { tab_id: u64, id: u64 }
+    Event { tab_id: u64, id: u64, name: str, data: str }
+    Over { tab_id: u64, id: u64, why: str }
+}
+
+pub fn app_tab_inside_id() -> ui.Id {
+    ui.key("root").child("shell_outer").child("shell").child("app_tab_stage").child("tab_happ_host")
+}
+
+pub fn hflow_sample_by_name(name: str) -> Option<str> {
+    match std.text.trim(name).lower() {
+        "blood business" | "business" => .Some(sample_business_hflow())
+        "blood planner" | "planner" | "planner sample" => .Some(sample_planner_hflow())
+        "system metrics" | "metrics" => .Some(hflow_ui.sample_metrics())
+        "task board" | "tasks" => .Some(hflow_ui.sample_tasks())
+        "deploy checklist" | "deploy" => .Some(hflow_ui.sample_deploy())
+        "bloodheroui showcase" | "showcase" => .Some(hflow_ui.sample_showcase())
+        _ => .None
+    }
+}
+
+priv fn icon_for_app_name(name: str) -> hero.theme.IconName {
+    match std.text.trim(name).lower() {
+        "blood business" | "business" => .Wallet
+        "blood planner" | "planner" | "planner sample" => .Sparkles
+        "blood foundry" | "foundry" => .Code
+        "blood lab" | "lab" => .Wrench
+        "processes" | "proc" => .Server
+        "system metrics" => .Activity
+        "task board" => .Check
+        "deploy checklist" => .Rocket
+        "bloodheroui showcase" => .Sparkles
+        _ => .LayoutGrid
+    }
+}
+
+priv fn title_for_happ(service: str, happ_name: str, offers: Vec<Offer>) -> (str, hero.theme.IconName) {
+    for o in offers {
+        if o.service == service && o.happ.name == happ_name {
+            let title = if o.happ.title.len() > 0 { o.happ.title.clone() } else { happ_name.clone() }
+            return (title, happ.icon_of(o.happ.icon) ?? icon_for_app_name(happ_name))
+        }
+    }
+    let title = match happ_name {
+        "business" => "Business"
+        "planner" => "Planner"
+        "foundry" => "Foundry"
+        "files" => "Files"
+        "lab" => "Blood Lab"
+        "proc" => "Processes"
+        _ => happ_name.clone()
+    }
+    (title, icon_for_app_name(happ_name))
+}
+
+priv fn fallback_hflow_for_happ(service: str, happ_name: str) -> Option<str> {
+    if service == "blood_business" || happ_name == "business" {
+        return .Some(sample_business_hflow())
+    }
+    if service == "blood_planner" || happ_name == "planner" {
+        return .Some(sample_planner_hflow())
+    }
+    .None
+}
+
+pub fn focus_app_tab_by_key(mut s: Model, key: str) -> bool {
+    for tab in s.app_tabs {
+        if tab.key == key {
+            if s.screen != .AppTab {
+                s.last_nav_screen = s.screen
+            }
+            s.active_tab_id = .Some(tab.id)
+            s.screen = .AppTab
+            s.active_app_name = tab.title.clone()
+            return true
+        }
+    }
+    false
+}
+
+pub fn open_or_focus_hflow_tab(mut s: Model, name: str, source: str) {
+    let key = "hflow:${std.text.trim(name).lower()}"
+    if focus_app_tab_by_key(mut s, key) {
+        return
+    }
+    let rt = match hflow_ui.Runtime.from_source(source) {
+        .Ok(r) => move r
+        .Err(err) => {
+            s.hflow_error = err.format()
+            push_toast(mut s, "Parse error in $name", s.hflow_error.clone(), .Danger)
+            initial_hflow_runtime("view \"Error\" {\n  text \"Parse error\"\n}\n")
+        }
+    }
+    let id = s.next_tab_id
+    s.next_tab_id = id + 1
+    if s.screen != .AppTab {
+        s.last_nav_screen = s.screen
+    }
+    s.app_tabs.push(AppTabMeta {
+        id: id
+        key: key
+        title: name.clone()
+        icon: icon_for_app_name(name)
+        is_happ: false
+    })
+    s.hflow_tab_slots.push(HflowTabSlot {
+        id: id
+        source: source.clone()
+        rt: move rt
+    })
+    s.active_tab_id = .Some(id)
+    s.screen = .AppTab
+    s.active_app_name = name.clone()
+}
+
+pub fn open_or_focus_happ_tab(
+    mut s: Model,
+    key: str,
+    title: str,
+    icon: hero.theme.IconName,
+    service: str,
+    happ_name: str,
+    hero_name: str,
+    move app: happ.App,
+) {
+    if focus_app_tab_by_key(mut s, key) {
+        return
+    }
+    let id = s.next_tab_id
+    s.next_tab_id = id + 1
+    app.inside = .Some(app_tab_inside_id())
+    if s.screen != .AppTab {
+        s.last_nav_screen = s.screen
+    }
+    s.app_tabs.push(AppTabMeta {
+        id: id
+        key: key.clone()
+        title: title.clone()
+        icon: icon
+        is_happ: true
+        service: service.clone()
+        happ_name: happ_name.clone()
+        hero_name: hero_name.clone()
+    })
+    s.happ_tab_slots.push(HappTabSlot {
+        id: id
+        hero_name: hero_name.clone()
+        app: move app
+    })
+    s.active_tab_id = .Some(id)
+    s.screen = .AppTab
+    s.active_app_name = title.clone()
+}
+
+pub fn close_app_tab(mut s: Model, id: u64) {
+    let idx_opt: Option<u64> = .None
+    for i in 0..s.app_tabs.len() {
+        if s.app_tabs[i].id == id {
+            idx_opt = .Some(i)
+            break
+        }
+    }
+    let .Some(idx) = idx_opt else { return }
+    s.tab_close_ids.push(id)
+    let _ = try s.app_tabs.remove(idx)
+    for j in 0..s.happ_tab_slots.len() {
+        if s.happ_tab_slots[j].id == id {
+            let _ = try s.happ_tab_slots.remove(j)
+            break
+        }
+    }
+    for j in 0..s.hflow_tab_slots.len() {
+        if s.hflow_tab_slots[j].id == id {
+            let _ = try s.hflow_tab_slots.remove(j)
+            break
+        }
+    }
+    if s.active_tab_id == .Some(id) {
+        if s.app_tabs.is_empty() {
+            s.active_tab_id = .None
+            if s.screen == .AppTab {
+                s.screen = if s.last_nav_screen == .AppTab { .Desktop } else { s.last_nav_screen }
+            }
+        } else {
+            let next_idx = if idx > 0 { idx - 1 } else { 0 }
+            let next_id = s.app_tabs[next_idx].id
+            s.active_tab_id = .Some(next_id)
+            s.active_app_name = s.app_tabs[next_idx].title.clone()
+        }
+    }
+}
+
+pub fn pop_out_app_tab(mut s: Model, id: u64) {
+    let idx_opt: Option<u64> = .None
+    for i in 0..s.app_tabs.len() {
+        if s.app_tabs[i].id == id {
+            idx_opt = .Some(i)
+            break
+        }
+    }
+    let .Some(idx) = idx_opt else { return }
+    let meta = s.app_tabs[idx].clone()
+    if meta.is_happ {
+        s.launches.push(Launch { app: "happ:${meta.service}/${meta.happ_name}", file: .None })
+    } else {
+        s.launches.push(Launch { app: "hflow:${meta.title}", file: .None })
+    }
+    close_app_tab(mut s, id)
+}
+
+pub fn queue_happ_tab_open(
+    mut s: Model,
+    service: str,
+    happ_name: str,
+    title_override: str,
+    page: str,
+) {
+    let key = "happ:$service/$happ_name"
+    if focus_app_tab_by_key(mut s, key) {
+        return
+    }
+    for i in 0..s.tab_open_queue.len() {
+        if s.tab_open_queue[i].key == key {
+            return
+        }
+    }
+    let (resolved_title, icon) = title_for_happ(service, happ_name, s.market.offers)
+    let title = if title_override.len() > 0 { title_override } else { resolved_title }
+    s.tab_open_queue.push(TabOpenReq {
+        key: key
+        service: service.clone()
+        happ_name: happ_name.clone()
+        title: title
+        icon: icon
+        page: page.clone()
+        hero_name: s.heroes.chosen.clone()
+        fallback_hflow: fallback_hflow_for_happ(service, happ_name)
+    })
+}
+
+pub fn launch_app_request(mut s: Model, raw_app: str, file: Option<str>) {
+    if raw_app == "blood_office" || raw_app == "hoffice" {
+        let desc = if file is .Some(f) { "$raw_app $f" } else { raw_app.clone() }
+        s.last_launch = desc.clone()
+        push_notification(mut s, "[Launcher] $desc")
+        s.launches.push(Launch { app: raw_app.clone(), file: file.clone() })
+        return
+    }
+    if s.open_apps_in_tabs {
+        if raw_app.starts_with("happ:") {
+            let rest = raw_app[5..raw_app.len()].clone()
+            if of_program(rest) is .Some((svc, hname)) {
+                queue_happ_tab_open(mut s, svc, hname, "", "")
+                return
+            }
+        }
+        if raw_app == "blood_business" {
+            open_navigator_app(mut s, "business", "")
+            return
+        }
+        if raw_app == "blood_planner" {
+            open_navigator_app(mut s, "planner", "")
+            return
+        }
+        if raw_app == "blood_foundry" {
+            open_navigator_app(mut s, "foundry", "")
+            return
+        }
+    }
+    let desc = if file is .Some(f) { "$raw_app $f" } else { raw_app.clone() }
+    s.last_launch = desc.clone()
+    push_notification(mut s, "[Launcher] $desc")
+    s.launches.push(Launch { app: raw_app.clone(), file: file.clone() })
+}
+
+pub fn open_navigator_app(mut s: Model, raw_app: str, page: str) {
+    let .Some(spec) = resolve_navigator_app_spec(raw_app, page) else {
+        push_toast(mut s, "Open App", "Unknown app '$raw_app'.", .Warning)
+        return
+    }
+    match spec.kind {
+        "screen" => {
+            s.screen = match spec.target {
+                "ask_ai" => .AskAi
+                "studio" => .Studio
+                "files" => .Files
+                "markdown" => .Markdown
+                "books" => .Books
+                "browser" => .Browser
+                "system" => .System
+                "settings" => .Settings
+                "market" => .Market
+                "heroes" => .Heroes
+                _ => .Desktop
+            }
+            if s.screen == .AskAi {
+                s.ai_drawer_open = false
+            }
+            s.last_launch = spec.title.clone()
+            push_toast(mut s, "Opened", "Opened ${spec.title}.", .Success)
+        }
+        "external" => {
+            s.last_launch = spec.target.clone()
+            s.launches.push(Launch { app: spec.target.clone(), file: .None })
+            push_notification(mut s, "[Ask AI] Opened ${spec.title}")
+        }
+        "happ" => {
+            let .Some((svc, hname)) = of_program(spec.target) else { return }
+            if s.open_apps_in_tabs {
+                queue_happ_tab_open(mut s, svc, hname, spec.title, spec.page)
+            } else {
+                s.last_launch = spec.target.clone()
+                s.launches.push(Launch { app: "happ:${spec.target}", file: .None })
+                push_notification(mut s, "[Ask AI] Launched ${spec.title}")
+            }
+        }
+        _ => ()
+    }
+}
+
+pub fn apply_pending_ai_open_apps(mut s: Model) {
+    for (app_req, page_req) in std.mem.take(mut s.ai_pending_open_apps) {
+        open_navigator_app(mut s, app_req, page_req)
+    }
+}
+
+pub fn fetch_tab_open(move req: TabOpenReq, socket: str) -> TabOpenResult needs { std.sys.Net } {
+    let door = router_client.Door { socket: socket.clone(), hero: req.hero_name.clone() }
+    match ask_happ(door, req.service, req.happ_name) {
+        .Ok(folder) => .OpenedHapp { req: move req, folder: move folder }
+        .Err(why) => {
+            if req.fallback_hflow.clone() is .Some(src) {
+                .OpenedHflowFallback {
+                    req: move req,
+                    source: src.clone(),
+                    note: "Opened offline preview (service not running).",
+                }
+            } else {
+                .Failed { req: move req, error: why }
+            }
+        }
+    }
+}
+
+pub fn apply_tab_open_result(mut s: Model, move res: TabOpenResult, now_ms: i64) {
+    match move res {
+        .OpenedHapp { req, folder } => {
+            let addr = if req.page != "" { req.page.clone() } else { folder.about.entry.clone() }
+            let app = happ.App.new_themed(move folder, addr, now_ms, s.dark, s.theme.clone())
+            app.rt.service = req.service.clone()
+            open_or_focus_happ_tab(mut s, req.key, req.title, req.icon, req.service, req.happ_name, req.hero_name, move app)
+        }
+        .OpenedHflowFallback { req, source, note } => {
+            open_or_focus_hflow_tab(mut s, req.title, source)
+            push_toast(mut s, req.title, note, .Accent)
+        }
+        .Failed { req, error } => {
+            push_toast(mut s, req.title, error, .Warning)
+        }
+    }
+}
+
+/// Browser-style top tab strip (`[Desktop] [Business ^ x] [Planner ^ x]`) shown whenever one or more app tabs are open.
+pub fn draw_app_tab_bar(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let bar_bg = v.style(ui.Style {
+        bg: .Some(hero.ink(t.surface))
+        radius: 0.0
+        clip_children: true
+    })
+    let desk_active = s.screen != .AppTab
+    let pad_top: f32 = if s.control_height > 0.0 { s.control_height } else { 0.0 }
+
+    v.row(
+        "app_tab_bar",
+        ui.Box {
+            w: .Fill
+            h: .Fixed(42.0 + pad_top)
+            align: .Center
+            gap: 6.0
+            pad: ui.Insets { left: 12.0, right: 12.0, top: pad_top, bottom: 0.0 }
+            style: bar_bg
+        },
+    ) { mut v =>
+        let desk_bg = if desk_active { hero.for_blend(t.soft(.Accent, false), t.surface) } else { hero.core.RgbaColor { a: 0.0 } }
+        let desk_st = v.style(ui.Style {
+            bg: .Some(hero.ink(desk_bg))
+            border: if desk_active { .Some(hero.ink(t.border)) } else { .None }
+            border_w: if desk_active { t.border_width } else { 0.0 }
+            radius: t.corner(.Md)
+        })
+        v.row("tab_desktop_wrap", ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, style: desk_st }) { mut v =>
+            hero.button(
+                mut v,
+                "tab_desktop",
+                "Desktop",
+                t,
+                hero.Button {
+                    variant: .Ghost
+                    color: if desk_active { .Accent } else { .Default }
+                    size: .Sm
+                    radius: .Md
+                    icon: .Some(.LayoutDashboard)
+                },
+                .SelectDesktopTab,
+            )
+        }
+
+        for tab in s.app_tabs {
+            let tid = tab.id
+            let t_title = tab.title.clone()
+            let t_icon = tab.icon
+            let is_active = s.screen == .AppTab && s.active_tab_id == .Some(tid)
+            let pill_bg = if is_active {
+                hero.for_blend(t.soft(.Accent, false), t.surface)
+            } else {
+                hero.for_blend(t.default, t.surface)
+            }
+            let pill_st = v.style(ui.Style {
+                bg: .Some(hero.ink(pill_bg))
+                border: .Some(hero.ink(t.border))
+                border_w: if is_active { t.border_width } else { 0.0 }
+                radius: t.corner(.Md)
+            })
+            let label = truncate_text(t_title, 22)
+            v.row(
+                "app_tab_$tid",
+                ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 0.0), style: pill_st },
+            ) { mut v =>
+                hero.button(
+                    mut v,
+                    "select",
+                    label,
+                    t,
+                    hero.Button {
+                        variant: .Ghost
+                        color: if is_active { .Accent } else { .Default }
+                        size: .Sm
+                        radius: .Md
+                        icon: .Some(t_icon)
+                    },
+                    .SelectAppTab { id: tid },
+                )
+                hero.button(
+                    mut v,
+                    "popout",
+                    "Pop out $t_title",
+                    t,
+                    hero.Button {
+                        variant: .Ghost
+                        size: .Sm
+                        radius: .Md
+                        icon: .Some(.ExternalLink)
+                        icon_only: true
+                    },
+                    .PopOutAppTab { id: tid },
+                )
+                hero.button(
+                    mut v,
+                    "close",
+                    "Close $t_title",
+                    t,
+                    hero.Button {
+                        variant: .Ghost
+                        size: .Sm
+                        radius: .Md
+                        icon: .Some(.X)
+                        icon_only: true
+                    },
+                    .CloseAppTab { id: tid },
+                )
+            }
+        }
+
+        v.spacer("tab_bar_sp", .Fill, .Hug)
+    }
+}
+
+pub fn draw_active_app_tab(s: Model, mut v: ui.View<Msg>) {
+    let tab_id = match s.active_tab_id {
+        .Some(id) => id
+        .None => return
+    }
+    let clip_st = v.style(ui.Style { clip_children: true })
+    v.col("app_tab_stage", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, style: clip_st }) { mut v =>
+        for j in 0..s.happ_tab_slots.len() {
+            if s.happ_tab_slots[j].id == tab_id {
+                v.scope("tab_happ_host", { move hm: happ.Msg => Msg.ActiveTabHapp { id: tab_id, msg: move hm } }) { mut cv =>
+                    happ.draw(s.happ_tab_slots[j].app, mut cv)
+                }
+                return
+            }
+        }
+        for j in 0..s.hflow_tab_slots.len() {
+            if s.hflow_tab_slots[j].id == tab_id {
+                v.scroll("tab_hflow_scroll", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, pad: ui.Insets { left: 20.0, right: 20.0, top: 20.0, bottom: 72.0 }, style: clip_st }) { mut v =>
+                    hflow_ui.render(s.hflow_tab_slots[j].rt, s.theme, mut v) { move ev => .ActiveTabHflow { id: tab_id, event: move ev } }
+                }
+                return
+            }
+        }
+    }
+}

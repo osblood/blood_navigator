@@ -160,8 +160,108 @@ pub fn agent_tools_json() -> str {
         [("file", "string", "Optional absolute path to a document file.")],
         [],
     )
+    tool_def(
+        mut w,
+        "navigator_open_app",
+        "Open any Blood OS app or Navigator screen (`business`, `planner`, `office`, `foundry`, `chat`, `mail`, `calendar`, `contacts`, `files`, `books`, `markdown`, `settings`, `marketplace`, `processes`, `lab`, `desktop`, `browser`, `studio`, `system`, `heroes`, or `<service>/<happ>`).",
+        [
+            ("app", "string", "Target app or screen name (required)."),
+            ("page", "string", "Optional page or view inside the app."),
+        ],
+        ["app"],
+    )
     w.end_array()
     w.finish()
+}
+
+pub struct NavigatorAppSpec {
+    pub canonical: str
+    pub kind: str
+    pub target: str
+    pub title: str
+    pub page: str
+}
+
+pub fn resolve_navigator_app_spec(raw_app: str, raw_page: str) -> Option<NavigatorAppSpec> {
+    let clean = std.text.trim(raw_app)
+    let page = std.text.trim(raw_page)
+    if clean.len() == 0 {
+        return .None
+    }
+    let low = clean.lower()
+    if low.starts_with("happ:") {
+        let rest = clean[5..clean.len()].clone()
+        if of_program(rest) is .Some((_, hname)) {
+            return .Some(NavigatorAppSpec { canonical: rest.clone(), kind: "happ", target: rest, title: hname, page })
+        }
+    }
+    if of_program(clean) is .Some((_, hname)) {
+        return .Some(NavigatorAppSpec { canonical: clean.clone(), kind: "happ", target: clean, title: hname, page })
+    }
+    match low {
+        "business" | "blood business" | "blood_business" | "hero.business" | "hbiz" | "crm" =>
+            .Some(NavigatorAppSpec { canonical: "business", kind: "happ", target: "blood_business/business", title: "Blood Business", page })
+        "planner" | "blood planner" | "blood_planner" | "hero.planner" | "hplanner" | "projects" | "tasks" | "todo" =>
+            .Some(NavigatorAppSpec { canonical: "planner", kind: "happ", target: "blood_planner/planner", title: "Blood Planner", page })
+        "foundry" | "blood foundry" | "blood_foundry" | "hero.foundry" | "hfoundry" | "repos" | "repositories" =>
+            .Some(NavigatorAppSpec { canonical: "foundry", kind: "happ", target: "blood_foundry/foundry", title: "Blood Foundry", page })
+        "processes" | "process" | "proc" | "hero_proc" | "hero.proc" =>
+            .Some(NavigatorAppSpec { canonical: "processes", kind: "happ", target: "hero_proc/proc", title: "Processes", page })
+        "lab" | "blood lab" | "blood_lab" | "hero.blood_lab" | "hlab" =>
+            .Some(NavigatorAppSpec { canonical: "lab", kind: "happ", target: "blood_lab/lab", title: "Blood Lab", page })
+        "office" | "blood office" | "blood_office" | "hoffice" =>
+            .Some(NavigatorAppSpec { canonical: "office", kind: "external", target: "hoffice", title: "Blood Office", page })
+        "chat" | "communicator" | "blood communicator" | "blood_communicator" | "hchat" | "hcommunicator" =>
+            .Some(NavigatorAppSpec { canonical: "chat", kind: "external", target: "hchat", title: "Blood Chat", page })
+        "mail" | "email" | "hmail" =>
+            .Some(NavigatorAppSpec { canonical: "mail", kind: "external", target: "hmail", title: "Blood Mail", page })
+        "calendar" | "cal" | "hcal" =>
+            .Some(NavigatorAppSpec { canonical: "calendar", kind: "external", target: "hcal", title: "Blood Calendar", page })
+        "contacts" | "hcontacts" =>
+            .Some(NavigatorAppSpec { canonical: "contacts", kind: "external", target: "hcontacts", title: "Blood Contacts", page })
+        "files" | "file" =>
+            .Some(NavigatorAppSpec { canonical: "files", kind: "screen", target: "files", title: "Files", page })
+        "books" | "book" | "docs" | "manuals" =>
+            .Some(NavigatorAppSpec { canonical: "books", kind: "screen", target: "books", title: "Books", page })
+        "markdown" | "md" | "markdown studio" =>
+            .Some(NavigatorAppSpec { canonical: "markdown", kind: "screen", target: "markdown", title: "Markdown Studio", page })
+        "settings" | "setting" | "preferences" | "ai model" | "model" | "openrouter" =>
+            .Some(NavigatorAppSpec { canonical: "settings", kind: "screen", target: "settings", title: "Settings", page })
+        "marketplace" | "market" | "apps" | "happs" =>
+            .Some(NavigatorAppSpec { canonical: "marketplace", kind: "screen", target: "market", title: "Marketplace", page })
+        "desktop" | "home" =>
+            .Some(NavigatorAppSpec { canonical: "desktop", kind: "screen", target: "desktop", title: "Desktop", page })
+        "browser" =>
+            .Some(NavigatorAppSpec { canonical: "browser", kind: "screen", target: "browser", title: "Browser", page })
+        "studio" | "ui studio" =>
+            .Some(NavigatorAppSpec { canonical: "studio", kind: "screen", target: "studio", title: "UI Studio", page })
+        "system" | "system explorer" =>
+            .Some(NavigatorAppSpec { canonical: "system", kind: "screen", target: "system", title: "System Explorer", page })
+        "heroes" =>
+            .Some(NavigatorAppSpec { canonical: "heroes", kind: "screen", target: "heroes", title: "Heroes", page })
+        _ => .None
+    }
+}
+
+priv fn open_app_outcome(spec: NavigatorAppSpec) -> ToolOutcome {
+    let msg = "Opened ${spec.title}."
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_bool("ok", true)
+    w.field_str("action", "open_app")
+    w.field_str("app", spec.canonical)
+    w.field_str("kind", spec.kind)
+    w.field_str("target", spec.target)
+    w.field_str("page", spec.page)
+    w.field_str("title", spec.title)
+    w.field_str("message", msg)
+    w.end_object()
+    ToolOutcome {
+        ok: true
+        status: "done"
+        summary: msg
+        result_json: w.finish()
+    }
 }
 
 priv fn json_str_field(obj: std.json.Value, key: str) -> str {
@@ -613,6 +713,14 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
                 result_json: w.finish()
             }
         }
+        "navigator_open_app" => {
+            let app_raw = json_str_field(args, "app")
+            let page_raw = json_str_field(args, "page")
+            match resolve_navigator_app_spec(app_raw, page_raw) {
+                .Some(spec) => open_app_outcome(spec)
+                .None => error_outcome("Unknown app '$app_raw'. Try business, planner, office, foundry, chat, mail, calendar, contacts, files, books, markdown, settings, marketplace, or processes.")
+            }
+        }
         _ => error_outcome("Unknown tool '$name'.")
     }
 }
@@ -712,6 +820,14 @@ priv fn preview_tool(scenario: ToolScenario, name: str, args_json: str) -> ToolO
             status: "done"
             summary: "Launched hoffice (preview)"
             result_json: "{\"ok\":true,\"message\":\"Launched hoffice (preview)\"}"
+        }
+        "navigator_open_app" => {
+            let app_raw = json_str_field(args, "app")
+            let page_raw = json_str_field(args, "page")
+            match resolve_navigator_app_spec(app_raw, page_raw) {
+                .Some(spec) => open_app_outcome(spec)
+                .None => error_outcome("Unknown app '$app_raw'.")
+            }
         }
         _ => error_outcome("Unknown tool '$name'.")
     }

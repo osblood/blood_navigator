@@ -86,6 +86,15 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     hero.Choice { color: .Accent },
                     .ToggleCompactRail,
                 )
+                hero.switch(
+                    mut v,
+                    "set_app_tabs",
+                    "Open apps in tabs",
+                    s.open_apps_in_tabs,
+                    t,
+                    hero.Choice { color: .Accent },
+                    .ToggleOpenAppsInTabs,
+                )
                 hero.separator(mut v, "set_sep_1", .Horizontal, t)
                 hero.switch(
                     mut v,
@@ -188,13 +197,13 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                 }
             }
             v.col("or_stt_section", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                hero.label(mut v, "or_stt_lbl", "Voice Speech-to-Text (STT) Engine", false, t)
+                hero.label(mut v, "or_stt_lbl", "Voice input", false, t)
                 if avail < 640.0 {
                     v.col("or_stt_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
                         hero.select(
                             mut v,
                             "or_stt_select",
-                            "Select STT engine",
+                            "Select voice input",
                             s.stt_engine_picker,
                             t,
                             hero.Picker { width: if avail < 520.0 { 260.0 } else { 320.0 }, rows: 3 },
@@ -212,7 +221,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                         hero.select(
                             mut v,
                             "or_stt_select",
-                            "Select STT engine",
+                            "Select voice input",
                             s.stt_engine_picker,
                             t,
                             hero.Picker { width: 340.0, rows: 3 },
