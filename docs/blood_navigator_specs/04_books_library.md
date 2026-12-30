@@ -2,7 +2,7 @@
 
 **The Books screen reads all books of this Hero, drawn by the Navigator itself: no browser, no running service.** Bookmarks and how far each book was read are kept.
 
-The reader is not in this repo. It is `docs_view` of `blood_lib`, and `hdocs2_ui` uses the same one.
+The reader is not in this repo. It is `docs_view` of `blood_lib`, and `hdocs_ui` uses the same one.
 
 | Library of `blood_lib` | What it does |
 |---|---|
@@ -28,6 +28,6 @@ A page counts as read when its end was in sight.
 
 ## Where it is kept
 
-In `$PATH_VAR/docs_view/reading.json`, one file for the Navigator and `hdocs2_ui`. Each program only adds its own changes, so two of them can be open. A bookmark goes by the words of its page and heading, so it is still right when pages are added before it.
+In `$PATH_VAR/docs_view/reading.json`, one file for the Navigator and `hdocs_ui`. Each program only adds its own changes, so two of them can be open. A bookmark goes by the words of its page and heading, so it is still right when pages are added before it.
 
 `--reading FILE` takes another file. Tests use that.

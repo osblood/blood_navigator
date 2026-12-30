@@ -42,7 +42,7 @@ pub fn show_in_browser(to: str) needs { std.sys.Process } {
     let _done = try std.sys.Process.run_status(std.sys.Command { args: [to.clone()], timeout_ns: 10_000_000_000, ..std.sys.command(if std.os.target() is .MacOs { "open" } else { "xdg-open" }) })
 }
 
-/// Where books and what was read are. `--reading FILE` is for tests: the file is the same one as that of `hdocs2_ui`.
+/// Where books and what was read are. `--reading FILE` is for tests: the file is the same one as that of `hdocs_ui`.
 pub fn docs_places(args: [str]) -> docs_view.Places needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME") ?? "."
     let var = std.sys.Env.var("PATH_VAR") ?? "$home/hero/var"

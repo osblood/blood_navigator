@@ -30,7 +30,7 @@ priv fn binary_candidates(app_name: str) -> (Vec<str>, str) {
         "hboard" | "hboard_ui" | "blood_whiteboard" => (["hboard_ui", "hboard"], "hero/code/blood_whiteboard/target/hboard_ui")
         "hfoundry" | "hfoundry_ui" | "blood_foundry" => (["hfoundry_ui", "hfoundry"], "")
         "hlab" | "hlab_ui" | "blood_lab" => (["hlab_ui", "hlab"], "")
-        "hdocs2" | "hdocs2_ui" | "blood_doc_generator" => (["hdocs2_ui", "hdocs2"], "")
+        "hdocs" | "hdocs_ui" | "blood_doc_generator" => (["hdocs_ui", "hdocs"], "")
         "hchat" | "hmail" | "hcal" | "hcontacts" | "hcommunicator" | "hpub" => ([app_name.clone()], "")
         _ => ([], "")
     }

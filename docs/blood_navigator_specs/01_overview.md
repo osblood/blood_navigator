@@ -12,7 +12,7 @@ This is **not** a line-by-line port of the Rust `hero_navigator`. It is a clean-
 | UI Framework & Widgets | Custom HTML/CSS components + `.hview` macros | All 82+ native GPU **BloodHeroUI** components, charts, pickers, overlays, springs |
 | Declarative UI Language | `hview` / El lowering to HTML/SVG `VNode` | New **hflow UI language (`hflow_ui`)** mapping natively to BloodHeroUI specs |
 | Office Suite | Embedded `hero_office_components` | **Excluded** — handled by standalone `blood_office` |
-| Books / Reader | Blitz HTML single-document renderer | The native reader `docs_view` of `blood_lib`, shared with `hdocs2_ui` |
+| Books / Reader | Blitz HTML single-document renderer | The native reader `docs_view` of `blood_lib`, shared with `hdocs_ui` |
 | Web Browser | Embedded JS runner + Blitz HTML | **Completely redone** native Blood library (`browser`) on BloodHeroUI |
 | Router & Process Manager | Embedded router client + tight Rust SDK coupling | **External system services** — relies on Rust `hero_router` and `hero_proc` over system sockets via `router_client`, with graceful offline fallback |
 
