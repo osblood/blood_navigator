@@ -47,6 +47,7 @@ pub fn in_order(a: str, b: str) -> std.Ordering {
     std.text.cmp(a, b)
 }
 
+/// Not looked at, files and folders alike, wherever a folder is read.
 priv fn passed_over(name: str) -> bool { name.starts_with(".") || name.starts_with("_") || name == "target" || name == "node_modules" }
 
 priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false } }
@@ -246,8 +247,8 @@ priv fn parts_for(all: Inside, path: str) -> Vec<Part> needs { std.sys.Fs } {
     for s in all.shelves { for i in s.items { if i.kind == "flow" { add_part("${all.root}/${i.path}", mut out) } } }
     let over = up(all.root)
     if over != "" && over != "/" {
-        if there("$over/$TESTS") { for e in std.sys.Fs.list(over) ?? [] { if e.name.ends_with(".hflow") { add_part("$over/${e.name}", mut out) } } }
-        if there("${all.root}/flow.otoml") { for e in std.sys.Fs.list(over) ?? [] { if e.kind is .Dir && "$over/${e.name}" != all.root { add_part("$over/${e.name}/${e.name}.hflow", mut out) } } }
+        if there("$over/$TESTS") { for e in std.sys.Fs.list(over) ?? [] { if e.name.ends_with(".hflow") && !passed_over(e.name) { add_part("$over/${e.name}", mut out) } } }
+        if there("${all.root}/flow.otoml") { for e in std.sys.Fs.list(over) ?? [] { if e.kind is .Dir && !passed_over(e.name) && "$over/${e.name}" != all.root { add_part("$over/${e.name}/${e.name}.hflow", mut out) } } }
     }
     let full = "${all.root}/$path"
     out.sort_by() { a, b =>

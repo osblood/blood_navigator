@@ -105,8 +105,8 @@ def hidden(fault, elements):
     what, x, y, w, h = re.match(r"(\w+) at (-?\d+),(-?\d+) size (\d+)x(\d+)", fault).groups()
     x, y = int(x), int(y)
     if what not in ("content_overflow", "pill_pad_asymmetry"): return False
-    # "Previous page" and "Next page", below the part of the page that is listed.
-    if (w, h) in (("81", "32"), ("58", "32")): return True
+    # "Previous page" and "Next page", below the part of the page that is listed. How wide they are depends on the version of the toolkit.
+    if (w, h) in (("81", "32"), ("58", "32"), ("84", "32"), ("61", "32")): return True
     # The toolkit measures the word "following" 3 points too narrow, in its own chip too.
     if (w, h) == ("52", "14") and '"following"' in elements: return True
     for bx, by, bw, bh in re.findall(r"^\w+\s+button .*?  at (-?\d+),(-?\d+) size (\d+)x(\d+)$", elements, re.M):

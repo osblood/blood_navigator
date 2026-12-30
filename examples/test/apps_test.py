@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Uses the happs that came over from Hero Navigator, on the real services: reads a book, makes and removes a contact with a
-form that is made from the schema of the service, opens a deal, a repository and a flow. It removes what it made (`test_happ_...`).
+form that is made from the schema of the service, opens a deal and a repository that it makes itself, and a flow. It removes what it made (`test_happ_...`).
 
     apps_test.py [HNAV] [FOLDER]     FOLDER: where pictures go
 """
@@ -8,13 +8,21 @@ import os, sys, time
 from concurrent.futures import ThreadPoolExecutor
 from screen import ROOT, Ui, ask, happ
 
-CONTACT = "test_happ_contact"
+CONTACT, DEAL, REPO = "test_happ_contact", "test_happ_deal", "test_happ_repo"
 
 
 def contacts(): return [c for c in ask("blood_business", "contacts", "contact_list_full") or [] if c.get("display_name") == CONTACT]
 
 
+def deals(): return [d for d in ask("blood_business", "deals", "deal_list_full") or [] if d.get("name") == DEAL]
+
+
+def repos(): return [r for r in ask("blood_foundry", "server", "server_list_repositories") or [] if r["name"] == REPO]
+
+
 def forget():
+    for d in deals(): ask("blood_business", "deals", "deal_delete", {"sid": d["sid"]})
+    if repos(): ask("blood_foundry", "server", "server_delete_repository", {"repo_name": REPO})
     for c in contacts(): ask("blood_business", "contacts", "contact_delete", {"sid": c["sid"]})
 
 
@@ -49,15 +57,15 @@ def contact(s):
 
 def deal(s):
     """A card without a press of its own is picked by the board."""
-    s.click(r'^(\w+)\s+text "Delta Cold Chain — cold variant"', find="Delta")
+    s.click(rf'^(\w+)\s+text "{DEAL}"', find=DEAL)
     s.wait(r'Probability', find="Probability")
     s.click(r'^(\w+)\s+button "Open"  ', find="Open")
-    s.wait(r'Delta Cold Chain', find="Delta")
+    s.wait(DEAL, find=DEAL)
     s.picture("deal")
 
 
 def repository(s):
-    s.click(r'^(\w+)\s+(?:text|button) "test"')
+    s.click(r'^(\w+)\s+(?:text|button) "' + REPO + '"', find=REPO)
     s.wait(r'(?:Files|History|Commits)')
     s.picture("repo")
 
@@ -84,6 +92,9 @@ if __name__ == "__main__":
     forget()
     bad = []
     try:
+        ask("blood_business", "deals", "deal_set", {"data": {"name": DEAL, "kind": "sale", "stage": "lead", "value": ["eur", 1000000000], "company_sid": "", "person_sids": [], "owner_sid": "", "source": "", "next_step": "", "lost_reason": "", "lead_sid": "", "campaign_sid": "", "instrument_sid": "", "about": "", "tags": [], "probability": 10}})
+        ask("blood_foundry", "server", "server_create_repository", {"req": {"name": REPO, "description": "made by apps_test"}})
+        assert deals() and repos(), "the services made no deal or no repository to open"
         with ThreadPoolExecutor(3) as pool:
             jobs = [(u[2].__name__, pool.submit(run, u, hnav, pictures)) for u in USES]
             for name, j in jobs:

@@ -245,7 +245,9 @@ def deploy(s):
     s.click(button("Choose a stack…")); time.sleep(0.6)
     s.picture("stacks")
     s.ui("ui_key", keys=["Escape"])
-    s.click(button("n1")); time.sleep(0.5)
+    nodes = [n["name"] for n in ask("hero_router", "deployer", "deploy_node_list_full") or [] if n.get("name")]
+    if nodes: s.click(button(re.escape(nodes[0]))); time.sleep(0.5)
+    else: s.wait(r'text "Add a node first."')
     s.picture("node")
 
 

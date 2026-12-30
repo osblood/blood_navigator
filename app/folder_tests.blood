@@ -34,6 +34,12 @@ test "a repo is listed folder by folder, with helpers apart" {
         put("/r/screens/board.hflow", "// A board\nview \"Board\" {\n}\n")?
         put("/r/_old/x.hflow", "flow x \"X\"\n")?
         put("/r/target/y.hflow", "flow y \"Y\"\n")?
+        // A dot or an underscore in front hides a file, a folder and all below it, at every depth.
+        put("/r/.git/x.hflow", "flow x \"X\"\n")?
+        put("/r/flows/setup/_3_draft.hflow", "flow draft \"D\"\n")?
+        put("/r/flows/setup/.4_swap.hflow", "flow swap \"S\"\n")?
+        put("/r/flows/setup/helpers/_wip/deep/z.hflow", "flow z \"Z\"\n")?
+        put("/r/services/s/happs2/_two/happ.otoml", "O:\n")?
         let all = look_inside("/r")
         assert listed(all) == "flows/setup: flow make, flow check, (all), (wait)\nscreens: screen board\nservices/s/flows: flow start, flow stop\nservices/s/happs2: happ one"
         assert all.shelves[0].title == "The setup" && all.shelves[2].title == "s · flows" && all.shelves[1].items[0].title == "Board"
@@ -51,6 +57,22 @@ test "in a collection of tests a flow without a number is shared" {
         // Opened one deeper, what is shared is still found.
         let parts = parts_for(look_inside("/t/case"), "1_a.hflow")
         assert bundle("/t/case/1_a.hflow", "flow a \"A\"\nx = shared()\n", parts).text.contains("flow shared")
+    }
+}
+
+test "what is hidden by its name is not called either" {
+    provide { std.sys.MemFs } {
+        put("/t/.collection_hflow_tests", "")?
+        put("/t/_shared.hflow", "flow shared \"S\"\n")?
+        put("/t/.other.hflow", "flow other \"O\"\n")?
+        put("/t/case/1_a.hflow", "flow a \"A\"\n")?
+        assert parts_for(look_inside("/t/case"), "1_a.hflow").len() == 1
+        put("/s/flows/go/flow.otoml", "")?
+        put("/s/flows/go/go.hflow", "flow go \"G\"\n")?
+        put("/s/flows/_old/_old.hflow", "flow old \"O\"\n")?
+        put("/s/flows/new/new.hflow", "flow new \"N\"\n")?
+        assert parts_for(look_inside("/s/flows/go"), "go.hflow").len() == 2
+        assert target_of("/t/_shared.hflow") == .PassedOver
     }
 }
 

@@ -68,7 +68,7 @@ This is the form that services and `lab test --hflow` have already. A folder tha
 - **Leave room between the numbers:** `10_`, `20_`, `30_`. A step in between then needs no new names for the rest. Keep 90 and up for tidying up.
 - **Do not number what has no order.** Three separate tools in one folder have plain names.
 - **Give a flow the name of its folder and task**, such as `setup_mail_create`, not `create`. A name is looked up in the whole folder that was opened.
-- **Put work in progress in a folder that starts with `_`.** It is not listed.
+- **Hide work in progress with a `_` in front**, of a file or of a folder: `_30_new.hflow`, `_old/`. It is not listed, run, checked or called by other flows.
 
 ## The order
 
@@ -80,7 +80,7 @@ Folders and files are sorted by the same rule:
 
 | Passed over | Why |
 |---|---|
-| names that start with `.` or `_`, `target`, `node_modules` | not meant to be started |
+| files and folders with a name that starts with `.` or `_`, and all in them, at every depth; `target` and `node_modules` | not meant to be started. A folder that you name yourself is opened: `hnav _old` |
 | `happs/` beside a `happs2/` | those are for the Navigator in Rust |
 | what is inside a happ | it is part of the happ |
 | more than 2000 things | the list says so |

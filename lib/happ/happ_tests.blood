@@ -699,3 +699,14 @@ test "a table that is too wide breaks long words before it cuts labels" {
     let w = settle([300.0, 60.0, 400.0], [false, true, false], [0.0, 60.0, 0.0], [250.0, 60.0, 280.0], 400.0)
     assert w[1] == 60.0 && std.f32.abs(w[0] + w[1] + w[2] - 400.0) < 1.0 && w[0] >= 110.0 && w[2] >= 110.0
 }
+
+test "a file of a happ that starts with a dot or an underscore is not part of it" {
+    let f = open_texts([
+        Text { path: "happ.otoml", text: "O:\nname = \"a\"\n" },
+        Text { path: "views/main.hview", text: "view main \"M\"\nText \"x\"\n" },
+        Text { path: "views/_old.hview", text: "this is ( broken" },
+        Text { path: "views/.main.hview", text: "this is ( broken" },
+    ])
+    for x in f.prog.problems { assert !x.file.contains("old") && !x.file.contains(".main") }
+    assert open_texts([Text { path: "views/old.hview", text: "this is ( broken" }]).prog.problems.len() > 0
+}

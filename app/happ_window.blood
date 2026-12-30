@@ -222,6 +222,8 @@ pub enum Target {
     Happ { dir: str }
     /// A folder with things in it. `picked`: the one that is open at once.
     Folder { root: str, picked: str }
+    /// A flow with a name that is never listed: `_draft.hflow`.
+    PassedOver
     /// A book, a screen in one `.hflow`, or nothing for these windows.
     Other
 }
@@ -234,6 +236,7 @@ pub fn target_of(path: str) -> Target needs { std.sys.Fs } {
     if path.ends_with(".hflow") {
         // A flow opens in its folder, where its helpers and inputs are.
         if !path_exists(path) || is_screen(text_at(path)) { return .Other }
+        if passed_over(last_part(path)) { return .PassedOver }
         return .Folder { root: up(path), picked: last_part(path) }
     }
     // A book can have flows in it as examples.
@@ -266,6 +269,7 @@ pub fn happ_from_args(args: [str]) -> Option<u8> needs { ui.WindowHost, std.sys.
     let root = ""
     match target_of(whole_path(dir)) {
         .Happ { dir: d } => dir = d.clone()
+        .PassedOver => { std.sys.Stdio.eprintln("$dir: a name that starts with . or _ is passed over. Rename it to run it."); return .Some(1) }
         .Folder { root: r, picked } => { root = r.clone(); if page == "" && picked != "" { page = "main?picked=${quoted(picked)}" } }
         // `SERVICE/HAPP` only after `--app`: anything else can be a book.
         .Other => if named is .None || path_exists(dir) || is_dir(dir) || of_program(dir) is .None { return .None }

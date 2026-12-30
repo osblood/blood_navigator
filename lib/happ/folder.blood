@@ -8,12 +8,19 @@ pub struct Folder { pub about: About, pub prog: Prog }
 /// One file of a happ, by its path in it: `views/main.hview`.
 pub struct Text { pub path: str, pub text: str }
 
+/// `views/.#main.hview` of an editor, `views/_old.hview`: not part of the happ.
+priv fn is_page_file(path: str) -> bool {
+    let p = path.split("/")
+    let name = p[p.len() - 1]
+    name.ends_with(".hview") && !name.starts_with(".") && !name.starts_with("_")
+}
+
 /// Reads and links a happ on disk.
 pub fn open_folder(dir: str) -> Folder needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
     let texts: Vec<Text> = [Text { path: "happ.otoml", text: std.sys.Fs.read_text("$dir/happ.otoml")? }]
     for part in ["widgets", "views"] {
         if !std.sys.Fs.exists("$dir/$part")? { continue }
-        for e in std.sys.Fs.list("$dir/$part")? { if e.name.ends_with(".hview") { texts.push(Text { path: "$part/${e.name}", text: std.sys.Fs.read_text("$dir/$part/${e.name}")? }) } }
+        for e in std.sys.Fs.list("$dir/$part")? { if is_page_file(e.name) { texts.push(Text { path: "$part/${e.name}", text: std.sys.Fs.read_text("$dir/$part/${e.name}")? }) } }
     }
     open_texts(texts)
 }
@@ -25,7 +32,7 @@ pub fn open_texts(texts: Vec<Text>) -> Folder {
     let p = Prog.new()
     p.read("kit", "$KIT$KIT_MORE")
     for part in ["widgets/", "views/"] {
-        let mine = [x.clone() for x in texts if x.path.starts_with(part) && x.path.ends_with(".hview")]
+        let mine = [x.clone() for x in texts if x.path.starts_with(part) && is_page_file(x.path)]
         mine.sort_by() { a, b => std.text.cmp(a.path, b.path) }
         for x in mine { let stem: str = x.path[0..x.path.len() - 6].clone(); p.read(stem, x.text.clone()) }
     }

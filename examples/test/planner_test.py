@@ -41,13 +41,14 @@ if __name__ == "__main__":
         ui("ui_start", window=NAME, command=command)
         w = Window(ui, sys.argv[2] if len(sys.argv) > 2 else "")
         try:
-            w.sees("Yours to do")
+            # Also when there is no project yet.
+            w.sees("New project")
             native.use(w)
         except BaseException:
             w.picture("failed")
             ui("ui_stop", window=NAME)
             ui("ui_start", window=NAME, command=command)
-            w.sees("Yours to do")
+            w.sees("New project")
             native.clean(w)
             raise
         finally: ui("ui_stop", window=NAME)
