@@ -73,6 +73,8 @@ pub struct App {
     /// The width that the window was drawn with; the happ is laid out anew when it changed.
     pub width: std.sync.Atomic<u32>
     pub height: std.sync.Atomic<u32>
+    /// The box in which `draw` is called, when that is not the window itself. A field that gets the focus is found by it.
+    pub inside: Option<ui.Id> = .None
 }
 
 pub fn App.new(move f: Folder, address: str, now: i64, dark: bool) -> App {
@@ -217,7 +219,8 @@ priv fn App.look_at(mut a: App, mut cmds: ui.Cmds<Msg>) {
         let fresh = true
         for k in a.opened { if k == n.key { fresh = false } }
         if !fresh && !asked { continue }
-        let id = ui.key("root").child("o${n.key}")
+        let top = if a.inside is .Some(b) { b.child("root") } else { ui.key("root") }
+        let id = top.child("o${n.key}")
         if n.el == .Palette { cmds.focus(hero.command_query_id(id)); continue }
         if a.field_of(o, id.child("place").child("panel").child("form")) is .Some(f) { cmds.focus(f) }
     }

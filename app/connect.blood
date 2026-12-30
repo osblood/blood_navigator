@@ -182,7 +182,7 @@ pub fn seconds_of(text: str) -> Option<u64> {
 /// The name of this computer in small letters, as a name for a Hero.
 priv fn computer() -> str needs { std.sys.Process } {
     let cmd = std.sys.command("hostname")
-    let raw = try { std.text.from_utf8_lossy(std.sys.Process.run(cmd)?.stdout) } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => "" }
+    let raw = try { std.text.from_utf8_lossy(std.sys.Process.run(cmd)?.stdout) } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => "computer" }
     let first = std.text.trim(raw).lower()
     let cut = first.find(".") ?? first.len()
     let name = first[0..cut].clone()
@@ -210,7 +210,7 @@ pub fn who_we_are(door: router_client.Door) -> str needs { std.sys.Env, std.sys.
 pub fn chosen_path() -> str needs { std.sys.Env } { "${std.sys.Env.var("HOME") ?? "."}/.config/hero-blood/hero" }
 
 pub fn load_chosen(path: str) -> str needs { std.sys.Fs } {
-    let raw = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => "" }
+    let raw = std.sys.Fs.read_text(path) catch { std.sys.IoError { .. } | std.Malformed { .. } => "local" }
     let name = std.text.trim(raw)
     if router_client.good_hero(name) { name } else { "local" }
 }
@@ -244,7 +244,7 @@ priv fn trouble(why: str) -> u8 needs { std.sys.Stdio } { std.sys.Stdio.eprintln
 
 /// One line that is typed, or that comes out of a pipe.
 priv fn typed(question: str) -> str needs { std.sys.Stdio } {
-    let _ = std.sys.Stdio.write_err_bytes(std.bytes.of_str(question)) catch { std.sys.IoError { .. } => () }
+    let _shown = try { std.sys.Stdio.write_err_bytes(std.bytes.of_str(question))?; true } catch { std.sys.IoError { .. } => false }
     let all = std.bytes.Bytes.new()
     while all.len() < 4096 {
         let n = std.sys.Stdio.read_in_max(mut all, 1024) catch { std.sys.IoError { .. } => 0 }

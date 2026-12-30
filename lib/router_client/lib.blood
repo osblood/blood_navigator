@@ -64,12 +64,19 @@ priv fn default_sockets_root() -> str needs { std.sys.Env } {
     "/tmp/hero/sockets"
 }
 
+/// The router of this Hero, or with `HERO_ROUTER` one that runs beside it under another name, such as for a test.
+priv fn router_name() -> str needs { std.sys.Env } {
+    let name = (std.sys.Env.var("HERO_ROUTER") ?? "").trim()
+    if name.is_empty() || name.contains("/") || name.contains("..") { "hero_router" } else { name }
+}
+
 pub fn resolve_socket_paths() -> SocketPaths needs { std.sys.Env } {
     let root = default_sockets_root()
+    let router = router_name()
     SocketPaths {
         root: root.clone(),
-        router_rpc: std.path.join(root, "local/hero_router/rpc.sock"),
-        router_bin: std.path.join(root, "local/hero_router/rpc_bin.sock"),
+        router_rpc: std.path.join(root, "local/$router/rpc.sock"),
+        router_bin: std.path.join(root, "local/$router/rpc_bin.sock"),
         proc_rpc: std.path.join(root, "local/hero_proc/rpc.sock"),
         proc_bin: std.path.join(root, "local/hero_proc/rpc_bin.sock"),
     }

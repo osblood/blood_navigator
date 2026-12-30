@@ -71,10 +71,12 @@ pub fn split_hero(name: str) -> Option<(str, str)> {
     if router_client.good_hero(h) && of_program(rest) is .Some(_) { .Some((h, rest)) } else { .None }
 }
 
-/// The happ, and above it whose services it talks to.
-priv fn with_bar(door: router_client.Door, a: happ.App, mut v: ui.View<happ.Msg>) {
+priv fn below_bar() -> ui.Id { ui.key("window").child("happ") }
+
+/// The happ, and above it whose services it talks to. The happ has to know the box that it is drawn in: `below_bar`.
+priv fn with_bar(hero_name: str, a: happ.App, mut v: ui.View<happ.Msg>) {
     v.col("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        hero_bar(door.hero, a.theme, mut v)
+        hero_bar(hero_name, a.theme, mut v)
         v.col("happ", ui.Box { w: .Fill, h: .Fill }) { mut v => happ.draw(a, mut v) }
     }
 }
@@ -99,6 +101,7 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
     let app = happ.App.new_themed(move folder, address, millis(), dark, theme)
     app.rt.offset = ahead_of_utc()
     app.rt.service = if root == "" { carrier(dir) } else { "" }
+    app.inside = .Some(below_bar())
     let at = places()
     at.hero = door.hero.clone()
     let jobs = std.sync.Channel.unbounded<Job>()
@@ -113,7 +116,7 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
         for _ in 0..CALLERS { tasks.push_linear(fork { work(door, root, going, jobs, news) }) }
         for _ in 0..FOLLOWERS { tasks.push_linear(fork { listen(door, follows, news, left) }) }
         code = ui_debug.run_with(
-            if door.is_local() { title } else { "$title — ${door.hero}" }, 1240.0, 820.0, if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, watch, mut app, { a, mut v => with_bar(door, a, mut v) },
+            if door.is_local() { title } else { "$title — ${door.hero}" }, 1240.0, 820.0, if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, watch, mut app, { a, mut v => with_bar(door.hero, a, mut v) },
             { mut a, move msg, move cmds => { a.on(move msg, mut cmds); cmds } },
             { mut a =>
                 let heard = false

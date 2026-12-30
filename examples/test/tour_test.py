@@ -14,6 +14,7 @@ sys.path.insert(0, (os.environ.get("BLOOD_LIB") or os.path.expanduser("~/hero/co
 from blood_ui import Ui
 
 WINDOWS = 4  # at the same time
+ROUTER = os.environ.get("HERO_ROUTER") or "hero_router"  # one beside the usual one, such as test_hero_router_blood
 REFUSED = re.compile(r"(?:invalid params|unknown method|method not found|there is no (?:element|function|service)|not understood|missing field|not in this version)", re.I)
 # The page is there, but what it asks is not: that says nothing about the page.
 ABSENT = re.compile(r"socket_absent|surface_not_declared|does not run|is not running|no such service", re.I)
@@ -25,7 +26,7 @@ class Router(http.client.HTTPConnection):
     def connect(self):
         self.sock = socket.socket(socket.AF_UNIX)
         self.sock.settimeout(8)
-        self.sock.connect(os.path.expanduser("~/hero/var/sockets/local/hero_router/rpc.sock"))
+        self.sock.connect(os.path.expanduser(f"~/hero/var/sockets/local/{ROUTER}/rpc.sock"))
 
 
 def ask(service, domain, method, params={}):
@@ -127,7 +128,7 @@ def visit(happ, page, query, a):
     window = f"test_tour_{zlib.crc32(f'{name}_{page}'.encode()):08x}"  # a window has a short name
     out = []
     with Ui() as ui:
-        try: ui("ui_start", window=window, command=[a.hnav, "--app", app(happ), "--page", page + (f"?{query}" if query else ""), "--debug", window])
+        try: ui("ui_start", window=window, command=[a.hnav, "--app", app(happ), "--page", page + (f"?{query}" if query else ""), "--debug", window], env=[f"HERO_ROUTER={ROUTER}"])
         except Exception as e: return happ, page, [str(e)[:400]]
         try:
             # Until the answers are in: the texts stay the same.

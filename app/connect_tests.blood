@@ -90,3 +90,30 @@ test "a bad link says what is wrong" {
     let _ = h.model.heroes.on(.Join)
     assert h.model.heroes.bad.contains("no invitation") && !h.model.heroes.busy
 }
+
+priv struct Barred { a: happ.App }
+
+impl ui.App<happ.Msg> for Barred {
+    fn draw(s: Barred, mut v: ui.View<happ.Msg>) { with_bar("root", s.a, mut v) }
+    fn on(mut s: Barred, msg: happ.Msg, mut cmds: ui.Cmds<happ.Msg>) { s.a.on(msg.clone(), mut cmds) }
+}
+
+test "the bar stands above a happ, and what opens in it still gets the keys" {
+    let folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"T\"\nentry = \"main\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"T\"\nstate finding: bool = false\nstate typed: string = \"\"\nColumn\n    Button \"Find\"\n        on click: set finding = true\n    CommandPalette open<=>finding\n" }
+    ])
+    let a = happ.App.new_themed(move folder, "", 0, false, resolve_theme(false, false, default_accent_for_skin(true)))
+    a.inside = .Some(below_bar())
+    let h = hero.scene.Harness.open<Barred, happ.Msg>(Barred { a: move a }, 1240.0, 820.0, true)
+    let _ = h.settle(60)
+    let b = h.find("window/happ/root") ?? ui.Rect.new(0.0, 0.0, 0.0, 0.0)
+    assert "${b.x} ${b.y} ${b.w} ${b.h}" == "0.0 30.0 1240.0 790.0"
+    assert h.model.a.rt.p.problems.len() == 0
+    h.key(.Tab)
+    h.key(.Enter)
+    let _ = h.settle(120)
+    assert h.model.a.rt.overs.len() == 1
+    let palette = h.model.a.rt.nodes[h.model.a.rt.overs[0]].key
+    assert h.scene.focused() == hero.command_query_id(hero.scene.id("window/happ/root/o$palette"))
+}

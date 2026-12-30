@@ -2,7 +2,7 @@
 namespace router_client
 
 /// The socket on which the router answers.
-pub fn router_socket() -> str needs { std.sys.Env } { "${default_sockets_root()}/local/hero_router/rpc.sock" }
+pub fn router_socket() -> str needs { std.sys.Env } { "${default_sockets_root()}/local/${router_name()}/rpc.sock" }
 
 /// The way to one Hero: the socket of the router here, and the name that this router knows the Hero by.
 @derive(Eq)
