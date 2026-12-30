@@ -3,7 +3,29 @@ namespace navigator
 
 pub const DEFAULT_OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
 pub const DEFAULT_OPENROUTER_MODEL: str = "qwen/qwen4-35b-a3b"
+pub const DEFAULT_CUSTOM_BASE_URL: str = "http://localhost:11434/v1"
+pub const DEFAULT_CUSTOM_MODEL: str = "qwen4-35b-a3b"
 pub const CUSTOM_MODEL_KEY: str = "__custom__"
+
+@derive(Copy, Eq)
+pub enum AiProvider {
+    OpenRouter
+    Custom
+}
+
+pub fn AiProvider.as_str(p: AiProvider) -> str {
+    match p {
+        .OpenRouter => "openrouter"
+        .Custom => "custom"
+    }
+}
+
+pub fn parse_ai_provider(raw: str) -> AiProvider {
+    match std.text.trim(raw).lower() {
+        "custom" | "local" | "openai" => .Custom
+        _ => .OpenRouter
+    }
+}
 
 pub struct ModelPreset {
     pub key: str
@@ -51,6 +73,7 @@ pub fn friendly_model_name(slug: str) -> str {
     }
     match clean {
         "qwen/qwen4-35b-a3b" => return "Qwen 4"
+        "qwen4-35b-a3b" => return "Qwen 4 35B"
         "deepseek/deepseek-v4.1-flash" => return "DeepSeek V4.1 Flash"
         "qwen/qwen4-max" => return "Qwen 4 Max"
         "anthropic/claude-sonnet-5.6" => return "Claude Sonnet 5.6"
@@ -119,6 +142,7 @@ pub fn build_openrouter_model_picker(current_model: str) -> hero.PickerState {
 }
 
 pub struct OpenRouterConfig {
+    pub provider: AiProvider = .OpenRouter
     pub api_key: str
     pub base_url: str
     pub model: str
@@ -149,8 +173,8 @@ pub enum AgentTurnOutcome {
 }
 
 pub enum OpenRouterAsk {
-    TestConnection { base_url: str, api_key: str }
-    SendPrompt { base_url: str, api_key: str, model: str, prompt: str }
+    TestConnection { provider: AiProvider = .OpenRouter, base_url: str, api_key: str }
+    SendPrompt { provider: AiProvider = .OpenRouter, base_url: str, api_key: str, model: str, prompt: str }
 }
 
 pub enum OpenRouterAnswer {
@@ -252,6 +276,79 @@ priv fn is_local_test_http_prefix(url: str, prefix: str) -> bool {
     digits >= 1 && digits <= 5
 }
 
+pub fn normalize_custom_base_url(raw: str) -> str {
+    let trimmed = std.text.trim(raw)
+    if trimmed.len() == 0 {
+        return ""
+    }
+    let end = trimmed.len()
+    while end > 0 && trimmed[end - 1..end] == "/" {
+        end -= 1
+    }
+    if end == 0 {
+        return ""
+    }
+    trimmed[0..end].clone()
+}
+
+pub fn normalize_base_url_for_provider(provider: AiProvider, raw: str) -> str {
+    match provider {
+        .OpenRouter => normalize_base_url(raw)
+        .Custom => normalize_custom_base_url(raw)
+    }
+}
+
+priv fn has_valid_http_host(url: str, scheme_len: u64) -> bool {
+    if url.len() <= scheme_len {
+        return false
+    }
+    let rest = url[scheme_len..url.len()]
+    let slash_idx = rest.find("/") ?? rest.len()
+    let authority = rest[0..slash_idx]
+    if authority.len() == 0 || authority.starts_with(":") {
+        return false
+    }
+    true
+}
+
+pub fn validate_custom_base_url(raw: str) -> std.Result<str, str> {
+    let cleaned = normalize_custom_base_url(raw)
+    if cleaned.len() == 0 {
+        return .Err("Enter a custom Base URL (e.g. http://localhost:11434/v1).")
+    }
+    if has_unsafe_env_chars(cleaned) || cleaned.contains("@") || cleaned.contains("#") {
+        return .Err("Custom Base URL contains invalid characters.")
+    }
+    if cleaned.starts_with("http://") && has_valid_http_host(cleaned, 7u64) {
+        return .Ok(cleaned)
+    }
+    if cleaned.starts_with("https://") && has_valid_http_host(cleaned, 8u64) {
+        return .Ok(cleaned)
+    }
+    .Err("Custom Base URL must start with http:// or https:// (e.g. http://localhost:11434/v1).")
+}
+
+pub fn validate_base_url_for_provider(provider: AiProvider, raw: str, allow_test_http: bool) -> std.Result<str, str> {
+    match provider {
+        .OpenRouter => validate_base_url(raw, allow_test_http)
+        .Custom => validate_custom_base_url(raw)
+    }
+}
+
+pub fn is_provider_ready(provider: AiProvider, base_url: str, model: str, has_api_key: bool, allow_test_http: bool = false) -> bool {
+    match provider {
+        .OpenRouter => {
+            has_api_key && validate_base_url(base_url, allow_test_http) is .Ok(_)
+        }
+        .Custom => {
+            let clean_model = std.text.trim(model)
+            clean_model.len() > 0
+                && !(validate_env_value("Model", clean_model) is .Err(_))
+                && validate_custom_base_url(base_url) is .Ok(_)
+        }
+    }
+}
+
 pub fn validate_base_url(raw: str, allow_test_http: bool) -> std.Result<str, str> {
     let cleaned = normalize_base_url(raw)
     if has_unsafe_env_chars(cleaned) || cleaned.contains("@") || cleaned.contains("#") {
@@ -308,7 +405,11 @@ priv fn escape_curl_header_value(raw: str) -> str {
 }
 
 pub fn curl_header_config(api_key: str) -> str {
-    let safe_key = escape_curl_header_value(api_key)
+    let trimmed = std.text.trim(api_key)
+    if trimmed.len() == 0 {
+        return ""
+    }
+    let safe_key = escape_curl_header_value(trimmed)
     "header = \"Authorization: Bearer $safe_key\"\n"
 }
 
@@ -441,7 +542,8 @@ pub fn parse_chat_reply(body: str, fallback_model: str) -> std.Result<(str, str)
     parse_chat_reply_redacted(body, fallback_model, "")
 }
 
-priv fn concise_http_error(status: u64, body: str, stderr_text: str, timed_out: bool, timeout_secs: u64, api_key: str) -> str {
+priv fn concise_http_error_for(provider: AiProvider, status: u64, body: str, stderr_text: str, timed_out: bool, timeout_secs: u64, api_key: str) -> str {
+    let label = if provider == .Custom { "Endpoint" } else { "OpenRouter" }
     if timed_out {
         return "Request timed out after ${timeout_secs}s."
     }
@@ -450,40 +552,45 @@ priv fn concise_http_error(status: u64, body: str, stderr_text: str, timed_out: 
         let msg = if err.len() > 0 {
             "Network error: ${truncate_text(err, 160)}"
         } else {
-            "Network error: could not reach OpenRouter."
+            "Network error: could not reach $label."
         }
         return redact_secret(msg, api_key)
     }
     let detail = extract_openrouter_error_redacted(body, api_key)
     let raw = if status == 401 || status == 403 {
         if detail.len() > 0 {
-            "OpenRouter auth failed (HTTP $status): $detail"
+            "$label auth failed (HTTP $status): $detail"
         } else {
-            "OpenRouter auth failed (HTTP $status)."
+            "$label auth failed (HTTP $status)."
         }
     } else if detail.len() > 0 {
-        "OpenRouter HTTP $status: $detail"
+        "$label HTTP $status: $detail"
     } else {
-        "OpenRouter returned HTTP $status."
+        "$label returned HTTP $status."
     }
     redact_secret(raw, api_key)
+}
+
+priv fn concise_http_error(status: u64, body: str, stderr_text: str, timed_out: bool, timeout_secs: u64, api_key: str) -> str {
+    concise_http_error_for(.OpenRouter, status, body, stderr_text, timed_out, timeout_secs, api_key)
 }
 
 pub fn auth_key_status_ok(status: u64, timed_out: bool) -> bool {
     !timed_out && status >= 200 && status < 300
 }
 
-pub fn format_test_response(status: u64, body: str, stderr_text: str, timed_out: bool, api_key: str) -> OpenRouterAnswer {
+pub fn format_test_response(status: u64, body: str, stderr_text: str, timed_out: bool, api_key: str, provider: AiProvider = .OpenRouter) -> OpenRouterAnswer {
+    let label = if provider == .Custom { "custom endpoint" } else { "OpenRouter" }
     if !timed_out && status >= 200 && status < 300 {
         let msg = match parse_models_count(body) {
-            .Some(count) => "Connected to OpenRouter (HTTP $status, $count models available)."
-            .None => "Connected to OpenRouter (HTTP $status)."
+            .Some(count) => "Connected to $label (HTTP $status, $count models available)."
+            .None => "Connected to $label (HTTP $status)."
         }
         return .TestResult { ok: true, message: msg }
     }
     .TestResult {
         ok: false
-        message: concise_http_error(status, body, stderr_text, timed_out, 10u64, api_key)
+        message: concise_http_error_for(provider, status, body, stderr_text, timed_out, 10u64, api_key)
     }
 }
 
@@ -541,12 +648,19 @@ pub fn mask_key_dots(key: str) -> str {
 }
 
 pub fn read_openrouter_env_fallback() -> OpenRouterConfig needs { std.sys.Env } {
+    let provider = parse_ai_provider(std.sys.Env.var("AI_PROVIDER") ?? "")
+    let raw_base = std.text.trim(std.sys.Env.var("OPENROUTER_BASE_URL") ?? "")
+    let raw_model = std.text.trim(std.sys.Env.var("OPENROUTER_MODEL") ?? "")
     OpenRouterConfig {
+        provider: provider
         api_key: std.text.trim(std.sys.Env.var("OPENROUTER_API_KEY") ?? "")
-        base_url: normalize_base_url(std.sys.Env.var("OPENROUTER_BASE_URL") ?? "")
-        model: {
-            let m = std.text.trim(std.sys.Env.var("OPENROUTER_MODEL") ?? "")
-            if m.len() > 0 { m } else { DEFAULT_OPENROUTER_MODEL.clone() }
+        base_url: normalize_base_url_for_provider(provider, raw_base)
+        model: if raw_model.len() > 0 {
+            raw_model
+        } else if provider == .Custom {
+            ""
+        } else {
+            DEFAULT_OPENROUTER_MODEL.clone()
         }
         stt_model: {
             let m = std.text.trim(std.sys.Env.var("OPENROUTER_STT_MODEL") ?? "")
@@ -563,25 +677,36 @@ pub fn read_openrouter_env_fallback() -> OpenRouterConfig needs { std.sys.Env } 
 pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRouterConfig needs { std.sys.Fs } {
     let raw_opt: Option<str> = try std.sys.Fs.read_text(path)
     let raw = raw_opt ?? ""
+    let found_provider = fallback.provider
+    let has_explicit_provider = false
     let found_key = fallback.api_key.clone()
-    let found_base = fallback.base_url.clone()
-    let found_model = fallback.model.clone()
+    let found_base = ""
+    let has_explicit_base = false
+    let found_model = ""
+    let has_explicit_model = false
     let found_stt = fallback.stt_model.clone()
     let found_tts = fallback.tts_model.clone()
     let found_stt_engine = fallback.stt_engine
     for line_raw in raw.split("\n") {
         let line = std.text.trim(line_raw)
-        if line.starts_with("OPENROUTER_API_KEY=") {
+        if line.starts_with("AI_PROVIDER=") {
+            if validate_env_value("AI Provider", line[12..line.len()]) is .Ok(v) && v.len() > 0 {
+                found_provider = parse_ai_provider(v)
+                has_explicit_provider = true
+            }
+        } else if line.starts_with("OPENROUTER_API_KEY=") {
             if validate_env_value("API key", line[19..line.len()]) is .Ok(v) {
                 found_key = v
             }
         } else if line.starts_with("OPENROUTER_BASE_URL=") {
             if validate_env_value("Base URL", line[20..line.len()]) is .Ok(v) && v.len() > 0 {
                 found_base = v
+                has_explicit_base = true
             }
         } else if line.starts_with("OPENROUTER_MODEL=") {
             if validate_env_value("Model", line[17..line.len()]) is .Ok(v) && v.len() > 0 {
                 found_model = v
+                has_explicit_model = true
             }
         } else if line.starts_with("OPENROUTER_STT_MODEL=") {
             if validate_env_value("STT Model", line[21..line.len()]) is .Ok(v) && v.len() > 0 {
@@ -597,8 +722,23 @@ pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRout
             }
         }
     }
-    let model = std.text.trim(found_model)
-    if model.len() == 0 {
+    let resolved_base_raw = if has_explicit_base {
+        found_base
+    } else if !has_explicit_provider || fallback.provider == found_provider {
+        fallback.base_url.clone()
+    } else {
+        ""
+    }
+    let base_url = normalize_base_url_for_provider(found_provider, resolved_base_raw)
+    let resolved_model_raw = if has_explicit_model {
+        found_model
+    } else if !has_explicit_provider || fallback.provider == found_provider {
+        fallback.model.clone()
+    } else {
+        ""
+    }
+    let model = std.text.trim(resolved_model_raw)
+    if model.len() == 0 && found_provider == .OpenRouter {
         model = DEFAULT_OPENROUTER_MODEL.clone()
     }
     let stt_model = std.text.trim(found_stt)
@@ -610,8 +750,9 @@ pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRout
         tts_model = DEFAULT_OPENROUTER_TTS_MODEL.clone()
     }
     OpenRouterConfig {
+        provider: found_provider
         api_key: std.text.trim(found_key)
-        base_url: normalize_base_url(found_base)
+        base_url: base_url
         model: model
         stt_model: stt_model
         tts_model: tts_model
@@ -619,26 +760,32 @@ pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRout
     }
 }
 
-pub fn load_openrouter_settings(mut m: Model) needs { std.sys.Env, std.sys.Fs } {
-    let path = openrouter_env_path()
-    let allow_http = test_http_allowed()
+pub fn load_openrouter_settings_from(mut m: Model, path: str, allow_http: bool) needs { std.sys.Env, std.sys.Fs } {
     let cfg = read_openrouter_config(path, read_openrouter_env_fallback())
-    m.openrouter_base_url = match validate_base_url(cfg.base_url, allow_http) {
+    m.ai_provider = cfg.provider
+    m.openrouter_base_url = match validate_base_url_for_provider(cfg.provider, cfg.base_url, allow_http) {
         .Ok(u) => u
         .Err(why) => {
-            m.openrouter_note = why
+            if cfg.base_url.len() > 0 {
+                m.openrouter_note = why
+            }
             cfg.base_url.clone()
         }
     }
     m.openrouter_model = cfg.model
-    m.openrouter_custom_model = !is_preset_model(m.openrouter_model)
-    sync_openrouter_model_picker(mut m.openrouter_model_picker, m.openrouter_model)
+    m.openrouter_custom_model = cfg.provider == .Custom || !is_preset_model(m.openrouter_model)
+    if cfg.provider == .OpenRouter {
+        sync_openrouter_model_picker(mut m.openrouter_model_picker, m.openrouter_model)
+    }
     m.stt_engine = cfg.stt_engine
     sync_stt_engine_picker(mut m.stt_engine_picker, m.stt_engine)
-    if cfg.api_key.len() > 0 {
-        m.openrouter_configured = true
-        m.openrouter_mask = mask_openrouter_key(cfg.api_key)
-    }
+    let has_key = cfg.api_key.len() > 0
+    m.openrouter_mask = if has_key { mask_openrouter_key(cfg.api_key) } else { "" }
+    m.openrouter_configured = is_provider_ready(cfg.provider, m.openrouter_base_url, m.openrouter_model, has_key, allow_http)
+}
+
+pub fn load_openrouter_settings(mut m: Model) needs { std.sys.Env, std.sys.Fs } {
+    load_openrouter_settings_from(mut m, openrouter_env_path(), test_http_allowed())
 }
 
 pub fn verify_private_stat(st_res: std.Result<std.sys.Stat, std.sys.IoError>, path: str) -> std.Result<(), str> {
@@ -704,6 +851,51 @@ pub fn write_private_env_file(path: str, content: str) -> std.Result<(), str> ne
     verify_private_stat(try std.sys.Fs.lstat(path), path)
 }
 
+pub fn switch_ai_provider(mut s: Model, provider: AiProvider) {
+    if s.ai_provider == provider {
+        return
+    }
+    s.ai_provider = provider
+    s.openrouter_key = ""
+    s.openrouter_mask = ""
+    s.openrouter_note = ""
+    s.openrouter_testing = false
+    s.openrouter_test_pending = false
+    s.openrouter_test_ok = .None
+    s.openrouter_chat_busy = false
+    s.openrouter_chat_pending = false
+    s.openrouter_chat_reply = ""
+    s.openrouter_chat_error = ""
+    s.openrouter_chat_used_model = ""
+    match provider {
+        .OpenRouter => {
+            s.openrouter_base_url = DEFAULT_OPENROUTER_BASE_URL.clone()
+            if std.text.trim(s.openrouter_model).is_empty() || !s.openrouter_model.contains("/") {
+                s.openrouter_model = DEFAULT_OPENROUTER_MODEL.clone()
+            }
+            s.openrouter_custom_model = !is_preset_model(s.openrouter_model)
+            sync_openrouter_model_picker(mut s.openrouter_model_picker, s.openrouter_model)
+            s.openrouter_configured = false
+        }
+        .Custom => {
+            if s.openrouter_base_url == DEFAULT_OPENROUTER_BASE_URL {
+                s.openrouter_base_url = ""
+            }
+            if is_preset_model(s.openrouter_model) {
+                s.openrouter_model = ""
+            }
+            s.openrouter_custom_model = true
+            s.openrouter_configured = is_provider_ready(.Custom, s.openrouter_base_url, s.openrouter_model, false, false)
+        }
+    }
+}
+
+priv fn format_ai_env_content(cfg: OpenRouterConfig) -> str {
+    let prov_str = cfg.provider.as_str()
+    let stt_str = cfg.stt_engine.as_str()
+    "# AI provider configuration for Minimal Local Hero in Blood.\nAI_PROVIDER=$prov_str\nOPENROUTER_API_KEY=${cfg.api_key}\nOPENROUTER_BASE_URL=${cfg.base_url}\nOPENROUTER_MODEL=${cfg.model}\nSTT_ENGINE=$stt_str\n"
+}
+
 priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_test_http: bool) needs { std.sys.Fs, std.sys.Process } {
     let slash = path.rfind("/") catch { std.NotFound { .. } => 0u64 }
     if slash > 0 {
@@ -712,86 +904,120 @@ priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_te
         }
     }
     let empty_cfg = OpenRouterConfig {
+        provider: s.ai_provider
         api_key: ""
-        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
-        model: DEFAULT_OPENROUTER_MODEL.clone()
+        base_url: if s.ai_provider == .Custom { "" } else { DEFAULT_OPENROUTER_BASE_URL.clone() }
+        model: if s.ai_provider == .Custom { "" } else { DEFAULT_OPENROUTER_MODEL.clone() }
     }
     let existing_cfg = read_openrouter_config(path, empty_cfg)
-    let raw_base = if s.openrouter_base_url.len() > 0 { s.openrouter_base_url } else { existing_cfg.base_url }
-    let base_url = match validate_base_url(raw_base, allow_test_http) {
+    let raw_base = if s.ai_provider == .Custom {
+        s.openrouter_base_url
+    } else if s.openrouter_base_url.len() > 0 {
+        s.openrouter_base_url
+    } else {
+        existing_cfg.base_url
+    }
+    let base_url = match validate_base_url_for_provider(s.ai_provider, raw_base, allow_test_http) {
         .Ok(u) => u
         .Err(why) => {
             if save {
                 s.openrouter_note = why
                 return
             }
-            DEFAULT_OPENROUTER_BASE_URL.clone()
+            if s.ai_provider == .Custom { "" } else { DEFAULT_OPENROUTER_BASE_URL.clone() }
         }
     }
     let model = match validate_env_value("Model", s.openrouter_model) {
-        .Ok(m) => if m.len() == 0 { DEFAULT_OPENROUTER_MODEL.clone() } else { m }
+        .Ok(m) => {
+            if m.len() == 0 {
+                if s.ai_provider == .Custom {
+                    if save {
+                        s.openrouter_note = "Enter a custom Model ID (e.g. qwen4-35b-a3b)."
+                        return
+                    }
+                    ""
+                } else {
+                    DEFAULT_OPENROUTER_MODEL.clone()
+                }
+            } else {
+                m
+            }
+        }
         .Err(why) => {
             if save {
                 s.openrouter_note = why
                 return
             }
-            DEFAULT_OPENROUTER_MODEL.clone()
+            if s.ai_provider == .Custom { "" } else { DEFAULT_OPENROUTER_MODEL.clone() }
         }
     }
-    let stt_str = s.stt_engine.as_str()
     if !save {
-        let content = "# OpenRouter-only configuration for Minimal Local Hero in Blood.\nOPENROUTER_API_KEY=\nOPENROUTER_BASE_URL=$base_url\nOPENROUTER_MODEL=$model\nSTT_ENGINE=$stt_str\n"
+        let content = format_ai_env_content(OpenRouterConfig {
+            provider: s.ai_provider
+            api_key: ""
+            base_url: base_url.clone()
+            model: model.clone()
+            stt_engine: s.stt_engine
+        })
         if write_private_env_file(path, content) is .Err(why) {
             s.openrouter_note = why
             return
         }
         s.openrouter_key = ""
-        s.openrouter_base_url = base_url
-        s.openrouter_configured = false
+        s.openrouter_base_url = base_url.clone()
         s.openrouter_mask = ""
-        s.openrouter_note = "Cleared local OpenRouter API key."
         s.openrouter_testing = false
         s.openrouter_test_ok = .None
-        s.openrouter_prompt = ""
         s.openrouter_chat_busy = false
         s.openrouter_chat_reply = ""
         s.openrouter_chat_error = ""
         s.openrouter_chat_used_model = ""
+        if s.ai_provider == .Custom {
+            s.openrouter_configured = is_provider_ready(.Custom, base_url, model, false, allow_test_http)
+            s.openrouter_note = "Cleared optional API key."
+        } else {
+            s.openrouter_configured = false
+            s.openrouter_prompt = ""
+            s.openrouter_note = "Cleared local OpenRouter API key."
+        }
         return
     }
     let key = match validate_env_value("API key", s.openrouter_key) {
         .Ok(k) => k
         .Err(why) => { s.openrouter_note = why; return }
     }
-    if key.len() == 0 && s.openrouter_configured {
-        // Keep existing key on disk while updating default model
-        let existing_opt: Option<str> = try std.sys.Fs.read_text(path)
-        let existing = existing_opt ?? ""
-        for line_raw in existing.split("\n") {
-            let line = std.text.trim(line_raw)
-            if line.starts_with("OPENROUTER_API_KEY=") {
-                if validate_env_value("API key", line[19..line.len()]) is .Ok(v) && v.len() > 0 {
-                    key = v
-                }
-            }
+    if key.len() == 0 && s.openrouter_configured && s.openrouter_mask.len() > 0 && existing_cfg.provider == s.ai_provider {
+        // Keep existing key on disk while updating model or base URL for the same provider
+        if existing_cfg.api_key.len() > 0 {
+            key = existing_cfg.api_key.clone()
         }
     }
-    if key.len() == 0 {
+    if s.ai_provider == .OpenRouter && key.len() == 0 {
         s.openrouter_note = "Paste your OPENROUTER_API_KEY first."
         return
     }
-    let content = "# OpenRouter-only configuration for Minimal Local Hero in Blood.\nOPENROUTER_API_KEY=$key\nOPENROUTER_BASE_URL=$base_url\nOPENROUTER_MODEL=$model\nSTT_ENGINE=$stt_str\n"
+    let content = format_ai_env_content(OpenRouterConfig {
+        provider: s.ai_provider
+        api_key: key.clone()
+        base_url: base_url.clone()
+        model: model.clone()
+        stt_engine: s.stt_engine
+    })
     if write_private_env_file(path, content) is .Err(why) {
         s.openrouter_note = why
         return
     }
-    s.openrouter_configured = true
-    s.openrouter_mask = mask_openrouter_key(key)
+    s.openrouter_configured = is_provider_ready(s.ai_provider, base_url, model, key.len() > 0, allow_test_http)
+    s.openrouter_mask = if key.len() > 0 { mask_openrouter_key(key) } else { "" }
     s.openrouter_key = ""
     s.openrouter_base_url = base_url
     s.openrouter_model = model.clone()
-    s.openrouter_custom_model = !is_preset_model(model)
-    sync_openrouter_model_picker(mut s.openrouter_model_picker, model)
+    if s.ai_provider == .OpenRouter {
+        s.openrouter_custom_model = !is_preset_model(model)
+        sync_openrouter_model_picker(mut s.openrouter_model_picker, model)
+    } else {
+        s.openrouter_custom_model = true
+    }
     s.openrouter_test_ok = .None
     s.openrouter_note = "Saved locally (chmod 600)."
 }
@@ -804,24 +1030,30 @@ pub fn save_stt_engine_only(mut s: Model, path: str, allow_test_http: bool) need
         }
     }
     let empty_cfg = OpenRouterConfig {
+        provider: s.ai_provider
         api_key: ""
-        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
-        model: DEFAULT_OPENROUTER_MODEL.clone()
+        base_url: if s.ai_provider == .Custom { "" } else { DEFAULT_OPENROUTER_BASE_URL.clone() }
+        model: if s.ai_provider == .Custom { "" } else { DEFAULT_OPENROUTER_MODEL.clone() }
     }
     let existing_cfg = read_openrouter_config(path, empty_cfg)
     let raw_base = if s.openrouter_base_url.len() > 0 { s.openrouter_base_url } else { existing_cfg.base_url }
-    let base_url = match validate_base_url(raw_base, allow_test_http) {
+    let base_url = match validate_base_url_for_provider(s.ai_provider, raw_base, allow_test_http) {
         .Ok(u) => u
-        .Err(_) => DEFAULT_OPENROUTER_BASE_URL.clone()
+        .Err(_) => if s.ai_provider == .Custom { "" } else { DEFAULT_OPENROUTER_BASE_URL.clone() }
     }
     let raw_model = if std.text.trim(s.openrouter_model).len() > 0 { s.openrouter_model } else { existing_cfg.model }
     let model = match validate_env_value("Model", raw_model) {
-        .Ok(m) => if m.len() == 0 { DEFAULT_OPENROUTER_MODEL.clone() } else { m }
-        .Err(_) => DEFAULT_OPENROUTER_MODEL.clone()
+        .Ok(m) => if m.len() == 0 && s.ai_provider == .OpenRouter { DEFAULT_OPENROUTER_MODEL.clone() } else { m }
+        .Err(_) => if s.ai_provider == .Custom { "" } else { DEFAULT_OPENROUTER_MODEL.clone() }
     }
-    let stt_str = s.stt_engine.as_str()
     let key = existing_cfg.api_key.clone()
-    let content = "# OpenRouter-only configuration for Minimal Local Hero in Blood.\nOPENROUTER_API_KEY=$key\nOPENROUTER_BASE_URL=$base_url\nOPENROUTER_MODEL=$model\nSTT_ENGINE=$stt_str\n"
+    let content = format_ai_env_content(OpenRouterConfig {
+        provider: s.ai_provider
+        api_key: key
+        base_url: base_url
+        model: model
+        stt_engine: s.stt_engine
+    })
     if write_private_env_file(path, content) is .Err(why) {
         s.openrouter_note = why
         return
@@ -862,19 +1094,19 @@ priv struct SendPromptReq {
     prompt: str
 }
 
-pub fn execute_test_connection_with(base_url: str, api_key: str, allow_test_http: bool) -> OpenRouterAnswer needs { std.sys.Process } {
+pub fn execute_test_connection_cfg(provider: AiProvider, base_url: str, api_key: str, allow_test_http: bool) -> OpenRouterAnswer needs { std.sys.Process } {
     let key = match validate_env_value("API key", api_key) {
         .Ok(k) => k
         .Err(why) => return .TestResult { ok: false, message: redact_secret(why, api_key) }
     }
-    if key.len() == 0 {
+    if provider == .OpenRouter && key.len() == 0 {
         return .TestResult { ok: false, message: "No OpenRouter API key configured." }
     }
-    let clean_base = match validate_base_url(base_url, allow_test_http) {
+    let clean_base = match validate_base_url_for_provider(provider, base_url, allow_test_http) {
         .Ok(u) => u
         .Err(why) => return .TestResult { ok: false, message: redact_secret(why, key) }
     }
-    let proto = if allow_test_http { "=http,https" } else { "=https" }
+    let proto = if provider == .Custom || allow_test_http { "=http,https" } else { "=https" }
     let hdr_cfg = curl_header_config(key)
     let models_url = "$clean_base/models"
     let models_args: Vec<str> = [
@@ -891,11 +1123,14 @@ pub fn execute_test_connection_with(base_url: str, api_key: str, allow_test_http
     let models_res = match run_curl_request(move models_args, hdr_cfg, 12_000_000_000) {
         .Ok((status, body, stderr_text, timed_out)) => {
             if timed_out || status < 200 || status >= 300 {
-                return format_test_response(status, body, stderr_text, timed_out, key)
+                return format_test_response(status, body, stderr_text, timed_out, key, provider)
             }
-            format_test_response(status, body, stderr_text, timed_out, key)
+            format_test_response(status, body, stderr_text, timed_out, key, provider)
         }
         .Err(err) => return .TestResult { ok: false, message: redact_secret(err, key) }
+    }
+    if provider == .Custom {
+        return models_res
     }
     // OpenRouter /models is public even with an invalid key; fail closed unless /auth/key returns 2xx.
     let auth_url = "$clean_base/auth/key"
@@ -917,22 +1152,26 @@ pub fn execute_test_connection_with(base_url: str, api_key: str, allow_test_http
             }
             .TestResult {
                 ok: false
-                message: concise_http_error(status, body, stderr_text, timed_out, 10u64, key)
+                message: concise_http_error_for(provider, status, body, stderr_text, timed_out, 10u64, key)
             }
         }
         .Err(err) => .TestResult { ok: false, message: redact_secret(err, key) }
     }
 }
 
-pub fn execute_send_prompt_with(req: SendPromptReq, allow_test_http: bool) -> OpenRouterAnswer needs { std.sys.Process } {
+pub fn execute_test_connection_with(base_url: str, api_key: str, allow_test_http: bool) -> OpenRouterAnswer needs { std.sys.Process } {
+    execute_test_connection_cfg(.OpenRouter, base_url, api_key, allow_test_http)
+}
+
+pub fn execute_send_prompt_cfg(provider: AiProvider, req: SendPromptReq, allow_test_http: bool) -> OpenRouterAnswer needs { std.sys.Process } {
     let key = match validate_env_value("API key", req.api_key) {
         .Ok(k) => k
         .Err(why) => return .ChatResult { ok: false, model: "", reply: "", error: redact_secret(why, req.api_key) }
     }
-    if key.len() == 0 {
+    if provider == .OpenRouter && key.len() == 0 {
         return .ChatResult { ok: false, model: "", reply: "", error: "No OpenRouter API key configured." }
     }
-    let clean_base = match validate_base_url(req.base_url, allow_test_http) {
+    let clean_base = match validate_base_url_for_provider(provider, req.base_url, allow_test_http) {
         .Ok(u) => u
         .Err(why) => return .ChatResult { ok: false, model: "", reply: "", error: redact_secret(why, key) }
     }
@@ -941,12 +1180,21 @@ pub fn execute_send_prompt_with(req: SendPromptReq, allow_test_http: bool) -> Op
         return .ChatResult { ok: false, model: "", reply: "", error: "Enter a prompt first." }
     }
     let clean_model = match validate_env_value("Model", req.model) {
-        .Ok(m) => if m.len() == 0 { DEFAULT_OPENROUTER_MODEL.clone() } else { m }
+        .Ok(m) => {
+            if m.len() == 0 {
+                if provider == .Custom {
+                    return .ChatResult { ok: false, model: "", reply: "", error: "Enter a custom Model ID first." }
+                }
+                DEFAULT_OPENROUTER_MODEL.clone()
+            } else {
+                m
+            }
+        }
         .Err(why) => return .ChatResult { ok: false, model: "", reply: "", error: redact_secret(why, key) }
     }
     let payload = build_chat_request_json(clean_model, clean_prompt)
     let cfg = curl_chat_config(key, payload)
-    let proto = if allow_test_http { "=http,https" } else { "=https" }
+    let proto = if provider == .Custom || allow_test_http { "=http,https" } else { "=https" }
     let url = "$clean_base/chat/completions"
     let args: Vec<str> = [
         "-q",
@@ -967,15 +1215,19 @@ pub fn execute_send_prompt_with(req: SendPromptReq, allow_test_http: bool) -> Op
     }
 }
 
+pub fn execute_send_prompt_with(req: SendPromptReq, allow_test_http: bool) -> OpenRouterAnswer needs { std.sys.Process } {
+    execute_send_prompt_cfg(.OpenRouter, req, allow_test_http)
+}
+
 priv fn preview_test_connection(scenario: OpenRouterScenario, cfg: OpenRouterConfig) -> OpenRouterAnswer {
     let key = match validate_env_value("API key", cfg.api_key) {
         .Ok(k) => k
         .Err(why) => return .TestResult { ok: false, message: redact_secret(why, cfg.api_key) }
     }
-    if key.len() == 0 {
+    if cfg.provider == .OpenRouter && key.len() == 0 {
         return .TestResult { ok: false, message: "No OpenRouter API key configured." }
     }
-    if validate_base_url(cfg.base_url, false) is .Err(why) {
+    if validate_base_url_for_provider(cfg.provider, cfg.base_url, false) is .Err(why) {
         return .TestResult { ok: false, message: redact_secret(why, key) }
     }
     match scenario {
@@ -986,10 +1238,11 @@ priv fn preview_test_connection(scenario: OpenRouterScenario, cfg: OpenRouterCon
                 "",
                 false,
                 key,
+                cfg.provider,
             )
         }
-        .Auth401 => format_test_response(401, "{\"error\":{\"message\":\"Invalid OpenRouter API key.\"}}", "", false, key)
-        .Timeout30s => format_test_response(0, "", "", true, key)
+        .Auth401 => format_test_response(401, "{\"error\":{\"message\":\"Invalid OpenRouter API key.\"}}", "", false, key, cfg.provider)
+        .Timeout30s => format_test_response(0, "", "", true, key, cfg.provider)
     }
 }
 
@@ -998,10 +1251,10 @@ priv fn preview_send_prompt(scenario: OpenRouterScenario, cfg: OpenRouterConfig,
         .Ok(k) => k
         .Err(why) => return .ChatResult { ok: false, model: "", reply: "", error: redact_secret(why, cfg.api_key) }
     }
-    if key.len() == 0 {
+    if cfg.provider == .OpenRouter && key.len() == 0 {
         return .ChatResult { ok: false, model: "", reply: "", error: "No OpenRouter API key configured." }
     }
-    if validate_base_url(cfg.base_url, false) is .Err(why) {
+    if validate_base_url_for_provider(cfg.provider, cfg.base_url, false) is .Err(why) {
         return .ChatResult { ok: false, model: "", reply: "", error: redact_secret(why, key) }
     }
     let clean_prompt = std.text.trim(prompt)
@@ -1009,7 +1262,16 @@ priv fn preview_send_prompt(scenario: OpenRouterScenario, cfg: OpenRouterConfig,
         return .ChatResult { ok: false, model: "", reply: "", error: "Enter a prompt first." }
     }
     let clean_model = match validate_env_value("Model", cfg.model) {
-        .Ok(m) => if m.len() == 0 { DEFAULT_OPENROUTER_MODEL.clone() } else { m }
+        .Ok(m) => {
+            if m.len() == 0 {
+                if cfg.provider == .Custom {
+                    return .ChatResult { ok: false, model: "", reply: "", error: "Enter a custom Model ID first." }
+                }
+                DEFAULT_OPENROUTER_MODEL.clone()
+            } else {
+                m
+            }
+        }
         .Err(why) => return .ChatResult { ok: false, model: "", reply: "", error: redact_secret(why, key) }
     }
     match scenario {
@@ -1156,15 +1418,24 @@ pub fn execute_agent_step_with(cfg: OpenRouterConfig, messages_json: str, tools_
         .Ok(k) => k
         .Err(why) => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(why, cfg.api_key) }
     }
-    if key.len() == 0 {
+    if cfg.provider == .OpenRouter && key.len() == 0 {
         return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: "No OpenRouter API key configured." }
     }
-    let clean_base = match validate_base_url(cfg.base_url, allow_test_http) {
+    let clean_base = match validate_base_url_for_provider(cfg.provider, cfg.base_url, allow_test_http) {
         .Ok(u) => u
         .Err(why) => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(why, key) }
     }
     let clean_model = match validate_env_value("Model", cfg.model) {
-        .Ok(m) => if m.len() == 0 { DEFAULT_OPENROUTER_MODEL.clone() } else { m }
+        .Ok(m) => {
+            if m.len() == 0 {
+                if cfg.provider == .Custom {
+                    return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: "Enter a custom Model ID first." }
+                }
+                DEFAULT_OPENROUTER_MODEL.clone()
+            } else {
+                m
+            }
+        }
         .Err(why) => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(why, key) }
     }
     let payload = match build_agent_chat_request_json(clean_model, messages_json, tools_json) {
@@ -1172,7 +1443,7 @@ pub fn execute_agent_step_with(cfg: OpenRouterConfig, messages_json: str, tools_
         .Err(why) => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(why, key) }
     }
     let curl_cfg = curl_chat_config(key, payload)
-    let proto = if allow_test_http { "=http,https" } else { "=https" }
+    let proto = if cfg.provider == .Custom || allow_test_http { "=http,https" } else { "=https" }
     let url = "$clean_base/chat/completions"
     let args: Vec<str> = [
         "-q",
@@ -1196,7 +1467,7 @@ pub fn execute_agent_step_with(cfg: OpenRouterConfig, messages_json: str, tools_
                     content: ""
                     tool_calls: []
                     assistant_msg_json: ""
-                    error: concise_http_error(status, body, stderr_text, timed_out, 30u64, key)
+                    error: concise_http_error_for(cfg.provider, status, body, stderr_text, timed_out, 30u64, key)
                 }
             }
             parse_agent_step_redacted(body, clean_model, key)
@@ -1210,10 +1481,10 @@ priv fn preview_agent_step(scenario: OpenRouterScenario, cfg: OpenRouterConfig, 
         .Ok(k) => k
         .Err(why) => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(why, cfg.api_key) }
     }
-    if key.len() == 0 {
+    if cfg.provider == .OpenRouter && key.len() == 0 {
         return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: "No OpenRouter API key configured." }
     }
-    if validate_base_url(cfg.base_url, false) is .Err(why) {
+    if validate_base_url_for_provider(cfg.provider, cfg.base_url, false) is .Err(why) {
         return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(why, key) }
     }
     let clean_model = if std.text.trim(cfg.model).len() > 0 { std.text.trim(cfg.model) } else { DEFAULT_OPENROUTER_MODEL.clone() }
@@ -1296,10 +1567,11 @@ priv fn preview_agent_step(scenario: OpenRouterScenario, cfg: OpenRouterConfig, 
 
 pub layer OpenRouterIo.Live(allow_test_http: bool): OpenRouterIo needs { std.sys.Process } {
     fn test_connection(cfg: OpenRouterConfig) -> OpenRouterAnswer {
-        execute_test_connection_with(cfg.base_url, cfg.api_key, allow_test_http)
+        execute_test_connection_cfg(cfg.provider, cfg.base_url, cfg.api_key, allow_test_http)
     }
     fn send_prompt(cfg: OpenRouterConfig, prompt: str) -> OpenRouterAnswer {
-        execute_send_prompt_with(
+        execute_send_prompt_cfg(
+            cfg.provider,
             SendPromptReq {
                 base_url: cfg.base_url.clone(),
                 api_key: cfg.api_key.clone(),
@@ -1487,13 +1759,15 @@ pub fn resume_agent_turn(cfg: OpenRouterConfig, pending: PendingConfirm, approve
 
 pub fn dispatch_openrouter_ask(move ask: OpenRouterAsk) -> OpenRouterAnswer needs { OpenRouterIo } {
     match move ask {
-        .TestConnection { base_url, api_key } => OpenRouterIo.test_connection(OpenRouterConfig {
+        .TestConnection { provider, base_url, api_key } => OpenRouterIo.test_connection(OpenRouterConfig {
+            provider: provider
             api_key: api_key
             base_url: base_url
-            model: DEFAULT_OPENROUTER_MODEL.clone()
+            model: if provider == .Custom { DEFAULT_CUSTOM_MODEL.clone() } else { DEFAULT_OPENROUTER_MODEL.clone() }
         })
-        .SendPrompt { base_url, api_key, model, prompt } => OpenRouterIo.send_prompt(
+        .SendPrompt { provider, base_url, api_key, model, prompt } => OpenRouterIo.send_prompt(
             OpenRouterConfig {
+                provider: provider
                 api_key: api_key
                 base_url: base_url
                 model: model

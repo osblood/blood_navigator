@@ -51,6 +51,7 @@ pub struct AiState {
     pub stt_duration_secs: u64 = 5u64
     pub last_spoken: str = ""
     pub scroll_to_bottom: bool = false
+    pub ai_provider: AiProvider = .OpenRouter
     pub openrouter_configured: bool = false
     pub openrouter_mask: str = ""
     pub openrouter_base_url: str = DEFAULT_OPENROUTER_BASE_URL
@@ -641,6 +642,7 @@ priv fn draw_ai_header<M: std.Clone + std.Storable>(
     drawer_mode: bool,
     avail: f32,
     card_pad: f32,
+    ai_provider: AiProvider,
     openrouter_configured: bool,
     busy: bool,
     talk_mode: bool,
@@ -656,6 +658,11 @@ priv fn draw_ai_header<M: std.Clone + std.Storable>(
     msg_settings: M,
     on_chip_hover: (hero.HoverEvent) -> M,
 ) {
+    let setup_hint = if ai_provider == .Custom {
+        "Set a Base URL and Model ID in Settings to chat, run Blood OS tools, and use Voice."
+    } else {
+        "Add an OpenRouter API key (or switch to Local AI) in Settings to chat, run Blood OS tools, and use Voice."
+    }
     if drawer_mode {
         // Flat flush header matching the left sidebar geometry (zero rounded card inside drawer)
         v.col("ai_hdr_card", ui.Box { w: .Fill, pad: ui.Insets.xy(14.0, 12.0), gap: 8.0 }) { mut v =>
@@ -695,11 +702,11 @@ priv fn draw_ai_header<M: std.Clone + std.Storable>(
             }
             if !openrouter_configured {
                 v.col("ai_setup_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    hero.text(mut v, "ai_setup_hint", "Add an OpenRouter API key to chat, run Blood OS tools, and use Voice.", t, hero.Text { muted: true, size: t.font_xs, width: .Fill })
+                    hero.text(mut v, "ai_setup_hint", setup_hint.clone(), t, hero.Text { muted: true, size: t.font_xs, width: .Fill })
                     hero.button(
                         mut v,
                         "ai_go_settings_btn",
-                        "Configure OpenRouter in Settings",
+                        "Configure AI in Settings",
                         t,
                         hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Settings) },
                         msg_settings.clone(),
@@ -735,11 +742,11 @@ priv fn draw_ai_header<M: std.Clone + std.Storable>(
         if !openrouter_configured {
             if avail < 520.0 {
                 v.col("ai_setup_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                    hero.text(mut v, "ai_setup_hint", "Add an OpenRouter API key to chat, run Blood OS tools, and use Voice.", t, hero.Text { muted: true, size: t.font_xs, width: .Fill })
+                    hero.text(mut v, "ai_setup_hint", setup_hint.clone(), t, hero.Text { muted: true, size: t.font_xs, width: .Fill })
                     hero.button(
                         mut v,
                         "ai_go_settings_btn",
-                        "Configure OpenRouter in Settings",
+                        "Configure AI in Settings",
                         t,
                         hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Settings) },
                         msg_settings.clone(),
@@ -747,11 +754,11 @@ priv fn draw_ai_header<M: std.Clone + std.Storable>(
                 }
             } else {
                 v.row("ai_setup_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                    hero.text(mut v, "ai_setup_hint", "Add an OpenRouter API key to chat, run Blood OS tools, and use Voice.", t, hero.Text { muted: true, width: .Fill })
+                    hero.text(mut v, "ai_setup_hint", setup_hint.clone(), t, hero.Text { muted: true, width: .Fill })
                     hero.button(
                         mut v,
                         "ai_go_settings_btn",
-                        "Configure OpenRouter in Settings",
+                        "Configure AI in Settings",
                         t,
                         hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Settings) },
                         msg_settings.clone(),
@@ -783,7 +790,8 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
     let auto_speak = st.auto_speak
     let talk_mode = st.talk_mode
     let pending_opt = st.pending_confirm.clone()
-    let active_model = if std.text.trim(st.openrouter_model).len() > 0 { std.text.trim(st.openrouter_model) } else { DEFAULT_OPENROUTER_MODEL.clone() }
+    let default_model = if st.ai_provider == .Custom { DEFAULT_CUSTOM_MODEL.clone() } else { DEFAULT_OPENROUTER_MODEL.clone() }
+    let active_model = if std.text.trim(st.openrouter_model).len() > 0 { std.text.trim(st.openrouter_model) } else { default_model }
     let model_chip = friendly_model_name(active_model)
     let status_label = voice_phase_label(st.voice_phase, openrouter_configured, st.error.len() > 0)
     let status_color = voice_phase_color(st.voice_phase, openrouter_configured, st.error.len() > 0)
@@ -822,6 +830,7 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
             drawer_mode,
             avail,
             card_pad,
+            st.ai_provider,
             openrouter_configured,
             busy,
             talk_mode,
@@ -1051,7 +1060,11 @@ pub fn AiState.handle(mut s: AiState, msg: AiMsg) {
                 if prompt.len() == 0 {
                     s.error = "Enter a prompt first."
                 } else if !s.openrouter_configured {
-                    s.error = "Configure OpenRouter API key in Settings first."
+                    s.error = if s.ai_provider == .Custom {
+                        "Configure custom AI Base URL and Model ID in Settings first."
+                    } else {
+                        "Configure OpenRouter API key in Settings first."
+                    }
                 } else {
                     s.error = ""
                     s.turns.push(AiTurn {
@@ -1072,7 +1085,11 @@ pub fn AiState.handle(mut s: AiState, msg: AiMsg) {
             if !s.busy && s.voice_phase == .Idle && s.pending_confirm is .None {
                 s.prompt = prompt.clone()
                 if !s.openrouter_configured {
-                    s.error = "Configure OpenRouter API key in Settings first."
+                    s.error = if s.ai_provider == .Custom {
+                        "Configure custom AI Base URL and Model ID in Settings first."
+                    } else {
+                        "Configure OpenRouter API key in Settings first."
+                    }
                 } else {
                     s.error = ""
                     s.turns.push(AiTurn {
@@ -1114,7 +1131,11 @@ pub fn AiState.handle(mut s: AiState, msg: AiMsg) {
             if s.talk_mode {
                 s.talk_mode = false
             } else if !s.openrouter_configured {
-                s.error = "Configure OpenRouter API key in Settings first."
+                s.error = if s.ai_provider == .Custom {
+                    "Configure custom AI Base URL and Model ID in Settings first."
+                } else {
+                    "Configure OpenRouter API key in Settings first."
+                }
             } else {
                 s.talk_mode = true
                 s.auto_speak = true
@@ -1327,6 +1348,10 @@ pub fn pump_ai_state(
     let changed = false
     if std.mem.replace(mut s.turn_pending, false) {
         let cfg = read_openrouter_config(or_path, or_fallback)
+        if cfg.provider != s.ai_provider {
+            cfg.provider = s.ai_provider
+            cfg.api_key = ""
+        }
         if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
         let model = std.text.trim(s.openrouter_model)
         if model.len() > 0 { cfg.model = model }
@@ -1338,6 +1363,10 @@ pub fn pump_ai_state(
     if std.mem.replace(mut s.confirm_pending, .None) is .Some(approved) {
         if std.mem.replace(mut s.pending_confirm, .None) is .Some(pending) {
             let cfg = read_openrouter_config(or_path, or_fallback)
+            if cfg.provider != s.ai_provider {
+                cfg.provider = s.ai_provider
+                cfg.api_key = ""
+            }
             if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
             let model = std.text.trim(s.openrouter_model)
             if model.len() > 0 { cfg.model = model }
@@ -1347,6 +1376,10 @@ pub fn pump_ai_state(
     }
     if std.mem.replace(mut s.stt_pending, false) {
         let cfg = read_openrouter_config(or_path, or_fallback)
+        if cfg.provider != s.ai_provider {
+            cfg.provider = s.ai_provider
+            cfg.api_key = ""
+        }
         if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
         cfg.stt_engine = s.stt_engine
         let _ = ai_asks.send(.VoiceRecord { cfg: cfg, duration_secs: s.stt_duration_secs })
@@ -1354,6 +1387,10 @@ pub fn pump_ai_state(
     }
     if std.mem.replace(mut s.tts_pending, .None) is .Some(text) {
         let cfg = read_openrouter_config(or_path, or_fallback)
+        if cfg.provider != s.ai_provider {
+            cfg.provider = s.ai_provider
+            cfg.api_key = ""
+        }
         if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
         let _ = ai_asks.send(.VoiceSpeak { cfg: cfg, text: text })
         changed = true
@@ -1383,6 +1420,7 @@ pub fn Model.to_ai_state(s: Model) -> AiState {
         stt_duration_secs: s.ai_stt_duration_secs
         last_spoken: s.ai_last_spoken.clone()
         scroll_to_bottom: s.ai_scroll_to_bottom
+        ai_provider: s.ai_provider
         openrouter_configured: s.openrouter_configured
         openrouter_mask: s.openrouter_mask.clone()
         openrouter_base_url: s.openrouter_base_url.clone()

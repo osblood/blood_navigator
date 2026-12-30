@@ -763,8 +763,8 @@ test "openrouter typed effect preview and fault layers run deterministically wit
     // Also verify channel-based serve_openrouter worker loop runs identically under Preview
     let asks = std.sync.Channel.unbounded<OpenRouterAsk>()
     let answers = std.sync.Channel.unbounded<OpenRouterAnswer>()
-    let _ = asks.send(.TestConnection { base_url: cfg.base_url.clone(), api_key: cfg.api_key.clone() })
-    let _ = asks.send(.SendPrompt { base_url: cfg.base_url.clone(), api_key: cfg.api_key.clone(), model: cfg.model.clone(), prompt: "Channel ping" })
+    let _ = asks.send(.TestConnection { provider: .OpenRouter, base_url: cfg.base_url.clone(), api_key: cfg.api_key.clone() })
+    let _ = asks.send(.SendPrompt { provider: .OpenRouter, base_url: cfg.base_url.clone(), api_key: cfg.api_key.clone(), model: cfg.model.clone(), prompt: "Channel ping" })
     asks.close()
     provide { OpenRouterIo.Preview(.ReplyOk) } {
         serve_openrouter(asks, answers)
@@ -1831,27 +1831,37 @@ test "welcome startup popup defaults open, saves openrouter key inline, toggles 
 
         let panel = "root/welcome_modal/place/panel"
         assert h.find(panel).is_some()
-        assert h.speak("$panel/welcome_guidance").contains("Qwen 4")
+        assert h.speak("$panel/welcome_brand_row/welcome_default_chip").contains("Qwen 4")
+        assert h.speak("$panel/welcome_or_card/welcome_local_hint_row/welcome_local_hint").contains("Uses Qwen 4 by default")
         assert h.speak("$panel/welcome_or_card/welcome_or_hdr/welcome_or_status").contains("Not configured")
 
-        // Paste OpenRouter key inline in Welcome popup and click Save Key
-        let key_edit = "$panel/welcome_or_card/welcome_or_input_row/welcome_or_key_wrap/welcome_or_key/edit"
+        // Paste OpenRouter key inline in Welcome popup and click Save & Start
+        let key_edit = "$panel/welcome_or_card/welcome_or_key/edit"
         assert h.click(key_edit)
         h.redraw()
         h.input(.Commit { text: "sk-or-v1-welcome-key-9876" })
         h.redraw()
         assert h.model.openrouter_key == "sk-or-v1-welcome-key-9876"
-        assert h.click("$panel/welcome_or_card/welcome_or_input_row/welcome_save_key")
+        assert h.click("$panel/welcome_footer/welcome_btns/welcome_start")
         h.redraw()
+        let _ = h.settle(240)
+        assert h.model.overlay == .None
         assert h.model.openrouter_save_pending == .Some(true)
         let _ = std.mem.replace(mut h.model.openrouter_save_pending, .None)
         apply_openrouter_save_with(mut h.model, true, or_path, false)
         h.redraw()
         assert h.model.openrouter_configured
         assert h.model.openrouter_mask == "sk-or-...9876"
+
+        // Re-open Welcome from Settings, uncheck "Show on startup", persist false -> next startup stays closed
+        assert h.click("root/shell/nav_rail/nav_settings")
+        h.redraw()
+        assert click_scrolled(mut h, "root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_appearance/set_open_welcome", 1280.0, 820.0)
+        h.redraw()
+        let _ = h.settle(240)
+        assert h.model.overlay == .Welcome
         assert h.speak("$panel/welcome_or_card/welcome_or_hdr/welcome_or_status").contains("API key configured")
 
-        // Uncheck "Show on startup" and persist false -> next startup stays closed
         assert h.click("$panel/welcome_footer/welcome_show_startup")
         h.redraw()
         assert !h.model.show_welcome_on_startup
@@ -2255,4 +2265,130 @@ test "navigator_open_app tool opens business tab, settings screen, office window
 
     open_navigator_app(mut model, "office", "")
     assert model.launches.len() == 1 && model.launches[0].app == "hoffice"
+}
+
+test "ai_provider defaults to openrouter strict pin, switches to custom endpoint without api key, and restores strict pin" {
+    provide { std.sys.Host } {
+        let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+        let base = "$var_dir/tmp/test_blood_nav_custom_ai"
+        if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? }
+        defer { try { if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $base: $kind") } }
+        std.sys.Fs.make_dir_all(base)?
+        let or_path = "$base/openrouter.env"
+
+        // 1. Default AI_PROVIDER is openrouter with strict HTTPS pin
+        assert parse_ai_provider("") == .OpenRouter
+        assert parse_ai_provider("openrouter") == .OpenRouter
+        assert parse_ai_provider("custom") == .Custom
+        assert validate_base_url_for_provider(.OpenRouter, "http://localhost:11434/v1", false) is .Err(_)
+        assert validate_base_url_for_provider(.OpenRouter, "https://openrouter.ai/api/v1", false) is .Ok(u) && u == DEFAULT_OPENROUTER_BASE_URL
+
+        // 2. Empty API key omits Authorization header cleanly
+        assert curl_header_config("") == ""
+        let no_auth_chat = curl_chat_config("", "{\"model\":\"qwen4-35b-a3b\"}")
+        assert !no_auth_chat.contains("Authorization:")
+        assert no_auth_chat.contains("data-raw = ")
+
+        // 3. Custom provider allows http:// and https:// and treats Base URL + Model ID as Ready without API key
+        assert validate_base_url_for_provider(.Custom, "http://localhost:11434/v1/", false) is .Ok(cu1) && cu1 == "http://localhost:11434/v1"
+        assert validate_base_url_for_provider(.Custom, "https://llm.example.org/v1", false) is .Ok(cu2) && cu2 == "https://llm.example.org/v1"
+        assert validate_base_url_for_provider(.Custom, "ftp://localhost:11434/v1", false) is .Err(_)
+        assert is_provider_ready(.Custom, "http://localhost:11434/v1", "qwen4-35b-a3b", false, false)
+        assert !is_provider_ready(.Custom, "", "qwen4-35b-a3b", false, false)
+        assert !is_provider_ready(.Custom, "http://localhost:11434/v1", "", false, false)
+        assert !is_provider_ready(.OpenRouter, DEFAULT_OPENROUTER_BASE_URL, DEFAULT_OPENROUTER_MODEL, false, false)
+
+        // 4. UI harness: Welcome "Switch to Local AI" closes Welcome and opens Settings with Custom selected
+        let router = router_client.standalone_snapshot("${var_dir}/sockets")
+        let model = Model.new(true, true, router)
+        assert model.ai_provider == .OpenRouter
+        assert model.openrouter_base_url == DEFAULT_OPENROUTER_BASE_URL
+        apply_startup_welcome(mut model, true, false)
+        assert model.overlay == .Welcome
+
+        let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, true)
+        h.redraw()
+        let _ = h.settle(240)
+        assert h.click("root/welcome_modal/place/panel/welcome_or_card/welcome_local_hint_row/welcome_switch_local")
+        h.redraw()
+        let _ = h.settle(240)
+        assert h.model.overlay == .None
+        assert h.model.screen == .Settings
+        assert h.model.ai_provider == .Custom
+        assert !h.model.openrouter_configured
+
+        // Recommendation text renders in Settings when Custom is active
+        let or_card = "root/shell/workspace/stage_scroll/settings_root/settings_openrouter"
+        assert h.speak("$or_card/or_local_hint_box/or_local_hint_row/or_local_hint_txt").contains("Recommended minimum: Qwen 4 35B")
+        assert h.speak("$or_card/or_hdr/or_status").contains("Not configured")
+
+        // Enter custom Base URL + Model ID with empty API key -> Ready status + persists AI_PROVIDER=custom
+        assert click_scrolled(mut h, "$or_card/or_base_url_section/or_base_url_in/edit", 1280.0, 820.0)
+        h.redraw()
+        h.input(.Commit { text: "http://localhost:11434/v1" })
+        h.redraw()
+        assert click_scrolled(mut h, "$or_card/or_custom_model_section/or_custom_model_in/edit", 1280.0, 820.0)
+        h.redraw()
+        h.input(.Commit { text: "qwen4-35b-a3b" })
+        h.redraw()
+        assert h.model.openrouter_configured
+        assert h.speak("$or_card/or_hdr/or_status").contains("Ready")
+        assert h.find("$or_card/or_actions/or_test").is_some()
+
+        assert click_scrolled(mut h, "$or_card/or_actions/or_save", 1280.0, 820.0)
+        h.redraw()
+        assert h.model.openrouter_save_pending == .Some(true)
+        let _ = std.mem.replace(mut h.model.openrouter_save_pending, .None)
+        apply_openrouter_save_with(mut h.model, true, or_path, false)
+        h.redraw()
+        assert h.model.openrouter_configured
+        assert h.model.openrouter_mask == ""
+
+        let saved_txt = std.sys.Fs.read_text(or_path) ?? ""
+        assert saved_txt.contains("AI_PROVIDER=custom\n")
+        assert saved_txt.contains("OPENROUTER_API_KEY=\n")
+        assert saved_txt.contains("OPENROUTER_BASE_URL=http://localhost:11434/v1\n")
+        assert saved_txt.contains("OPENROUTER_MODEL=qwen4-35b-a3b\n")
+
+        // Reloading from openrouter.env restores Custom Ready state without API key
+        let loaded = Model.new(true, true, router)
+        load_openrouter_settings_from(mut loaded, or_path, false)
+        assert loaded.ai_provider == .Custom
+        assert loaded.openrouter_base_url == "http://localhost:11434/v1"
+        assert loaded.openrouter_model == "qwen4-35b-a3b"
+        assert loaded.openrouter_mask == ""
+        assert loaded.openrouter_configured
+
+        let cfg_reloaded = read_openrouter_config(or_path, OpenRouterConfig {
+            provider: .OpenRouter
+            api_key: ""
+            base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
+            model: DEFAULT_OPENROUTER_MODEL.clone()
+        })
+        assert cfg_reloaded.provider == .Custom
+        assert cfg_reloaded.base_url == "http://localhost:11434/v1"
+        assert cfg_reloaded.model == "qwen4-35b-a3b"
+        assert cfg_reloaded.api_key == ""
+        assert is_provider_ready(cfg_reloaded.provider, cfg_reloaded.base_url, cfg_reloaded.model, false, false)
+
+        // Preview test_connection + agent tool calling work in Custom mode without API key
+        provide { OpenRouterIo.Preview(.ReplyOk) } {
+            provide { ToolBridge.Preview(.Ready) } {
+                let test_ans = OpenRouterIo.test_connection(cfg_reloaded)
+                assert test_ans is .TestResult { ok: true, message } && message.contains("custom endpoint")
+                let turn = run_agent_turn(cfg_reloaded, "", "List my Planner projects")
+                assert turn is .Reply { model: _, reply, tools, messages_json: _ } && tools.len() == 1 && reply.contains("Planner")
+            }
+        }
+
+        // Switching back to OpenRouter (Default) tab restores strict HTTPS pin and clears custom readiness
+        assert click_scrolled(mut h, "$or_card/ai_provider_tabs/items/#0", 1280.0, 820.0)
+        h.redraw()
+        assert h.model.ai_provider == .OpenRouter
+        assert h.model.openrouter_base_url == DEFAULT_OPENROUTER_BASE_URL
+        assert h.model.openrouter_model == DEFAULT_OPENROUTER_MODEL
+        assert !h.model.openrouter_configured
+        assert h.speak("$or_card/or_hdr/or_status").contains("Not configured")
+        assert validate_base_url_for_provider(.OpenRouter, "http://localhost:11434/v1", false) is .Err(_)
+    }
 }

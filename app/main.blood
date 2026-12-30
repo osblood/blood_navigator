@@ -748,10 +748,25 @@ impl ui.App<Msg> for Model {
                     _ => ()
                 }
             }
+            .SelectAiProviderTab { nav } => {
+                let target: AiProvider = if nav.index == 1u64 { .Custom } else { .OpenRouter }
+                switch_ai_provider(mut s, target)
+                if nav.from_key { cmds.focus(nav.target) }
+            }
+            .SelectAiProvider { provider } => switch_ai_provider(mut s, provider)
+            .CustomBaseUrlChanged { value } => {
+                s.openrouter_base_url = value.clone()
+                if s.ai_provider == .Custom {
+                    s.openrouter_configured = is_provider_ready(.Custom, s.openrouter_base_url, s.openrouter_model, s.openrouter_mask.len() > 0 || std.text.trim(s.openrouter_key).len() > 0, false)
+                }
+            }
             .OpenRouterKeyChanged { value } => s.openrouter_key = happ.unmask(s.openrouter_key, value)
             .OpenRouterModelChanged { value } => {
                 s.openrouter_model = value.clone()
-                if std.text.trim(value).is_empty() {
+                if s.ai_provider == .Custom {
+                    s.openrouter_custom_model = true
+                    s.openrouter_configured = is_provider_ready(.Custom, s.openrouter_base_url, s.openrouter_model, s.openrouter_mask.len() > 0 || std.text.trim(s.openrouter_key).len() > 0, false)
+                } else if std.text.trim(value).is_empty() {
                     s.openrouter_custom_model = true
                     sync_openrouter_model_picker(mut s.openrouter_model_picker, CUSTOM_MODEL_KEY)
                 } else {
@@ -874,9 +889,16 @@ impl ui.App<Msg> for Model {
             }
             .WelcomeSaveAndStart => {
                 if std.text.trim(s.openrouter_key).len() > 0 {
+                    s.ai_provider = .OpenRouter
+                    s.openrouter_base_url = DEFAULT_OPENROUTER_BASE_URL.clone()
                     s.openrouter_save_pending = .Some(true)
                 }
                 close_overlay(mut s, mut cmds)
+            }
+            .WelcomeSwitchToLocalAi => {
+                close_overlay(mut s, mut cmds)
+                switch_ai_provider(mut s, .Custom)
+                s.screen = .Settings
             }
             .SaveOpenRouter => s.openrouter_save_pending = .Some(true)
             .ClearOpenRouter => s.openrouter_save_pending = .Some(false)
@@ -884,7 +906,11 @@ impl ui.App<Msg> for Model {
                 if !s.openrouter_testing {
                     s.openrouter_testing = true
                     s.openrouter_test_ok = .None
-                    s.openrouter_note = "Testing connection to OpenRouter..."
+                    s.openrouter_note = if s.ai_provider == .Custom {
+                        "Testing connection to custom endpoint..."
+                    } else {
+                        "Testing connection to OpenRouter..."
+                    }
                     s.openrouter_test_pending = true
                 }
             }
@@ -1354,7 +1380,15 @@ priv fn run_window_turn(
     if std.mem.replace(mut s.openrouter_test_pending, false) {
         let cfg = read_openrouter_config(p.or_path, p.or_fallback.clone())
         let base_url = if s.openrouter_base_url.len() > 0 { s.openrouter_base_url.clone() } else { cfg.base_url }
-        let _ = or_asks.send(.TestConnection { base_url: base_url, api_key: cfg.api_key })
+        let live_key = std.text.trim(s.openrouter_key)
+        let api_key = if live_key.len() > 0 {
+            live_key
+        } else if cfg.provider == s.ai_provider {
+            cfg.api_key
+        } else {
+            ""
+        }
+        let _ = or_asks.send(.TestConnection { provider: s.ai_provider, base_url: base_url, api_key: api_key })
         changed = true
     }
     if std.mem.replace(mut s.openrouter_chat_pending, false) {
@@ -1362,8 +1396,16 @@ priv fn run_window_turn(
         let base_url = if s.openrouter_base_url.len() > 0 { s.openrouter_base_url.clone() } else { cfg.base_url }
         let model = std.text.trim(s.openrouter_model)
         if model.len() == 0 { model = cfg.model }
+        let live_key = std.text.trim(s.openrouter_key)
+        let api_key = if live_key.len() > 0 {
+            live_key
+        } else if cfg.provider == s.ai_provider {
+            cfg.api_key
+        } else {
+            ""
+        }
         let prompt = std.text.trim(s.openrouter_prompt)
-        let _ = or_asks.send(.SendPrompt { base_url: base_url, api_key: cfg.api_key, model: model, prompt: prompt })
+        let _ = or_asks.send(.SendPrompt { provider: s.ai_provider, base_url: base_url, api_key: api_key, model: model, prompt: prompt })
         changed = true
     }
     while or_answers.try_recv() is .Ok(ans) {
@@ -1673,6 +1715,7 @@ pub fn main() -> u8 {
             "settings_connected",
             "settings_error",
             "settings_reply",
+            "settings_custom",
             "ask_ai_empty",
             "ask_ai_tool_call",
             "ask_ai_voice_talk",

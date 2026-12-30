@@ -121,8 +121,10 @@ pub fn HappWin.new(hero_name: str, move app: happ.App, start_fullscreen: bool) -
 
 pub fn HappWin.load_openrouter(mut s: HappWin) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let path = openrouter_env_path()
+    let allow_http = test_http_allowed()
     let cfg = read_openrouter_config(path, read_openrouter_env_fallback())
-    s.ai.openrouter_base_url = match validate_base_url(cfg.base_url, test_http_allowed()) {
+    s.ai.ai_provider = cfg.provider
+    s.ai.openrouter_base_url = match validate_base_url_for_provider(cfg.provider, cfg.base_url, allow_http) {
         .Ok(u) => u
         .Err(_) => cfg.base_url.clone()
     }
@@ -130,10 +132,9 @@ pub fn HappWin.load_openrouter(mut s: HappWin) needs { std.sys.Env, std.sys.Fs, 
     s.ai.stt_engine = cfg.stt_engine
     let at = places()
     s.ai.local_stt_available = detect_local_voice_status(at.home, at.own).ready()
-    if cfg.api_key.len() > 0 {
-        s.ai.openrouter_configured = true
-        s.ai.openrouter_mask = mask_openrouter_key(cfg.api_key)
-    }
+    let has_key = cfg.api_key.len() > 0
+    s.ai.openrouter_mask = if has_key { mask_openrouter_key(cfg.api_key) } else { "" }
+    s.ai.openrouter_configured = is_provider_ready(cfg.provider, s.ai.openrouter_base_url, s.ai.openrouter_model, has_key, allow_http)
 }
 
 /// Clean top strip for a standalone happ window: Hero indicator only (F11 and Ctrl+/ work as shortcuts).

@@ -105,8 +105,11 @@ pub enum Msg {
     StudioPieChartEvent { event: hero.ChartEvent }
     StudioRadialChartEvent { event: hero.ChartEvent }
 
-    // Settings accent color & OpenRouter AI provider
+    // Settings accent color & AI provider (OpenRouter / Custom)
     SettingsAccentEvent { event: hero.ColorEvent }
+    SelectAiProviderTab { nav: hero.Navigation }
+    SelectAiProvider { provider: AiProvider }
+    CustomBaseUrlChanged { value: str }
     OpenRouterKeyChanged { value: str }
     OpenRouterModelChanged { value: str }
     OpenRouterModelPickerEvent { event: hero.PickerEvent }
@@ -125,6 +128,7 @@ pub enum Msg {
     DismissWelcome
     WelcomeSaveKey
     WelcomeSaveAndStart
+    WelcomeSwitchToLocalAi
 
     // Browser-style app tabs & workspace preferences
     ToggleOpenAppsInTabs
@@ -301,7 +305,8 @@ pub struct Model {
     pub id_profiles: widgets.ProfilesState
     pub id_store: widgets.AppStoreState
 
-    // Local OpenRouter AI provider settings (~/.config/hero-blood/openrouter.env)
+    // Local AI provider settings (~/.config/hero-blood/openrouter.env)
+    pub ai_provider: AiProvider = .OpenRouter
     pub openrouter_key: str
     pub openrouter_base_url: str
     pub openrouter_model: str
@@ -927,6 +932,25 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
                 model: m.openrouter_model.clone()
             }
             provide { OpenRouterIo.Preview(.LongReply) } {
+                let _ = step_openrouter_with_effect(mut m, cfg)
+            }
+        }
+        "settings_custom" => {
+            m.screen = .Settings
+            m.ai_provider = .Custom
+            m.openrouter_base_url = DEFAULT_CUSTOM_BASE_URL.clone()
+            m.openrouter_model = DEFAULT_CUSTOM_MODEL.clone()
+            m.openrouter_custom_model = true
+            m.openrouter_configured = true
+            m.openrouter_mask = ""
+            m.openrouter_test_pending = true
+            let cfg = OpenRouterConfig {
+                provider: .Custom
+                api_key: ""
+                base_url: m.openrouter_base_url.clone()
+                model: m.openrouter_model.clone()
+            }
+            provide { OpenRouterIo.Preview(.Connected) } {
                 let _ = step_openrouter_with_effect(mut m, cfg)
             }
         }

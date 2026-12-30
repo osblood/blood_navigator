@@ -84,7 +84,7 @@ pub fn resolve_external_binary(app_name: str, home: str, own_exe: str) -> Option
 pub fn scrubbed_child_env_pairs(vars: Vec<(str, str)>) -> Vec<str> {
     let out: Vec<str> = []
     for (k, v) in vars {
-        if k.starts_with("OPENROUTER_") {
+        if k.starts_with("OPENROUTER_") || k == "AI_PROVIDER" {
             continue
         }
         out.push("$k=$v")

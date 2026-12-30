@@ -109,7 +109,6 @@ priv fn draw_welcome_highlight(
 
 pub fn draw_welcome_modal(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
-    let key_nonempty = std.text.trim(s.openrouter_key).len() > 0
     let masked_key = mask_key_dots(s.openrouter_key)
 
     hero.modal(
@@ -117,7 +116,7 @@ pub fn draw_welcome_modal(s: Model, mut v: ui.View<Msg>) {
         "welcome_modal",
         "Welcome to Blood OS",
         t,
-        hero.Panel { width: 560.0, padding: 24.0, gap: 14.0, close_button: true, dismiss_outside: true },
+        hero.Panel { width: 540.0, padding: 24.0, gap: 14.0, close_button: true, dismiss_outside: true },
         .DismissWelcome,
     ) { mut v =>
         v.row("welcome_brand_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
@@ -131,43 +130,45 @@ pub fn draw_welcome_modal(s: Model, mut v: ui.View<Msg>) {
             hero.chip(mut v, "welcome_default_chip", "Qwen 4 Default", t, hero.Chip { color: .Accent, size: .Sm })
         }
 
-        hero.text(
-            mut v,
-            "welcome_guidance",
-            "To get going, paste your OpenRouter API key below. The default AI model is Qwen 4, and you can switch to DeepSeek or any tool-calling model anytime in Settings.",
-            t,
-            hero.Text { width: .Fill },
-        )
-
         hero.surface(mut v, "welcome_or_card", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
             v.row("welcome_or_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
                 hero.card_title(mut v, "OpenRouter API Key", t)
                 hero.chip(
                     mut v,
                     "welcome_or_status",
-                    if s.openrouter_configured { "API key configured (${s.openrouter_mask})" } else { "Not configured" },
+                    if s.openrouter_configured {
+                        if s.openrouter_mask.len() > 0 { "API key configured (${s.openrouter_mask})" } else { "Ready" }
+                    } else {
+                        "Not configured"
+                    },
                     status_pill_theme(t, s.openrouter_configured),
                     hero.Chip { color: if s.openrouter_configured { .Success } else { .Warning }, size: .Sm },
                 )
             }
-            v.row("welcome_or_input_row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-                v.col("welcome_or_key_wrap", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
-                    hero.input(
-                        mut v,
-                        "welcome_or_key",
-                        "Paste OpenRouter API key (sk-or-...)",
-                        masked_key,
-                        t,
-                        hero.Input { width: .Fill, secondary: false, icon: .Some(.Key) },
-                    ) { move val => .OpenRouterKeyChanged { value: move val } }
-                }
-                hero.button(
+            hero.input(
+                mut v,
+                "welcome_or_key",
+                "Paste OpenRouter API key (sk-or-...)",
+                masked_key,
+                t,
+                hero.Input { width: .Fill, secondary: false, icon: .Some(.Key) },
+            ) { move val => .OpenRouterKeyChanged { value: move val } }
+            v.row("welcome_local_hint_row", ui.Box { w: .Fill, align: .Center, gap: 2.0 }) { mut v =>
+                hero.text(
                     mut v,
-                    "welcome_save_key",
-                    "Save Key",
+                    "welcome_local_hint",
+                    "Uses Qwen 4 by default. Change model in Settings, or ",
                     t,
-                    hero.Button { variant: .Secondary, size: .Sm, disabled: !key_nonempty },
-                    .WelcomeSaveKey,
+                    hero.Text { muted: true, size: t.font_xs },
+                )
+                hero.link(
+                    mut v,
+                    "welcome_switch_local",
+                    "Switch to Local AI",
+                    .Accent,
+                    false,
+                    t,
+                    .WelcomeSwitchToLocalAi,
                 )
             }
             if s.openrouter_note.len() > 0 {
@@ -178,7 +179,6 @@ pub fn draw_welcome_modal(s: Model, mut v: ui.View<Msg>) {
         v.col("welcome_highlights", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
             draw_welcome_highlight(mut v, "hl_0", .Bot, "Ask AI & Voice in every app via the bottom-right bubble (Ctrl+/).", t)
             draw_welcome_highlight(mut v, "hl_1", .Sparkles, "Native GPU apps, Markdown Studio, and .hflow Office workflows.", t)
-            draw_welcome_highlight(mut v, "hl_2", .SlidersHorizontal, "Switch between Qwen 4, DeepSeek, or any custom model anytime in Settings.", t)
         }
 
         hero.separator(mut v, "welcome_sep", .Horizontal, t)
@@ -205,7 +205,7 @@ pub fn draw_welcome_modal(s: Model, mut v: ui.View<Msg>) {
                 hero.button(
                     mut v,
                     "welcome_start",
-                    "Save & Get Started",
+                    "Save & Start",
                     t,
                     hero.Button { variant: .Primary, size: .Md, icon: .Some(.ArrowRight), trailing: true },
                     .WelcomeSaveAndStart,

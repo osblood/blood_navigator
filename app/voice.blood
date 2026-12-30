@@ -437,10 +437,10 @@ pub fn synthesize_wav_bytes_with(cfg: OpenRouterConfig, text: str, allow_test_ht
         .Ok(k) => k
         .Err(why) => return .Err(redact_secret(why, cfg.api_key))
     }
-    if key.len() == 0 {
+    if cfg.provider == .OpenRouter && key.len() == 0 {
         return .Err("No OpenRouter API key configured.")
     }
-    let clean_base = match validate_base_url(cfg.base_url, allow_test_http) {
+    let clean_base = match validate_base_url_for_provider(cfg.provider, cfg.base_url, allow_test_http) {
         .Ok(u) => u
         .Err(why) => return .Err(redact_secret(why, key))
     }
@@ -455,7 +455,7 @@ pub fn synthesize_wav_bytes_with(cfg: OpenRouterConfig, text: str, allow_test_ht
     }
     let payload = build_tts_request_json(clean_model, clean_text)
     let curl_cfg = curl_chat_config(key, payload)
-    let proto = if allow_test_http { "=http,https" } else { "=https" }
+    let proto = if cfg.provider == .Custom || allow_test_http { "=http,https" } else { "=https" }
     let url = "$clean_base/chat/completions"
     let args: Vec<str> = [
         "-q",
@@ -486,10 +486,10 @@ pub fn transcribe_wav_bytes_with(cfg: OpenRouterConfig, wav: [u8], allow_test_ht
         .Ok(k) => k
         .Err(why) => return VoiceSttResult { ok: false, transcript: "", error: redact_secret(why, cfg.api_key) }
     }
-    if key.len() == 0 {
+    if cfg.provider == .OpenRouter && key.len() == 0 {
         return VoiceSttResult { ok: false, transcript: "", error: "No OpenRouter API key configured." }
     }
-    let clean_base = match validate_base_url(cfg.base_url, allow_test_http) {
+    let clean_base = match validate_base_url_for_provider(cfg.provider, cfg.base_url, allow_test_http) {
         .Ok(u) => u
         .Err(why) => return VoiceSttResult { ok: false, transcript: "", error: redact_secret(why, key) }
     }
@@ -504,7 +504,7 @@ pub fn transcribe_wav_bytes_with(cfg: OpenRouterConfig, wav: [u8], allow_test_ht
     let b64 = std.enc.base64_str(wav, .Standard)
     let payload = build_stt_request_json(clean_model, b64)
     let curl_cfg = curl_chat_config(key, payload)
-    let proto = if allow_test_http { "=http,https" } else { "=https" }
+    let proto = if cfg.provider == .Custom || allow_test_http { "=http,https" } else { "=https" }
     let url = "$clean_base/chat/completions"
     let args: Vec<str> = [
         "-q",
