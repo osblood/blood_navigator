@@ -51,6 +51,19 @@ hnav --check .                           # only say what is wrong in it, without
 `hnav examples/folder`. **How to lay out your folders, and in what order things run, is in
 [chapter 9 of the specs](docs/blood_navigator_specs/09_start_from_a_folder.md).**
 
+## Other Heroes
+
+```bash
+hnav connect init                        # here: a link that lets somebody in, once, for an hour
+hnav connect 'hero://pair/v1/…'          # there: use it; you are a full admin of this Hero
+hnav connect list                        # the Heroes you can reach
+hnav --hero berlin                       # the Navigator with the happs of berlin
+hnav berlin:hero_proc/proc               # one happ of it
+```
+
+The bar on top of each window says which Hero it is. The page *Heroes* does the same with buttons. All of it is in
+[chapter 12 of the manual Hero in Blood](https://forge.ourworld.tf/blood_code/blood_home).
+
 ## Happs
 
 A happ is a folder of `.hview` screens. `hnav` opens one in a window of its own, without a browser:

@@ -5,7 +5,7 @@ priv const FARS: str = """
 {"id":1,"result":[
  {"remote":{"sid":"1","pubkey":"bb","name":"zeta"},"admin":false,"state":{"pubkey":"bb","reachable":false,"error":"gone","rtt_ms":0}},
  {"remote":{"sid":"","pubkey":"cc","name":""},"admin":false},
- {"remote":{"sid":"2","pubkey":"aa","name":"berlin","label":"Berlin"},"admin":false,"state":{"pubkey":"aa","reachable":true,"rtt_ms":3,"granted":{"role":"admin","rules":[],"services":[]}}}]}
+ {"remote":{"sid":"2","pubkey":"aa","name":"berlin","label":"Berlin"},"about":{"pubkey":"aa","name":"Berlin 1","person":"Jan","heard_at":1},"admin":false,"state":{"pubkey":"aa","reachable":true,"rtt_ms":3,"granted":{"role":"admin","rules":[],"services":[]}}}]}
 """
 
 test "an invitation is read as a link, as the line of hero_router and as two words" {
@@ -25,9 +25,14 @@ test "what is no invitation is refused, and a name that is none is left out" {
 
 test "the Heroes of the router are read, by name, without keys that have none" {
     let .Ok(all) = read_fars(FARS) else { assert false; return }
-    assert all.len() == 2 && all[0].name == "berlin" && all[0].role == "admin" && all[0].answers
+    assert all.len() == 2 && all[0].name == "berlin" && all[0].role == "admin" && all[0].answers && all[0].about == "Berlin 1, Jan"
     assert all[1].name == "zeta" && !all[1].answers && all[1].trouble == "gone"
     assert read_fars("{\"error\":{\"message\":\"no\"}}") is .Err(_)
+}
+
+test "a Hero says who it is, and what is empty is not sent" {
+    let p = Profile { name: .Some("ghent"), contact: .Some("a@b") }
+    assert p.words() == "ghent, a@b" && Profile {}.words() == ""
 }
 
 test "a happ of another Hero is named with a colon" {

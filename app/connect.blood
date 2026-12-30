@@ -5,7 +5,10 @@ namespace navigator
 
 /// A Hero that our router knows by a name.
 @derive(Eq)
-pub struct Far { pub name: str, pub key: str = "", pub label: str = "", pub answers: bool = false, pub role: str = "", pub trouble: str = "" }
+pub struct Far { pub name: str, pub key: str = "", pub label: str = "", pub answers: bool = false, pub role: str = "", pub trouble: str = ""
+    /// What it says of itself. Only its key is proven.
+    pub about: str = ""
+}
 
 @derive(std.Json)
 priv struct FarRow { priv sid: Option<str> = .None, priv name: str = "", priv pubkey: str = "", priv label: Option<str> = .None }
@@ -14,7 +17,7 @@ priv struct FarMine { priv role: str = "" }
 @derive(std.Json)
 priv struct FarState { priv reachable: bool = false, priv granted: Option<FarMine> = .None, priv error: Option<str> = .None }
 @derive(std.Json)
-priv struct FarView { priv remote: FarRow, priv state: Option<FarState> = .None }
+priv struct FarView { priv remote: FarRow, priv state: Option<FarState> = .None, priv about: Option<Profile> = .None }
 @derive(std.Json)
 priv struct FarList { priv result: Option<Vec<FarView>> = .None, priv error: Option<Why> = .None }
 @derive(std.Json)
@@ -26,7 +29,17 @@ priv struct MadeAnswer { priv result: Option<Made> = .None, priv error: Option<W
 
 /// How a Hero introduces itself to others.
 @derive(std.Json, Eq)
-pub struct Profile { pub name: Option<str> = .None, pub description: Option<str> = .None, pub location: Option<str> = .None }
+pub struct Profile { pub name: Option<str> = .None, pub description: Option<str> = .None, pub location: Option<str> = .None, pub person: Option<str> = .None, pub contact: Option<str> = .None }
+
+/// All that is filled in, in one line.
+pub fn Profile.words(p: Profile) -> str {
+    let said = ""
+    for w in [(p.name ?? "").clone(), (p.description ?? "").clone(), (p.location ?? "").clone(), (p.person ?? "").clone(), (p.contact ?? "").clone()] {
+        let x = std.text.trim(w)
+        if x != "" { said = if said == "" { x } else { "$said, $x" } }
+    }
+    said
+}
 @derive(std.Json)
 priv struct Info { priv pubkey: str = "", priv profile: Profile = Profile {} }
 @derive(std.Json)
@@ -36,6 +49,7 @@ priv struct AnyAnswer { priv error: Option<Why> = .None }
 
 priv fn far_of(v: FarView) -> Far {
     let f = Far { name: v.remote.name.clone(), key: v.remote.pubkey.clone(), label: (v.remote.label ?? "").clone() }
+    if v.about is .Some(p) { f.about = p.words() }
     if v.state is .Some(s) {
         f.answers = s.reachable
         if s.granted is .Some(g) { f.role = g.role.clone() }
@@ -186,8 +200,7 @@ pub fn own_name() -> str needs { std.sys.Env, std.sys.Process } {
 /// Who we say we are when we join: the profile of this Hero, else the account and the computer.
 pub fn who_we_are(door: router_client.Door) -> str needs { std.sys.Env, std.sys.Net, std.sys.Process } {
     if ask_info(door) is .Ok((_, p)) {
-        let said = ""
-        for w in [p.name ?? "", p.description ?? "", p.location ?? ""] { if std.text.trim(w) != "" { said = "$said${if said == "" { "" } else { ", " }}${std.text.trim(w)}" } }
+        let said = p.words()
         if said != "" { return said }
     }
     "${std.sys.Env.var("USER") ?? "somebody"} on ${computer()}"
@@ -220,7 +233,7 @@ hnav connect KEY               the same, and it asks for the secret
 hnav connect list              the Heroes you can reach
 hnav connect forget NAME       take one off your list
 hnav connect me ["NAME"]       how this Hero introduces itself
-      --about "TEXT"  --place "TEXT"
+      --about "TEXT"  --place "TEXT"  --person "WHO"  --contact "HOW"
 hnav connect links             a click on such a link opens hnav (Linux)
 
 hnav --hero NAME               the Navigator with the happs of that Hero
@@ -279,7 +292,7 @@ pub fn connect_from_args(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys
             .Err(why) => .Some(trouble(why)),
             .Ok(all) => {
                 say_line("local  this Hero")
-                for f in all { say_line("${f.name}  ${if !f.answers { "does not answer" } else if f.role == "admin" { "full admin" } else if f.role == "peer" { "some rights" } else { "no rights" }}  ${f.key}") }
+                for f in all { say_line("${f.name}  ${if !f.answers { "does not answer" } else if f.role == "admin" { "full admin" } else if f.role == "peer" { "some rights" } else { "no rights" }}  ${f.key}${if f.about == "" { "" } else { "  ${f.about}" }}") }
                 .Some(0)
             },
         }
@@ -293,8 +306,10 @@ pub fn connect_from_args(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys
             if words.len() > 1 { new.name = .Some(words[1].clone()) }
             if after(args, "--about") is .Some(x) { new.description = .Some(x) }
             if after(args, "--place") is .Some(x) { new.location = .Some(x) }
+            if after(args, "--person") is .Some(x) { new.person = .Some(x) }
+            if after(args, "--contact") is .Some(x) { new.contact = .Some(x) }
             if new != p { if set_profile(door, new) is .Err(why) { return .Some(trouble(why)) } }
-            say_line("name   ${new.name ?? "-"}\nabout  ${new.description ?? "-"}\nplace  ${new.location ?? "-"}")
+            say_line("name   ${new.name ?? "-"}\nabout  ${new.description ?? "-"}\nplace  ${new.location ?? "-"}\nperson ${new.person ?? "-"}\nreach  ${new.contact ?? "-"}")
             .Some(0)
         }
         "links" => .Some(take_links())

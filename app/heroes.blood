@@ -154,7 +154,7 @@ priv fn hero_card(mut v: ui.View<Msg>, t: hero.theme.Theme, f: Far, chosen: str)
             v.col("title", ui.Box { w: .Fill }) { mut v => hero.card_title(mut v, f.name, t) }
             if f.name != "local" { let (word, color) = rights(f); hero.chip(mut v, "rights", word, t, hero.Chip { color, size: .Sm }) }
         }
-        hero.card_description(mut v, if f.label != "" { f.label } else if f.key != "" { "Key ${f.key[0..std.num.min(12, f.key.len())]}…" } else { "" }, t)
+        hero.card_description(mut v, if f.about != "" { f.about } else if f.label != "" { f.label } else if f.key != "" { "Key ${f.key[0..std.num.min(12, f.key.len())]}…" } else { "" }, t)
         v.row("foot", ui.Box { w: .Fill, justify: .End }) { mut v =>
             if mine { hero.chip(mut v, "now", "In use", t, hero.Chip { color: .Accent, size: .Sm }) }
             else { hero.button(mut v, "use", "Use ${f.name}", t, hero.Button { variant: .Secondary, size: .Sm, disabled: f.name != "local" && !f.answers }, .HeroEvent { event: .Pick { name: f.name.clone() } }) }
