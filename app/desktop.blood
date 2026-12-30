@@ -168,7 +168,7 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     "Open Blood Office (Doc)",
                     t,
                     hero.Button { variant: .Primary, size: .Sm, icon: .Some(.FileText) },
-                    .LaunchExternalApp { app: "blood_office", file: .Some("/home/builder/hero/code/blood_office/docs/welcome.docx") },
+                    .LaunchExternalApp { app: "blood_office", file: s.office_welcome_doc.clone() },
                 )
                 hero.button(
                     mut v,

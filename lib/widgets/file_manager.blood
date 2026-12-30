@@ -34,6 +34,8 @@ pub struct FileEntry {
 
 @derive(Eq, Show)
 pub struct FileManagerState {
+    pub home_dir: str
+    pub real_fs: bool
     pub cwd: str
     pub back_stack: Vec<str>
     pub filter: str
@@ -76,10 +78,16 @@ pub enum FileManagerEffect {
     OpenInHflow { path: str }
     OpenInHtml { path: str }
     CopyPath { path: str }
+    LoadDir { path: str }
+    CreateDir { parent: str }
+    CreateMarkdown { parent: str }
+    RenamePath { old_path: str, new_name: str }
+    DuplicatePath { path: str }
+    DeletePath { path: str }
     Toast { message: str }
 }
 
-pub const FILE_MANAGER_HOME: str = "/home/builder/hero/code"
+pub const FILE_MANAGER_HOME: str = "/workspace/sample"
 
 priv fn fm_ascii_lower(s: str) -> str {
     let b = std.text.Builder.new()
@@ -209,6 +217,51 @@ priv fn fm_first_in_dir(entries: [FileEntry], dir: str) -> str {
     ""
 }
 
+pub fn FileManagerState.empty(home: str) -> FileManagerState {
+    FileManagerState {
+        home_dir: home.clone()
+        real_fs: true
+        cwd: home.clone()
+        back_stack: []
+        filter: ""
+        view_mode: .List
+        entries: []
+        selected_path: ""
+        context_menu_path: .None
+        renaming_path: .None
+        rename_draft: ""
+        status_note: "Loading workspace..."
+    }
+}
+
+pub fn FileManagerState.real(home: str, cwd: str, move entries: Vec<FileEntry>, status_note: str) -> FileManagerState {
+    let selected = fm_first_in_dir(entries.view_of(), cwd)
+    FileManagerState {
+        home_dir: home.clone()
+        real_fs: true
+        cwd: cwd.clone()
+        back_stack: []
+        filter: ""
+        view_mode: .List
+        entries: move entries
+        selected_path: selected
+        context_menu_path: .None
+        renaming_path: .None
+        rename_draft: ""
+        status_note: status_note.clone()
+    }
+}
+
+pub fn FileManagerState.set_dir_entries(mut s: FileManagerState, dir: str, move entries: Vec<FileEntry>, note: str) {
+    s.cwd = dir.clone()
+    s.entries = move entries
+    s.selected_path = fm_first_in_dir(s.entries.view_of(), s.cwd)
+    s.context_menu_path = .None
+    s.renaming_path = .None
+    s.rename_draft = ""
+    s.status_note = note.clone()
+}
+
 pub fn FileManagerState.sample() -> FileManagerState {
     let root = FILE_MANAGER_HOME
     let docs = "$root/docs"
@@ -217,6 +270,8 @@ pub fn FileManagerState.sample() -> FileManagerState {
     let diagrams = "$docs/diagrams"
 
     FileManagerState {
+        home_dir: root.clone()
+        real_fs: false
         cwd: root.clone()
         back_stack: []
         filter: ""
@@ -428,7 +483,7 @@ pub fn FileManagerState.visible_entries(s: FileManagerState) -> Vec<FileEntry> {
     move out
 }
 
-priv fn fm_navigate_into(mut s: FileManagerState, target: str) {
+priv fn fm_navigate_into(mut s: FileManagerState, target: str, mut effects: Vec<FileManagerEffect>) {
     if target != s.cwd {
         s.back_stack.push(s.cwd.clone())
         s.cwd = target.clone()
@@ -436,8 +491,14 @@ priv fn fm_navigate_into(mut s: FileManagerState, target: str) {
         s.context_menu_path = .None
         s.renaming_path = .None
         s.rename_draft = ""
-        s.selected_path = fm_first_in_dir(s.entries, s.cwd)
-        s.status_note = "Opened $target"
+        if s.real_fs {
+            s.selected_path = ""
+            s.status_note = "Loading $target..."
+            effects.push(.LoadDir { path: target.clone() })
+        } else {
+            s.selected_path = fm_first_in_dir(s.entries, s.cwd)
+            s.status_note = "Opened $target"
+        }
     }
 }
 
@@ -452,8 +513,8 @@ priv fn fm_open_entry(mut s: FileManagerState, path: str, mut effects: Vec<FileM
             s.selected_path = entry.path.clone()
             s.context_menu_path = .None
             match entry.kind {
-                .Folder => fm_navigate_into(mut s, entry.path)
-                .BookDir => fm_navigate_into(mut s, entry.path)
+                .Folder => fm_navigate_into(mut s, entry.path, mut effects)
+                .BookDir => fm_navigate_into(mut s, entry.path, mut effects)
                 .OfficeDoc => {
                     s.status_note = "Opening ${entry.name} in Blood Office"
                     effects.push(.OpenInOffice { path: entry.path })
@@ -649,12 +710,12 @@ pub fn FileManagerState.apply(mut s: FileManagerState, move ev: FileManagerEvent
             fm_open_entry(mut s, path, mut effects)
         }
         .NavigateDir { path } => {
-            fm_navigate_into(mut s, path)
+            fm_navigate_into(mut s, path, mut effects)
         }
         .GoUp => {
             let parent = fm_parent_dir(s.cwd)
             if parent != s.cwd {
-                fm_navigate_into(mut s, parent)
+                fm_navigate_into(mut s, parent, mut effects)
             }
         }
         .GoBack => {
@@ -666,14 +727,25 @@ pub fn FileManagerState.apply(mut s: FileManagerState, move ev: FileManagerEvent
                     s.context_menu_path = .None
                     s.renaming_path = .None
                     s.rename_draft = ""
-                    s.selected_path = fm_first_in_dir(s.entries, s.cwd)
-                    s.status_note = "Back to $dir"
+                    if s.real_fs {
+                        s.selected_path = ""
+                        s.status_note = "Loading $dir..."
+                        effects.push(.LoadDir { path: dir })
+                    } else {
+                        s.selected_path = fm_first_in_dir(s.entries, s.cwd)
+                        s.status_note = "Back to $dir"
+                    }
                 }
                 .None => {}
             }
         }
         .GoHome => {
-            fm_navigate_into(mut s, FILE_MANAGER_HOME)
+            let target_home = if s.home_dir.is_empty() { FILE_MANAGER_HOME } else { s.home_dir.clone() }
+            if target_home != s.cwd {
+                fm_navigate_into(mut s, target_home, mut effects)
+            } else if s.real_fs {
+                effects.push(.LoadDir { path: target_home })
+            }
         }
         .FilterChanged { query } => {
             s.filter = move query
@@ -715,13 +787,21 @@ pub fn FileManagerState.apply(mut s: FileManagerState, move ev: FileManagerEvent
             } else if action == "rename" {
                 fm_start_rename(mut s, path)
             } else if action == "duplicate" {
-                fm_duplicate_path(mut s, path, mut effects)
+                if s.real_fs {
+                    effects.push(.DuplicatePath { path })
+                } else {
+                    fm_duplicate_path(mut s, path, mut effects)
+                }
             } else if action == "copy_path" {
                 s.status_note = "Copied path: $path"
                 effects.push(.CopyPath { path: path.clone() })
                 effects.push(.Toast { message: "Copied $path" })
             } else if action == "delete" {
-                fm_delete_path(mut s, path, mut effects)
+                if s.real_fs {
+                    effects.push(.DeletePath { path })
+                } else {
+                    fm_delete_path(mut s, path, mut effects)
+                }
             }
         }
         .StartRename { path } => {
@@ -731,7 +811,22 @@ pub fn FileManagerState.apply(mut s: FileManagerState, move ev: FileManagerEvent
             s.rename_draft = move text
         }
         .CommitRename => {
-            fm_commit_rename(mut s, mut effects)
+            if s.real_fs {
+                if s.renaming_path is .Some(target) {
+                    let target_path = target.clone()
+                    let clean = std.text.trim(s.rename_draft)
+                    if clean.is_empty() || clean.contains("/") {
+                        s.status_note = "Invalid name"
+                        effects.push(.Toast { message: "Rename cancelled: invalid name" })
+                    } else {
+                        s.renaming_path = .None
+                        s.rename_draft = ""
+                        effects.push(.RenamePath { old_path: target_path, new_name: clean })
+                    }
+                }
+            } else {
+                fm_commit_rename(mut s, mut effects)
+            }
         }
         .CancelRename => {
             s.renaming_path = .None
@@ -739,39 +834,53 @@ pub fn FileManagerState.apply(mut s: FileManagerState, move ev: FileManagerEvent
             s.status_note = "Rename cancelled"
         }
         .NewFolder => {
-            let name = fm_unique_name(s.entries, s.cwd, "new_folder", "")
-            let path = fm_join_path(s.cwd, name)
-            s.entries.push(FileEntry {
-                name: name.clone()
-                path: path.clone()
-                parent: s.cwd.clone()
-                kind: .Folder
-                size_label: "Folder · 0 items"
-                modified: "Just now"
-            })
-            s.selected_path = path
-            s.context_menu_path = .None
-            s.status_note = "Created folder $name"
-            effects.push(.Toast { message: "Created folder $name" })
+            if s.real_fs {
+                s.context_menu_path = .None
+                effects.push(.CreateDir { parent: s.cwd.clone() })
+            } else {
+                let name = fm_unique_name(s.entries, s.cwd, "new_folder", "")
+                let path = fm_join_path(s.cwd, name)
+                s.entries.push(FileEntry {
+                    name: name.clone()
+                    path: path.clone()
+                    parent: s.cwd.clone()
+                    kind: .Folder
+                    size_label: "Folder · 0 items"
+                    modified: "Just now"
+                })
+                s.selected_path = path
+                s.context_menu_path = .None
+                s.status_note = "Created folder $name"
+                effects.push(.Toast { message: "Created folder $name" })
+            }
         }
         .NewMarkdownFile => {
-            let name = fm_unique_name(s.entries, s.cwd, "untitled", ".md")
-            let path = fm_join_path(s.cwd, name)
-            s.entries.push(FileEntry {
-                name: name.clone()
-                path: path.clone()
-                parent: s.cwd.clone()
-                kind: .Markdown
-                size_label: "0.1 KB"
-                modified: "Just now"
-            })
-            s.selected_path = path
-            s.context_menu_path = .None
-            s.status_note = "Created $name"
-            effects.push(.Toast { message: "Created $name" })
+            if s.real_fs {
+                s.context_menu_path = .None
+                effects.push(.CreateMarkdown { parent: s.cwd.clone() })
+            } else {
+                let name = fm_unique_name(s.entries, s.cwd, "untitled", ".md")
+                let path = fm_join_path(s.cwd, name)
+                s.entries.push(FileEntry {
+                    name: name.clone()
+                    path: path.clone()
+                    parent: s.cwd.clone()
+                    kind: .Markdown
+                    size_label: "0.1 KB"
+                    modified: "Just now"
+                })
+                s.selected_path = path
+                s.context_menu_path = .None
+                s.status_note = "Created $name"
+                effects.push(.Toast { message: "Created $name" })
+            }
         }
         .DeleteSelected { path } => {
-            fm_delete_path(mut s, path, mut effects)
+            if s.real_fs {
+                effects.push(.DeletePath { path })
+            } else {
+                fm_delete_path(mut s, path, mut effects)
+            }
         }
     }
     move effects
@@ -1067,20 +1176,29 @@ priv fn fm_draw_list_view<Msg: std.Clone + std.Storable>(
     mut v: ui.View<Msg>,
     visible: [FileEntry],
     selected_path: str,
+    avail_w: f32,
     t: hero.theme.Theme,
     send: (move FileManagerEvent) -> Msg,
 ) {
+    let narrow_cols = avail_w < 720.0
+    let type_w: f32 = if narrow_cols { 74.0 } else { 84.0 }
+    let size_w: f32 = if narrow_cols { 84.0 } else { 104.0 }
+    let mod_w: f32 = if narrow_cols { 78.0 } else { 86.0 }
+    let col_gap: f32 = if narrow_cols { 6.0 } else { 10.0 }
+    let name_clip_st = v.style(ui.Style { clip_children: true })
+
     let hdr_bg = if t.is_dark() { t.background_secondary() } else { t.surface_secondary }
     let hdr_style = v.style(ui.Style {
         bg: .Some(hero.ink(hdr_bg))
         radius: t.corner(.Sm)
         pad: ui.Insets.xy(10.0, 6.0)
+        clip_children: true
     })
-    v.row("fm_list_hdr", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: hdr_style }) { mut v =>
+    v.row("fm_list_hdr", ui.Box { w: .Fill, align: .Center, gap: col_gap, style: hdr_style }) { mut v =>
         hero.text(mut v, "lh_name", "Name", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true, width: .Fill })
-        hero.text(mut v, "lh_type", "Type", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true, width: .Fixed(84.0) })
-        hero.text(mut v, "lh_size", "Size", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true, width: .Fixed(104.0) })
-        hero.text(mut v, "lh_mod", "Modified", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true, width: .Fixed(86.0) })
+        hero.text(mut v, "lh_type", "Type", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true, width: .Fixed(type_w) })
+        hero.text(mut v, "lh_size", "Size", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true, width: .Fixed(size_w) })
+        hero.text(mut v, "lh_mod", "Modified", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true, width: .Fixed(mod_w) })
         hero.text(mut v, "lh_act", "", t, hero.Text { size: 11.0, muted: true, width: .Fixed(30.0) })
     }
 
@@ -1098,9 +1216,10 @@ priv fn fm_draw_list_view<Msg: std.Clone + std.Storable>(
             border_w: if selected { 1.5 } else { 1.0 }
             radius: t.corner(.Sm)
             pad: ui.Insets.xy(10.0, 8.0)
+            clip_children: true
         })
 
-        v.row("fm_row_$i", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: row_style }) { mut v =>
+        v.row("fm_row_$i", ui.Box { w: .Fill, align: .Center, gap: col_gap, style: row_style }) { mut v =>
             v.on_click(send(.Select { path: item_path.clone() }))
             v.on_input { move ev =>
                 match ev.kind {
@@ -1109,15 +1228,15 @@ priv fn fm_draw_list_view<Msg: std.Clone + std.Storable>(
                     _ => .Pass
                 }
             }
-            v.row("fm_rname_$i", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            v.row("fm_rname_$i", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 8.0, style: name_clip_st }) { mut v =>
                 hero.hero_icon(mut v, "fm_rico_$i", fm_kind_icon(item.kind), 16.0, fm_kind_tint(item.kind, t), "")
-                hero.text(mut v, "fm_rtxt_$i", item.name, t, hero.Text { size: 13.0, face: if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR } })
+                hero.text(mut v, "fm_rtxt_$i", item.name, t, hero.Text { size: 13.0, face: if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, width: .Fill })
             }
-            v.row("fm_rkind_$i", ui.Box { w: .Fixed(84.0), align: .Center }) { mut v =>
+            v.row("fm_rkind_$i", ui.Box { w: .Fixed(type_w), align: .Center }) { mut v =>
                 hero.chip(mut v, "fm_rchip_$i", fm_kind_label(item.kind), t, hero.Chip { color: fm_kind_color(item.kind), size: .Sm })
             }
-            hero.text(mut v, "fm_rsize_$i", item.size_label, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true, width: .Fixed(104.0) })
-            hero.text(mut v, "fm_rmod_$i", item.modified, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true, width: .Fixed(86.0) })
+            hero.text(mut v, "fm_rsize_$i", item.size_label, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true, width: .Fixed(size_w) })
+            hero.text(mut v, "fm_rmod_$i", item.modified, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true, width: .Fixed(mod_w) })
             fm_draw_menu_trigger(mut v, "fm_menu_btn_$i", t, send(.OpenContextMenu { path: item_path.clone() }))
         }
     }
@@ -1127,10 +1246,11 @@ priv fn fm_draw_grid_view<Msg: std.Clone + std.Storable>(
     mut v: ui.View<Msg>,
     visible: [FileEntry],
     selected_path: str,
+    avail_w: f32,
     t: hero.theme.Theme,
     send: (move FileManagerEvent) -> Msg,
 ) {
-    let cols: u64 = 3
+    let cols: u64 = if avail_w < 680.0 { 2 } else { 3 }
     let rows = (visible.len() + cols - 1) / cols
     for r in 0..rows {
         v.row("fm_grid_row_$r", ui.Box { w: .Fill, align: .Start, gap: 10.0 }) { mut v =>
@@ -1150,8 +1270,9 @@ priv fn fm_draw_grid_view<Msg: std.Clone + std.Storable>(
                         border_w: if selected { 2.0 } else { 1.0 }
                         radius: t.corner(.Md)
                         pad: ui.Insets.all(12.0)
+                        clip_children: true
                     })
-                    v.col("fm_card_$idx", ui.Box { w: .Fill, gap: 8.0, style: card_style }) { mut v =>
+                    v.col("fm_card_$idx", ui.Box { w: .Fill, min_w: 0.0, gap: 8.0, style: card_style }) { mut v =>
                         v.on_click(send(.Select { path: item_path.clone() }))
                         v.on_input { move ev =>
                             match ev.kind {
@@ -1164,7 +1285,7 @@ priv fn fm_draw_grid_view<Msg: std.Clone + std.Storable>(
                             hero.hero_icon(mut v, "fm_cico_$idx", fm_kind_icon(item.kind), 24.0, fm_kind_tint(item.kind, t), "")
                             fm_draw_menu_trigger(mut v, "fm_menu_btn_$idx", t, send(.OpenContextMenu { path: item_path.clone() }))
                         }
-                        hero.text(mut v, "fm_cname_$idx", item.name, t, hero.Text { size: 13.0, face: ui.FACE_MEDIUM })
+                        hero.text(mut v, "fm_cname_$idx", item.name, t, hero.Text { size: 13.0, face: ui.FACE_MEDIUM, width: .Fill })
                         v.row("fm_cmeta_$idx", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 6.0 }) { mut v =>
                             hero.chip(mut v, "fm_cchip_$idx", fm_kind_label(item.kind), t, hero.Chip { color: fm_kind_color(item.kind), size: .Sm })
                             hero.text(mut v, "fm_csize_$idx", item.size_label, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true })
@@ -1175,6 +1296,88 @@ priv fn fm_draw_grid_view<Msg: std.Clone + std.Storable>(
                 }
             }
         }
+    }
+}
+
+priv fn fm_draw_nav_buttons<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    s: FileManagerState,
+    t: hero.theme.Theme,
+    send: (move FileManagerEvent) -> Msg,
+) {
+    v.row("fm_nav", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        hero.button(
+            mut v,
+            "fm_back",
+            "← Back",
+            t,
+            hero.Button { variant: .Secondary, size: .Sm, disabled: s.back_stack.is_empty() },
+            send(.GoBack),
+        )
+        hero.button(
+            mut v,
+            "fm_up",
+            "↑ Up",
+            t,
+            hero.Button { variant: .Secondary, size: .Sm, disabled: s.cwd == "/" || s.cwd.is_empty() },
+            send(.GoUp),
+        )
+        hero.button(
+            mut v,
+            "fm_home",
+            "Home",
+            t,
+            hero.Button { variant: .Secondary, size: .Sm },
+            send(.GoHome),
+        )
+    }
+}
+
+priv fn fm_draw_action_buttons<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    s: FileManagerState,
+    t: hero.theme.Theme,
+    send: (move FileManagerEvent) -> Msg,
+) {
+    v.row("fm_actions", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        hero.button(
+            mut v,
+            "fm_view_list",
+            "List",
+            t,
+            hero.Button {
+                variant: if s.view_mode == .List { .Primary } else { .Secondary }
+                size: .Sm
+            },
+            send(.SetViewMode { mode: .List }),
+        )
+        hero.button(
+            mut v,
+            "fm_view_grid",
+            "Grid",
+            t,
+            hero.Button {
+                variant: if s.view_mode == .Grid { .Primary } else { .Secondary }
+                size: .Sm
+            },
+            send(.SetViewMode { mode: .Grid }),
+        )
+        hero.button(
+            mut v,
+            "fm_new_folder",
+            "+ Folder",
+            t,
+            hero.Button { variant: .Secondary, size: .Sm },
+            send(.NewFolder),
+        )
+        hero.button(
+            mut v,
+            "fm_new_md",
+            "+ Markdown",
+            t,
+            hero.Button { variant: .Primary, size: .Sm },
+            send(.NewMarkdownFile),
+        )
     }
 }
 
@@ -1195,95 +1398,80 @@ pub fn file_manager<Msg: std.Clone + std.Storable>(
         .None => .None
     }
 
-    hero.card(mut v, key, t, hero.Card { padding: 14.0, gap: 12.0 }) { mut v =>
-        // 1. Top Toolbar
-        v.row("fm_toolbar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-            v.row("fm_nav", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                hero.button(
-                    mut v,
-                    "fm_back",
-                    "← Back",
-                    t,
-                    hero.Button { variant: .Secondary, size: .Sm, disabled: s.back_stack.is_empty() },
-                    send(.GoBack),
-                )
-                hero.button(
-                    mut v,
-                    "fm_up",
-                    "↑ Up",
-                    t,
-                    hero.Button { variant: .Secondary, size: .Sm, disabled: s.cwd == "/" || s.cwd.is_empty() },
-                    send(.GoUp),
-                )
-                hero.button(
-                    mut v,
-                    "fm_home",
-                    "Home",
-                    t,
-                    hero.Button { variant: .Secondary, size: .Sm },
-                    send(.GoHome),
-                )
+    hero.card(mut v, key, t, hero.Card { padding: 14.0, gap: 12.0, clip: true }) { mut v =>
+        let avail_w = hero.available_width(mut v)
+        let compact_bar = avail_w < 820.0
+
+        // 1. Top Toolbar (wraps cleanly to 2 rows at narrow widths such as 900x700)
+        if compact_bar {
+            v.col("fm_toolbar", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                v.row("fm_toolbar_r1", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                    fm_draw_nav_buttons(mut v, s, t, send)
+                    hero.search_field(
+                        mut v,
+                        "fm_search",
+                        "Filter files...",
+                        s.filter,
+                        t,
+                        hero.Input { width: .Fill, size: .Sm, clearable: true },
+                    ) { move q => send(.FilterChanged { query: move q }) }
+                }
+                v.row("fm_toolbar_r2", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 6.0 }) { mut v =>
+                    fm_draw_action_buttons(mut v, s, t, send)
+                }
             }
-
-            hero.search_field(
-                mut v,
-                "fm_search",
-                "Filter files...",
-                s.filter,
-                t,
-                hero.Input { width: .Fixed(220.0), size: .Sm, clearable: true },
-            ) { move q => send(.FilterChanged { query: move q }) }
-
-            v.row("fm_actions", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-                hero.button(
+        } else {
+            v.row("fm_toolbar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                fm_draw_nav_buttons(mut v, s, t, send)
+                hero.search_field(
                     mut v,
-                    "fm_view_list",
-                    "List",
+                    "fm_search",
+                    "Filter files...",
+                    s.filter,
                     t,
-                    hero.Button {
-                        variant: if s.view_mode == .List { .Primary } else { .Secondary }
-                        size: .Sm
-                    },
-                    send(.SetViewMode { mode: .List }),
-                )
-                hero.button(
-                    mut v,
-                    "fm_view_grid",
-                    "Grid",
-                    t,
-                    hero.Button {
-                        variant: if s.view_mode == .Grid { .Primary } else { .Secondary }
-                        size: .Sm
-                    },
-                    send(.SetViewMode { mode: .Grid }),
-                )
-                hero.button(
-                    mut v,
-                    "fm_new_folder",
-                    "+ Folder",
-                    t,
-                    hero.Button { variant: .Secondary, size: .Sm },
-                    send(.NewFolder),
-                )
-                hero.button(
-                    mut v,
-                    "fm_new_md",
-                    "+ Markdown",
-                    t,
-                    hero.Button { variant: .Primary, size: .Sm },
-                    send(.NewMarkdownFile),
-                )
+                    hero.Input { width: .Fixed(220.0), size: .Sm, clearable: true },
+                ) { move q => send(.FilterChanged { query: move q }) }
+                fm_draw_action_buttons(mut v, s, t, send)
             }
         }
 
-        // 2. Breadcrumb Path Chips
+        // 2. Breadcrumb Path Chips (compact ellipsis when deep so wide paths never push layout)
+        let max_crumbs: u64 = if avail_w < 740.0 { 4 } else { 6 }
+        let start_bc: u64 = if crumbs.len() > max_crumbs { crumbs.len() - (max_crumbs - 1) } else { 1 }
+        let bc_clip_st = v.style(ui.Style { clip_children: true })
         v.row("fm_breadcrumbs", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-            v.row("fm_bc_chips", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
-                for bi in 0..crumbs.len() {
-                    let bc = crumbs[bi]
-                    if bi > 0 {
-                        hero.text(mut v, "bc_sep_$bi", "/", t, hero.Text { size: 12.0, muted: true })
+            v.row("fm_bc_chips", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 4.0, style: bc_clip_st }) { mut v =>
+                if !crumbs.is_empty() {
+                    let root_bc = crumbs[0]
+                    let is_root_cur = crumbs.len() == 1
+                    let root_style = v.style(ui.Style {
+                        bg: .Some(hero.ink(if is_root_cur { t.soft(.Accent, false) } else { t.surface_secondary }))
+                        hover_bg: .Some(hero.ink(t.surface_hover()))
+                        radius: t.corner(.Sm)
+                        pad: ui.Insets.xy(8.0, 3.0)
+                    })
+                    v.row("bc_0", ui.Box { w: .Hug, align: .Center, style: root_style }) { mut v =>
+                        v.on_click(send(.NavigateDir { path: root_bc.path.clone() }))
+                        hero.text(mut v, "bc_lbl_0", root_bc.label, t, hero.Text { size: 12.0, face: if is_root_cur { ui.FACE_MEDIUM } else { ui.FACE_REGULAR } })
                     }
+                }
+                if start_bc > 1 && start_bc < crumbs.len() {
+                    hero.text(mut v, "bc_sep_ell", "/", t, hero.Text { size: 12.0, muted: true })
+                    let ell_target = crumbs[start_bc - 1].path.clone()
+                    let ell_style = v.style(ui.Style {
+                        bg: .Some(hero.ink(t.surface_secondary))
+                        hover_bg: .Some(hero.ink(t.surface_hover()))
+                        radius: t.corner(.Sm)
+                        pad: ui.Insets.xy(8.0, 3.0)
+                    })
+                    v.row("bc_ell", ui.Box { w: .Hug, align: .Center, style: ell_style }) { mut v =>
+                        v.on_click(send(.NavigateDir { path: ell_target }))
+                        hero.text(mut v, "bc_lbl_ell", "…", t, hero.Text { size: 12.0, muted: true })
+                    }
+                }
+                for bi in start_bc..crumbs.len() {
+                    let bc = crumbs[bi]
+                    hero.text(mut v, "bc_sep_$bi", "/", t, hero.Text { size: 12.0, muted: true })
                     let is_cur = bi + 1 == crumbs.len()
                     let chip_style = v.style(ui.Style {
                         bg: .Some(hero.ink(if is_cur { t.soft(.Accent, false) } else { t.surface_secondary }))
@@ -1325,7 +1513,7 @@ pub fn file_manager<Msg: std.Clone + std.Storable>(
                     "New name...",
                     s.rename_draft,
                     t,
-                    hero.Input { width: .Fixed(260.0), size: .Sm },
+                    hero.Input { width: .Fill, size: .Sm },
                 ) { move txt => send(.RenameDraftChanged { text: move txt }) }
                 hero.button(
                     mut v,
@@ -1348,7 +1536,7 @@ pub fn file_manager<Msg: std.Clone + std.Storable>(
 
         // 4. Main Area (Items + Context Menu Card)
         v.row("fm_body", ui.Box { w: .Fill, align: .Start, gap: 12.0 }) { mut v =>
-            v.col("fm_items", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            v.col("fm_items", ui.Box { w: .Fill, min_w: 0.0, gap: 6.0 }) { mut v =>
                 if visible.is_empty() {
                     let empty_msg = if s.filter.is_empty() {
                         "This folder is empty."
@@ -1358,8 +1546,8 @@ pub fn file_manager<Msg: std.Clone + std.Storable>(
                     hero.text(mut v, "fm_empty", empty_msg, t, hero.Text { size: 13.0, muted: true })
                 } else {
                     match s.view_mode {
-                        .List => fm_draw_list_view(mut v, visible, s.selected_path, t, send)
-                        .Grid => fm_draw_grid_view(mut v, visible, s.selected_path, t, send)
+                        .List => fm_draw_list_view(mut v, visible, s.selected_path, avail_w, t, send)
+                        .Grid => fm_draw_grid_view(mut v, visible, s.selected_path, avail_w, t, send)
                     }
                 }
             }
@@ -1372,15 +1560,28 @@ pub fn file_manager<Msg: std.Clone + std.Storable>(
         hero.separator(mut v, "fm_footer_sep", .Horizontal, t)
 
         // 5. Status Footer
-        v.row("fm_footer", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-            hero.text(mut v, "fm_status", s.status_note, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true })
-            hero.text(
-                mut v,
-                "fm_hint",
-                "Right-click or ⋮ for menu · Double-click to open",
-                t,
-                hero.Text { size: 11.0, muted: true },
-            )
+        if avail_w < 720.0 {
+            v.col("fm_footer", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                hero.text(mut v, "fm_status", s.status_note, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true, width: .Fill })
+                hero.text(
+                    mut v,
+                    "fm_hint",
+                    "Right-click or ⋮ for menu · Double-click to open",
+                    t,
+                    hero.Text { size: 11.0, muted: true, width: .Fill },
+                )
+            }
+        } else {
+            v.row("fm_footer", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                hero.text(mut v, "fm_status", s.status_note, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true, width: .Fill })
+                hero.text(
+                    mut v,
+                    "fm_hint",
+                    "Right-click or ⋮ for menu · Double-click to open",
+                    t,
+                    hero.Text { size: 11.0, muted: true },
+                )
+            }
         }
     }
 }

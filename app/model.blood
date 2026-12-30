@@ -166,6 +166,8 @@ pub struct Model {
     pub docs: docs_view.Reader
     pub browser: browser.BrowserState
     pub file_manager: widgets.FileManagerState
+    pub pending_file_ops: Vec<widgets.FileManagerEffect> = []
+    pub office_welcome_doc: Option<str> = .None
     pub markdown_editor: widgets.MarkdownEditorState
     pub last_launch: str
     /// Programs and happs that were asked for: the window starts them, for `on` may not.
@@ -605,7 +607,7 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
 
         docs: docs_reader(resolved_theme, dark)
         browser: browser.BrowserState.new()
-        file_manager: widgets.FileManagerState.sample()
+        file_manager: widgets.FileManagerState.empty("")
         markdown_editor: widgets.MarkdownEditorState.sample()
         last_launch: ""
         launches: []

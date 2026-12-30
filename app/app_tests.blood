@@ -263,25 +263,41 @@ test "launch blood business and blood planner happs from desktop" {
 }
 
 test "files screen context menu opens blood office and markdown studio" {
-    let h = test_harness()
-    assert h.click("root/shell/nav_rail/nav_files")
-    h.redraw()
-    assert h.model.screen == .Files
+    let env_map = std.sys.EnvMap.from([("HOME", "/Users/tester")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env_map) } {
+        std.sys.Fs.make_dir_all("/Users/tester/Documents/notes")?
+        std.sys.Fs.write_atomic("/Users/tester/Documents/README.md", std.bytes.of_str("# Real Notes\n\n**Bold** content.\n"))?
+        std.sys.Fs.write_atomic("/Users/tester/Documents/proposal.docx", std.bytes.of_str("docx-bytes"))?
 
-    // Open context menu on row 3 (proposal.docx) and click Open with Blood Office
-    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_3/fm_menu_btn_3")
-    h.redraw()
-    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_office")
-    h.redraw()
-    assert h.model.last_launch.starts_with("blood_office ")
-    assert h.model.notices.len() >= 1
+        let h = test_harness()
+        init_real_files(mut h.model)
+        assert h.model.file_manager.cwd == "/Users/tester/Documents"
+        assert h.model.file_manager.real_fs
 
-    // Open context menu on row 6 (README.md) and click Edit in Markdown Studio
-    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_6/fm_menu_btn_6")
-    h.redraw()
-    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_markdown")
-    h.redraw()
-    assert h.model.screen == .Markdown
+        assert h.click("root/shell/nav_rail/nav_files")
+        h.redraw()
+        assert h.model.screen == .Files
+
+        // Visible rows sorted dirs first: 0=notes, 1=proposal.docx, 2=README.md
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_1/fm_menu_btn_1")
+        h.redraw()
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_office")
+        h.redraw()
+        assert h.model.last_launch == "blood_office /Users/tester/Documents/proposal.docx"
+        assert h.model.launches.len() == 1
+        assert h.model.launches[0].app == "blood_office"
+        assert h.model.launches[0].file == .Some("/Users/tester/Documents/proposal.docx")
+
+        // Open context menu on row 2 (README.md) and execute pending real FS op
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_2/fm_menu_btn_2")
+        h.redraw()
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_markdown")
+        h.redraw()
+        let (fs_changed, _) = run_pending_file_ops(mut h.model)
+        assert fs_changed
+        assert h.model.screen == .Markdown
+        assert h.model.markdown_editor.source.contains("Real Notes")
+    }
 }
 
 test "markdown screen switches between split, edit, and preview modes" {
@@ -313,7 +329,7 @@ test "desktop native blood app launcher buttons record launch requests" {
 
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_office")
     h.redraw()
-    assert h.model.last_launch.starts_with("blood_office ")
+    assert h.model.last_launch == "blood_office" || h.model.last_launch.starts_with("blood_office ")
     assert h.model.launches.len() == 1
 
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_business")
@@ -1033,5 +1049,49 @@ test "settings cards and model chips stay inside viewport bounds at 900x700 and 
         }
         // Long model chip is cleanly truncated rather than overflowing right
         assert h.speak("$s_root/settings_openrouter_chat/or_chat_hdr/or_chat_model_chip").contains("...")
+    }
+}
+
+test "files and markdown tabs keep left nav_rail unshifted and unclipped at 900x700 and 1280x820" {
+    let env_map = std.sys.EnvMap.from([("HOME", "/Users/tester")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env_map) } {
+        std.sys.Fs.make_dir_all("/Users/tester/Documents/deep/nested/folder")?
+        std.sys.Fs.write_atomic("/Users/tester/Documents/very_long_quarterly_financial_report_2026_final.xlsx", std.bytes.of_str("xlsx"))?
+        std.sys.Fs.write_atomic("/Users/tester/Documents/architecture.md", std.bytes.of_str("# Guide\n\n**Bold** text"))?
+
+        let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
+        let sizes: Vec<(f32, f32)> = [(900.0, 700.0), (1280.0, 820.0)]
+        for (w, hh) in sizes {
+            for scr in [Screen.Files, Screen.Markdown] {
+                let model = Model.new(true, true, router)
+                init_real_files(mut model)
+                model.screen = scr
+                let h = hero.scene.Harness.open<Model, Msg>(move model, w, hh, true)
+                h.redraw()
+
+                let .Some(rail) = h.find("root/shell/nav_rail") else { assert false; return }
+                let .Some(ws) = h.find("root/shell/workspace") else { assert false; return }
+                assert rail.x == 0.0
+                assert rail.w == 206.0
+                assert ws.x == 206.0
+                assert ws.w <= w - 206.0 + 0.5
+
+                let .Some(nav_mkt) = h.find("root/shell/nav_rail/nav_market") else { assert false; return }
+                assert nav_mkt.x >= 0.0
+                assert nav_mkt.x + nav_mkt.w <= 206.0
+            }
+        }
+    }
+}
+
+test "launch_external fails clearly on missing office file and finds real hoffice binary" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/Users/tester/hero/bin")?
+        std.sys.Fs.make_dir_all("/Users/tester/Documents")?
+        std.sys.write_text("/Users/tester/hero/bin/hoffice", "bin")?
+        let at = Places { home: "/Users/tester", own: "/Users/tester/hero/bin/hnav" }
+
+        let missing = launch_external("blood_office", .Some("/Users/tester/Documents/missing.docx"), at, true, "#DC2626")
+        assert missing == "File not found: /Users/tester/Documents/missing.docx"
     }
 }

@@ -77,6 +77,7 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
     let width = rail_width(s.compact_rail, v.width())
     let narrow = width < 100.0
 
+    let rail_clip_st = v.style(ui.Style { clip_children: true })
     hero.surface(
         mut v,
         "nav_rail",
@@ -87,6 +88,7 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
             h: .Fill
             gap: 6.0
             pad: ui.Insets { top: 14.0 + s.control_height, left: 12.0, right: 12.0, bottom: 14.0 }
+            style: rail_clip_st
         },
     ) { mut v =>
         v.row("brand", ui.Box { gap: 10.0, align: .Center }) { mut v =>
@@ -231,12 +233,14 @@ priv fn draw_stage(s: Model, mut v: ui.View<Msg>) {
             }
         }
         .Files => {
-            v.col("stage_files", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v =>
+            let files_clip_st = v.style(ui.Style { clip_children: true })
+            v.scroll("stage_files", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), style: files_clip_st }) { mut v =>
                 widgets.file_manager(mut v, "files_mgr", s.file_manager, s.theme) { move ev => .FileManagerEvent { event: move ev } }
             }
         }
         .Markdown => {
-            v.col("stage_markdown", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v =>
+            let md_clip_st = v.style(ui.Style { clip_children: true })
+            v.scroll("stage_markdown", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), style: md_clip_st }) { mut v =>
                 widgets.markdown_editor(mut v, "md_studio", s.markdown_editor, s.theme) { move ev => .MarkdownEditorEvent { event: move ev } }
             }
         }
@@ -334,7 +338,8 @@ impl ui.App<Msg> for Model {
             } else {
                 v.row("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     draw_sidebar(s, mut v)
-                    v.col("workspace", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    let ws_clip_st = v.style(ui.Style { clip_children: true })
+                    v.col("workspace", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, style: ws_clip_st }) { mut v =>
                         draw_topbar(s, mut v)
                         hero.separator(mut v, "top_sep", .Horizontal, s.theme)
                         draw_stage(s, mut v)
@@ -459,18 +464,23 @@ impl ui.App<Msg> for Model {
             }
             .FileManagerEvent { event } => {
                 let effects = s.file_manager.apply(event.clone())
-                for eff in effects {
+                for eff in move effects {
                     match eff {
                         .OpenInOffice { path } => {
                             s.last_launch = "blood_office $path"
-                            push_toast(mut s, "Blood Office", "Opening in Blood Office: $path", .Accent)
-                            push_notification(mut s, "[Files] Opening in Blood Office: $path")
+                            s.launches.push(Launch { app: "blood_office", file: .Some(path.clone()) })
+                            s.file_manager.status_note = "Launching Blood Office: $path"
+                            push_notification(mut s, "[Files] Launching Blood Office: $path")
                         }
                         .OpenInMarkdown { path } => {
-                            s.markdown_editor = widgets.MarkdownEditorState.new(path, "# $path\n\nOpened from Blood Navigator Files.\n")
-                            s.screen = .Markdown
-                            push_toast(mut s, "Markdown Studio", "Editing $path", .Success)
-                            push_notification(mut s, "[Files] Opened in Markdown Studio: $path")
+                            if s.file_manager.real_fs {
+                                s.pending_file_ops.push(.OpenInMarkdown { path: path.clone() })
+                            } else {
+                                s.markdown_editor = widgets.MarkdownEditorState.new(path, "# $path\n\nOpened from Blood Navigator Files.\n")
+                                s.screen = .Markdown
+                                push_toast(mut s, "Markdown Studio", "Editing $path", .Success)
+                                push_notification(mut s, "[Files] Opened in Markdown Studio: $path")
+                            }
                         }
                         .OpenAsBook { path } => {
                             s.screen = .Books
@@ -478,10 +488,14 @@ impl ui.App<Msg> for Model {
                             push_notification(mut s, "[Files] Opening book: $path")
                         }
                         .OpenInHflow { path } => {
-                            s.screen = .Studio
-                            s.studio_tab = .Playground
-                            push_toast(mut s, "UI Studio", "Opened .hflow: $path", .Accent)
-                            push_notification(mut s, "[Files] Opened .hflow: $path")
+                            if s.file_manager.real_fs {
+                                s.pending_file_ops.push(.OpenInHflow { path: path.clone() })
+                            } else {
+                                s.screen = .Studio
+                                s.studio_tab = .Playground
+                                push_toast(mut s, "UI Studio", "Opened .hflow: $path", .Accent)
+                                push_notification(mut s, "[Files] Opened .hflow: $path")
+                            }
                         }
                         .OpenInHtml { path } => {
                             s.screen = .Studio
@@ -490,7 +504,26 @@ impl ui.App<Msg> for Model {
                             push_notification(mut s, "[Files] Opened HTML: $path")
                         }
                         .CopyPath { path } => {
+                            s.pending_file_ops.push(.CopyPath { path: path.clone() })
                             push_toast(mut s, "Path Copied", "Copied path: $path", .Default)
+                        }
+                        .LoadDir { path } => {
+                            s.pending_file_ops.push(.LoadDir { path: path.clone() })
+                        }
+                        .CreateDir { parent } => {
+                            s.pending_file_ops.push(.CreateDir { parent: parent.clone() })
+                        }
+                        .CreateMarkdown { parent } => {
+                            s.pending_file_ops.push(.CreateMarkdown { parent: parent.clone() })
+                        }
+                        .RenamePath { old_path, new_name } => {
+                            s.pending_file_ops.push(.RenamePath { old_path: old_path.clone(), new_name: new_name.clone() })
+                        }
+                        .DuplicatePath { path } => {
+                            s.pending_file_ops.push(.DuplicatePath { path: path.clone() })
+                        }
+                        .DeletePath { path } => {
+                            s.pending_file_ops.push(.DeletePath { path: path.clone() })
                         }
                         .Toast { message } => {
                             push_toast(mut s, "Files", message.clone(), .Accent)
@@ -816,8 +849,19 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
             { mut s, move news =>
                 let asked: Vec<Launch> = std.mem.take(mut s.launches)
                 let accent_hex = s.accent_color.to_hex()
-                for x in asked { push_toast(mut s, "Launcher", launch_external(x.app, x.file, at, s.dark, accent_hex), .Default) }
+                for x in asked {
+                    let res = launch_external(x.app, x.file, at, s.dark, accent_hex)
+                    let ok = res.starts_with("Launched ") || res.starts_with("Opened ")
+                    let tone: hero.core.Color = if ok { .Success } else { .Danger }
+                    push_toast(mut s, "Launcher", res.clone(), tone)
+                    push_notification(mut s, "[Launcher] $res")
+                    if x.app == "blood_office" {
+                        s.file_manager.status_note = res
+                    }
+                }
                 let changed = asked.len() > 0
+                let (fs_changed, fs_copy) = run_pending_file_ops(mut s)
+                if fs_changed { changed = true }
                 let wish_theme: Option<ui.tokens.Theme> = .None
                 if s.dark != last_dark {
                     last_dark = s.dark
@@ -853,7 +897,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                 let now = millis()
                 // A program that starts or stops shows by itself, while somebody looks.
                 if s.market.wanted || (s.screen == .Market && now - last > MARKET_FRESH) { s.market.wanted = false; last = now; let _ = asks.send(()) }
-                let copy: Option<str> = .None
+                let copy: Option<str> = fs_copy
                 for ask in std.mem.replace(mut s.docs.asks, []) {
                     match ask {
                         .Web(to) => show_in_browser(to),
@@ -933,6 +977,7 @@ pub fn main() -> u8 {
             let saved_theme = load_theme_settings(theme_env_path())
             let (dark, accent) = resolve_startup_theme(args.view_of(), saved_theme)
             let m = Model.new_with_accent(dark, accent, router)
+            init_real_files(mut m)
             if cli_app_rt is .Some(rt) { m.hflow_rt = rt.clone(); m.screen = .Happ }
             else if cli_book is .Some(p) { m.docs.on(.Open(p.clone())); m.screen = .Books }
             else if parse_page_cli_arg(args.view_of()) is .Some(page) {
@@ -985,6 +1030,7 @@ pub fn main() -> u8 {
             scenes,
         ) { o =>
             let m = Model.for_scene(o, router.clone())
+            init_real_files(mut m)
             if cli_app_rt is .Some(rt) {
                 m.hflow_rt = rt.clone()
                 m.screen = .Happ
