@@ -1,5 +1,16 @@
 namespace navigator
 
+priv fn status_pill_theme(t: hero.theme.Theme, is_success: bool) -> hero.theme.Theme {
+    if !is_success || t.is_dark() {
+        return t
+    }
+    // Strengthen light-mode .Success pill contrast so green text and tint read crisply.
+    hero.theme.Theme {
+        success: hero.core.mix_oklab(t.success, t.foreground, 0.34)
+        ..t
+    }
+}
+
 pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let palette = default_palette()
@@ -70,7 +81,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     mut v,
                     "or_status",
                     if s.openrouter_configured { "Configured (${s.openrouter_mask})" } else { "Not configured" },
-                    t,
+                    status_pill_theme(t, s.openrouter_configured),
                     hero.Chip { color: if s.openrouter_configured { .Success } else { .Warning }, size: .Sm },
                 )
             }
@@ -94,7 +105,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
             hero.input(
                 mut v,
                 "or_model_in",
-                "Default model (e.g. anthropic/claude-sonnet-4)",
+                "Default model (e.g. deepseek/deepseek-v4.1-flash)",
                 s.openrouter_model,
                 t,
                 hero.Input { width: .Fill, secondary: true },
@@ -138,7 +149,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                         mut v,
                         "or_test_chip",
                         if ok { "Connected" } else { "Connection error" },
-                        t,
+                        status_pill_theme(t, ok),
                         hero.Chip { color: if ok { .Success } else { .Danger }, size: .Sm },
                     )
                     hero.text(mut v, "or_note", s.openrouter_note, t, hero.Text { width: .Fill })
@@ -211,7 +222,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     hero.surface(mut v, "or_chat_reply_box", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(12.0), gap: 6.0 }) { mut v =>
                         v.row("or_chat_reply_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
                             hero.card_title(mut v, "Assistant reply", t)
-                            hero.chip(mut v, "or_chat_reply_model", reply_model, t, hero.Chip { color: .Success, size: .Sm })
+                            hero.chip(mut v, "or_chat_reply_model", reply_model, status_pill_theme(t, true), hero.Chip { color: .Success, size: .Sm })
                         }
                         hero.text(mut v, "or_chat_reply_txt", s.openrouter_chat_reply, t, hero.Text { width: .Fill })
                     }

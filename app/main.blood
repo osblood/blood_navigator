@@ -1,10 +1,81 @@
 namespace navigator
 
+priv fn draw_rail_item<Msg: std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    icon: hero.theme.IconName,
+    active: bool,
+    narrow: bool,
+    badge_text: str,
+    t: hero.theme.Theme,
+    move press: Msg,
+) {
+    let h = hero.control_height(.Md)
+    let radius = t.corner(.Lg)
+    let role_fg = if active { t.soft_foreground(.Accent) } else { t.default_foreground }
+    let rest_bg = hero.for_blend(if active { t.default } else { hero.core.RgbaColor { a: 0.0 } }, t.surface)
+    let hover_bg = hero.for_blend(t.hover(.Default), t.surface)
+    let down_bg = hero.for_blend(t.pressed(.Default), t.surface)
+    let owner = v.scope_id().child(key).child("action")
+    let btn_style = ui.Style {
+        font: ui.Font { size_pt: t.font_sm, face: ui.FACE_MEDIUM, explicit_face: true }
+        color: .Some(ui.Color.clear())
+        bg: .Some(hero.ink(rest_bg))
+        hover_bg: .Some(hero.ink(hover_bg))
+        pressed_bg: .Some(hero.ink(down_bg))
+        focus_for: owner
+        radius: radius
+        text_trim: .Cap
+    }
+    let outer_w: ui.Sizing = if narrow { .Fixed(h) } else { .Fill }
+    let pad_x: f32 = if narrow { 0.0 } else { 14.0 }
+    let justify: ui.Justify = if narrow { .Center } else { .Start }
+
+    v.stack(key, ui.Box { w: outer_w, h: .Fixed(h) }) { mut v =>
+        v.button_box("action", label, outer_w, .Fixed(h), v.style(btn_style), move press)
+        let a11y_desc = if badge_text.len() > 0 { "$badge_text unread" } else { "" }
+        v.describe(0u8, a11y_desc)
+        v.row("content", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: justify, gap: 10.0, pad: ui.Insets.xy(pad_x, 0.0) }) { mut v =>
+            v.decorative()
+            hero.hero_icon(mut v, "icon", icon, 16.0, role_fg, "")
+            if !narrow {
+                let text_st = ui.Style {
+                    color: .Some(hero.ink(role_fg))
+                    font: ui.Font { size_pt: t.font_sm, face: ui.FACE_MEDIUM, explicit_face: true }
+                    text_trim: .Cap
+                }
+                v.text("label", label, v.style(text_st))
+                if badge_text.len() > 0 {
+                    v.spacer("sp", .Fill, .Hug)
+                    let accent = t.role(.Accent)
+                    let badge_st = ui.Style { bg: .Some(hero.ink(accent.color)), corners: .Capsule }
+                    let badge_txt_st = ui.Style {
+                        color: .Some(hero.ink(accent.foreground))
+                        font: ui.Font { size_pt: 11.0, face: ui.FACE_MEDIUM, explicit_face: true }
+                        text_trim: .Cap
+                    }
+                    v.row("badge", ui.Box { w: .Hug, min_w: 20.0, h: .Fixed(20.0), align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(badge_st) }) { mut v =>
+                        v.text("count", badge_text, v.style(badge_txt_st))
+                    }
+                }
+            }
+        }
+        if narrow && badge_text.len() > 0 {
+            let accent = t.role(.Accent)
+            let dot_st = ui.Style { bg: .Some(hero.ink(accent.color)), corners: .Circle }
+            v.row("narrow_dot", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .End, pad: ui.Insets.all(5.0) }) { mut v =>
+                v.decorative()
+                v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(dot_st) })
+            }
+        }
+    }
+}
+
 priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let width = rail_width(s.compact_rail, v.width())
     let narrow = width < 100.0
-    let btn_spec = hero.Button { variant: .Ghost, full_width: true, radius: .Lg, icon_only: narrow }
 
     hero.surface(
         mut v,
@@ -57,45 +128,47 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
 
         for i in 0..9 {
             let active = s.screen == nav_screens[i]
-            let spec = hero.Button {
-                variant: if active { .Secondary } else { .Ghost }
-                icon: .Some(nav_icons[i])
-                ..btn_spec
-            }
-            hero.button(mut v, nav_keys[i], nav_labels[i], t, spec, .Navigate { screen: nav_screens[i] })
+            draw_rail_item(mut v, nav_keys[i], nav_labels[i], nav_icons[i], active, narrow, "", t, .Navigate { screen: nav_screens[i] })
         }
 
         v.spacer("rail_flex", .Fill, .Fill)
         hero.separator(mut v, "rail_sep", .Horizontal, t)
 
         let parent = v.scope_id()
-        hero.button(
+        draw_rail_item(
             mut v,
             "rail_palette",
             "Commands",
+            .Command,
+            false,
+            narrow,
+            "",
             t,
-            hero.Button { icon: .Some(.Command), ..btn_spec },
             .OpenOverlay { kind: .CommandPalette, owner: parent.child("rail_palette").child("action") },
         )
 
-        let notif_count = "${s.notifications.len()}"
-        hero.badge(mut v, "rail_notif_badge", notif_count, t, .Accent) { mut v =>
-            hero.button(
-                mut v,
-                "rail_notifs",
-                "Notifications",
-                t,
-                hero.Button { icon: .Some(.Bell), ..btn_spec },
-                .OpenOverlay { kind: .Notifications, owner: parent.child("rail_notif_badge").child("base").child("rail_notifs").child("action") },
-            )
-        }
+        let notif_count = if s.notifications.len() > 0 { "${s.notifications.len()}" } else { "" }
+        draw_rail_item(
+            mut v,
+            "rail_notifs",
+            "Notifications",
+            .Bell,
+            false,
+            narrow,
+            notif_count,
+            t,
+            .OpenOverlay { kind: .Notifications, owner: parent.child("rail_notifs").child("action") },
+        )
 
-        hero.button(
+        draw_rail_item(
             mut v,
             "rail_theme",
             if s.dark { "Light mode" } else { "Dark mode" },
+            .SunMoon,
+            false,
+            narrow,
+            "",
             t,
-            hero.Button { icon: .Some(.SunMoon), ..btn_spec },
             .ToggleTheme,
         )
     }

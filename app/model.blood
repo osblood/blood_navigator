@@ -676,7 +676,7 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         id_store: widgets.AppStoreState.sample()
         openrouter_key: ""
         openrouter_base_url: "https://openrouter.ai/api/v1"
-        openrouter_model: "anthropic/claude-sonnet-4"
+        openrouter_model: DEFAULT_OPENROUTER_MODEL.clone()
         openrouter_configured: false
         openrouter_mask: ""
         openrouter_note: ""

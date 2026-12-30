@@ -2,7 +2,7 @@
 namespace navigator
 
 pub const DEFAULT_OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
-pub const DEFAULT_OPENROUTER_MODEL: str = "anthropic/claude-sonnet-4"
+pub const DEFAULT_OPENROUTER_MODEL: str = "deepseek/deepseek-v4.1-flash"
 
 pub struct OpenRouterConfig {
     pub api_key: str
@@ -755,7 +755,7 @@ priv fn preview_test_connection(scenario: OpenRouterScenario, cfg: OpenRouterCon
         .Connected | .ReplyOk | .LongReply => {
             format_test_response(
                 200,
-                "{\"data\":[{\"id\":\"anthropic/claude-sonnet-4\"},{\"id\":\"openai/gpt-4o-mini\"}]}",
+                "{\"data\":[{\"id\":\"deepseek/deepseek-v4.1-flash\"},{\"id\":\"openai/gpt-4o-mini\"}]}",
                 "",
                 false,
                 key,
