@@ -463,9 +463,14 @@ test "openrouter hardening validates URLs, redacts before truncation, fails clos
 }
 
 test "openrouter env save rejects shell metacharacters and writes pure data" {
-    provide { std.sys.MemFs, std.sys.Process.Test } {
+    provide { std.sys.Host } {
         let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
-        let path = "/home/test/.config/hero-blood/openrouter.env"
+        let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+        let base = "$var_dir/tmp/test_blood_nav_openrouter"
+        if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? }
+        defer { try { if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $base: $kind") } }
+        std.sys.Fs.make_dir_all(base)?
+        let path = "$base/openrouter.env"
 
         // Reject unsafe key chars (newline, quote, $, backtick, control char)
         for bad_key in ["sk-or-bad\nEVIL=1", "sk-or-\"bad\"", "sk-or-$(whoami)", "sk-or-`id`", "sk-or-\u{7}"] {
@@ -493,7 +498,7 @@ test "openrouter env save rejects shell metacharacters and writes pure data" {
         assert !m_bad_url.openrouter_configured
         assert m_bad_url.openrouter_note.contains("pinned")
 
-        // Valid pure-data save succeeds and clears live key field
+        // Valid pure-data save succeeds on real FS with mode 0600 and clears live key field
         let m_ok = Model.new(true, true, router)
         m_ok.openrouter_key = "sk-or-v1-valid-123456"
         m_ok.openrouter_model = "anthropic/claude-sonnet-4"
@@ -505,6 +510,61 @@ test "openrouter env save rejects shell metacharacters and writes pure data" {
         assert written.contains("OPENROUTER_API_KEY=sk-or-v1-valid-123456\n")
         assert written.contains("OPENROUTER_BASE_URL=https://openrouter.ai/api/v1\n")
         assert written.contains("OPENROUTER_MODEL=anthropic/claude-sonnet-4\n")
+        let st = std.sys.Fs.lstat(path)?
+        assert (st.mode & 511u16) == 384u16
+    }
+}
+
+test "write_private_env_file fails closed on missing stat or non-0600 mode" {
+    let ts = std.time.Timestamp { ns: 0 }
+    assert verify_private_stat(.Err(std.sys.io(.NotFound, "/missing")), "/missing") is .Err(_)
+    assert verify_private_stat(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 0u16 }), "/p") is .Err(_)
+    assert verify_private_stat(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 420u16 }), "/p") is .Err(_)
+    assert verify_private_stat(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 416u16 }), "/p") is .Err(_)
+    assert verify_private_stat(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 388u16 }), "/p") is .Err(_)
+    assert verify_private_stat(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 448u16 }), "/p") is .Err(_)
+    assert verify_private_stat(.Ok(std.sys.Stat { kind: .Symlink, len: 1u64, modified: ts, inode: 1u64, mode: 384u16 }), "/p") is .Err(_)
+    assert verify_private_stat(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 384u16 }), "/p") is .Ok(())
+    assert verify_private_stat(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 33152u16 }), "/p") is .Ok(())
+
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/home/test/.config/hero-blood")?
+        // MemFs reports mode 0; fail-closed check must return Err rather than Ok.
+        assert write_private_env_file("/home/test/.config/hero-blood/openrouter.env", "OPENROUTER_API_KEY=test\n") is .Err(_)
+    }
+    provide { std.sys.Fs.Empty, std.sys.Process.Test } {
+        assert write_private_env_file("/nonexistent/openrouter.env", "OPENROUTER_API_KEY=test\n") is .Err(_)
+    }
+}
+
+test "launcher scrubs OpenRouter env vars from child env" {
+    let pairs = scrubbed_child_env_pairs([
+        ("HOME", "/home/tester"),
+        ("PATH", "/usr/bin:/bin"),
+        ("OPENROUTER_API_KEY", "sk-or-v1-secret-should-not-leak"),
+        ("OPENROUTER_MODEL", "openai/gpt-4o-mini"),
+        ("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+        ("KEEP_ME", "yes"),
+    ])
+    assert pairs.contains("HOME=/home/tester")
+    assert pairs.contains("PATH=/usr/bin:/bin")
+    assert pairs.contains("KEEP_ME=yes")
+    assert !pairs.contains("OPENROUTER_API_KEY=sk-or-v1-secret-should-not-leak")
+    assert !pairs.contains("OPENROUTER_MODEL=openai/gpt-4o-mini")
+    assert !pairs.contains("OPENROUTER_BASE_URL=https://openrouter.ai/api/v1")
+
+    provide { std.sys.Host } {
+        let cmd = std.sys.Command {
+            env: .Some(move pairs)
+            timeout_ns: 5_000_000_000
+            ..std.sys.command("env")
+        }
+        let out = std.sys.Process.run_status(cmd)?
+        assert out.stdout.contains("KEEP_ME=yes")
+        assert !out.stdout.contains("OPENROUTER_API_KEY")
+        assert !out.stdout.contains("sk-or-v1-secret-should-not-leak")
+        assert !out.stdout.contains("OPENROUTER_MODEL")
+        assert !out.stdout.contains("OPENROUTER_BASE_URL")
     }
 }
 

@@ -81,13 +81,24 @@ pub fn resolve_external_binary(app_name: str, home: str, own_exe: str) -> Option
     .None
 }
 
+pub fn scrubbed_child_env_pairs(vars: Vec<(str, str)>) -> Vec<str> {
+    let out: Vec<str> = []
+    for (k, v) in vars {
+        if k == "OPENROUTER_API_KEY" || k == "OPENROUTER_MODEL" || k == "OPENROUTER_BASE_URL" {
+            continue
+        }
+        out.push("$k=$v")
+    }
+    out
+}
+
 pub fn launch_external(
     app_name: str,
     file_arg: Option<str>,
     at: Places,
     dark: bool,
 ) -> str needs { std.sys.Fs, std.sys.Process } {
-    if app_name.starts_with("happ:") { return launch_happ(app_name[5..app_name.len()], at, dark, "") }
+    if app_name.starts_with("happ:") { return launch_happ(app_name[5..app_name.len()].clone(), at, dark, "") }
     let bin = match resolve_external_binary(app_name, at.home, at.own) {
         .Some(p) => p
         .None => return "External app '$app_name' binary not found."
@@ -102,12 +113,12 @@ pub fn launch_external(
         }
     }
 
-    spawn_window(app_name, cmd)
+    spawn_window(app_name, mut cmd, at.child_env)
 }
 
-/// The home folder and this program.
+/// The home folder, this program, and the scrubbed child environment.
 /// `hidden`: the name of this window when it is one for a test; what it starts is then out of sight too.
-pub struct Places { pub home: str, pub own: str, pub hidden: str = "" }
+pub struct Places { pub home: str, pub own: str, pub hidden: str = "", pub child_env: Option<Vec<str>> = .None }
 
 pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
     let home = user_home()
@@ -122,7 +133,8 @@ pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
         std.path.join(home, "hero/bin/hnav")
     }
     let hidden = if command_line.debug_of(args, "hnav") is .Some(d) { d.name } else { "" }
-    Places { home, own, hidden }
+    let child_env = Option.Some(scrubbed_child_env_pairs(std.sys.Env.vars()))
+    Places { home, own, hidden, child_env }
 }
 
 /// A happ gets a window of its own, from this same program. `from`: the service that carries it, and its name.
@@ -135,10 +147,13 @@ pub fn launch_happ(from: str, at: Places, dark: bool, page: str) -> str needs { 
     if page != "" { cmd.args.push("--page"); cmd.args.push(page.clone()) }
     if !dark { cmd.args.push("--light") }
     if at.hidden != "" { cmd.args.push("--debug"); cmd.args.push("${at.hidden}_$name") }
-    spawn_window(name, cmd)
+    spawn_window(name, mut cmd, at.child_env)
 }
 
-priv fn spawn_window(app_name: str, cmd: std.sys.Command) -> str needs { std.sys.Process } {
+priv fn spawn_window(app_name: str, mut cmd: std.sys.Command, child_env: Option<Vec<str>>) -> str needs { std.sys.Process } {
+    if child_env is .Some(env_pairs) {
+        cmd.env = .Some(env_pairs.clone())
+    }
     let opts = std.sys.SpawnOptions {
         stdin: .Null
         stdout: .Null

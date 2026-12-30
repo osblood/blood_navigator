@@ -436,6 +436,23 @@ pub fn load_openrouter_settings(mut m: Model) needs { std.sys.Env, std.sys.Fs } 
     }
 }
 
+pub fn verify_private_stat(st_res: std.Result<std.sys.Stat, std.sys.IoError>, path: str) -> std.Result<(), str> {
+    match st_res {
+        .Ok(st) => {
+            if st.kind is .Symlink {
+                return .Err("Refusing private file symlink $path.")
+            }
+            let perm = st.mode & 511u16
+            // Fail closed on missing/zero mode (e.g. unimplemented stat) or any group/other/non-0600 bits.
+            if st.mode == 0u16 || (perm & 63u16) != 0u16 || perm != 384u16 {
+                return .Err("Saved file permissions check failed for $path.")
+            }
+            .Ok(())
+        }
+        .Err(e) => .Err("Could not verify permissions for $path: ${e.kind}")
+    }
+}
+
 pub fn write_private_env_file(path: str, content: str) -> std.Result<(), str> needs { std.sys.Fs, std.sys.Process } {
     if (try std.sys.Fs.lstat(path)) is .Ok(st) {
         if st.kind is .Symlink {
@@ -454,19 +471,14 @@ pub fn write_private_env_file(path: str, content: str) -> std.Result<(), str> ne
     std.sys.AtomicFile.commit_with(move af, .None) catch {
         e => return .Err("Could not commit $path: ${e.kind}")
     }
-    if (try std.sys.Fs.lstat(path)) is .Ok(st) {
-        if st.mode != 0u16 && (st.mode & 511u16) != 384u16 {
-            let _chmod = std.sys.Process.run_status(std.sys.Command { args: ["600", path.clone()], ..std.sys.command("chmod") }) catch {
-                e => return .Err("Saved locally, chmod 600 failed: ${e.kind}")
-            }
-            if (try std.sys.Fs.lstat(path)) is .Ok(st2) {
-                if st2.mode != 0u16 && (st2.mode & 511u16) != 384u16 {
-                    return .Err("Saved file permissions check failed for $path.")
-                }
-            }
-        }
+    let first_check = verify_private_stat(try std.sys.Fs.lstat(path), path)
+    if first_check is .Ok(()) {
+        return .Ok(())
     }
-    .Ok(())
+    let _chmod = std.sys.Process.run_status(std.sys.Command { args: ["600", path.clone()], ..std.sys.command("chmod") }) catch {
+        e => return .Err("Saved locally, chmod 600 failed: ${e.kind}")
+    }
+    verify_private_stat(try std.sys.Fs.lstat(path), path)
 }
 
 priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_test_http: bool) needs { std.sys.Fs, std.sys.Process } {
