@@ -7,7 +7,7 @@ view "Blood Planner · Today" {
     action add_task {
         set open_count = open_count + 1
         toast "To-do created"
-        rpc "blood_planner.todo.create"
+        rpc "hero_planner.todo.create"
     }
 
     page {

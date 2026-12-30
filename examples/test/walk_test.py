@@ -27,7 +27,7 @@ WALK = {
     "router/mycelium": [("click", has("Dead")), ("click", has("Configure")), *shut("Mycelium configuration"), ("click", has("Host"))],
     "router/directory": [("type", "Name, repo or tag", "blood_plan"), ("no", "Select blood_code"), ("click", has("Select blood_planner")), ("see", "1 selected"), ("see", "Restart"),
                          ("click", has("Select blood_planner")), ("no", "1 selected"), ("click", has("Actions for blood_planner")), ("see", "Copy name"), ("key", "Escape"), ("no", "Copy name")],
-    "router/mcp": [("click", has("Next page")), ("see", "Page 2"), ("type", "Find a service or domain", "planner"), ("see", "blood_planner"), ("no", "hero_reflex"), ("click", has("blood_planner")), ("see", "One domain only")],
+    "router/mcp": [("click", has("Next page")), ("see", "Page 2"), ("type", "Find a service or domain", "planner"), ("see", "hero_planner"), ("no", "hero_reflex"), ("click", has("hero_planner")), ("see", "One domain only")],
     "router/sleep": [("click", part("Never sleep")), ("see", "Kept awake by the router"), ("click", part("History")), ("see", "newest first"), ("click", part("Services that")), ("type", "Filter by service", "browser"), ("see", "hero_browser")],
     "router/access": [("click", has("Add admin")), *shut("Add an admin"), ("click", has("New invite")), *shut("New admin invite"), ("click", has("Edit profile")), *shut("Edit this router")],
     "router/signing": [("click", has("New master")), ("key", "Escape"), ("click", has("Sign & verify")), ("see", "Sign payload"), ("click", has("Encrypt & decrypt")), ("see", "Ciphertext"), ("click", has("Audit log")), ("see", "Hash-chained")],

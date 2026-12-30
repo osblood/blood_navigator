@@ -37,7 +37,7 @@ def ask(service, domain, method, params={}):
 
 # The program that carries each happ, and where its source is: beside this repo.
 HAPPS = {
-    "planner": ("blood_planner", "blood_planner/services/hero_planner"),
+    "planner": ("hero_planner", "blood_planner/services/hero_planner"),
     "proc": ("hero_proc", "hero_proc/services/hero_proc"),
     "terminal": ("hero_proc", "hero_proc/services/hero_proc"),
     "router": ("hero_router", "hero_router/services/hero_router"),
@@ -98,7 +98,7 @@ def addresses():
     first = lambda xs: (xs[0].get("sid") if isinstance(xs[0], dict) else xs[0]) if xs else ""
     return {
         "proc/service": "name=hero_router", "proc/service_edit": "name=hero_router", "proc/job": f"sid={first(jobs)}", "proc/run": f"sid={first(runs)}",
-        **{f"router/{p}": "name=blood_planner" for p in ("service", "service_connect", "service_diagnostics", "service_docs", "service_logs", "service_performance", "service_playground")},
+        **{f"router/{p}": "name=hero_planner" for p in ("service", "service_connect", "service_diagnostics", "service_docs", "service_logs", "service_performance", "service_playground")},
     }
 
 

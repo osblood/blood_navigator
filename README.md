@@ -69,7 +69,7 @@ The bar on top of each window says which Hero it is. The page *Heroes* does the 
 A happ is a folder of `.hview` screens. `hnav` opens one in a window of its own, without a browser:
 
 ```bash
-hnav --app blood_planner/planner                  # out of the program that runs
+hnav --app hero_planner/planner                   # out of the program that runs
 hnav --app hero_proc/proc --page jobs --light
 hnav --app ~/hero/code/hero_proc/services/hero_proc/happs2/proc    # a folder, while you write it
 ```

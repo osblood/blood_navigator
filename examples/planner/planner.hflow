@@ -12,18 +12,18 @@ view "Blood Planner · Pure hflow" {
     action add_todo {
         set open_todos = open_todos + 1
         toast "Added to-do in blood_planner"
-        rpc "blood_planner.todo.create"
+        rpc "hero_planner.todo.create"
     }
 
     action complete_milestone {
         set completed_milestones = completed_milestones + 1
         toast "Milestone completed and synced"
-        rpc "blood_planner.milestone.complete"
+        rpc "hero_planner.milestone.complete"
     }
 
     action sync_planner {
         toast "Synced projects, milestones, SWOT, and budgets from blood_planner"
-        rpc "blood_planner.project.list"
+        rpc "hero_planner.project.list"
     }
 
     action go_today {

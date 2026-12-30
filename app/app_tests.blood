@@ -411,7 +411,7 @@ test "desktop native blood app launcher buttons record launch requests" {
 
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_planner")
     h.redraw()
-    assert h.model.tab_open_queue.len() == 2 && h.model.tab_open_queue[1].service == "blood_planner"
+    assert h.model.tab_open_queue.len() == 2 && h.model.tab_open_queue[1].service == "hero_planner"
 
     // When open_apps_in_tabs is false, external launches are queued directly
     h.model.open_apps_in_tabs = false
@@ -2134,8 +2134,8 @@ test "in-window Business and Planner tabs preserve continuous right-side Ask AI 
         happ.Text { path: "views/main.hview", text: "view main \"Planner\"\nColumn gap=8\n    Text \"Planner Tasks\"\n" }
     ])
     let plan_req = TabOpenReq {
-        key: "happ:blood_planner/planner"
-        service: "blood_planner"
+        key: "happ:hero_planner/planner"
+        service: "hero_planner"
         happ_name: "planner"
         title: "Blood Planner"
         icon: .Sparkles
@@ -2181,7 +2181,7 @@ test "in-window Business and Planner tabs preserve continuous right-side Ask AI 
     assert h.model.screen == .AppTab && h.model.active_tab_id == .Some(1u64)
     assert h.click("root/shell_outer/app_tab_bar/app_tab_2/popout")
     h.redraw()
-    assert h.model.launches.len() == 1 && h.model.launches[0].app == "happ:blood_planner/planner"
+    assert h.model.launches.len() == 1 && h.model.launches[0].app == "happ:hero_planner/planner"
     assert h.model.app_tabs.len() == 1
     assert h.click("root/shell_outer/app_tab_bar/app_tab_1/close")
     h.redraw()

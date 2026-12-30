@@ -4,7 +4,7 @@ view "Blood Planner · Board" {
 
     action refresh_board {
         toast "Board refreshed from blood_planner"
-        rpc "blood_planner.board.get"
+        rpc "hero_planner.board.get"
     }
 
     page {
