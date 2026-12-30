@@ -1920,7 +1920,7 @@ test "stt_engine parses, persists across auto/local/openrouter, and preserves op
         // Save STT_ENGINE=local before OpenRouter key is configured
         let m = Model.new(true, true, router)
         m.stt_engine = .Local
-        save_stt_engine_only(mut m, path, false)
+        save_voice_engines_only(mut m, path, false)
         let cfg1 = read_openrouter_config(path, empty_fb.clone())
         assert cfg1.stt_engine == .Local
         assert cfg1.api_key == ""
@@ -1934,7 +1934,7 @@ test "stt_engine parses, persists across auto/local/openrouter, and preserves op
 
         // Switch STT_ENGINE=openrouter and verify key is preserved
         m.stt_engine = .OpenRouter
-        save_stt_engine_only(mut m, path, false)
+        save_voice_engines_only(mut m, path, false)
         let cfg3 = read_openrouter_config(path, empty_fb.clone())
         assert cfg3.api_key == "sk-or-v1-stt-persist-1234"
         assert cfg3.stt_engine == .OpenRouter
@@ -1951,11 +1951,11 @@ test "settings stt engine dropdown switches modes and updates ask ai voice badge
     let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 900.0, true)
     h.redraw()
 
-    let or_card = "root/shell/workspace/stage_scroll/settings_root/settings_openrouter"
-    let stt_select = "$or_card/or_stt_section/or_stt_row/or_stt_select"
+    let voice_card = "root/shell/workspace/stage_scroll/settings_root/settings_voice"
+    let stt_select = "$voice_card/or_stt_section/or_stt_row/or_stt_select"
     let trigger = "$stt_select/field/control/action"
     assert h.speak(trigger).contains("Auto")
-    assert h.speak("$or_card/or_stt_section/or_stt_row/or_stt_local_chip").contains("Ready")
+    assert h.speak("$voice_card/or_stt_section/or_stt_row/or_stt_local_chip").contains("Ready")
 
     // Switch to Local (row 1)
     assert click_scrolled(mut h, trigger, 1280.0, 900.0)
@@ -1965,7 +1965,7 @@ test "settings stt engine dropdown switches modes and updates ask ai voice badge
     let _ = h.settle(60)
     assert h.model.stt_engine == .Local
     assert h.model.stt_engine_save_pending
-    assert h.speak(trigger).contains("Local (blood_voice CPU)")
+    assert h.speak(trigger).contains("Local only")
 
     // Ask AI composer badge shows Local voice
     assert h.click("root/shell/nav_rail/nav_ask_ai")
@@ -2391,4 +2391,153 @@ test "ai_provider defaults to openrouter strict pin, switches to custom endpoint
         assert h.speak("$or_card/or_hdr/or_status").contains("Not configured")
         assert validate_base_url_for_provider(.OpenRouter, "http://localhost:11434/v1", false) is .Err(_)
     }
+}
+
+test "tts_engine persists in openrouter.env, resolves local vs cloud, and discovers packaged /opt/hero-blood/share/voice" {
+    provide { std.sys.Host } {
+        assert parse_tts_engine("") == .Auto
+        assert parse_tts_engine("auto") == .Auto
+        assert parse_tts_engine("local") == .Local
+        assert parse_tts_engine("htts") == .Local
+        assert parse_tts_engine("OPENROUTER") == .OpenRouter
+        assert tts_badge_label(.Local, false) == "Local TTS"
+        assert tts_badge_label(.OpenRouter, true) == "Cloud TTS"
+        assert tts_badge_label(.Auto, true) == "Local TTS"
+        assert tts_badge_label(.Auto, false) == "Cloud TTS"
+
+        let router = router_client.standalone_snapshot("/hero/test/sockets")
+        let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+        let base = "$var_dir/tmp/test_blood_nav_tts"
+        if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? }
+        defer { try { if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $base: $kind") } }
+        std.sys.Fs.make_dir_all("$base/home/hero/var/voice/phonon-31m-en")?
+        std.sys.Fs.make_dir_all("$base/pkg/bin")?
+        std.sys.Fs.make_dir_all("$base/pkg/share/voice/phonon-31m-en")?
+
+        let env_path = "$base/openrouter.env"
+        let empty_fb = OpenRouterConfig { api_key: "", base_url: DEFAULT_OPENROUTER_BASE_URL.clone(), model: DEFAULT_OPENROUTER_MODEL.clone() }
+        let m = Model.new(true, true, router)
+        m.stt_engine = .Local
+        m.tts_engine = .Local
+        save_voice_engines_only(mut m, env_path, false)
+        let cfg1 = read_openrouter_config(env_path, empty_fb.clone())
+        assert cfg1.stt_engine == .Local && cfg1.tts_engine == .Local
+
+        m.openrouter_key = "sk-or-v1-tts-persist-9999"
+        apply_openrouter_save_with(mut m, true, env_path, false)
+        let cfg2 = read_openrouter_config(env_path, empty_fb.clone())
+        assert cfg2.api_key == "sk-or-v1-tts-persist-9999" && cfg2.tts_engine == .Local
+
+        m.tts_engine = .OpenRouter
+        save_voice_engines_only(mut m, env_path, false)
+        let cfg3 = read_openrouter_config(env_path, empty_fb.clone())
+        assert cfg3.api_key == "sk-or-v1-tts-persist-9999" && cfg3.tts_engine == .OpenRouter && cfg3.stt_engine == .Local
+
+        // Sibling share/voice discovery works for packaged layouts when ~/hero/var/voice is empty
+        let own_exe = "$base/pkg/bin/hnav"
+        std.sys.Fs.write_atomic(own_exe, [1u8])?
+        std.sys.Fs.write_atomic("$base/pkg/bin/htts", std.bytes.of_str("#!/bin/sh\nout=\"\"\nwhile [ $$# -gt 0 ]; do\n  case \"$$1\" in -o) out=\"$$2\"; shift 2 ;; -m) shift 2 ;; *) shift ;; esac\ndone\nprintf 'RIFF\\x24\\x00\\x00\\x00WAVEfmt \\x10\\x00\\x00\\x00\\x01\\x00\\x01\\x00\\xc0\\x5d\\x00\\x00\\x80\\xbb\\x00\\x00\\x02\\x00\\x10\\x00data\\x00\\x00\\x00\\x00' > \"$$out\"\n"))?
+        let _ = std.sys.Process.run_status(std.sys.Command { args: ["+x", "$base/pkg/bin/htts"], ..std.sys.command("chmod") })?
+        std.sys.Fs.write_atomic("$base/pkg/share/voice/en-es-it-pt.tzf.gz", [1u8])?
+        std.sys.Fs.write_atomic("$base/pkg/share/voice/silero_vad.onnx.gz", [2u8])?
+        std.sys.Fs.write_atomic("$base/pkg/share/voice/phonon-31m-en/config.json", std.bytes.of_str("{}"))?
+        std.sys.Fs.write_atomic("$base/pkg/share/voice/phonon-31m-en/tokenizer.json", std.bytes.of_str("{}"))?
+        std.sys.Fs.write_atomic("$base/pkg/share/voice/phonon-31m-en/default-voice.safetensors", [3u8])?
+        std.sys.Fs.write_atomic("$base/pkg/share/voice/phonon-31m-en/model.q8.gguf", [4u8])?
+
+        let st_pkg = detect_local_voice_status_full("$base/home", own_exe, "", "", "")
+        assert st_pkg.models_ready && st_pkg.models_dir == "$base/pkg/share/voice"
+        assert st_pkg.tts_ready() && st_pkg.tts_bin_path == "$base/pkg/bin/htts"
+        assert st_pkg.tts_models_dir == "$base/pkg/share/voice/phonon-31m-en"
+
+        // Synthesize WAV using discovered local htts + weights with zero OpenRouter key
+        let wav_out = "$base/out.wav"
+        let synth_res = synthesize_wav_file_with_local_tts(st_pkg, "Hello offline", wav_out)
+        assert synth_res is .Ok(spoken) && spoken == "Hello offline"
+        assert (std.sys.Fs.exists(wav_out) ?? false)
+
+        // Missing weights under .Local fails clearly without touching OpenRouter
+        let missing_st = LocalVoiceStatus { bin_path: "", models_dir: "$base/empty", models_ready: false, tts_bin_path: "", tts_models_dir: "$base/empty/phonon-31m-en", tts_models_ready: false }
+        let local_only_cfg = OpenRouterConfig { api_key: "", base_url: DEFAULT_OPENROUTER_BASE_URL.clone(), model: DEFAULT_OPENROUTER_MODEL.clone(), tts_engine: .Local }
+        let fail_tts = synthesize_and_play_with_engine(local_only_cfg, "Hello", "$base/cache", "t1", missing_st, false)
+        assert !fail_tts.ok && fail_tts.used_engine == .Local && fail_tts.error.contains("Phonon 31M")
+    }
+
+    // Auto mode uses local offline TTS when available (even with zero API key), and falls back to OpenRouter when missing
+    let no_key_auto = OpenRouterConfig { api_key: "", base_url: DEFAULT_OPENROUTER_BASE_URL.clone(), model: DEFAULT_OPENROUTER_MODEL.clone(), tts_engine: .Auto }
+    provide { VoiceIo.Preview(.Ready) } {
+        let r = VoiceIo.synthesize_and_play(no_key_auto, "Hello local")
+        assert r.ok && r.used_engine == .Local && r.transcript == "Hello local"
+    }
+    let key_auto = OpenRouterConfig { api_key: "sk-or-v1-auto-fb", base_url: DEFAULT_OPENROUTER_BASE_URL.clone(), model: DEFAULT_OPENROUTER_MODEL.clone(), tts_engine: .Auto }
+    provide { VoiceIo.Preview(.LocalMissingFallback) } {
+        let r = VoiceIo.synthesize_and_play(key_auto, "Hello cloud")
+        assert r.ok && r.used_engine == .OpenRouter && r.transcript == "Hello cloud"
+    }
+}
+
+test "settings voice card renders STT + TTS controls, 1-click download on Lite, and icon-only buttons use describe labels" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let model = Model.new(true, true, router)
+    model.screen = .Settings
+    model.local_stt_available = false
+    model.local_stt_note = "Local STT: Models missing"
+    model.local_tts_available = false
+    model.local_tts_note = "Phonon 31M: Models missing"
+
+    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 900.0, true)
+    h.redraw()
+
+    let voice_card = "root/shell/workspace/stage_scroll/settings_root/settings_voice"
+    let tts_select = "$voice_card/or_tts_section/or_tts_row/or_tts_select"
+    let tts_trigger = "$tts_select/field/control/action"
+    assert h.speak(tts_trigger).contains("Auto")
+    assert h.speak("$voice_card/or_tts_section/or_tts_row/or_tts_local_chip").contains("Models missing")
+    assert h.find("$voice_card/voice_dl_row/voice_download_btn/action").is_some()
+    assert h.speak("$voice_card/voice_dl_row/voice_download_btn/action").contains("Download Offline Voice")
+
+    // Switch Read aloud to Local only (row 1)
+    assert click_scrolled(mut h, tts_trigger, 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert h.model.tts_engine_picker.overlay.open
+    assert click_scrolled(mut h, "$tts_select/place/panel/menu/rows/#1/line", 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert h.model.tts_engine == .Local
+    assert h.model.stt_engine_save_pending
+    assert h.speak(tts_trigger).contains("Local only")
+
+    // Clicking Download Offline Voice queues download and enters busy state
+    assert click_scrolled(mut h, "$voice_card/voice_dl_row/voice_download_btn/action", 1280.0, 900.0)
+    h.redraw()
+    assert h.model.voice_dl_busy && h.model.voice_dl_pending
+
+    // Once models are installed, Download button disappears and status shows ready
+    h.model.voice_dl_busy = false
+    h.model.local_stt_available = true
+    h.model.local_stt_note = "Local STT: Ready"
+    h.model.local_tts_available = true
+    h.model.local_tts_note = "Phonon 31M: Ready"
+    h.redraw()
+    assert h.find("$voice_card/voice_dl_row/voice_download_btn/action").is_none()
+    assert h.speak("$voice_card/voice_hdr/voice_status").contains("Offline STT + TTS Ready")
+
+    // Welcome scene remains 100% free of voice questions
+    let wm = Model.for_scene(hero.capture.Options { scene: "welcome", dark: true }, router.clone())
+    let hw = hero.scene.Harness.open<Model, Msg>(move wm, 1280.0, 820.0, true)
+    hw.redraw()
+    assert hw.find("root/welcome_modal/place/panel/voice_download_btn").is_none()
+    assert !hw.speak("root/welcome_modal/place/panel").contains("Phonon")
+
+    // Both an app tab AND Ask AI drawer open: icon-only buttons expose accessible labels via describe
+    let hm = Model.for_scene(hero.capture.Options { scene: "happ_drawer", dark: true }, router)
+    let hh = hero.scene.Harness.open<Model, Msg>(move hm, 1280.0, 820.0, true)
+    hh.redraw()
+    let tab_bar = "root/shell_outer/app_tab_bar/app_tab_1"
+    assert hh.speak("$tab_bar/popout/action").contains("Pop out Blood Business")
+    assert hh.speak("$tab_bar/close/action").contains("Close Blood Business")
+    let drawer = "root/shell_outer/shell/ask_ai_drawer_wrap/ai_drawer_surface/ask_ai_drawer"
+    assert hh.speak("$drawer/ai_hdr_card/ai_hdr_top/ai_pills/ai_clear_btn/action").contains("Clear")
+    assert hh.speak("$drawer/ai_hdr_card/ai_hdr_top/ai_pills/ai_drawer_close/action").contains("Close Ask AI drawer")
+    assert hh.speak("$drawer/ai_composer/ai_input_row/ai_stt_btn/action").contains("Voice input")
+    assert hh.speak("$drawer/ai_composer/ai_input_row/ai_send_btn/action").contains("Send")
 }

@@ -30,8 +30,8 @@ pub fn parse_stt_engine(raw: str) -> SttEngine {
 
 pub fn stt_engine_label(e: SttEngine) -> str {
     match e {
-        .Auto => "Auto (Local blood_voice -> Cloud)"
-        .Local => "Local (blood_voice CPU)"
+        .Auto => "Auto (Local first)"
+        .Local => "Local only"
         .OpenRouter => "Cloud (OpenRouter)"
     }
 }
@@ -64,14 +64,14 @@ pub fn stt_engine_presets() -> Vec<SttEnginePreset> {
         SttEnginePreset {
             engine: .Auto
             key: "auto"
-            label: "Auto (Local blood_voice -> Cloud)"
+            label: "Auto (Local first)"
             detail: "Uses offline CPU blood_voice (hvoice) when installed, else Cloud voice"
         }
         SttEnginePreset {
             engine: .Local
             key: "local"
-            label: "Local (blood_voice CPU)"
-            detail: "100% offline CPU voice transcription via hvoice (requires ~/hero/var/voice models)"
+            label: "Local only"
+            detail: "100% offline CPU voice transcription via hvoice (requires local models)"
         }
         SttEnginePreset {
             engine: .OpenRouter
@@ -96,6 +96,97 @@ pub fn build_stt_engine_picker(engine: SttEngine) -> hero.PickerState {
     move st
 }
 
+@derive(Copy, Eq)
+pub enum TtsEngine {
+    Auto
+    Local
+    OpenRouter
+}
+
+pub fn TtsEngine.as_str(e: TtsEngine) -> str {
+    match e {
+        .Auto => "auto"
+        .Local => "local"
+        .OpenRouter => "openrouter"
+    }
+}
+
+pub fn parse_tts_engine(raw: str) -> TtsEngine {
+    match std.text.trim(raw).lower() {
+        "local" | "blood_voice" | "htts" | "phonon" => .Local
+        "openrouter" | "cloud" => .OpenRouter
+        _ => .Auto
+    }
+}
+
+pub fn tts_engine_label(e: TtsEngine) -> str {
+    match e {
+        .Auto => "Auto (Local first)"
+        .Local => "Local only"
+        .OpenRouter => "Cloud (OpenRouter)"
+    }
+}
+
+pub fn effective_tts_is_local(engine: TtsEngine, local_available: bool) -> bool {
+    match engine {
+        .Local => true
+        .OpenRouter => false
+        .Auto => local_available
+    }
+}
+
+pub fn tts_badge_label(engine: TtsEngine, local_available: bool) -> str {
+    if effective_tts_is_local(engine, local_available) {
+        "Local TTS"
+    } else {
+        "Cloud TTS"
+    }
+}
+
+pub struct TtsEnginePreset {
+    pub engine: TtsEngine
+    pub key: str
+    pub label: str
+    pub detail: str
+}
+
+pub fn tts_engine_presets() -> Vec<TtsEnginePreset> {
+    [
+        TtsEnginePreset {
+            engine: .Auto
+            key: "auto"
+            label: "Auto (Local first)"
+            detail: "Uses offline CPU Phonon 31M (htts) when installed, else OpenRouter TTS"
+        }
+        TtsEnginePreset {
+            engine: .Local
+            key: "local"
+            label: "Local only"
+            detail: "100% offline CPU read aloud via Phonon 31M (requires local weights)"
+        }
+        TtsEnginePreset {
+            engine: .OpenRouter
+            key: "openrouter"
+            label: "Cloud (OpenRouter)"
+            detail: "Cloud read aloud via OpenRouter ($DEFAULT_OPENROUTER_TTS_MODEL)"
+        }
+    ]
+}
+
+pub fn sync_tts_engine_picker(mut picker: hero.PickerState, engine: TtsEngine) {
+    picker.data.selected = hero.core.SelectedKeys.from_keys([engine.as_str()], .Single)
+}
+
+pub fn build_tts_engine_picker(engine: TtsEngine) -> hero.PickerState {
+    let items: Vec<hero.Item> = []
+    for p in tts_engine_presets() {
+        items.push(hero.Item { key: p.key.clone(), label: p.label.clone(), detail: p.detail.clone() })
+    }
+    let st = hero.PickerState.new(move items)
+    sync_tts_engine_picker(mut st, engine)
+    move st
+}
+
 pub struct VoiceSttResult {
     pub ok: bool
     pub transcript: str
@@ -107,6 +198,7 @@ pub struct VoiceTtsResult {
     pub ok: bool
     pub transcript: str
     pub error: str
+    pub used_engine: TtsEngine = .OpenRouter
 }
 
 @derive(Copy, Eq)
@@ -118,9 +210,18 @@ pub enum VoiceScenario {
     AudioError
 }
 
+pub struct VoiceDownloadResult {
+    pub ok: bool
+    pub models_dir: str
+    pub downloaded_files: u64
+    pub error: str
+    pub status: LocalVoiceStatus = LocalVoiceStatus {}
+}
+
 pub shareable service VoiceIo {
     fn record_and_transcribe(cfg: OpenRouterConfig, duration_secs: u64) -> VoiceSttResult
     fn synthesize_and_play(cfg: OpenRouterConfig, text: str) -> VoiceTtsResult
+    fn download_offline_voice(home: str, own_exe: str, bin_override: str, tts_override: str, models_override: str) -> VoiceDownloadResult
 }
 
 priv fn push_u16_le(mut out: Vec<u8>, v: u16) {
@@ -555,6 +656,10 @@ priv fn regular_file_exists(path: str) -> bool needs { std.sys.Fs } {
     }
 }
 
+pub const OPT_HERO_VOICE_DIR: str = "/opt/hero-blood/share/voice"
+pub const OFFLINE_STT_BASE_URL: str = "https://raw.githubusercontent.com/dkaraush/tinyasr/main/models"
+pub const OFFLINE_TTS_BASE_URL: str = "https://huggingface.co/gradium/phonon-31m-en/resolve/main"
+
 pub fn blood_voice_models_dir_with(home: str, models_override: str) -> str {
     let trimmed_ov = std.text.trim(models_override)
     if trimmed_ov.len() > 0 {
@@ -569,6 +674,36 @@ pub fn blood_voice_models_dir(home: str) -> str needs { std.sys.Env } {
     blood_voice_models_dir_with(home, std.sys.Env.var("HERO_VOICE_MODELS_DIR") ?? "")
 }
 
+priv fn voice_candidate_dirs(home: str, own_exe: str) -> Vec<str> {
+    let dirs: Vec<str> = []
+    let clean = std.text.trim(home)
+    let base = if clean.len() > 0 { clean } else { "." }
+    dirs.push(std.path.join(base, "hero/var/voice"))
+    let clean_own = std.text.trim(own_exe)
+    if clean_own.len() > 0 {
+        if (try std.path.parent(clean_own)) is .Ok(bin_dir) {
+            let clean_bin = std.text.trim(bin_dir)
+            if clean_bin.len() > 0 {
+                let s1 = std.path.join(clean_bin, "share/voice")
+                if !dirs.contains(s1) { dirs.push(s1) }
+                if (try std.path.parent(clean_bin)) is .Ok(root_dir) {
+                    let clean_root = std.text.trim(root_dir)
+                    if clean_root.len() > 0 {
+                        let s2 = std.path.join(clean_root, "share/voice")
+                        if !dirs.contains(s2) { dirs.push(s2) }
+                        let s3 = std.path.join(clean_root, "Resources/voice")
+                        if !dirs.contains(s3) { dirs.push(s3) }
+                    }
+                }
+            }
+        }
+    }
+    if !dirs.contains(OPT_HERO_VOICE_DIR) {
+        dirs.push(OPT_HERO_VOICE_DIR.clone())
+    }
+    dirs
+}
+
 pub fn blood_voice_models_ready(models_dir: str) -> bool needs { std.sys.Fs } {
     regular_nonempty_file(std.path.join(models_dir, "en-es-it-pt.tzf.gz"))
         && regular_nonempty_file(std.path.join(models_dir, "silero_vad.onnx.gz"))
@@ -576,6 +711,51 @@ pub fn blood_voice_models_ready(models_dir: str) -> bool needs { std.sys.Fs } {
 
 pub fn blood_voice_has_paragraphs(models_dir: str) -> bool needs { std.sys.Fs } {
     regular_nonempty_file(std.path.join(models_dir, "tinypar.tpar.gz"))
+}
+
+pub fn blood_tts_dir_for_base(base_dir: str) -> str needs { std.sys.Fs } {
+    let sub = std.path.join(base_dir, "phonon-31m-en")
+    if regular_nonempty_file(std.path.join(sub, "model.q8.gguf")) {
+        return sub
+    }
+    if regular_nonempty_file(std.path.join(base_dir, "model.q8.gguf")) {
+        return base_dir.clone()
+    }
+    sub
+}
+
+pub fn blood_tts_models_ready(base_dir: str) -> bool needs { std.sys.Fs } {
+    let sub = blood_tts_dir_for_base(base_dir)
+    regular_nonempty_file(std.path.join(sub, "model.q8.gguf"))
+        && regular_nonempty_file(std.path.join(sub, "config.json"))
+        && regular_nonempty_file(std.path.join(sub, "tokenizer.json"))
+        && regular_nonempty_file(std.path.join(sub, "default-voice.safetensors"))
+}
+
+pub fn resolve_stt_models_dir_with(home: str, own_exe: str, models_override: str) -> str needs { std.sys.Fs } {
+    let ov = std.text.trim(models_override)
+    if ov.len() > 0 {
+        return ov
+    }
+    for dir in voice_candidate_dirs(home, own_exe) {
+        if blood_voice_models_ready(dir) {
+            return dir.clone()
+        }
+    }
+    blood_voice_models_dir_with(home, "")
+}
+
+pub fn resolve_tts_models_dir_with(home: str, own_exe: str, models_override: str) -> str needs { std.sys.Fs } {
+    let ov = std.text.trim(models_override)
+    if ov.len() > 0 {
+        return blood_tts_dir_for_base(ov)
+    }
+    for dir in voice_candidate_dirs(home, own_exe) {
+        if blood_tts_models_ready(dir) {
+            return blood_tts_dir_for_base(dir)
+        }
+    }
+    blood_tts_dir_for_base(blood_voice_models_dir_with(home, ""))
 }
 
 priv fn command_which(bin_name: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
@@ -650,43 +830,130 @@ pub fn resolve_blood_voice_bin(home: str, own_exe: str) -> Option<str> needs { s
     resolve_blood_voice_bin_with(home, own_exe, std.sys.Env.var("HERO_VOICE_BIN") ?? "")
 }
 
+pub fn resolve_blood_tts_bin_with(home: str, own_exe: str, tts_override: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let env_bin = std.text.trim(tts_override)
+    if env_bin.len() > 0 && regular_file_exists(env_bin) {
+        return .Some(env_bin)
+    }
+    let dirs: Vec<str> = []
+    let clean_own = std.text.trim(own_exe)
+    if clean_own.len() > 0 {
+        if (try std.path.parent(clean_own)) is .Ok(sib) {
+            let clean_sib = std.text.trim(sib)
+            if clean_sib.len() > 0 {
+                dirs.push(clean_sib)
+            }
+        }
+    }
+    if !dirs.contains(OPT_HERO_BIN) {
+        dirs.push(OPT_HERO_BIN.clone())
+    }
+    let clean_home = std.text.trim(home)
+    if clean_home.len() > 0 {
+        let user_bin = std.path.join(clean_home, "hero/bin")
+        if !dirs.contains(user_bin) {
+            dirs.push(user_bin)
+        }
+    }
+    for dir in dirs {
+        let p = std.path.join(dir, "htts")
+        if regular_file_exists(p) {
+            return .Some(p)
+        }
+    }
+    if clean_home.len() > 0 {
+        let target_bin = std.path.join(clean_home, "hero/code/blood_voice/target/htts")
+        if regular_file_exists(target_bin) {
+            return .Some(target_bin)
+        }
+    }
+    command_which("htts")
+}
+
+pub fn resolve_blood_tts_bin(home: str, own_exe: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    resolve_blood_tts_bin_with(home, own_exe, std.sys.Env.var("HERO_TTS_BIN") ?? "")
+}
+
 pub struct LocalVoiceStatus {
     pub bin_path: str = ""
     pub models_dir: str = ""
     pub models_ready: bool = false
     pub has_paragraphs: bool = false
+    pub tts_bin_path: str = ""
+    pub tts_models_dir: str = ""
+    pub tts_models_ready: bool = false
 }
 
 pub fn LocalVoiceStatus.ready(s: LocalVoiceStatus) -> bool {
     s.bin_path.len() > 0 && s.models_ready
 }
 
-pub fn LocalVoiceStatus.summary(s: LocalVoiceStatus) -> str {
-    if s.bin_path.len() == 0 {
-        return "Local hvoice: Not installed"
-    }
-    if !s.models_ready {
-        return "Local hvoice: Models missing"
-    }
-    "Local hvoice: Ready"
+pub fn LocalVoiceStatus.tts_ready(s: LocalVoiceStatus) -> bool {
+    (s.tts_bin_path.len() > 0 || s.bin_path.len() > 0) && s.tts_models_ready
 }
 
-pub fn detect_local_voice_status_with(home: str, own_exe: str, bin_override: str, models_override: str) -> LocalVoiceStatus needs { std.sys.Fs, std.sys.Process } {
+pub fn LocalVoiceStatus.all_models_ready(s: LocalVoiceStatus) -> bool {
+    s.models_ready && s.tts_models_ready
+}
+
+pub fn LocalVoiceStatus.summary(s: LocalVoiceStatus) -> str {
+    if s.bin_path.len() == 0 {
+        return "Local STT: Not installed"
+    }
+    if !s.models_ready {
+        return "Local STT: Models missing"
+    }
+    "Local STT: Ready"
+}
+
+pub fn LocalVoiceStatus.tts_summary(s: LocalVoiceStatus) -> str {
+    if s.tts_bin_path.len() == 0 && s.bin_path.len() == 0 {
+        return "Phonon 31M: Not installed"
+    }
+    if !s.tts_models_ready {
+        return "Phonon 31M: Models missing"
+    }
+    "Phonon 31M: Ready"
+}
+
+pub fn detect_local_voice_status_full(
+    home: str,
+    own_exe: str,
+    bin_override: str,
+    tts_override: str,
+    models_override: str,
+) -> LocalVoiceStatus needs { std.sys.Fs, std.sys.Process } {
     let bin = resolve_blood_voice_bin_with(home, own_exe, bin_override) ?? ""
-    let mdir = blood_voice_models_dir_with(home, models_override)
+    let tts_bin = resolve_blood_tts_bin_with(home, own_exe, tts_override) ?? ""
+    let mdir = resolve_stt_models_dir_with(home, own_exe, models_override)
+    let tdir = resolve_tts_models_dir_with(home, own_exe, models_override)
+    let ov = std.text.trim(models_override)
+    let tts_ready = if ov.len() > 0 {
+        blood_tts_models_ready(ov)
+    } else {
+        blood_tts_models_ready(tdir)
+    }
     LocalVoiceStatus {
         bin_path: bin
         models_dir: mdir.clone()
         models_ready: blood_voice_models_ready(mdir)
         has_paragraphs: blood_voice_has_paragraphs(mdir)
+        tts_bin_path: tts_bin
+        tts_models_dir: tdir
+        tts_models_ready: tts_ready
     }
 }
 
+pub fn detect_local_voice_status_with(home: str, own_exe: str, bin_override: str, models_override: str) -> LocalVoiceStatus needs { std.sys.Fs, std.sys.Process } {
+    detect_local_voice_status_full(home, own_exe, bin_override, "", models_override)
+}
+
 pub fn detect_local_voice_status(home: str, own_exe: str) -> LocalVoiceStatus needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
-    detect_local_voice_status_with(
+    detect_local_voice_status_full(
         home,
         own_exe,
         std.sys.Env.var("HERO_VOICE_BIN") ?? "",
+        std.sys.Env.var("HERO_TTS_BIN") ?? "",
         std.sys.Env.var("HERO_VOICE_MODELS_DIR") ?? "",
     )
 }
@@ -833,6 +1100,92 @@ pub fn transcribe_wav_file_with_blood_voice(
     }
 }
 
+pub fn synthesize_wav_file_with_local_tts(
+    status: LocalVoiceStatus,
+    text: str,
+    wav_path: str,
+) -> std.Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let clean_text = std.text.trim(text)
+    if clean_text.len() == 0 {
+        return .Err("No text to speak.")
+    }
+    if !status.tts_models_ready {
+        return .Err("Local Phonon 31M TTS weights not found in ${status.tts_models_dir}. Download offline voice in Settings or switch Read aloud to Auto/OpenRouter.")
+    }
+    let use_htts = std.text.trim(status.tts_bin_path).len() > 0
+    let bin = if use_htts { status.tts_bin_path.clone() } else { status.bin_path.clone() }
+    if std.text.trim(bin).len() == 0 {
+        return .Err("Local Phonon 31M TTS binary (htts/hvoice) not found.")
+    }
+    // Avoid htts treating a leading '-' in spoken text as an option flag.
+    let safe_text = if clean_text.starts_with("-") { " $clean_text" } else { clean_text.clone() }
+    let args: Vec<str> = []
+    if !use_htts {
+        args.push("speak")
+    }
+    if std.text.trim(status.tts_models_dir).len() > 0 {
+        args.push("-m")
+        args.push(status.tts_models_dir.clone())
+    }
+    args.push("-o")
+    args.push(wav_path.clone())
+    args.push(safe_text)
+    let cmd = std.sys.Command {
+        args: move args
+        timeout_ns: 90_000_000_000
+        ..std.sys.command(bin)
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        e => return .Err("Failed to run local TTS: ${e.kind}")
+    }
+    if out.timed_out {
+        return .Err("Local Phonon 31M TTS timed out after 90s.")
+    }
+    let exit_ok = match out.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !exit_ok {
+        let err_msg = std.text.trim(out.stderr)
+        if err_msg.len() == 0 { err_msg = std.text.trim(out.stdout) }
+        if err_msg.len() == 0 { err_msg = "Local Phonon 31M TTS exited with an error." }
+        return .Err(truncate_text(err_msg, 200))
+    }
+    if !regular_nonempty_file(wav_path) {
+        return .Err("Local Phonon 31M TTS produced an empty WAV file.")
+    }
+    .Ok(clean_text)
+}
+
+pub fn local_tts_speak_with(
+    status: LocalVoiceStatus,
+    text: str,
+    cache_dir: str,
+    tag: str,
+) -> VoiceTtsResult needs { std.sys.Fs, std.sys.Process } {
+    let wav_path = match prepare_private_audio_path(cache_dir, "tts", tag) {
+        .Ok(p) => p
+        .Err(why) => return VoiceTtsResult { ok: false, transcript: "", error: why, used_engine: .Local }
+    }
+    defer { let _ = remove_quiet(wav_path) }
+    let spoken = match synthesize_wav_file_with_local_tts(status, text, wav_path) {
+        .Ok(t) => t
+        .Err(why) => return VoiceTtsResult { ok: false, transcript: "", error: why, used_engine: .Local }
+    }
+    match play_wav_file(wav_path) {
+        .Ok(()) => VoiceTtsResult { ok: true, transcript: spoken, error: "", used_engine: .Local }
+        .Err(why) => VoiceTtsResult { ok: false, transcript: spoken, error: why, used_engine: .Local }
+    }
+}
+
+pub fn local_tts_speak(text: str) -> VoiceTtsResult needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let at = places()
+    let status = detect_local_voice_status(at.home, at.own)
+    let cache_dir = voice_cache_dir(at.home)
+    let tag = "${std.sys.Clock.now()}"
+    local_tts_speak_with(status, text, cache_dir, tag)
+}
+
 pub fn transcribe_wav_with_engine(
     cfg: OpenRouterConfig,
     wav_path: str,
@@ -916,29 +1269,89 @@ priv fn live_record_and_transcribe(
     transcribe_wav_with_engine(cfg, wav_path, wav_bytes.view_of(), status, allow_test_http)
 }
 
+priv fn live_openrouter_tts_and_play(
+    cfg: OpenRouterConfig,
+    text: str,
+    cache_dir: str,
+    tag: str,
+    allow_test_http: bool,
+) -> VoiceTtsResult needs { std.sys.Fs, std.sys.Process } {
+    let (wav_bytes, spoken_txt) = match synthesize_wav_bytes_with(cfg, text, allow_test_http) {
+        .Ok((w, tr)) => (move w, tr)
+        .Err(why) => return VoiceTtsResult { ok: false, transcript: "", error: why, used_engine: .OpenRouter }
+    }
+    let wav_path = match prepare_private_audio_path(cache_dir, "tts", tag) {
+        .Ok(p) => p
+        .Err(why) => return VoiceTtsResult { ok: false, transcript: spoken_txt, error: why, used_engine: .OpenRouter }
+    }
+    defer { let _ = remove_quiet(wav_path) }
+    if (write_private_bytes(wav_path, wav_bytes.view_of())) is .Err(why) {
+        return VoiceTtsResult { ok: false, transcript: spoken_txt, error: why, used_engine: .OpenRouter }
+    }
+    match play_wav_file(wav_path) {
+        .Ok(()) => VoiceTtsResult { ok: true, transcript: spoken_txt, error: "", used_engine: .OpenRouter }
+        .Err(why) => VoiceTtsResult { ok: false, transcript: spoken_txt, error: why, used_engine: .OpenRouter }
+    }
+}
+
+pub fn synthesize_and_play_with_engine(
+    cfg: OpenRouterConfig,
+    text: str,
+    cache_dir: str,
+    tag: str,
+    status: LocalVoiceStatus,
+    allow_test_http: bool,
+) -> VoiceTtsResult needs { std.sys.Fs, std.sys.Process } {
+    match cfg.tts_engine {
+        .OpenRouter => live_openrouter_tts_and_play(cfg, text, cache_dir, tag, allow_test_http)
+        .Local => {
+            if !status.tts_ready() {
+                return VoiceTtsResult {
+                    ok: false
+                    transcript: ""
+                    error: "Local Phonon 31M TTS unavailable in ${status.tts_models_dir}. Download offline voice in Settings or switch Read aloud to Auto/OpenRouter."
+                    used_engine: .Local
+                }
+            }
+            local_tts_speak_with(status, text, cache_dir, tag)
+        }
+        .Auto => {
+            if status.tts_ready() {
+                let local_res = local_tts_speak_with(status, text, cache_dir, tag)
+                if local_res.ok {
+                    return local_res
+                }
+                if std.text.trim(cfg.api_key).len() > 0 {
+                    return live_openrouter_tts_and_play(cfg, text, cache_dir, tag, allow_test_http)
+                }
+                return local_res
+            }
+            if std.text.trim(cfg.api_key).len() > 0 {
+                return live_openrouter_tts_and_play(cfg, text, cache_dir, tag, allow_test_http)
+            }
+            VoiceTtsResult {
+                ok: false
+                transcript: ""
+                error: "Local Phonon 31M TTS unavailable and no OpenRouter API key configured."
+                used_engine: .Auto
+            }
+        }
+    }
+}
+
 priv fn live_synthesize_and_play(
     cfg: OpenRouterConfig,
     text: str,
     cache_dir: str,
+    home: str,
+    own_exe: str,
+    bin_override: str,
+    models_override: str,
     allow_test_http: bool,
 ) -> VoiceTtsResult needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    let (wav_bytes, spoken_txt) = match synthesize_wav_bytes_with(cfg, text, allow_test_http) {
-        .Ok((w, tr)) => (move w, tr)
-        .Err(why) => return VoiceTtsResult { ok: false, transcript: "", error: why }
-    }
+    let status = detect_local_voice_status_full(home, own_exe, bin_override, "", models_override)
     let tag = "${std.sys.Clock.now()}"
-    let wav_path = match prepare_private_audio_path(cache_dir, "tts", tag) {
-        .Ok(p) => p
-        .Err(why) => return VoiceTtsResult { ok: false, transcript: spoken_txt, error: why }
-    }
-    defer { let _ = remove_quiet(wav_path) }
-    if (write_private_bytes(wav_path, wav_bytes.view_of())) is .Err(why) {
-        return VoiceTtsResult { ok: false, transcript: spoken_txt, error: why }
-    }
-    match play_wav_file(wav_path) {
-        .Ok(()) => VoiceTtsResult { ok: true, transcript: spoken_txt, error: "" }
-        .Err(why) => VoiceTtsResult { ok: false, transcript: spoken_txt, error: why }
-    }
+    synthesize_and_play_with_engine(cfg, text, cache_dir, tag, status, allow_test_http)
 }
 
 priv fn preview_record_and_transcribe(scenario: VoiceScenario, cfg: OpenRouterConfig) -> VoiceSttResult {
@@ -1012,23 +1425,131 @@ priv fn preview_record_and_transcribe(scenario: VoiceScenario, cfg: OpenRouterCo
 }
 
 priv fn preview_synthesize_and_play(scenario: VoiceScenario, cfg: OpenRouterConfig, text: str) -> VoiceTtsResult {
-    if std.text.trim(cfg.api_key).len() == 0 {
-        return VoiceTtsResult { ok: false, transcript: "", error: "No OpenRouter API key configured." }
-    }
     let clean = std.text.trim(text)
     if clean.len() == 0 {
-        return VoiceTtsResult { ok: false, transcript: "", error: "No text to speak." }
+        return VoiceTtsResult { ok: false, transcript: "", error: "No text to speak.", used_engine: cfg.tts_engine }
     }
+    let has_key = std.text.trim(cfg.api_key).len() > 0
     match scenario {
-        .Ready | .LocalReady | .LocalMissingFallback | .MicUnavailable => VoiceTtsResult {
+        .Ready => {
+            let use_local = cfg.tts_engine == .Local || (cfg.tts_engine == .Auto && !has_key)
+            if !use_local && !has_key {
+                return VoiceTtsResult { ok: false, transcript: "", error: "No OpenRouter API key configured.", used_engine: .OpenRouter }
+            }
+            VoiceTtsResult {
+                ok: true
+                transcript: clean
+                error: ""
+                used_engine: if cfg.tts_engine == .OpenRouter { .OpenRouter } else { .Local }
+            }
+        }
+        .LocalReady => VoiceTtsResult {
             ok: true
             transcript: clean
             error: ""
+            used_engine: .Local
+        }
+        .LocalMissingFallback => {
+            if cfg.tts_engine == .Local {
+                return VoiceTtsResult {
+                    ok: false
+                    transcript: ""
+                    error: "Local Phonon 31M TTS unavailable. Download offline voice in Settings or switch Read aloud to Auto/OpenRouter."
+                    used_engine: .Local
+                }
+            }
+            if !has_key {
+                return VoiceTtsResult {
+                    ok: false
+                    transcript: ""
+                    error: "Local Phonon 31M TTS unavailable and no OpenRouter API key configured."
+                    used_engine: cfg.tts_engine
+                }
+            }
+            VoiceTtsResult {
+                ok: true
+                transcript: clean
+                error: ""
+                used_engine: .OpenRouter
+            }
+        }
+        .MicUnavailable => {
+            if !has_key && cfg.tts_engine == .OpenRouter {
+                return VoiceTtsResult { ok: false, transcript: "", error: "No OpenRouter API key configured.", used_engine: .OpenRouter }
+            }
+            VoiceTtsResult {
+                ok: true
+                transcript: clean
+                error: ""
+                used_engine: if cfg.tts_engine == .OpenRouter { .OpenRouter } else { .Local }
+            }
         }
         .AudioError => VoiceTtsResult {
             ok: false
             transcript: ""
-            error: "OpenRouter TTS failed: audio playback device unavailable."
+            error: if cfg.tts_engine == .Local { "Local TTS failed: audio playback device unavailable." } else { "OpenRouter TTS failed: audio playback device unavailable." }
+            used_engine: cfg.tts_engine
+        }
+    }
+}
+
+priv fn preview_download_offline_voice(
+    scenario: VoiceScenario,
+    home: str,
+    models_override: str,
+) -> VoiceDownloadResult {
+    let dir = blood_voice_models_dir_with(home, models_override)
+    match scenario {
+        .Ready | .LocalReady | .LocalMissingFallback | .MicUnavailable => VoiceDownloadResult {
+            ok: true
+            models_dir: dir.clone()
+            downloaded_files: 8u64
+            error: ""
+            status: LocalVoiceStatus {
+                bin_path: "/opt/hero-blood/bin/hvoice"
+                models_dir: dir.clone()
+                models_ready: true
+                has_paragraphs: true
+                tts_bin_path: "/opt/hero-blood/bin/htts"
+                tts_models_dir: "$dir/phonon-31m-en"
+                tts_models_ready: true
+            }
+        }
+        .AudioError => VoiceDownloadResult {
+            ok: false
+            models_dir: dir.clone()
+            downloaded_files: 0u64
+            error: "Offline voice download failed (network error)."
+            status: LocalVoiceStatus { models_dir: dir }
+        }
+    }
+}
+
+priv fn live_download_offline_voice(
+    home: str,
+    own_exe: str,
+    bin_override: str,
+    tts_override: str,
+    models_override: str,
+    allow_http: bool,
+) -> VoiceDownloadResult needs { std.sys.Fs, std.sys.Process } {
+    let target_dir = blood_voice_models_dir_with(home, models_override)
+    let res = download_offline_voice_files(target_dir, OFFLINE_STT_BASE_URL, OFFLINE_TTS_BASE_URL, allow_http) { _step, _total, _label => () }
+    let st = detect_local_voice_status_full(home, own_exe, bin_override, tts_override, models_override)
+    match res {
+        .Ok(n) => VoiceDownloadResult {
+            ok: true
+            models_dir: target_dir
+            downloaded_files: n
+            error: ""
+            status: st
+        }
+        .Err(why) => VoiceDownloadResult {
+            ok: false
+            models_dir: target_dir
+            downloaded_files: 0u64
+            error: why
+            status: st
         }
     }
 }
@@ -1038,8 +1559,114 @@ pub layer VoiceIo.Live(cache_dir: str, home: str, own_exe: str, bin_override: st
         live_record_and_transcribe(cfg, duration_secs, cache_dir, home, own_exe, bin_override, models_override, allow_test_http)
     }
     fn synthesize_and_play(cfg: OpenRouterConfig, text: str) -> VoiceTtsResult {
-        live_synthesize_and_play(cfg, text, cache_dir, allow_test_http)
+        live_synthesize_and_play(cfg, text, cache_dir, home, own_exe, bin_override, models_override, allow_test_http)
     }
+    fn download_offline_voice(dl_home: str, dl_own: str, dl_bin: str, dl_tts: str, dl_models: str) -> VoiceDownloadResult {
+        live_download_offline_voice(dl_home, dl_own, dl_bin, dl_tts, dl_models, allow_test_http)
+    }
+}
+
+priv fn download_one_voice_file(url: str, dest: str, check_gzip: bool, allow_http: bool) -> std.Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    if regular_nonempty_file(dest) {
+        return .Ok(())
+    }
+    let part = "$dest.part"
+    let _ = remove_quiet(part)
+    let proto = if allow_http { "=http,https" } else { "=https" }
+    let cmd = std.sys.Command {
+        args: [
+            "-fL",
+            "--proto", proto,
+            "--max-redirs", "5",
+            "--connect-timeout", "10",
+            "--max-time", "300",
+            "-o", part.clone(),
+            url.clone(),
+        ]
+        timeout_ns: 320_000_000_000
+        ..std.sys.command("curl")
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        e => {
+            let _ = remove_quiet(part)
+            return .Err("curl failed for $url: ${e.kind}")
+        }
+    }
+    let ok = !out.timed_out && match out.status { .Code { code } => code == 0u8, _ => false }
+    if !ok || !regular_nonempty_file(part) {
+        let err_msg = std.text.trim(out.stderr)
+        let _ = remove_quiet(part)
+        if out.timed_out {
+            return .Err("Timed out downloading $dest")
+        }
+        return .Err(if err_msg.len() > 0 { truncate_text(err_msg, 180) } else { "Download failed for $url" })
+    }
+    if check_gzip && command_available("gzip") {
+        let gz = std.sys.Command {
+            args: ["-t", part.clone()]
+            timeout_ns: 15_000_000_000
+            ..std.sys.command("gzip")
+        }
+        if !run_cmd_ok(gz, false) {
+            let _ = remove_quiet(part)
+            return .Err("Corrupt gzip archive downloaded for $dest")
+        }
+    }
+    std.sys.Fs.rename(part, dest) catch {
+        e => {
+            let _ = remove_quiet(part)
+            return .Err("Could not finalize $dest: ${e.kind}")
+        }
+    }
+    .Ok(())
+}
+
+pub fn offline_voice_manifest() -> Vec<(str, bool, bool)> {
+    // (relative_path, is_tts, is_gzip)
+    [
+        ("en-es-it-pt.tzf.gz", false, true)
+        ("silero_vad.onnx.gz", false, true)
+        ("tinylid.bin.gz", false, true)
+        ("tinypar.tpar.gz", false, true)
+        ("config.json", true, false)
+        ("tokenizer.json", true, false)
+        ("default-voice.safetensors", true, false)
+        ("model.q8.gguf", true, false)
+    ]
+}
+
+pub fn download_offline_voice_files(
+    models_dir: str,
+    stt_base: str,
+    tts_base: str,
+    allow_http: bool,
+    on_step: (u64, u64, str) -> (),
+) -> std.Result<u64, str> needs { std.sys.Fs, std.sys.Process } {
+    let tts_dir = std.path.join(models_dir, "phonon-31m-en")
+    std.sys.Fs.make_dir_all(models_dir) catch {
+        e => return .Err("Could not create voice directory ${models_dir}: ${e.kind}")
+    }
+    std.sys.Fs.make_dir_all(tts_dir) catch {
+        e => return .Err("Could not create TTS directory ${tts_dir}: ${e.kind}")
+    }
+    let clean_stt = normalize_base_url(if std.text.trim(stt_base).len() > 0 { stt_base } else { OFFLINE_STT_BASE_URL })
+    let clean_tts = normalize_base_url(if std.text.trim(tts_base).len() > 0 { tts_base } else { OFFLINE_TTS_BASE_URL })
+    let files = offline_voice_manifest()
+    let total = files.len()
+    let count: u64 = 0
+    for i in 0..total {
+        let (name, is_tts, is_gz) = files[i]
+        on_step(i + 1, total, name.clone())
+        let url = if is_tts { "$clean_tts/$name" } else { "$clean_stt/$name" }
+        let dest = if is_tts { std.path.join(tts_dir, name) } else { std.path.join(models_dir, name) }
+        if !regular_nonempty_file(dest) {
+            match download_one_voice_file(url, dest, is_gz, allow_http) {
+                .Ok(()) => count += 1
+                .Err(why) => return .Err(why)
+            }
+        }
+    }
+    .Ok(count)
 }
 
 pub layer VoiceIo.Preview(scenario: VoiceScenario): VoiceIo {
@@ -1049,6 +1676,9 @@ pub layer VoiceIo.Preview(scenario: VoiceScenario): VoiceIo {
     fn synthesize_and_play(cfg: OpenRouterConfig, text: str) -> VoiceTtsResult {
         preview_synthesize_and_play(scenario, cfg, text)
     }
+    fn download_offline_voice(dl_home: str, _dl_own: str, _dl_bin: str, _dl_tts: str, dl_models: str) -> VoiceDownloadResult {
+        preview_download_offline_voice(scenario, dl_home, dl_models)
+    }
 }
 
 pub layer VoiceIo.Fault(scenario: VoiceScenario): VoiceIo {
@@ -1057,5 +1687,8 @@ pub layer VoiceIo.Fault(scenario: VoiceScenario): VoiceIo {
     }
     fn synthesize_and_play(cfg: OpenRouterConfig, text: str) -> VoiceTtsResult {
         preview_synthesize_and_play(scenario, cfg, text)
+    }
+    fn download_offline_voice(dl_home: str, _dl_own: str, _dl_bin: str, _dl_tts: str, dl_models: str) -> VoiceDownloadResult {
+        preview_download_offline_voice(.AudioError, dl_home, dl_models)
     }
 }

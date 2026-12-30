@@ -59,6 +59,10 @@ pub struct AiState {
     pub stt_engine: SttEngine = .Auto
     pub local_stt_available: bool = false
     pub last_stt_engine: Option<SttEngine> = .None
+    pub tts_engine: TtsEngine = .Auto
+    pub local_tts_available: bool = false
+    pub last_tts_engine: Option<TtsEngine> = .None
+    pub download_result: Option<VoiceDownloadResult> = .None
     pub orb_hovered: bool = false
     pub orb_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     pub model_chip_hovered: bool = false
@@ -342,7 +346,7 @@ priv fn draw_ai_prompt_input<M: std.Clone + std.Storable>(
         radius: t.field_radius
         opacity: opacity
     }
-    v.stack("ai_prompt_in", ui.Box { w: .Fill, h: .Fixed(h) }) { mut v =>
+    v.stack("ai_prompt_in", ui.Box { w: .Fill, min_w: 0.0, h: .Fixed(h) }) { mut v =>
         v.field(
             "edit",
             hint,
@@ -501,6 +505,63 @@ priv fn draw_clickable_model_chip<M: std.Clone + std.Storable>(
     }
 }
 
+/// Balanced square icon-only button that places its accessible label in `v.describe`
+/// instead of `button_box` text so narrow controls never trigger `content_overflow` or `pill_pad_asymmetry`.
+pub fn icon_only_button<M: std.Storable>(
+    mut v: ui.View<M>,
+    key: str,
+    label: str,
+    t: hero.theme.Theme,
+    spec: hero.Button,
+    move press: M,
+) {
+    let c = if spec.variant == .Danger || spec.variant == .DangerSoft { hero.core.Color.Danger } else { spec.color }
+    let r = t.role(c)
+    let (fill, fg, hover, down) = match spec.variant {
+        .Primary | .Danger => (r.color, r.foreground, t.hover(c), t.pressed(c))
+        .Secondary => (t.default, t.soft_foreground(c), t.hover(.Default), t.pressed(.Default))
+        .Tertiary => (t.default, t.foreground, t.hover(.Default), t.pressed(.Default))
+        .Outline => (hero.core.RgbaColor { a: 0.0 }, t.default_foreground, t.soft(.Default, true), t.default)
+        .Ghost => (hero.core.RgbaColor { a: 0.0 }, t.default_foreground, t.default, t.pressed(.Default))
+        .DangerSoft => (t.soft(c, false), t.soft_foreground(c), t.soft(c, true), t.soft(c, true))
+    }
+    let h = hero.control_height(spec.size)
+    let side: f32 = if spec.size == .Lg { 18.0 } else { 16.0 }
+    let blocked = spec.disabled || spec.pending
+    let tint = if spec.disabled { t.disabled_opacity } else { 1.0 }
+    let rest_bg = hero.for_blend(fill, t.surface)
+    let hover_fill = hero.for_blend(hover, t.surface)
+    let down_fill = hero.for_blend(down, t.surface)
+    let owner = v.scope_id().child(key).child("action")
+    let radius = t.corner(if spec.radius == .Full { .Md } else { spec.radius })
+    let style = ui.Style {
+        color: .Some(ui.Color.clear())
+        bg: .Some(hero.ink(rest_bg))
+        hover_bg: .Some(hero.ink(if blocked { rest_bg } else { hover_fill }))
+        pressed_bg: .Some(hero.ink(if blocked { rest_bg } else { down_fill }))
+        border: .Some(hero.ink(t.border))
+        border_w: if spec.variant == .Outline { t.border_width } else { 0.0 }
+        pad: ui.Insets.all(0.0)
+        focus_for: owner
+        radius: radius
+        opacity: tint
+    }
+    let a11y_flags: u8 = if blocked { ui.DISABLED } else { 0u8 }
+    let a11y_label = if label.is_empty() { "Action" } else if spec.pending { "$label (Busy)" } else { label }
+    v.stack(key, ui.Box { w: .Fixed(h), h: .Fixed(h) }) { mut v =>
+        v.button_box("action", "", .Fixed(h), .Fixed(h), v.style(style), move press)
+        v.describe(a11y_flags, a11y_label)
+        v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.decorative()
+            if spec.pending {
+                hero.spinner(mut v, "busy", a11y_label.clone(), t, c, side)
+            } else if spec.icon is .Some(icon) {
+                hero.hero_icon(mut v, "icon", icon, side, hero.core.soft_mix(fg, tint), "")
+            }
+        }
+    }
+}
+
 priv fn draw_ai_composer_inner<M: std.Clone + std.Storable>(
     mut v: ui.View<M>,
     t: hero.theme.Theme,
@@ -531,28 +592,40 @@ priv fn draw_ai_composer_inner<M: std.Clone + std.Storable>(
         v.col("ai_input_wrap", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
             draw_ai_prompt_input(mut v, prompt_val.clone(), t, busy, drawer_mode, msg_send.clone(), on_prompt)
         }
-        hero.button(
+        icon_only_button(
             mut v,
             "ai_stt_btn",
             "Voice input",
             t,
-            hero.Button { variant: .Secondary, size: .Md, icon: .Some(.Mic), icon_only: true, pending: is_voice_active, disabled: busy || has_pending_confirm },
+            hero.Button { variant: .Secondary, size: .Md, radius: .Md, icon: .Some(.Mic), icon_only: true, pending: is_voice_active, disabled: busy || has_pending_confirm },
             msg_record.clone(),
         )
-        hero.button(
-            mut v,
-            "ai_send_btn",
-            if is_thinking { "Thinking..." } else { "Send" },
-            t,
-            hero.Button { variant: .Primary, size: .Md, icon: .Some(.Send), icon_only: compact_send, pending: is_thinking, disabled: send_disabled },
-            msg_send.clone(),
-        )
+        if compact_send {
+            icon_only_button(
+                mut v,
+                "ai_send_btn",
+                if is_thinking { "Thinking..." } else { "Send" },
+                t,
+                hero.Button { variant: .Primary, size: .Md, radius: .Md, icon: .Some(.Send), icon_only: true, pending: is_thinking, disabled: send_disabled },
+                msg_send.clone(),
+            )
+        } else {
+            hero.button(
+                mut v,
+                "ai_send_btn",
+                if is_thinking { "Thinking..." } else { "Send" },
+                t,
+                hero.Button { variant: .Primary, size: .Md, icon: .Some(.Send), pending: is_thinking, disabled: send_disabled },
+                msg_send.clone(),
+            )
+        }
     }
 
+    let switch_size: hero.core.Size = if drawer_mode { .Sm } else { .Md }
     v.row("ai_toggles_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 4.0 }) { mut v =>
-        v.row("ai_voice_switches", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
-            hero.switch(mut v, "ai_tts_toggle", "Read aloud", auto_speak, t, hero.Choice { color: .Success }, msg_tts.clone())
-            hero.switch(mut v, "ai_talk_toggle", "Talk Mode", talk_mode, t, hero.Choice { color: .Success }, msg_talk.clone())
+        v.row("ai_voice_switches", ui.Box { align: .Center, gap: if drawer_mode { 8.0 } else { 10.0 } }) { mut v =>
+            hero.switch(mut v, "ai_tts_toggle", "Read aloud", auto_speak, t, hero.Choice { color: .Success, size: switch_size }, msg_tts.clone())
+            hero.switch(mut v, "ai_talk_toggle", "Talk Mode", talk_mode, t, hero.Choice { color: .Success, size: switch_size }, msg_talk.clone())
         }
         hero.chip(
             mut v,
@@ -679,20 +752,20 @@ priv fn draw_ai_header<M: std.Clone + std.Storable>(
                 }
                 v.spacer("ai_hdr_sp", .Fill, .Hug)
                 v.row("ai_pills", ui.Box { w: .Hug, align: .Center, gap: 2.0 }) { mut v =>
-                    hero.button(
+                    icon_only_button(
                         mut v,
                         "ai_clear_btn",
-                        "Clear chat",
+                        "Clear",
                         t,
-                        hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Trash2), icon_only: true, disabled: busy && !talk_mode },
+                        hero.Button { variant: .Ghost, size: .Sm, radius: .Md, icon: .Some(.Trash2), icon_only: true, disabled: busy && !talk_mode },
                         msg_clear.clone(),
                     )
-                    hero.button(
+                    icon_only_button(
                         mut v,
                         "ai_drawer_close",
                         "Close Ask AI drawer",
                         t,
-                        hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.X), icon_only: true },
+                        hero.Button { variant: .Ghost, size: .Sm, radius: .Md, icon: .Some(.X), icon_only: true },
                         msg_close.clone(),
                     )
                 }
@@ -726,12 +799,12 @@ priv fn draw_ai_header<M: std.Clone + std.Storable>(
             v.spacer("ai_hdr_sp", .Fill, .Hug)
             v.row("ai_pills", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                 draw_clickable_model_chip(mut v, "ai_model_chip", model_chip.clone(), active_model.clone(), t, model_chip_hovered, msg_settings.clone(), on_chip_hover)
-                hero.button(
+                icon_only_button(
                     mut v,
                     "ai_clear_btn",
-                    "Clear chat",
+                    "Clear",
                     t,
-                    hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Trash2), icon_only: true, disabled: busy && !talk_mode },
+                    hero.Button { variant: .Ghost, size: .Sm, radius: .Md, icon: .Some(.Trash2), icon_only: true, disabled: busy && !talk_mode },
                     msg_clear.clone(),
                 )
             }
@@ -904,7 +977,7 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
                 let wait_text = match st.voice_phase {
                     .Listening => "Listening to microphone..."
                     .Transcribing => if stt_is_local { "Transcribing audio with blood_voice (CPU)..." } else { "Transcribing audio with OpenRouter..." }
-                    .Speaking => "Synthesizing and speaking reply..."
+                    .Speaking => "Synthesizing and speaking reply (${tts_badge_label(st.tts_engine, st.local_tts_available)})..."
                     _ => "Thinking and running Blood OS tools..."
                 }
                 v.row("ai_busy_row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
@@ -1293,6 +1366,7 @@ pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
         .VoiceTts { result } => {
             s.busy = false
             s.voice_phase = .Idle
+            s.last_tts_engine = .Some(result.used_engine)
             if !result.ok {
                 s.talk_mode = false
                 s.error = result.error
@@ -1304,6 +1378,9 @@ pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
                 s.voice_phase = .Listening
                 s.stt_pending = true
             }
+        }
+        .VoiceDownloadDone { result } => {
+            s.download_result = .Some(move result)
         }
     }
 }
@@ -1392,6 +1469,7 @@ pub fn pump_ai_state(
             cfg.api_key = ""
         }
         if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
+        cfg.tts_engine = s.tts_engine
         let _ = ai_asks.send(.VoiceSpeak { cfg: cfg, text: text })
         changed = true
     }
@@ -1427,6 +1505,8 @@ pub fn Model.to_ai_state(s: Model) -> AiState {
         openrouter_model: s.openrouter_model.clone()
         stt_engine: s.stt_engine
         local_stt_available: s.local_stt_available
+        tts_engine: s.tts_engine
+        local_tts_available: s.local_tts_available
         orb_hovered: s.ai_orb_hovered
         orb_rect: s.ai_orb_rect
         model_chip_hovered: s.ai_model_chip_hovered

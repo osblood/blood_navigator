@@ -149,6 +149,7 @@ pub struct OpenRouterConfig {
     pub stt_model: str = DEFAULT_OPENROUTER_STT_MODEL
     pub tts_model: str = DEFAULT_OPENROUTER_TTS_MODEL
     pub stt_engine: SttEngine = .Auto
+    pub tts_engine: TtsEngine = .Auto
 }
 
 pub struct AgentToolCallReq {
@@ -187,12 +188,14 @@ pub enum AiAsk {
     ConfirmTool { cfg: OpenRouterConfig, pending: PendingConfirm, approved: bool }
     VoiceRecord { cfg: OpenRouterConfig, duration_secs: u64 }
     VoiceSpeak { cfg: OpenRouterConfig, text: str }
+    VoiceDownload { home: str, own_exe: str, bin_override: str, tts_override: str, models_override: str }
 }
 
 pub enum AiAnswer {
     TurnOutcome { outcome: AgentTurnOutcome }
     VoiceStt { result: VoiceSttResult }
     VoiceTts { result: VoiceTtsResult }
+    VoiceDownloadDone { result: VoiceDownloadResult }
 }
 
 @derive(Copy, Eq)
@@ -671,6 +674,7 @@ pub fn read_openrouter_env_fallback() -> OpenRouterConfig needs { std.sys.Env } 
             if m.len() > 0 { m } else { DEFAULT_OPENROUTER_TTS_MODEL.clone() }
         }
         stt_engine: parse_stt_engine(std.sys.Env.var("STT_ENGINE") ?? "")
+        tts_engine: parse_tts_engine(std.sys.Env.var("TTS_ENGINE") ?? "")
     }
 }
 
@@ -687,6 +691,7 @@ pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRout
     let found_stt = fallback.stt_model.clone()
     let found_tts = fallback.tts_model.clone()
     let found_stt_engine = fallback.stt_engine
+    let found_tts_engine = fallback.tts_engine
     for line_raw in raw.split("\n") {
         let line = std.text.trim(line_raw)
         if line.starts_with("AI_PROVIDER=") {
@@ -719,6 +724,10 @@ pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRout
         } else if line.starts_with("STT_ENGINE=") {
             if validate_env_value("STT Engine", line[11..line.len()]) is .Ok(v) && v.len() > 0 {
                 found_stt_engine = parse_stt_engine(v)
+            }
+        } else if line.starts_with("TTS_ENGINE=") {
+            if validate_env_value("TTS Engine", line[11..line.len()]) is .Ok(v) && v.len() > 0 {
+                found_tts_engine = parse_tts_engine(v)
             }
         }
     }
@@ -757,6 +766,7 @@ pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRout
         stt_model: stt_model
         tts_model: tts_model
         stt_engine: found_stt_engine
+        tts_engine: found_tts_engine
     }
 }
 
@@ -779,6 +789,8 @@ pub fn load_openrouter_settings_from(mut m: Model, path: str, allow_http: bool) 
     }
     m.stt_engine = cfg.stt_engine
     sync_stt_engine_picker(mut m.stt_engine_picker, m.stt_engine)
+    m.tts_engine = cfg.tts_engine
+    sync_tts_engine_picker(mut m.tts_engine_picker, m.tts_engine)
     let has_key = cfg.api_key.len() > 0
     m.openrouter_mask = if has_key { mask_openrouter_key(cfg.api_key) } else { "" }
     m.openrouter_configured = is_provider_ready(cfg.provider, m.openrouter_base_url, m.openrouter_model, has_key, allow_http)
@@ -893,7 +905,8 @@ pub fn switch_ai_provider(mut s: Model, provider: AiProvider) {
 priv fn format_ai_env_content(cfg: OpenRouterConfig) -> str {
     let prov_str = cfg.provider.as_str()
     let stt_str = cfg.stt_engine.as_str()
-    "# AI provider configuration for Minimal Local Hero in Blood.\nAI_PROVIDER=$prov_str\nOPENROUTER_API_KEY=${cfg.api_key}\nOPENROUTER_BASE_URL=${cfg.base_url}\nOPENROUTER_MODEL=${cfg.model}\nSTT_ENGINE=$stt_str\n"
+    let tts_str = cfg.tts_engine.as_str()
+    "# AI provider configuration for Minimal Local Hero in Blood.\nAI_PROVIDER=$prov_str\nOPENROUTER_API_KEY=${cfg.api_key}\nOPENROUTER_BASE_URL=${cfg.base_url}\nOPENROUTER_MODEL=${cfg.model}\nSTT_ENGINE=$stt_str\nTTS_ENGINE=$tts_str\n"
 }
 
 priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_test_http: bool) needs { std.sys.Fs, std.sys.Process } {
@@ -958,6 +971,7 @@ priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_te
             base_url: base_url.clone()
             model: model.clone()
             stt_engine: s.stt_engine
+            tts_engine: s.tts_engine
         })
         if write_private_env_file(path, content) is .Err(why) {
             s.openrouter_note = why
@@ -1002,6 +1016,7 @@ priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_te
         base_url: base_url.clone()
         model: model.clone()
         stt_engine: s.stt_engine
+        tts_engine: s.tts_engine
     })
     if write_private_env_file(path, content) is .Err(why) {
         s.openrouter_note = why
@@ -1022,7 +1037,7 @@ priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_te
     s.openrouter_note = "Saved locally (chmod 600)."
 }
 
-pub fn save_stt_engine_only(mut s: Model, path: str, allow_test_http: bool) needs { std.sys.Fs, std.sys.Process } {
+pub fn save_voice_engines_only(mut s: Model, path: str, allow_test_http: bool) needs { std.sys.Fs, std.sys.Process } {
     let slash = path.rfind("/") catch { std.NotFound { .. } => 0u64 }
     if slash > 0 {
         std.sys.Fs.make_dir_all(path[0..slash].clone()) catch {
@@ -1053,12 +1068,14 @@ pub fn save_stt_engine_only(mut s: Model, path: str, allow_test_http: bool) need
         base_url: base_url
         model: model
         stt_engine: s.stt_engine
+        tts_engine: s.tts_engine
     })
     if write_private_env_file(path, content) is .Err(why) {
         s.openrouter_note = why
         return
     }
     sync_stt_engine_picker(mut s.stt_engine_picker, s.stt_engine)
+    sync_tts_engine_picker(mut s.tts_engine_picker, s.tts_engine)
 }
 
 pub fn apply_openrouter_save(mut s: Model, save: bool, path: str) needs { std.sys.Fs, std.sys.Process } {
@@ -1790,6 +1807,9 @@ pub fn dispatch_ai_ask(move ask: AiAsk) -> AiAnswer needs { OpenRouterIo, ToolBr
         }
         .VoiceSpeak { cfg, text } => {
             .VoiceTts { result: VoiceIo.synthesize_and_play(cfg, text) }
+        }
+        .VoiceDownload { home, own_exe, bin_override, tts_override, models_override } => {
+            .VoiceDownloadDone { result: VoiceIo.download_offline_voice(home, own_exe, bin_override, tts_override, models_override) }
         }
     }
 }

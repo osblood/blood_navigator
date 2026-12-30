@@ -114,6 +114,8 @@ pub enum Msg {
     OpenRouterModelChanged { value: str }
     OpenRouterModelPickerEvent { event: hero.PickerEvent }
     SttEnginePickerEvent { event: hero.PickerEvent }
+    TtsEnginePickerEvent { event: hero.PickerEvent }
+    DownloadOfflineVoice
     SaveOpenRouter
     ClearOpenRouter
     TestOpenRouter
@@ -316,7 +318,15 @@ pub struct Model {
     pub stt_engine_picker: hero.PickerState
     pub stt_engine_save_pending: bool = false
     pub local_stt_available: bool = false
-    pub local_stt_note: str = "Local hvoice: Not installed"
+    pub local_stt_note: str = "Local STT: Not installed"
+    pub tts_engine: TtsEngine = .Auto
+    pub tts_engine_picker: hero.PickerState
+    pub local_tts_available: bool = false
+    pub local_tts_note: str = "Phonon 31M: Not installed"
+    pub voice_dl_busy: bool = false
+    pub voice_dl_pending: bool = false
+    pub voice_dl_progress: str = ""
+    pub voice_dl_error: str = ""
     pub openrouter_configured: bool
     pub openrouter_mask: str
     pub openrouter_note: str
@@ -465,7 +475,7 @@ view "Blood Business · Finance & CRM" {
                     progress_bar(key: "target_bar", label: "Q4 Goal ({{quarterly_target}}%)", value: "{{quarterly_target}}")
                 }
             }
-            columns(gap: 16) {
+            columns(gap: 16, min_width: 520) {
                 bar_chart(key: "rev_by_region", title: "Revenue by Region")
                 donut_chart(key: "pipeline_mix", title: "Pipeline by Stage")
             }
@@ -789,7 +799,15 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         stt_engine_picker: build_stt_engine_picker(.Auto)
         stt_engine_save_pending: false
         local_stt_available: false
-        local_stt_note: "Local hvoice: Not installed"
+        local_stt_note: "Local STT: Not installed"
+        tts_engine: .Auto
+        tts_engine_picker: build_tts_engine_picker(.Auto)
+        local_tts_available: false
+        local_tts_note: "Phonon 31M: Not installed"
+        voice_dl_busy: false
+        voice_dl_pending: false
+        voice_dl_progress: ""
+        voice_dl_error: ""
         openrouter_configured: false
         openrouter_mask: ""
         openrouter_note: ""
@@ -892,7 +910,9 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
             m.openrouter_configured = true
             m.openrouter_mask = "sk-or-...demo"
             m.local_stt_available = true
-            m.local_stt_note = "Local hvoice: Ready"
+            m.local_stt_note = "Local STT: Ready"
+            m.local_tts_available = true
+            m.local_tts_note = "Phonon 31M: Ready"
             m.openrouter_test_pending = true
             let cfg = OpenRouterConfig {
                 api_key: "sk-or-preview-demo-key"
@@ -983,8 +1003,11 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
             m.openrouter_configured = true
             m.openrouter_mask = "sk-or-...demo"
             m.stt_engine = .Auto
+            m.tts_engine = .Auto
             m.local_stt_available = true
-            m.local_stt_note = "Local hvoice: Ready"
+            m.local_stt_note = "Local STT: Ready"
+            m.local_tts_available = true
+            m.local_tts_note = "Phonon 31M: Ready"
             m.ai_auto_speak = true
             m.ai_talk_mode = true
             let prompt = "List my Planner projects"

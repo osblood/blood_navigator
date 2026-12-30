@@ -130,8 +130,11 @@ pub fn HappWin.load_openrouter(mut s: HappWin) needs { std.sys.Env, std.sys.Fs, 
     }
     s.ai.openrouter_model = cfg.model
     s.ai.stt_engine = cfg.stt_engine
+    s.ai.tts_engine = cfg.tts_engine
     let at = places()
-    s.ai.local_stt_available = detect_local_voice_status(at.home, at.own).ready()
+    let lv = detect_local_voice_status(at.home, at.own)
+    s.ai.local_stt_available = lv.ready()
+    s.ai.local_tts_available = lv.tts_ready()
     let has_key = cfg.api_key.len() > 0
     s.ai.openrouter_mask = if has_key { mask_openrouter_key(cfg.api_key) } else { "" }
     s.ai.openrouter_configured = is_provider_ready(cfg.provider, s.ai.openrouter_base_url, s.ai.openrouter_model, has_key, allow_http)

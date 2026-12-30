@@ -507,7 +507,7 @@ pub fn draw_app_tab_bar(s: Model, mut v: ui.View<Msg>) {
                     },
                     .SelectAppTab { id: tid },
                 )
-                hero.button(
+                icon_only_button(
                     mut v,
                     "popout",
                     "Pop out $t_title",
@@ -521,7 +521,7 @@ pub fn draw_app_tab_bar(s: Model, mut v: ui.View<Msg>) {
                     },
                     .PopOutAppTab { id: tid },
                 )
-                hero.button(
+                icon_only_button(
                     mut v,
                     "close",
                     "Close $t_title",
@@ -548,7 +548,8 @@ pub fn draw_active_app_tab(s: Model, mut v: ui.View<Msg>) {
         .None => return
     }
     let clip_st = v.style(ui.Style { clip_children: true })
-    v.col("app_tab_stage", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, style: clip_st }) { mut v =>
+    let stage_max_w: f32 = if s.ai_drawer_open { std.f32.max(240.0, v.width() - ASK_DRAWER_WIDTH) } else { 0.0 }
+    v.col("app_tab_stage", ui.Box { w: .Fill, min_w: 0.0, max_w: stage_max_w, h: .Fill, style: clip_st }) { mut v =>
         for j in 0..s.happ_tab_slots.len() {
             if s.happ_tab_slots[j].id == tab_id {
                 v.scope("tab_happ_host", { move hm: happ.Msg => Msg.ActiveTabHapp { id: tab_id, msg: move hm } }) { mut cv =>

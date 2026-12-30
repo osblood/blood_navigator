@@ -354,10 +354,74 @@ priv fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
     if bubble_up {
         let lift_st = v.style(ui.Style { overlay: true, blocks_input: false })
         v.col("toasts_lift", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { bottom: 64.0 }, style: lift_st }) { mut v =>
-            hero.toast_region(mut v, "toasts", s.notices.view_of(), t) { key => .DismissToast { key: key.clone() } }
+            draw_toast_region(mut v, s.notices.view_of(), t)
         }
     } else {
-        hero.toast_region(mut v, "toasts", s.notices.view_of(), t) { key => .DismissToast { key: key.clone() } }
+        draw_toast_region(mut v, s.notices.view_of(), t)
+    }
+}
+
+priv fn toast_status_icon(color: hero.core.Color) -> hero.theme.IconName {
+    match color {
+        .Success => .CircleCheck
+        .Warning => .TriangleAlert
+        .Danger => .CircleAlert
+        _ => .Info
+    }
+}
+
+priv fn draw_toast_item(mut v: ui.View<Msg>, notice: hero.Toast, t: hero.theme.Theme) {
+    let tint = t.soft_foreground(notice.color)
+    let r = t.capped(t.radius * 3.0)
+    let levels = t.elevation(true)
+    let layer = levels[2]
+    let card_style = if t.is_dark() {
+        ui.Style {
+            bg: .Some(hero.ink(t.overlay)), radius: r, shadow_blur: 0.0, shadow_dy: 0.0, shadow_alpha: 0.0
+            border: .Some(hero.ink(hero.for_blend(t.overlay_hairline, t.overlay))), border_w: t.border_width
+        }
+    } else {
+        ui.Style {
+            bg: .Some(hero.ink(t.overlay)), radius: r, shadow_blur: layer.blur, shadow_dy: layer.y, shadow_alpha: layer.opacity
+            border: .Some(hero.ink(hero.for_blend(t.surface_ring(), t.overlay))), border_w: 0.0
+        }
+    }
+    let key = notice.key.clone()
+    v.row(notice.key, ui.Box { gap: 10.0, pad: ui.Insets.xy(16.0, 12.0), align: .Start, style: v.style(card_style) }) { mut v =>
+        v.row("icon", ui.Box { w: .Hug, pad: ui.Insets { top: 2.0 } }) { mut v =>
+            v.decorative()
+            hero.hero_icon(mut v, "status", toast_status_icon(notice.color), 18.0, tint, "")
+        }
+        v.col("message", ui.Box { gap: 4.0 }) { mut v =>
+            hero.text(mut v, "title", notice.title, t, hero.Text { size: t.font_sm, face: ui.FACE_SEMIBOLD, color: .Some(tint) })
+            if !notice.detail.is_empty() { hero.description(mut v, "detail", notice.detail, t) }
+        }
+        icon_only_button(
+            mut v,
+            "close",
+            "Dismiss notification",
+            t,
+            hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.X), icon_only: true },
+            .DismissToast { key: key },
+        )
+    }
+    v.describe(ui.READ_ONLY, notice.title)
+}
+
+priv fn draw_toast_region(mut v: ui.View<Msg>, messages: [hero.Toast], t: hero.theme.Theme) {
+    let w = std.f32.clamp(v.width() - 32.0, 1.0, 380.0)
+    let stack_style = ui.Style { overlay: true, blocks_input: false }
+    v.col("toasts", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(16.0), style: v.style(stack_style) }) { mut v =>
+        v.col("messages", ui.Box { w: .Fixed(w), h: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+            let first = if messages.len() > 3 { messages.len() - 3 } else { 0 }
+            for i in first..messages.len() {
+                draw_toast_item(mut v, messages[i], t)
+            }
+        }
+        if messages.len() > 0 {
+            let last_key = messages[messages.len() - 1].key.clone()
+            v.key(.Escape, ui.Mods {}, .DismissToast { key: last_key })
+        }
     }
 }
 
@@ -397,7 +461,13 @@ priv fn draw_shell_row(s: Model, mut v: ui.View<Msg>) {
         } else {
             draw_sidebar(s, mut v)
             let ws_clip_st = v.style(ui.Style { clip_children: true })
-            v.col("workspace", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, style: ws_clip_st }) { mut v =>
+            let rw = rail_width(s.compact_rail, v.width())
+            let ws_max_w: f32 = if s.ai_drawer_open && s.screen != .AskAi {
+                std.f32.max(240.0, v.width() - rw - ASK_DRAWER_WIDTH)
+            } else {
+                0.0
+            }
+            v.col("workspace", ui.Box { w: .Fill, min_w: 0.0, max_w: ws_max_w, h: .Fill, style: ws_clip_st }) { mut v =>
                 draw_topbar(s, mut v)
                 hero.separator(mut v, "top_sep", .Horizontal, s.theme)
                 draw_stage(s, mut v)
@@ -419,7 +489,8 @@ impl ui.App<Msg> for Model {
                     hero.separator(mut v, "happ_sep", .Horizontal, s.theme)
                     v.row("happ_body", ui.Box { w: .Fill, min_w: 0.0, h: .Fill }) { mut v =>
                         let happ_clip_st = v.style(ui.Style { clip_children: true })
-                        v.scroll("happ_full", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, pad: ui.Insets { left: 20.0, right: 20.0, top: 20.0, bottom: 72.0 }, style: happ_clip_st }) { mut v =>
+                        let happ_max_w: f32 = if s.ai_drawer_open { std.f32.max(240.0, v.width() - ASK_DRAWER_WIDTH) } else { 0.0 }
+                        v.scroll("happ_full", ui.Box { w: .Fill, min_w: 0.0, max_w: happ_max_w, h: .Fill, pad: ui.Insets { left: 20.0, right: 20.0, top: 20.0, bottom: 72.0 }, style: happ_clip_st }) { mut v =>
                             hflow_ui.render(s.hflow_rt, s.theme, mut v) { move ev => .HflowEvent { event: move ev } }
                         }
                         if s.ai_drawer_open {
@@ -801,6 +872,23 @@ impl ui.App<Msg> for Model {
                         s.stt_engine = presets[idx].engine
                         s.stt_engine_save_pending = true
                     }
+                }
+            }
+            .TtsEnginePickerEvent { event } => {
+                if s.tts_engine_picker.apply(event, mut cmds) is .Some(idx) {
+                    let presets = tts_engine_presets()
+                    if idx < presets.len() {
+                        s.tts_engine = presets[idx].engine
+                        s.stt_engine_save_pending = true
+                    }
+                }
+            }
+            .DownloadOfflineVoice => {
+                if !s.voice_dl_busy {
+                    s.voice_dl_busy = true
+                    s.voice_dl_pending = true
+                    s.voice_dl_error = ""
+                    s.voice_dl_progress = "Preparing offline voice download (~105 MB)..."
                 }
             }
             .ToggleShowWelcomeOnStartup => {
@@ -1306,6 +1394,9 @@ priv struct RunPaths {
     or_fallback: OpenRouterConfig
     allow_test_http: bool
     chosen_file: str
+    voice_bin_ov: str
+    voice_tts_ov: str
+    voice_models_ov: str
 }
 
 priv fn run_window_turn(
@@ -1374,7 +1465,17 @@ priv fn run_window_turn(
         changed = true
     }
     if std.mem.replace(mut s.stt_engine_save_pending, false) {
-        save_stt_engine_only(mut s, p.or_path.clone(), p.allow_test_http)
+        save_voice_engines_only(mut s, p.or_path.clone(), p.allow_test_http)
+        changed = true
+    }
+    if std.mem.replace(mut s.voice_dl_pending, false) {
+        let _ = ai_asks.send(.VoiceDownload {
+            home: p.at.home.clone()
+            own_exe: p.at.own.clone()
+            bin_override: p.voice_bin_ov.clone()
+            tts_override: p.voice_tts_ov.clone()
+            models_override: p.voice_models_ov.clone()
+        })
         changed = true
     }
     if std.mem.replace(mut s.openrouter_test_pending, false) {
@@ -1414,8 +1515,24 @@ priv fn run_window_turn(
     }
     let ai_st = s.to_ai_state()
     if pump_ai_state(mut ai_st, p.or_path, p.or_fallback.clone(), ai_asks, ai_answers) {
+        let dl_done = ai_st.download_result.take()
         s.sync_ai_state(move ai_st)
         apply_pending_ai_open_apps(mut s)
+        if dl_done is .Some(result) {
+            s.voice_dl_busy = false
+            s.local_stt_available = result.status.ready()
+            s.local_stt_note = result.status.summary()
+            s.local_tts_available = result.status.tts_ready()
+            s.local_tts_note = result.status.tts_summary()
+            if result.ok {
+                s.voice_dl_error = ""
+                s.voice_dl_progress = "Offline voice ready in ${result.models_dir}."
+                push_toast(mut s, "Offline Voice Ready", "Downloaded tinyasr & Phonon 31M weights.", .Success)
+            } else {
+                s.voice_dl_progress = ""
+                s.voice_dl_error = result.error
+            }
+        }
         changed = true
     }
     while lists.try_recv() is .Ok((whose, got)) { if whose == s.heroes.chosen { s.market.heard(got); changed = true } }
@@ -1463,9 +1580,14 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     let last_dark = m.dark
     let theme = if m.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     let at = places()
-    let local_stt = detect_local_voice_status(at.home, at.own)
+    let voice_bin_ov = std.sys.Env.var("HERO_VOICE_BIN") ?? ""
+    let voice_tts_ov = std.sys.Env.var("HERO_TTS_BIN") ?? ""
+    let voice_models_ov = std.sys.Env.var("HERO_VOICE_MODELS_DIR") ?? ""
+    let local_stt = detect_local_voice_status_full(at.home, at.own, voice_bin_ov, voice_tts_ov, voice_models_ov)
     m.local_stt_available = local_stt.ready()
     m.local_stt_note = local_stt.summary()
+    m.local_tts_available = local_stt.tts_ready()
+    m.local_tts_note = local_stt.tts_summary()
     let socket = router_client.router_socket()
     // With each list goes whose it is.
     let asks = std.sync.Channel.unbounded<router_client.Door>()
@@ -1494,8 +1616,6 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     // A task does not read the environment by itself: it gets it as it is now.
     let env = std.sys.Env.snapshot()
     let allow_test_http = test_http_allowed()
-    let voice_bin_ov = std.sys.Env.var("HERO_VOICE_BIN") ?? ""
-    let voice_models_ov = std.sys.Env.var("HERO_VOICE_MODELS_DIR") ?? ""
     let code: u8 = 0
     scope {
         // Books are found and read beside the window too.
@@ -1516,11 +1636,13 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         let own_ai = at.own.clone()
         let socket_ai = socket.clone()
         let socket_fetch = socket.clone()
+        let voice_bin_ai = voice_bin_ov.clone()
+        let voice_models_ai = voice_models_ov.clone()
         // Ask AI tool-calling and Voice STT/TTS run in a dedicated background task.
         let ai_task = fork {
             provide { OpenRouterIo.Live(allow_test_http) } {
                 provide { ToolBridge.Live(socket_ai.clone(), sockets_root.clone(), at_ai.clone(), init_dark, init_accent.clone()) } {
-                    provide { VoiceIo.Live(voice_cache.clone(), home_ai.clone(), own_ai.clone(), voice_bin_ov.clone(), voice_models_ov.clone(), allow_test_http) } {
+                    provide { VoiceIo.Live(voice_cache.clone(), home_ai.clone(), own_ai.clone(), voice_bin_ai.clone(), voice_models_ai.clone(), allow_test_http) } {
                         serve_ai(ai_asks, ai_answers)
                     }
                 }
@@ -1549,6 +1671,9 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
             or_fallback: or_fallback.clone()
             allow_test_http: allow_test_http
             chosen_file: chosen_file
+            voice_bin_ov: voice_bin_ov.clone()
+            voice_tts_ov: voice_tts_ov.clone()
+            voice_models_ov: voice_models_ov.clone()
         }
         code = run_maximized_with_window(
             "Blood Navigator", 1280.0, 820.0, theme, watch, mut m, { s, mut v => ui.App.draw(s, mut v) },

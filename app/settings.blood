@@ -272,49 +272,6 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            v.col("or_stt_section", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                hero.label(mut v, "or_stt_lbl", "Voice input", false, t)
-                if avail < 640.0 {
-                    v.col("or_stt_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
-                        hero.select(
-                            mut v,
-                            "or_stt_select",
-                            "Select voice input",
-                            s.stt_engine_picker,
-                            t,
-                            hero.Picker { width: if avail < 520.0 { 260.0 } else { 320.0 }, rows: 3 },
-                        ) { move ev => .SttEnginePickerEvent { event: move ev } }
-                        hero.chip(
-                            mut v,
-                            "or_stt_local_chip",
-                            s.local_stt_note.clone(),
-                            status_pill_theme(t, s.local_stt_available),
-                            hero.Chip { color: if s.local_stt_available { .Success } else { .Warning }, size: .Sm },
-                        )
-                    }
-                } else {
-                    v.row("or_stt_row", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
-                        hero.select(
-                            mut v,
-                            "or_stt_select",
-                            "Select voice input",
-                            s.stt_engine_picker,
-                            t,
-                            hero.Picker { width: 340.0, rows: 3 },
-                        ) { move ev => .SttEnginePickerEvent { event: move ev } }
-                        hero.chip(
-                            mut v,
-                            "or_stt_local_chip",
-                            s.local_stt_note.clone(),
-                            status_pill_theme(t, s.local_stt_available),
-                            hero.Chip { color: if s.local_stt_available { .Success } else { .Warning }, size: .Sm },
-                        )
-                    }
-                }
-                if s.stt_engine_picker.overlay.open {
-                    v.spacer("or_stt_menu_room", .Fixed(1.0), .Fixed(148.0))
-                }
-            }
             let save_disabled = if is_custom_provider {
                 std.text.trim(s.openrouter_base_url).len() == 0 || std.text.trim(s.openrouter_model).len() == 0
             } else {
@@ -374,6 +331,158 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                 }
             } else if s.openrouter_note.len() > 0 {
                 hero.text(mut v, "or_note", s.openrouter_note, t, hero.Text { muted: true, width: .Fill })
+            }
+        }
+
+        hero.card(mut v, "settings_voice", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
+            let both_ready = s.local_stt_available && s.local_tts_available
+            let any_ready = s.local_stt_available || s.local_tts_available
+            let voice_chip_label = if both_ready {
+                "Offline STT + TTS Ready"
+            } else if s.local_stt_available {
+                "Offline STT Ready"
+            } else if s.local_tts_available {
+                "Offline TTS Ready"
+            } else {
+                "Cloud fallback"
+            }
+            draw_card_hdr_chip(
+                mut v,
+                CardHdrChip {
+                    key: "voice_hdr"
+                    title: "Voice"
+                    chip_key: "voice_status"
+                    chip_label: voice_chip_label
+                    chip_theme: status_pill_theme(t, both_ready)
+                    chip_spec: hero.Chip { color: if both_ready { .Success } else if any_ready { .Accent } else { .Warning }, size: .Sm }
+                },
+                avail,
+                t,
+            )
+            hero.card_description(
+                mut v,
+                "Offline CPU speech recognition (hvoice) and Gradium Phonon 31M read aloud (htts), with automatic OpenRouter cloud fallback.",
+                t,
+            )
+            v.col("or_stt_section", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                hero.label(mut v, "or_stt_lbl", "Voice input", false, t)
+                if avail < 640.0 {
+                    v.col("or_stt_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                        hero.select(
+                            mut v,
+                            "or_stt_select",
+                            "Select voice input",
+                            s.stt_engine_picker,
+                            t,
+                            hero.Picker { width: if avail < 520.0 { 260.0 } else { 320.0 }, rows: 3 },
+                        ) { move ev => .SttEnginePickerEvent { event: move ev } }
+                        hero.chip(
+                            mut v,
+                            "or_stt_local_chip",
+                            s.local_stt_note.clone(),
+                            status_pill_theme(t, s.local_stt_available),
+                            hero.Chip { color: if s.local_stt_available { .Success } else { .Warning }, size: .Sm },
+                        )
+                    }
+                } else {
+                    v.row("or_stt_row", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                        hero.select(
+                            mut v,
+                            "or_stt_select",
+                            "Select voice input",
+                            s.stt_engine_picker,
+                            t,
+                            hero.Picker { width: 340.0, rows: 3 },
+                        ) { move ev => .SttEnginePickerEvent { event: move ev } }
+                        hero.chip(
+                            mut v,
+                            "or_stt_local_chip",
+                            s.local_stt_note.clone(),
+                            status_pill_theme(t, s.local_stt_available),
+                            hero.Chip { color: if s.local_stt_available { .Success } else { .Warning }, size: .Sm },
+                        )
+                    }
+                }
+                if s.stt_engine_picker.overlay.open {
+                    v.spacer("or_stt_menu_room", .Fixed(1.0), .Fixed(148.0))
+                }
+            }
+            v.col("or_tts_section", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                hero.label(mut v, "or_tts_lbl", "Read aloud", false, t)
+                if avail < 640.0 {
+                    v.col("or_tts_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                        hero.select(
+                            mut v,
+                            "or_tts_select",
+                            "Select read aloud",
+                            s.tts_engine_picker,
+                            t,
+                            hero.Picker { width: if avail < 520.0 { 260.0 } else { 320.0 }, rows: 3 },
+                        ) { move ev => .TtsEnginePickerEvent { event: move ev } }
+                        hero.chip(
+                            mut v,
+                            "or_tts_local_chip",
+                            s.local_tts_note.clone(),
+                            status_pill_theme(t, s.local_tts_available),
+                            hero.Chip { color: if s.local_tts_available { .Success } else { .Warning }, size: .Sm },
+                        )
+                    }
+                } else {
+                    v.row("or_tts_row", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                        hero.select(
+                            mut v,
+                            "or_tts_select",
+                            "Select read aloud",
+                            s.tts_engine_picker,
+                            t,
+                            hero.Picker { width: 340.0, rows: 3 },
+                        ) { move ev => .TtsEnginePickerEvent { event: move ev } }
+                        hero.chip(
+                            mut v,
+                            "or_tts_local_chip",
+                            s.local_tts_note.clone(),
+                            status_pill_theme(t, s.local_tts_available),
+                            hero.Chip { color: if s.local_tts_available { .Success } else { .Warning }, size: .Sm },
+                        )
+                    }
+                }
+                if s.tts_engine_picker.overlay.open {
+                    v.spacer("or_tts_menu_room", .Fixed(1.0), .Fixed(148.0))
+                }
+            }
+            if !both_ready {
+                v.row("voice_dl_row", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                    hero.button(
+                        mut v,
+                        "voice_download_btn",
+                        if s.voice_dl_busy { "Downloading Offline Voice..." } else { "Download Offline Voice (~105 MB)" },
+                        t,
+                        hero.Button {
+                            variant: .Secondary
+                            size: .Sm
+                            icon: .Some(.Download)
+                            pending: s.voice_dl_busy
+                            disabled: s.voice_dl_busy
+                        },
+                        .DownloadOfflineVoice,
+                    )
+                }
+            }
+            if s.voice_dl_busy {
+                v.row("voice_dl_busy_row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                    hero.spinner(mut v, "voice_dl_spin", "Downloading offline voice models", t, .Accent, 16.0)
+                    hero.text(
+                        mut v,
+                        "voice_dl_progress",
+                        if s.voice_dl_progress.len() > 0 { s.voice_dl_progress.clone() } else { "Downloading tinyasr & Phonon 31M weights into ~/hero/var/voice/..." },
+                        t,
+                        hero.Text { muted: true, width: .Fill },
+                    )
+                }
+            } else if s.voice_dl_error.len() > 0 {
+                hero.text(mut v, "voice_dl_err", s.voice_dl_error.clone(), t, hero.Text { color: .Some(t.danger), width: .Fill })
+            } else if s.voice_dl_progress.len() > 0 {
+                hero.text(mut v, "voice_dl_done", s.voice_dl_progress.clone(), t, hero.Text { muted: true, width: .Fill })
             }
         }
 
