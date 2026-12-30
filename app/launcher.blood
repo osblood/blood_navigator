@@ -18,7 +18,7 @@ priv fn user_home() -> str needs { std.sys.Env } {
             return trimmed
         }
     }
-    "/home/builder"
+    "/"
 }
 
 priv fn binary_candidates(app_name: str) -> (Vec<str>, str) {
@@ -97,8 +97,12 @@ pub fn launch_external(
     file_arg: Option<str>,
     at: Places,
     dark: bool,
+    accent_hex: str,
 ) -> str needs { std.sys.Fs, std.sys.Process } {
-    if app_name.starts_with("happ:") { return launch_happ(app_name[5..app_name.len()].clone(), at, dark, "") }
+    if app_name == "hero.hero" || app_name == "happ:hero.hero" {
+        return launch_navigator_ai(at, dark, accent_hex)
+    }
+    if app_name.starts_with("happ:") { return launch_happ(app_name[5..app_name.len()].clone(), at, dark, "", accent_hex) }
     let bin = match resolve_external_binary(app_name, at.home, at.own) {
         .Some(p) => p
         .None => return "External app '$app_name' binary not found."
@@ -107,9 +111,12 @@ pub fn launch_external(
     let cmd = std.sys.command(bin)
     if file_arg is .Some(f) {
         let trimmed = f.trim()
-        if path_exists(trimmed) {
-            cmd.args.push("--window")
-            cmd.args.push(trimmed)
+        if !trimmed.is_empty() {
+            if path_exists(trimmed) {
+                cmd.args.push(trimmed)
+            } else {
+                return "File not found: $trimmed"
+            }
         }
     }
 
@@ -137,16 +144,59 @@ pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
     Places { home, own, hidden, child_env }
 }
 
+pub fn happ_launch_args(from: str, dark: bool, page: str, accent_hex: str, hidden: str) -> Vec<str> {
+    let args: Vec<str> = ["--app", from.clone()]
+    if page != "" { args.push("--page"); args.push(page.clone()) }
+    if !dark { args.push("--light") }
+    if parse_accent_color(accent_hex) is .Some(c) {
+        args.push("--accent")
+        args.push(c.to_hex())
+    }
+    if hidden != "" {
+        if of_program(from) is .Some((_, name)) {
+            args.push("--debug")
+            args.push("${hidden}_$name")
+        }
+    }
+    args
+}
+
+pub fn navigator_ai_launch_args(dark: bool, accent_hex: str, hidden: str) -> Vec<str> {
+    let args: Vec<str> = ["--page", "settings"]
+    if !dark { args.push("--light") }
+    if parse_accent_color(accent_hex) is .Some(c) {
+        args.push("--accent")
+        args.push(c.to_hex())
+    }
+    if hidden != "" {
+        args.push("--debug")
+        args.push("${hidden}_openrouter")
+    }
+    args
+}
+
+/// Open Navigator's built-in OpenRouter AI Settings page as a standalone fallback when `hero.hero` is absent.
+pub fn launch_navigator_ai(at: Places, dark: bool, accent_hex: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(at.own)
+    for a in navigator_ai_launch_args(dark, accent_hex, at.hidden) {
+        cmd.args.push(a.clone())
+    }
+    let res = spawn_window("OpenRouter AI", mut cmd, at.child_env)
+    if res.starts_with("Launched ") {
+        "Opened built-in OpenRouter AI (standalone mode)"
+    } else {
+        res
+    }
+}
+
 /// A happ gets a window of its own, from this same program. `from`: the service that carries it, and its name.
 /// `page`: where it opens, "" for its first page.
-pub fn launch_happ(from: str, at: Places, dark: bool, page: str) -> str needs { std.sys.Process } {
+pub fn launch_happ(from: str, at: Places, dark: bool, page: str, accent_hex: str) -> str needs { std.sys.Process } {
     let .Some((_, name)) = of_program(from) else { return "$from is not <service>/<happ>" }
     let cmd = std.sys.command(at.own)
-    cmd.args.push("--app")
-    cmd.args.push(from.clone())
-    if page != "" { cmd.args.push("--page"); cmd.args.push(page.clone()) }
-    if !dark { cmd.args.push("--light") }
-    if at.hidden != "" { cmd.args.push("--debug"); cmd.args.push("${at.hidden}_$name") }
+    for a in happ_launch_args(from, dark, page, accent_hex, at.hidden) {
+        cmd.args.push(a.clone())
+    }
     spawn_window(name, mut cmd, at.child_env)
 }
 

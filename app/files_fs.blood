@@ -1,0 +1,385 @@
+namespace navigator
+
+priv fn fs_is_dir(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat(path)?
+        st.kind is .Dir
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn fs_is_file(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat(path)?
+        st.kind is .File
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn fs_is_book_dir(path: str) -> bool needs { std.sys.Fs } {
+    let has_marker = std.sys.Fs.exists("$path/.collection_docs") catch { std.sys.IoError { .. } => false }
+    if has_marker {
+        return true
+    }
+    std.sys.Fs.exists("$path/SUMMARY.md") catch { std.sys.IoError { .. } => false }
+}
+
+priv fn fs_join(dir: str, name: str) -> str {
+    if dir == "/" {
+        "/$name"
+    } else if dir.ends_with("/") {
+        "$dir$name"
+    } else {
+        "$dir/$name"
+    }
+}
+
+priv fn fs_parent(path: str) -> str {
+    if path.is_empty() || path == "/" {
+        return "/"
+    }
+    let trimmed = if path.ends_with("/") && path.len() > 1 {
+        path[0..path.len() - 1].clone()
+    } else {
+        path.clone()
+    }
+    let split: Option<std.text.Pair> = try std.text.rsplit_once(trimmed, "/")
+    match split {
+        .Some(pair) => if pair.before.is_empty() { "/" } else { pair.before }
+        .None => "/"
+    }
+}
+
+priv fn fs_basename(path: str) -> str {
+    let split: Option<std.text.Pair> = try std.text.rsplit_once(path, "/")
+    match split {
+        .Some(pair) => if pair.after.is_empty() { path.clone() } else { pair.after }
+        .None => path.clone()
+    }
+}
+
+priv fn fs_format_bytes(bytes: u64) -> str {
+    if bytes < 1024 {
+        "${bytes} B"
+    } else if bytes < 1024 * 1024 {
+        let kb = (bytes + 512) / 1024
+        "$kb KB"
+    } else if bytes < 1024 * 1024 * 1024 {
+        let tenths = (bytes * 10 + 524288) / (1024 * 1024)
+        let whole = tenths / 10
+        let frac = tenths % 10
+        "${whole}.$frac MB"
+    } else {
+        let tenths = (bytes * 10 + 536870912) / (1024 * 1024 * 1024)
+        let whole = tenths / 10
+        let frac = tenths % 10
+        "${whole}.$frac GB"
+    }
+}
+
+priv fn fs_pad2(n: u8) -> str {
+    if n < 10 { "0$n" } else { "$n" }
+}
+
+priv fn fs_format_date(ts: std.time.Timestamp) -> str {
+    if ts.ns <= 0 {
+        return ""
+    }
+    let secs = ts.ns / 1_000_000_000
+    let days = secs / 86400
+    if days < std.time.CIVIL_MIN_DAY || days > std.time.CIVIL_MAX_DAY {
+        return ""
+    }
+    let d = std.time.civil_from_days(days)
+    "${d.year}-${fs_pad2(d.month)}-${fs_pad2(d.day)}"
+}
+
+priv fn fs_is_dir_entry(kind: widgets.FileKind) -> bool {
+    match kind {
+        .Folder | .BookDir => true
+        _ => false
+    }
+}
+
+priv fn fs_sort_entries(mut entries: Vec<widgets.FileEntry>) {
+    entries.sort_by { a, b =>
+        let ad = fs_is_dir_entry(a.kind)
+        let bd = fs_is_dir_entry(b.kind)
+        if ad != bd {
+            if ad { .Less } else { .Greater }
+        } else {
+            std.text.cmp(a.name.lower(), b.name.lower())
+        }
+    }
+}
+
+/// Resolve the default starting directory for the Files view from the user's real filesystem.
+pub fn resolve_real_home_dir() -> str needs { std.sys.Env, std.sys.Fs } {
+    let home = if std.sys.Env.var("HOME") is .Some(raw) {
+        let trimmed = raw.trim()
+        if trimmed.is_empty() { "/" } else { trimmed }
+    } else {
+        "/"
+    }
+    let docs = fs_join(home, "Documents")
+    if fs_is_dir(docs) {
+        return docs
+    }
+    let hero_dir = fs_join(home, "hero")
+    if fs_is_dir(hero_dir) {
+        return hero_dir
+    }
+    if fs_is_dir(home) {
+        return home
+    }
+    "/"
+}
+
+/// Resolve `$HOME/hero/code/blood_office/docs/welcome.docx` only if it actually exists on disk.
+pub fn resolve_real_welcome_doc() -> Option<str> needs { std.sys.Env, std.sys.Fs } {
+    if std.sys.Env.var("HOME") is .Some(raw) {
+        let home = raw.trim()
+        if !home.is_empty() {
+            let cand = fs_join(home, "hero/code/blood_office/docs/welcome.docx")
+            if fs_is_file(cand) {
+                return .Some(cand)
+            }
+        }
+    }
+    .None
+}
+
+/// Read directory entries from the real filesystem (directories first, sorted case-insensitively).
+pub fn read_real_dir(dir: str) -> std.Result<Vec<widgets.FileEntry>, str> needs { std.sys.Fs } {
+    let listed = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { kind, .. } => return .Err("Cannot read $dir: $kind")
+    }
+    let entries: Vec<widgets.FileEntry> = []
+    for e in listed {
+        if e.name.is_empty() || e.name == "." || e.name == ".." || e.name.starts_with(".") {
+            continue
+        }
+        let full = fs_join(dir, e.name)
+        let is_dir = (e.kind is .Dir) || ((e.kind is .Symlink) && fs_is_dir(full))
+        let kind: widgets.FileKind = if is_dir {
+            if fs_is_book_dir(full) { .BookDir } else { .Folder }
+        } else {
+            widgets.classify_file_kind(e.name, false)
+        }
+        let size_label = if is_dir {
+            if kind == .BookDir { "Book" } else { "Folder" }
+        } else {
+            "0 B"
+        }
+        let modified = ""
+        if (try std.sys.Fs.stat(full)) is .Ok(st) {
+            if !is_dir {
+                size_label = fs_format_bytes(st.len)
+            }
+            modified = fs_format_date(st.modified)
+        }
+        entries.push(widgets.FileEntry {
+            name: e.name.clone()
+            path: full
+            parent: dir.clone()
+            kind: kind
+            size_label: size_label
+            modified: modified
+        })
+    }
+    fs_sort_entries(mut entries)
+    .Ok(move entries)
+}
+
+priv fn fs_reload_into_state(mut s: Model, dir: str) needs { std.sys.Fs } {
+    match read_real_dir(dir) {
+        .Ok(entries) => {
+            let count = entries.len()
+            s.file_manager.set_dir_entries(dir, move entries, "$dir · $count items")
+        }
+        .Err(err) => {
+            s.file_manager.set_dir_entries(dir, [], err)
+            push_toast(mut s, "Files", err, .Danger)
+        }
+    }
+}
+
+priv fn fs_unique_child_path(dir: str, base: str, ext: str) -> str needs { std.sys.Fs } {
+    let first = fs_join(dir, "$base$ext")
+    let exists0 = std.sys.Fs.exists(first) catch { std.sys.IoError { .. } => false }
+    if !exists0 {
+        return first
+    }
+    for n in 2..1000 {
+        let cand = fs_join(dir, "${base}_$n$ext")
+        let exists_n = std.sys.Fs.exists(cand) catch { std.sys.IoError { .. } => false }
+        if !exists_n {
+            return cand
+        }
+    }
+    fs_join(dir, "${base}_copy$ext")
+}
+
+priv fn fs_split_name(name: str) -> (str, str) {
+    let split: Option<std.text.Pair> = try std.text.rsplit_once(name, ".")
+    match split {
+        .Some(pair) => {
+            if pair.before.is_empty() {
+                (name.clone(), "")
+            } else {
+                (pair.before, ".${pair.after}")
+            }
+        }
+        .None => (name.clone(), "")
+    }
+}
+
+/// Initialize the FileManager and Desktop welcome doc from the real user filesystem.
+pub fn init_real_files(mut m: Model) needs { std.sys.Env, std.sys.Fs } {
+    let home = resolve_real_home_dir()
+    match read_real_dir(home) {
+        .Ok(entries) => {
+            let count = entries.len()
+            m.file_manager = widgets.FileManagerState.real(home, home, move entries, "$home · $count items")
+        }
+        .Err(err) => {
+            m.file_manager = widgets.FileManagerState.real(home, home, [], err)
+        }
+    }
+    m.office_welcome_doc = resolve_real_welcome_doc()
+}
+
+/// Execute any queued real filesystem actions from FileManager and return `(changed, clipboard_copy)`.
+pub fn run_pending_file_ops(mut s: Model) -> (bool, Option<str>) needs { std.sys.Fs } {
+    let changed = false
+    let copy: Option<str> = .None
+    let ops = std.mem.take(mut s.pending_file_ops)
+    for op in ops {
+        changed = true
+        match op {
+            .LoadDir { path } => {
+                fs_reload_into_state(mut s, path)
+            }
+            .CreateDir { parent } => {
+                let target = fs_unique_child_path(parent, "new_folder", "")
+                try {
+                    std.sys.Fs.create_dir(target)?
+                    fs_reload_into_state(mut s, parent)
+                    s.file_manager.selected_path = target.clone()
+                    push_toast(mut s, "Files", "Created ${fs_basename(target)}", .Success)
+                } catch {
+                    std.sys.IoError { kind, .. } => {
+                        push_toast(mut s, "Files", "Could not create folder: $kind", .Danger)
+                    }
+                }
+            }
+            .CreateMarkdown { parent } => {
+                let target = fs_unique_child_path(parent, "untitled", ".md")
+                try {
+                    std.sys.Fs.write_atomic(target, std.bytes.of_str("# Untitled\n\n"))?
+                    fs_reload_into_state(mut s, parent)
+                    s.file_manager.selected_path = target.clone()
+                    push_toast(mut s, "Files", "Created ${fs_basename(target)}", .Success)
+                } catch {
+                    std.sys.IoError { kind, .. } => {
+                        push_toast(mut s, "Files", "Could not create file: $kind", .Danger)
+                    }
+                }
+            }
+            .RenamePath { old_path, new_name } => {
+                let parent = fs_parent(old_path)
+                let new_path = fs_join(parent, new_name)
+                try {
+                    std.sys.Fs.rename(old_path, new_path)?
+                    fs_reload_into_state(mut s, parent)
+                    s.file_manager.selected_path = new_path.clone()
+                    push_toast(mut s, "Files", "Renamed to $new_name", .Success)
+                } catch {
+                    std.sys.IoError { kind, .. } => {
+                        push_toast(mut s, "Files", "Could not rename: $kind", .Danger)
+                    }
+                }
+            }
+            .DuplicatePath { path } => {
+                if fs_is_dir(path) {
+                    push_toast(mut s, "Files", "Folder duplication is not supported", .Warning)
+                } else {
+                    let parent = fs_parent(path)
+                    let base_name = fs_basename(path)
+                    let (stem, ext) = fs_split_name(base_name)
+                    let dst = fs_unique_child_path(parent, "${stem}_copy", ext)
+                    try {
+                        let _ = std.sys.Fs.copy_file(path, dst)?
+                        fs_reload_into_state(mut s, parent)
+                        s.file_manager.selected_path = dst.clone()
+                        push_toast(mut s, "Files", "Duplicated as ${fs_basename(dst)}", .Success)
+                    } catch {
+                        std.sys.IoError { kind, .. } => {
+                            push_toast(mut s, "Files", "Could not duplicate: $kind", .Danger)
+                        }
+                    }
+                }
+            }
+            .DeletePath { path } => {
+                let parent = fs_parent(path)
+                let name = fs_basename(path)
+                try {
+                    if fs_is_dir(path) {
+                        std.sys.Fs.remove_tree(path)?
+                    } else {
+                        std.sys.Fs.remove(path)?
+                    }
+                    fs_reload_into_state(mut s, parent)
+                    push_toast(mut s, "Files", "Deleted $name", .Success)
+                } catch {
+                    std.sys.IoError { kind, .. } => {
+                        push_toast(mut s, "Files", "Could not delete $name: $kind", .Danger)
+                    }
+                }
+            }
+            .OpenInMarkdown { path } => {
+                let title = fs_basename(path)
+                let content = std.sys.Fs.read_text(path) catch {
+                    std.sys.IoError { kind, .. } => {
+                        push_toast(mut s, "Markdown Studio", "Could not read $path: $kind", .Danger)
+                        ""
+                    }
+                    std.Malformed { .. } => {
+                        push_toast(mut s, "Markdown Studio", "Invalid UTF-8 in $path", .Danger)
+                        ""
+                    }
+                }
+                if !content.is_empty() || fs_is_file(path) {
+                    s.markdown_editor = widgets.MarkdownEditorState.new(title, content)
+                    s.screen = .Markdown
+                    push_toast(mut s, "Markdown Studio", "Editing $path", .Success)
+                    push_notification(mut s, "[Files] Opened in Markdown Studio: $path")
+                }
+            }
+            .OpenInHflow { path } => {
+                let title = fs_basename(path)
+                let content = std.sys.Fs.read_text(path) catch {
+                    std.sys.IoError { kind, .. } => {
+                        push_toast(mut s, "UI Studio", "Could not read $path: $kind", .Danger)
+                        ""
+                    }
+                    std.Malformed { .. } => {
+                        push_toast(mut s, "UI Studio", "Invalid UTF-8 in $path", .Danger)
+                        ""
+                    }
+                }
+                if !content.is_empty() {
+                    load_hflow_app(mut s, title, content)
+                    push_notification(mut s, "[Files] Opened .hflow: $path")
+                }
+            }
+            .CopyPath { path } => {
+                copy = .Some(path.clone())
+            }
+            _ => {}
+        }
+    }
+    (changed, copy)
+}

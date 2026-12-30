@@ -1,0 +1,154 @@
+/// Theme persistence (~/.config/hero-blood/theme.env) and CLI accent parsing.
+namespace navigator
+
+pub struct ThemeSettings {
+    pub dark: bool = true
+    pub accent_hex: str = ""
+}
+
+pub fn theme_env_path() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("HERO_THEME_ENV") is .Some(p) && std.text.trim(p).len() > 0 {
+        return p
+    }
+    let home = std.sys.Env.var("HOME") ?? "."
+    "$home/.config/hero-blood/theme.env"
+}
+
+pub fn default_accent_for_skin(blood_red: bool) -> hero.core.PickerColor {
+    if blood_red {
+        hero.core.PickerColor.from_hex("#DC2626") ?? hero.core.PickerColor.hsb(0.0, 0.82, 0.86)
+    } else {
+        hero.core.PickerColor.from_hex("#2563EB") ?? hero.core.PickerColor.hsb(221.0, 0.84, 0.92)
+    }
+}
+
+pub fn is_blood_red_color(c: hero.core.PickerColor) -> bool {
+    let red = default_accent_for_skin(true)
+    c.linear().packed() == red.linear().packed()
+}
+
+pub fn parse_accent_color(raw: str) -> Option<hero.core.PickerColor> {
+    let trimmed = std.text.trim(raw)
+    if trimmed.is_empty() || has_unsafe_env_chars(trimmed) {
+        return .None
+    }
+    if hero.core.PickerColor.from_hex(trimmed) is .Some(c) {
+        return .Some(c)
+    }
+    if hero.theme.Preset.parse(trimmed.lower()) is .Some(preset) {
+        return .Some(preset_to_picker_color(preset, true))
+    }
+    .None
+}
+
+pub fn preset_to_picker_color(preset: hero.theme.Preset, dark: bool) -> hero.core.PickerColor {
+    match preset {
+        .BloodRed => default_accent_for_skin(true)
+        .Default => default_accent_for_skin(false)
+        .Emerald => hero.core.PickerColor.from_hex("#059669") ?? hero.core.PickerColor.from_linear(preset.accent(dark))
+        .Amber => hero.core.PickerColor.from_hex("#D97706") ?? hero.core.PickerColor.from_linear(preset.accent(dark))
+        .Violet => hero.core.PickerColor.from_hex("#7C3AED") ?? hero.core.PickerColor.from_linear(preset.accent(dark))
+        .Cyan => hero.core.PickerColor.from_hex("#0891B2") ?? hero.core.PickerColor.from_linear(preset.accent(dark))
+        .Rose => hero.core.PickerColor.from_linear(preset.accent(dark))
+    }
+}
+
+priv fn parse_bool_flag(raw: str) -> Option<bool> {
+    match std.text.trim(raw).lower() {
+        "true" | "1" | "yes" | "dark" => .Some(true)
+        "false" | "0" | "no" | "light" => .Some(false)
+        _ => .None
+    }
+}
+
+pub fn parse_theme_settings_text(raw: str) -> ThemeSettings {
+    let out = ThemeSettings {}
+    for line_raw in raw.split("\n") {
+        let line = std.text.trim(line_raw)
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        if line.starts_with("THEME_DARK=") {
+            if parse_bool_flag(line[11..line.len()]) is .Some(b) {
+                out.dark = b
+            }
+        } else if line.starts_with("THEME_ACCENT=") {
+            let val = line[13..line.len()]
+            if parse_accent_color(val) is .Some(c) {
+                out.accent_hex = c.to_hex()
+            }
+        }
+    }
+    out
+}
+
+pub fn format_theme_settings_text(dark: bool, accent: hero.core.PickerColor) -> str {
+    let dark_str = if dark { "true" } else { "false" }
+    let hex = accent.to_hex()
+    "# Blood Navigator appearance settings.\nTHEME_DARK=$dark_str\nTHEME_ACCENT=$hex\n"
+}
+
+pub fn load_theme_settings(path: str) -> ThemeSettings needs { std.sys.Fs } {
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(path)
+    match raw_opt {
+        .Some(raw) => parse_theme_settings_text(raw)
+        .None => ThemeSettings {}
+    }
+}
+
+pub fn save_theme_settings(path: str, dark: bool, accent: hero.core.PickerColor) -> std.Result<(), str> needs { std.sys.Fs } {
+    let slash = path.rfind("/") catch { std.NotFound { .. } => 0u64 }
+    if slash > 0 {
+        std.sys.Fs.make_dir_all(path[0..slash].clone()) catch {
+            e => return .Err("Could not create theme config directory: ${e.kind}")
+        }
+    }
+    if (try std.sys.Fs.lstat(path)) is .Ok(st) {
+        if st.kind is .Symlink {
+            return .Err("Refusing to write theme config through symlink $path.")
+        }
+    }
+    let content = format_theme_settings_text(dark, accent)
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(content)) catch {
+        e => return .Err("Could not save theme settings $path: ${e.kind}")
+    }
+    .Ok(())
+}
+
+priv fn flag_value(args: [str], flag: str) -> Option<str> {
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == flag && i + 1 < args.len() {
+            return .Some(args[i + 1].clone())
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn flag_present(args: [str], flag: str) -> bool {
+    for a in args {
+        if a == flag {
+            return true
+        }
+    }
+    false
+}
+
+pub fn resolve_startup_theme(args: [str], saved: ThemeSettings) -> (bool, hero.core.PickerColor) {
+    let dark = if flag_present(args, "--light") {
+        false
+    } else if flag_present(args, "--dark") {
+        true
+    } else {
+        saved.dark
+    }
+    let accent = if flag_value(args, "--accent") is .Some(raw) && parse_accent_color(raw) is .Some(c) {
+        c
+    } else if !saved.accent_hex.is_empty() && parse_accent_color(saved.accent_hex) is .Some(c) {
+        c
+    } else {
+        default_accent_for_skin(true)
+    }
+    (dark, accent)
+}

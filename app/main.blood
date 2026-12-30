@@ -1,11 +1,83 @@
 namespace navigator
 
+priv fn draw_rail_item<Msg: std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    label: str,
+    icon: hero.theme.IconName,
+    active: bool,
+    narrow: bool,
+    badge_text: str,
+    t: hero.theme.Theme,
+    move press: Msg,
+) {
+    let h = hero.control_height(.Md)
+    let radius = t.corner(.Lg)
+    let role_fg = if active { t.soft_foreground(.Accent) } else { t.default_foreground }
+    let rest_bg = hero.for_blend(if active { t.soft(.Accent, false) } else { hero.core.RgbaColor { a: 0.0 } }, t.surface)
+    let hover_bg = hero.for_blend(if active { t.soft(.Accent, true) } else { t.hover(.Default) }, t.surface)
+    let down_bg = hero.for_blend(t.pressed(.Default), t.surface)
+    let owner = v.scope_id().child(key).child("action")
+    let btn_style = ui.Style {
+        font: ui.Font { size_pt: t.font_sm, face: ui.FACE_MEDIUM, explicit_face: true }
+        color: .Some(ui.Color.clear())
+        bg: .Some(hero.ink(rest_bg))
+        hover_bg: .Some(hero.ink(hover_bg))
+        pressed_bg: .Some(hero.ink(down_bg))
+        focus_for: owner
+        radius: radius
+        text_trim: .Cap
+    }
+    let outer_w: ui.Sizing = if narrow { .Fixed(h) } else { .Fill }
+    let pad_x: f32 = if narrow { 0.0 } else { 14.0 }
+    let justify: ui.Justify = if narrow { .Center } else { .Start }
+
+    v.stack(key, ui.Box { w: outer_w, h: .Fixed(h) }) { mut v =>
+        v.button_box("action", label, outer_w, .Fixed(h), v.style(btn_style), move press)
+        let a11y_desc = if badge_text.len() > 0 { "$badge_text unread" } else { "" }
+        v.describe(0u8, a11y_desc)
+        v.row("content", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: justify, gap: 10.0, pad: ui.Insets.xy(pad_x, 0.0) }) { mut v =>
+            v.decorative()
+            hero.hero_icon(mut v, "icon", icon, 16.0, role_fg, "")
+            if !narrow {
+                let text_st = ui.Style {
+                    color: .Some(hero.ink(role_fg))
+                    font: ui.Font { size_pt: t.font_sm, face: ui.FACE_MEDIUM, explicit_face: true }
+                    text_trim: .Cap
+                }
+                v.text("label", label, v.style(text_st))
+                if badge_text.len() > 0 {
+                    v.spacer("sp", .Fill, .Hug)
+                    let accent = t.role(.Accent)
+                    let badge_st = ui.Style { bg: .Some(hero.ink(accent.color)), corners: .Capsule }
+                    let badge_txt_st = ui.Style {
+                        color: .Some(hero.ink(accent.foreground))
+                        font: ui.Font { size_pt: 11.0, face: ui.FACE_MEDIUM, explicit_face: true }
+                        text_trim: .Cap
+                    }
+                    v.row("badge", ui.Box { w: .Hug, min_w: 20.0, h: .Fixed(20.0), align: .Center, justify: .Center, pad: ui.Insets.xy(6.0, 0.0), style: v.style(badge_st) }) { mut v =>
+                        v.text("count", badge_text, v.style(badge_txt_st))
+                    }
+                }
+            }
+        }
+        if narrow && badge_text.len() > 0 {
+            let accent = t.role(.Accent)
+            let dot_st = ui.Style { bg: .Some(hero.ink(accent.color)), corners: .Circle }
+            v.row("narrow_dot", ui.Box { w: .Fill, h: .Fill, align: .Start, justify: .End, pad: ui.Insets.all(5.0) }) { mut v =>
+                v.decorative()
+                v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(dot_st) })
+            }
+        }
+    }
+}
+
 priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let width = rail_width(s.compact_rail, v.width())
     let narrow = width < 100.0
-    let btn_spec = hero.Button { variant: .Ghost, full_width: true, radius: .Lg, icon_only: narrow }
 
+    let rail_clip_st = v.style(ui.Style { clip_children: true })
     hero.surface(
         mut v,
         "nav_rail",
@@ -16,6 +88,7 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
             h: .Fill
             gap: 6.0
             pad: ui.Insets { top: 14.0 + s.control_height, left: 12.0, right: 12.0, bottom: 14.0 }
+            style: rail_clip_st
         },
     ) { mut v =>
         v.row("brand", ui.Box { gap: 10.0, align: .Center }) { mut v =>
@@ -57,45 +130,47 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
 
         for i in 0..9 {
             let active = s.screen == nav_screens[i]
-            let spec = hero.Button {
-                variant: if active { .Secondary } else { .Ghost }
-                icon: .Some(nav_icons[i])
-                ..btn_spec
-            }
-            hero.button(mut v, nav_keys[i], nav_labels[i], t, spec, .Navigate { screen: nav_screens[i] })
+            draw_rail_item(mut v, nav_keys[i], nav_labels[i], nav_icons[i], active, narrow, "", t, .Navigate { screen: nav_screens[i] })
         }
 
         v.spacer("rail_flex", .Fill, .Fill)
         hero.separator(mut v, "rail_sep", .Horizontal, t)
 
         let parent = v.scope_id()
-        hero.button(
+        draw_rail_item(
             mut v,
             "rail_palette",
             "Commands",
+            .Command,
+            false,
+            narrow,
+            "",
             t,
-            hero.Button { icon: .Some(.Command), ..btn_spec },
             .OpenOverlay { kind: .CommandPalette, owner: parent.child("rail_palette").child("action") },
         )
 
-        let notif_count = "${s.notifications.len()}"
-        hero.badge(mut v, "rail_notif_badge", notif_count, t, .Accent) { mut v =>
-            hero.button(
-                mut v,
-                "rail_notifs",
-                "Notifications",
-                t,
-                hero.Button { icon: .Some(.Bell), ..btn_spec },
-                .OpenOverlay { kind: .Notifications, owner: parent.child("rail_notif_badge").child("base").child("rail_notifs").child("action") },
-            )
-        }
+        let notif_count = if s.notifications.len() > 0 { "${s.notifications.len()}" } else { "" }
+        draw_rail_item(
+            mut v,
+            "rail_notifs",
+            "Notifications",
+            .Bell,
+            false,
+            narrow,
+            notif_count,
+            t,
+            .OpenOverlay { kind: .Notifications, owner: parent.child("rail_notifs").child("action") },
+        )
 
-        hero.button(
+        draw_rail_item(
             mut v,
             "rail_theme",
             if s.dark { "Light mode" } else { "Dark mode" },
+            .SunMoon,
+            false,
+            narrow,
+            "",
             t,
-            hero.Button { icon: .Some(.SunMoon), ..btn_spec },
             .ToggleTheme,
         )
     }
@@ -158,12 +233,14 @@ priv fn draw_stage(s: Model, mut v: ui.View<Msg>) {
             }
         }
         .Files => {
-            v.col("stage_files", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v =>
+            let files_clip_st = v.style(ui.Style { clip_children: true })
+            v.scroll("stage_files", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), style: files_clip_st }) { mut v =>
                 widgets.file_manager(mut v, "files_mgr", s.file_manager, s.theme) { move ev => .FileManagerEvent { event: move ev } }
             }
         }
         .Markdown => {
-            v.col("stage_markdown", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0) }) { mut v =>
+            let md_clip_st = v.style(ui.Style { clip_children: true })
+            v.scroll("stage_markdown", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), style: md_clip_st }) { mut v =>
                 widgets.markdown_editor(mut v, "md_studio", s.markdown_editor, s.theme) { move ev => .MarkdownEditorEvent { event: move ev } }
             }
         }
@@ -261,7 +338,8 @@ impl ui.App<Msg> for Model {
             } else {
                 v.row("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                     draw_sidebar(s, mut v)
-                    v.col("workspace", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    let ws_clip_st = v.style(ui.Style { clip_children: true })
+                    v.col("workspace", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, style: ws_clip_st }) { mut v =>
                         draw_topbar(s, mut v)
                         hero.separator(mut v, "top_sep", .Horizontal, s.theme)
                         draw_stage(s, mut v)
@@ -289,10 +367,13 @@ impl ui.App<Msg> for Model {
             .ToggleTheme => {
                 s.dark = !s.dark
                 apply_theme(mut s)
+                s.theme_save_pending = true
             }
             .ToggleSkin => {
                 s.blood_red = !s.blood_red
+                s.accent_color = default_accent_for_skin(s.blood_red)
                 apply_theme(mut s)
+                s.theme_save_pending = true
             }
             .ToggleCompactRail => s.compact_rail = !s.compact_rail
             .ToggleNotificationsEnabled => s.notify_enabled = !s.notify_enabled
@@ -383,18 +464,23 @@ impl ui.App<Msg> for Model {
             }
             .FileManagerEvent { event } => {
                 let effects = s.file_manager.apply(event.clone())
-                for eff in effects {
+                for eff in move effects {
                     match eff {
                         .OpenInOffice { path } => {
                             s.last_launch = "blood_office $path"
-                            push_toast(mut s, "Blood Office", "Opening in Blood Office: $path", .Accent)
-                            push_notification(mut s, "[Files] Opening in Blood Office: $path")
+                            s.launches.push(Launch { app: "blood_office", file: .Some(path.clone()) })
+                            s.file_manager.status_note = "Launching Blood Office: $path"
+                            push_notification(mut s, "[Files] Launching Blood Office: $path")
                         }
                         .OpenInMarkdown { path } => {
-                            s.markdown_editor = widgets.MarkdownEditorState.new(path, "# $path\n\nOpened from Blood Navigator Files.\n")
-                            s.screen = .Markdown
-                            push_toast(mut s, "Markdown Studio", "Editing $path", .Success)
-                            push_notification(mut s, "[Files] Opened in Markdown Studio: $path")
+                            if s.file_manager.real_fs {
+                                s.pending_file_ops.push(.OpenInMarkdown { path: path.clone() })
+                            } else {
+                                s.markdown_editor = widgets.MarkdownEditorState.new(path, "# $path\n\nOpened from Blood Navigator Files.\n")
+                                s.screen = .Markdown
+                                push_toast(mut s, "Markdown Studio", "Editing $path", .Success)
+                                push_notification(mut s, "[Files] Opened in Markdown Studio: $path")
+                            }
                         }
                         .OpenAsBook { path } => {
                             s.screen = .Books
@@ -402,10 +488,14 @@ impl ui.App<Msg> for Model {
                             push_notification(mut s, "[Files] Opening book: $path")
                         }
                         .OpenInHflow { path } => {
-                            s.screen = .Studio
-                            s.studio_tab = .Playground
-                            push_toast(mut s, "UI Studio", "Opened .hflow: $path", .Accent)
-                            push_notification(mut s, "[Files] Opened .hflow: $path")
+                            if s.file_manager.real_fs {
+                                s.pending_file_ops.push(.OpenInHflow { path: path.clone() })
+                            } else {
+                                s.screen = .Studio
+                                s.studio_tab = .Playground
+                                push_toast(mut s, "UI Studio", "Opened .hflow: $path", .Accent)
+                                push_notification(mut s, "[Files] Opened .hflow: $path")
+                            }
                         }
                         .OpenInHtml { path } => {
                             s.screen = .Studio
@@ -414,7 +504,26 @@ impl ui.App<Msg> for Model {
                             push_notification(mut s, "[Files] Opened HTML: $path")
                         }
                         .CopyPath { path } => {
+                            s.pending_file_ops.push(.CopyPath { path: path.clone() })
                             push_toast(mut s, "Path Copied", "Copied path: $path", .Default)
+                        }
+                        .LoadDir { path } => {
+                            s.pending_file_ops.push(.LoadDir { path: path.clone() })
+                        }
+                        .CreateDir { parent } => {
+                            s.pending_file_ops.push(.CreateDir { parent: parent.clone() })
+                        }
+                        .CreateMarkdown { parent } => {
+                            s.pending_file_ops.push(.CreateMarkdown { parent: parent.clone() })
+                        }
+                        .RenamePath { old_path, new_name } => {
+                            s.pending_file_ops.push(.RenamePath { old_path: old_path.clone(), new_name: new_name.clone() })
+                        }
+                        .DuplicatePath { path } => {
+                            s.pending_file_ops.push(.DuplicatePath { path: path.clone() })
+                        }
+                        .DeletePath { path } => {
+                            s.pending_file_ops.push(.DeletePath { path: path.clone() })
                         }
                         .Toast { message } => {
                             push_toast(mut s, "Files", message.clone(), .Accent)
@@ -495,8 +604,18 @@ impl ui.App<Msg> for Model {
 
             .SettingsAccentEvent { event } => {
                 match event {
-                    .Choose { value, .. } => s.accent_color = value
-                    .Set { value } => s.accent_color = value
+                    .Choose { value, .. } => {
+                        s.accent_color = value
+                        s.blood_red = is_blood_red_color(value)
+                        apply_theme(mut s)
+                        s.theme_save_pending = true
+                    }
+                    .Set { value } => {
+                        s.accent_color = value
+                        s.blood_red = is_blood_red_color(value)
+                        apply_theme(mut s)
+                        s.theme_save_pending = true
+                    }
                     _ => ()
                 }
             }
@@ -603,7 +722,7 @@ priv fn parse_app_cli_arg(args: [str]) -> Option<str> {
             }
             return .None
         }
-        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--books" || a == "--book" || a == "--reading" || a == "--debug" {
+        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--books" || a == "--book" || a == "--reading" || a == "--page" || a == "--debug" {
             i += 2
             continue
         }
@@ -637,6 +756,17 @@ priv fn parse_books_cli_arg(args: [str]) -> Option<str> {
     .None
 }
 
+priv fn parse_page_cli_arg(args: [str]) -> Option<str> {
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--page" && i + 1 < args.len() {
+            return .Some(args[i + 1].clone())
+        }
+        i += 1
+    }
+    .None
+}
+
 priv fn write_cli_line(msg: str) -> u8 needs { std.sys.Stdio } {
     try {
         std.sys.Stdio.write_out("$msg\n")?
@@ -652,21 +782,23 @@ priv fn has_arg(args: [str], flag: str) -> bool {
 }
 
 priv fn maybe_handle_external_launch_cli(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let dark = !has_arg(args, "--light")
+    let saved_theme = load_theme_settings(theme_env_path())
+    let (dark, accent) = resolve_startup_theme(args, saved_theme)
+    let accent_hex = accent.to_hex()
     let i: u64 = 0
     while i < args.len() {
         let a = args[i]
         if a == "--open-office" {
             let file_arg: Option<str> = if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None }
-            let msg = launch_external("blood_office", file_arg, places(), dark)
+            let msg = launch_external("blood_office", file_arg, places(), dark, accent_hex)
             return .Some(write_cli_line(msg))
         }
         if a == "--open-business" {
-            let msg = launch_external("blood_business", .None, places(), dark)
+            let msg = launch_external("blood_business", .None, places(), dark, accent_hex)
             return .Some(write_cli_line(msg))
         }
         if a == "--open-planner" {
-            let msg = launch_external("blood_planner", .None, places(), dark)
+            let msg = launch_external("blood_planner", .None, places(), dark, accent_hex)
             return .Some(write_cli_line(msg))
         }
         i += 1
@@ -675,7 +807,7 @@ priv fn maybe_handle_external_launch_cli(args: [str]) -> Option<u8> needs { std.
 }
 
 priv fn wants_capture(args: [str]) -> bool {
-    for a in args { for w in ["--list-scenes", "--scene", "--snap", "--script", "--out", "--strip", "--video", "--trace", "--frames", "--theme", "--accent", "--size", "--scale", "--help"] { if a == w { return true } } }
+    for a in args { for w in ["--list-scenes", "--scene", "--snap", "--script", "--out", "--strip", "--video", "--trace", "--frames", "--size", "--scale", "--help"] { if a == w { return true } } }
     false
 }
 
@@ -686,8 +818,10 @@ priv const MARKET_FRESH: i64 = 10000
 priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, assets.Inside } {
     load_openrouter_settings(mut m)
     let or_path = openrouter_env_path()
+    let theme_path = theme_env_path()
     let or_fallback = read_openrouter_env_fallback()
     let watch = rpcbin.stop_signals() catch { e => { std.sys.Stdio.eprintln("signals: ${e.kind}"); return 1 } }
+    let last_dark = m.dark
     let theme = if m.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     let at = places()
     let socket = router_client.router_socket()
@@ -714,8 +848,28 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s, move news =>
                 let asked: Vec<Launch> = std.mem.take(mut s.launches)
-                for x in asked { push_toast(mut s, "Launcher", launch_external(x.app, x.file, at, s.dark), .Default) }
+                let accent_hex = s.accent_color.to_hex()
+                for x in asked {
+                    let res = launch_external(x.app, x.file, at, s.dark, accent_hex)
+                    let ok = res.starts_with("Launched ") || res.starts_with("Opened ")
+                    let tone: hero.core.Color = if ok { .Success } else { .Danger }
+                    push_toast(mut s, "Launcher", res.clone(), tone)
+                    push_notification(mut s, "[Launcher] $res")
+                    if x.app == "blood_office" {
+                        s.file_manager.status_note = res
+                    }
+                }
                 let changed = asked.len() > 0
+                let (fs_changed, fs_copy) = run_pending_file_ops(mut s)
+                if fs_changed { changed = true }
+                let wish_theme: Option<ui.tokens.Theme> = .None
+                if s.dark != last_dark {
+                    last_dark = s.dark
+                    wish_theme = .Some(if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
+                }
+                if std.mem.replace(mut s.theme_save_pending, false) {
+                    let _ = save_theme_settings(theme_path, s.dark, s.accent_color)
+                }
                 if std.mem.replace(mut s.openrouter_save_pending, .None) is .Some(save) {
                     apply_openrouter_save_with(mut s, save, or_path.clone(), allow_test_http)
                     changed = true
@@ -743,7 +897,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                 let now = millis()
                 // A program that starts or stops shows by itself, while somebody looks.
                 if s.market.wanted || (s.screen == .Market && now - last > MARKET_FRESH) { s.market.wanted = false; last = now; let _ = asks.send(()) }
-                let copy: Option<str> = .None
+                let copy: Option<str> = fs_copy
                 for ask in std.mem.replace(mut s.docs.asks, []) {
                     match ask {
                         .Web(to) => show_in_browser(to),
@@ -758,6 +912,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                 let t = if s.screen == .Books { s.docs.turn(news, room) } else { ui_debug.Turn {} }
                 if changed { t.changed = true }
                 t.wish.copy = copy
+                if wish_theme is .Some(_) { t.wish.theme = wish_theme }
                 t
             })
         // The place where the reader stopped is kept too.
@@ -819,9 +974,29 @@ pub fn main() -> u8 {
         let router = router_client.probe_system()
         // Without a picture to take it is the window that a person uses, which can start other programs.
         if !wants_capture(args.view_of()) {
-            let m = Model.new(!args.contains("--light"), true, router)
+            let saved_theme = load_theme_settings(theme_env_path())
+            let (dark, accent) = resolve_startup_theme(args.view_of(), saved_theme)
+            let m = Model.new_with_accent(dark, accent, router)
+            init_real_files(mut m)
             if cli_app_rt is .Some(rt) { m.hflow_rt = rt.clone(); m.screen = .Happ }
             else if cli_book is .Some(p) { m.docs.on(.Open(p.clone())); m.screen = .Books }
+            else if parse_page_cli_arg(args.view_of()) is .Some(page) {
+                match std.text.trim(page).lower() {
+                    "settings" | "openrouter" | "ai" => {
+                        m.screen = .Settings
+                        push_toast(mut m, "OpenRouter AI", "Opened built-in OpenRouter AI (standalone mode)", .Accent)
+                    }
+                    "desktop" => m.screen = .Desktop
+                    "market" | "marketplace" => m.screen = .Market
+                    "studio" => m.screen = .Studio
+                    "files" => m.screen = .Files
+                    "markdown" => m.screen = .Markdown
+                    "books" => m.screen = .Books
+                    "browser" => m.screen = .Browser
+                    "system" => m.screen = .System
+                    _ => ()
+                }
+            }
             return run_window(mut m, reading)
         }
         let scenes = [
@@ -855,6 +1030,7 @@ pub fn main() -> u8 {
             scenes,
         ) { o =>
             let m = Model.for_scene(o, router.clone())
+            init_real_files(mut m)
             if cli_app_rt is .Some(rt) {
                 m.hflow_rt = rt.clone()
                 m.screen = .Happ

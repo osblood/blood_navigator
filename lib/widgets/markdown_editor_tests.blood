@@ -260,3 +260,46 @@ test "syntax_editor highlights Markdown and fenced Blood blocks and handles stro
     s.apply(.EditorStroke { stroke: .Key { key: .Char { ch: 122 }, mods: ui.Mods { cmd: true } }, lie })
     assert s.source == "# Title"
 }
+
+test "markdown_editor inline parser strips asterisks and distinguishes bold and inline code" {
+    let spans = md_parse_inline("Welcome to the **BloodHeroUI** real-time editor with `hero.columns`.")
+    assert spans.len() == 5
+    assert spans[0] == MdInlineSpan { kind: .Plain, text: "Welcome to the " }
+    assert spans[1] == MdInlineSpan { kind: .Bold, text: "BloodHeroUI" }
+    assert spans[2] == MdInlineSpan { kind: .Plain, text: " real-time editor with " }
+    assert spans[3] == MdInlineSpan { kind: .Code, text: "hero.columns" }
+    assert spans[4] == MdInlineSpan { kind: .Plain, text: "." }
+
+    let plain = md_plain_text("Switch between **Split**, **Edit**, and **Preview**.")
+    assert plain == "Switch between Split, Edit, and Preview."
+    assert !plain.contains("**")
+
+    // Unclosed delimiter remains literal
+    let unclosed = md_parse_inline("Keep **unclosed literal")
+    assert unclosed.len() == 1 && unclosed[0].kind == .Plain
+}
+
+test "markdown_editor preview pane has vertical scroll and renders bold without raw asterisks" {
+    let app = MarkdownHarnessApp.new(true)
+    let h = hero.scene.Harness.open<MarkdownHarnessApp, MarkdownEditorEvent>(move app, 1280.0, 820.0, true)
+    h.redraw()
+
+    let .Some(scroll_box) = h.find("md_root/md/md_body/md_prev_pane/md_prev_scroll") else { assert false; return }
+    assert scroll_box.h > 300.0
+    assert scroll_box.h < 820.0
+
+    // Paragraph 1 has **BloodHeroUI** parsed without raw ** asterisks
+    let p1_path = "md_root/md/md_body/md_prev_pane/md_prev_scroll/md_preview/md_preview_p_1"
+    let spoken = h.speak(p1_path)
+    assert spoken.contains("BloodHeroUI")
+    assert !spoken.contains("**")
+
+    // Scroll down inside LIVE PREVIEW and confirm bottom blocks exist and move upward
+    let .Some(tbl_before) = h.find("md_root/md/md_body/md_prev_pane/md_prev_scroll/md_preview/md_preview_tbl_11") else { assert false; return }
+    let cx = scroll_box.x + scroll_box.w * 0.5
+    let cy = scroll_box.y + scroll_box.h * 0.5
+    h.input(.Wheel { x: cx, y: cy, dx: 0.0, dy: 420.0 })
+    let _ = h.settle(30)
+    let .Some(tbl_after) = h.find("md_root/md/md_body/md_prev_pane/md_prev_scroll/md_preview/md_preview_tbl_11") else { assert false; return }
+    assert tbl_after.y < tbl_before.y
+}

@@ -643,6 +643,251 @@ priv fn md_heading_level(level: u8) -> hero.Heading {
 }
 
 // ============================================================================
+// Inline Markdown spans (**bold**, `code`, *italic*) & wrapped renderer
+// ============================================================================
+
+@derive(Copy, Eq, Show)
+pub enum MdInlineKind {
+    Plain
+    Bold
+    Code
+    Italic
+}
+
+@derive(Eq, Show)
+pub struct MdInlineSpan {
+    pub kind: MdInlineKind
+    pub text: str
+}
+
+priv fn md_find_sub_from(s: str, pat: str, start: u64) -> Option<u64> {
+    if pat.is_empty() || start + pat.len() > s.len() {
+        return .None
+    }
+    let last = s.len() - pat.len()
+    let i = start
+    while i <= last {
+        let matched = for k in 0..pat.len() {
+            if s.byte(i + k) != pat.byte(k) {
+                break false
+            }
+        } else {
+            true
+        }
+        if matched {
+            return .Some(i)
+        }
+        i += 1
+    }
+    .None
+}
+
+priv fn md_push_span(mut out: Vec<MdInlineSpan>, kind: MdInlineKind, text: str) {
+    if text.is_empty() {
+        return
+    }
+    if !out.is_empty() {
+        let last = out.len() - 1
+        if out[last].kind == kind {
+            out[last].text.push(text)
+            return
+        }
+    }
+    out.push(MdInlineSpan { kind: kind, text: text.clone() })
+}
+
+/// Parse inline Markdown spans (`**bold**`, `__bold__`, `` `code` ``, `*italic*`) cleanly.
+pub fn md_parse_inline(text: str) -> Vec<MdInlineSpan> {
+    let out: Vec<MdInlineSpan> = []
+    let plain_start: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        // Bold: **...** or __...__
+        if (b == 42 && i + 1 < text.len() && text.byte(i + 1) == 42) || (b == 95 && i + 1 < text.len() && text.byte(i + 1) == 95) {
+            let delim = if b == 42 { "**" } else { "__" }
+            if md_find_sub_from(text, delim, i + 2) is .Some(end_idx) && end_idx > i + 2 {
+                if i > plain_start {
+                    md_push_span(mut out, .Plain, text[plain_start..i].clone())
+                }
+                md_push_span(mut out, .Bold, text[i + 2..end_idx].clone())
+                i = end_idx + 2
+                plain_start = i
+                continue
+            }
+        }
+        // Inline code: `...`
+        if b == 96 {
+            if md_find_sub_from(text, "`", i + 1) is .Some(end_idx) && end_idx > i + 1 {
+                if i > plain_start {
+                    md_push_span(mut out, .Plain, text[plain_start..i].clone())
+                }
+                md_push_span(mut out, .Code, text[i + 1..end_idx].clone())
+                i = end_idx + 1
+                plain_start = i
+                continue
+            }
+        }
+        // Italic: *...*
+        if b == 42 && !(i + 1 < text.len() && text.byte(i + 1) == 42) {
+            if md_find_sub_from(text, "*", i + 1) is .Some(end_idx) && end_idx > i + 1 {
+                let edge_space = text[i + 1..end_idx].starts_with(" ") || text[i + 1..end_idx].ends_with(" ")
+                if !edge_space {
+                    if i > plain_start {
+                        md_push_span(mut out, .Plain, text[plain_start..i].clone())
+                    }
+                    md_push_span(mut out, .Italic, text[i + 1..end_idx].clone())
+                    i = end_idx + 1
+                    plain_start = i
+                    continue
+                }
+            }
+        }
+        i += 1
+    }
+    if plain_start < text.len() {
+        md_push_span(mut out, .Plain, text[plain_start..text.len()].clone())
+    }
+    move out
+}
+
+/// Strip inline Markdown markers (`**`, `` ` ``, `*`) to plain readable text.
+pub fn md_plain_text(text: str) -> str {
+    let spans = md_parse_inline(text)
+    let out = ""
+    for sp in spans {
+        out.push(sp.text)
+    }
+    out
+}
+
+priv struct MdInlineSeg {
+    kind: MdInlineKind
+    text: str
+}
+
+priv fn md_push_line_seg(mut line: Vec<MdInlineSeg>, kind: MdInlineKind, text: str) {
+    if text.is_empty() {
+        return
+    }
+    if !line.is_empty() {
+        let last = line.len() - 1
+        if line[last].kind == kind {
+            line[last].text.push(text)
+            return
+        }
+    }
+    line.push(MdInlineSeg { kind: kind, text: text.clone() })
+}
+
+priv fn md_inline_font(kind: MdInlineKind, size_pt: f32, line_h: f32) -> ui.Font {
+    match kind {
+        .Bold => ui.Font { size_pt: size_pt, face: ui.FACE_BOLD, explicit_face: true, line_height: line_h }
+        .Code => ui.Font { size_pt: size_pt * 0.92, face: ui.FACE_MONO, explicit_face: true, line_height: line_h }
+        .Italic => ui.Font { size_pt: size_pt, face: ui.FACE_REGULAR, explicit_face: true, line_height: line_h }
+        .Plain => ui.Font { size_pt: size_pt, face: ui.FACE_REGULAR, explicit_face: true, line_height: line_h }
+    }
+}
+
+priv fn md_draw_inline<Msg: std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    text: str,
+    t: hero.theme.Theme,
+    size_pt: f32,
+    line_h: f32,
+    base_color: hero.core.RgbaColor,
+    max_w: f32,
+) {
+    let spans = md_parse_inline(text)
+    if spans.is_empty() {
+        return
+    }
+    if spans.len() == 1 && spans[0].kind == .Plain {
+        let plain_st = md_text_style(mut v, size_pt, ui.FACE_REGULAR, base_color, line_h)
+        v.text(key, spans[0].text, plain_st)
+        return
+    }
+
+    let plain_st = md_text_style(mut v, size_pt, ui.FACE_REGULAR, base_color, line_h)
+    let bold_st = md_text_style(mut v, size_pt, ui.FACE_BOLD, base_color, line_h)
+    let code_color = hero.core.rgba32(if t.is_dark() { 0xffa657ff } else { 0x953800ff })
+    let code_st = md_text_style(mut v, size_pt * 0.92, ui.FACE_MONO, code_color, line_h)
+    let italic_st = md_text_style(mut v, size_pt, ui.FACE_REGULAR, t.muted, line_h)
+
+    let limit = if max_w > 60.0 { max_w } else { 480.0 }
+    let lines: Vec<Vec<MdInlineSeg>> = []
+    let cur_line: Vec<MdInlineSeg> = []
+    let cur_w: f32 = 0.0
+
+    for sp in spans {
+        let font = md_inline_font(sp.kind, size_pt, line_h)
+        let s = sp.text
+        let pos: u64 = 0
+        while pos < s.len() {
+            let ch = s.byte(pos)
+            if ch == 10 {
+                lines.push(move cur_line)
+                cur_line = []
+                cur_w = 0.0
+                pos += 1
+                continue
+            }
+            let is_ws = ch == 32 || ch == 9
+            let end = pos + 1
+            while end < s.len() {
+                let c2 = s.byte(end)
+                if c2 == 10 {
+                    break
+                }
+                let ws2 = c2 == 32 || c2 == 9
+                if ws2 != is_ws {
+                    break
+                }
+                end += 1
+            }
+            let piece = if is_ws { " " } else { s[pos..end].clone() }
+            let pw = v.measure_text(piece, font)
+            if is_ws && cur_line.is_empty() {
+                pos = end
+                continue
+            }
+            if !is_ws && !cur_line.is_empty() && cur_w + pw > limit {
+                lines.push(move cur_line)
+                cur_line = []
+                cur_w = 0.0
+            }
+            md_push_line_seg(mut cur_line, sp.kind, piece)
+            cur_w += pw
+            pos = end
+        }
+    }
+    if !cur_line.is_empty() {
+        lines.push(move cur_line)
+    }
+
+    let plain_full = md_plain_text(text)
+    v.col(key, ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+        v.describe(ui.READ_ONLY, plain_full)
+        for li in 0..lines.len() {
+            let segs = lines[li]
+            v.row("${key}_ln_$li", ui.Box { w: .Fill, align: .Baseline, gap: 0.0 }) { mut v =>
+                for si in 0..segs.len() {
+                    let seg = segs[si]
+                    let st = match seg.kind {
+                        .Plain => plain_st
+                        .Bold => bold_st
+                        .Code => code_st
+                        .Italic => italic_st
+                    }
+                    v.text("${key}_s_${li}_$si", seg.text, st)
+                }
+            }
+        }
+    }
+}
+
+// ============================================================================
 // Reusable live native Markdown viewer
 // ============================================================================
 
@@ -652,20 +897,20 @@ priv fn md_draw_block<Msg: std.Storable>(
     block: MdBlock,
     bi: u64,
     t: hero.theme.Theme,
-    body_st: ui.StyleId,
     bold_st: ui.StyleId,
-    muted_st: ui.StyleId,
     quote_bar_st: ui.StyleId,
 ) {
+    let body_lh = t.font_sm * t.line_height
     match block {
         .Heading { level, text } => {
             hero.typography(mut v, "${key}_h_$bi", t, hero.Typography {
-                title: text.clone()
+                title: md_plain_text(text)
                 level: md_heading_level(level)
             })
         }
         .Paragraph { text } => {
-            v.text("${key}_p_$bi", text, body_st)
+            let avail = hero.available_width(mut v)
+            md_draw_inline(mut v, "${key}_p_$bi", text, t, t.font_sm, body_lh, t.foreground, avail)
         }
         .Callout { kind, title, body } => {
             let (color, icon) = match kind {
@@ -675,12 +920,32 @@ priv fn md_draw_block<Msg: std.Storable>(
                 .Warning => (hero.core.Color.Warning, hero.theme.IconName.TriangleAlert)
                 .Caution => (hero.core.Color.Danger, hero.theme.IconName.OctagonAlert)
             }
-            hero.alert(mut v, "${key}_callout_$bi", t, hero.Alert {
-                title: title.clone()
-                description: body.clone()
-                color: color
-                icon: .Some(icon)
-            }, .None)
+            let tint = t.soft_foreground(color)
+            hero.surface(
+                mut v,
+                "${key}_callout_$bi",
+                t,
+                .Secondary,
+                ui.Box { w: .Fill, pad: ui.Insets.xy(16.0, 12.0) },
+            ) { mut v =>
+                v.row("row", ui.Box { w: .Fill, gap: 16.0, align: .Start }) { mut v =>
+                    v.row("indicator", ui.Box { w: .Fixed(24.0), h: .Fixed(20.0), align: .Center, justify: .Center }) { mut v =>
+                        hero.hero_icon(mut v, "icon", icon, 16.0, tint, "")
+                    }
+                    v.col("content", ui.Box { w: .Fill, min_w: 0.0, gap: 4.0, pad: ui.Insets { top: 2.0 } }) { mut v =>
+                        v.text("title", md_plain_text(title), v.style(ui.Style {
+                            color: .Some(hero.ink(tint))
+                            font: ui.Font { size_pt: t.font_sm, face: ui.FACE_MEDIUM, explicit_face: true }
+                            text_trim: .Cap
+                        }))
+                        v.describe_heading()
+                        if !body.is_empty() {
+                            let avail = hero.available_width(mut v)
+                            md_draw_inline(mut v, "detail", body, t, t.font_sm, t.font_sm * 1.45, t.muted, avail)
+                        }
+                    }
+                }
+            }
         }
         .Blockquote { text } => {
             hero.surface(
@@ -692,7 +957,10 @@ priv fn md_draw_block<Msg: std.Storable>(
             ) { mut v =>
                 v.row("${key}_bq_row_$bi", ui.Box { w: .Fill, align: .Start, gap: 10.0 }) { mut v =>
                     v.col("${key}_bq_bar_$bi", ui.Box { w: .Fixed(3.0), h: .Fixed(22.0), style: quote_bar_st }) { mut _v => }
-                    v.text("${key}_bq_txt_$bi", text, muted_st)
+                    v.col("${key}_bq_body_$bi", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
+                        let avail = hero.available_width(mut v)
+                        md_draw_inline(mut v, "${key}_bq_txt_$bi", text, t, t.font_sm, t.font_sm * 1.5, t.muted, avail)
+                    }
                 }
             }
         }
@@ -723,7 +991,10 @@ priv fn md_draw_block<Msg: std.Storable>(
                 for ii in 0..items.len() {
                     v.row("${key}_bul_r_${bi}_$ii", ui.Box { w: .Fill, align: .Start, gap: 8.0 }) { mut v =>
                         v.text("${key}_bul_d_${bi}_$ii", "•", bold_st)
-                        v.text("${key}_bul_t_${bi}_$ii", items[ii], body_st)
+                        v.col("${key}_bul_w_${bi}_$ii", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
+                            let avail = hero.available_width(mut v)
+                            md_draw_inline(mut v, "${key}_bul_t_${bi}_$ii", items[ii], t, t.font_sm, body_lh, t.foreground, avail)
+                        }
                     }
                 }
             }
@@ -734,7 +1005,10 @@ priv fn md_draw_block<Msg: std.Storable>(
                     let num = ii + 1
                     v.row("${key}_ord_r_${bi}_$ii", ui.Box { w: .Fill, align: .Start, gap: 8.0 }) { mut v =>
                         v.text("${key}_ord_n_${bi}_$ii", "${num}.", bold_st)
-                        v.text("${key}_ord_t_${bi}_$ii", items[ii], body_st)
+                        v.col("${key}_ord_w_${bi}_$ii", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
+                            let avail = hero.available_width(mut v)
+                            md_draw_inline(mut v, "${key}_ord_t_${bi}_$ii", items[ii], t, t.font_sm, body_lh, t.foreground, avail)
+                        }
                     }
                 }
             }
@@ -761,7 +1035,10 @@ priv fn md_draw_block<Msg: std.Storable>(
                                 hero.Chip { color: .Default, variant: .Soft, size: .Sm, icon: .Some(.Square) },
                             )
                         }
-                        v.text("${key}_task_t_${bi}_$ii", item.text, body_st)
+                        v.col("${key}_task_w_${bi}_$ii", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
+                            let avail = hero.available_width(mut v)
+                            md_draw_inline(mut v, "${key}_task_t_${bi}_$ii", item.text, t, t.font_sm, body_lh, t.foreground, avail)
+                        }
                     }
                 }
             }
@@ -776,8 +1053,8 @@ priv fn md_draw_block<Msg: std.Storable>(
             ) { mut v =>
                 v.row("${key}_tbl_hdr_$bi", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
                     for hi in 0..headers.len() {
-                        v.col("${key}_th_${bi}_$hi", ui.Box { w: .Fill }) { mut v =>
-                            v.text("${key}_th_t_${bi}_$hi", headers[hi], bold_st)
+                        v.col("${key}_th_${bi}_$hi", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
+                            v.text("${key}_th_t_${bi}_$hi", md_plain_text(headers[hi]), bold_st)
                         }
                     }
                 }
@@ -786,8 +1063,9 @@ priv fn md_draw_block<Msg: std.Storable>(
                     let row = rows[ri]
                     v.row("${key}_tr_${bi}_$ri", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
                         for ci in 0..row.len() {
-                            v.col("${key}_td_${bi}_${ri}_$ci", ui.Box { w: .Fill }) { mut v =>
-                                v.text("${key}_td_t_${bi}_${ri}_$ci", row[ci], body_st)
+                            v.col("${key}_td_${bi}_${ri}_$ci", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
+                                let avail = hero.available_width(mut v)
+                                md_draw_inline(mut v, "${key}_td_t_${bi}_${ri}_$ci", row[ci], t, t.font_sm, body_lh, t.foreground, avail)
                             }
                         }
                     }
@@ -803,7 +1081,6 @@ priv fn md_draw_block<Msg: std.Storable>(
 /// Render Markdown source into crisp native BloodHeroUI blocks.
 pub fn markdown_preview<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, source: str, t: hero.theme.Theme) {
     let blocks = md_parse_blocks(source)
-    let body_st = md_text_style(mut v, t.font_sm, ui.FACE_REGULAR, t.foreground, t.font_sm * t.line_height)
     let bold_st = md_text_style(mut v, t.font_sm, ui.FACE_SEMIBOLD, t.foreground, t.font_sm * 1.45)
     let muted_st = md_text_style(mut v, t.font_sm, ui.FACE_REGULAR, t.muted, t.font_sm * 1.5)
     let quote_bar_st = v.style(ui.Style {
@@ -816,7 +1093,7 @@ pub fn markdown_preview<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, source
             v.text("${key}_empty", "Nothing to preview yet. Start typing Markdown...", muted_st)
         } else {
             for bi in 0..blocks.len() {
-                md_draw_block(mut v, key, blocks[bi], bi, t, body_st, bold_st, muted_st, quote_bar_st)
+                md_draw_block(mut v, key, blocks[bi], bi, t, bold_st, quote_bar_st)
             }
         }
     }
@@ -834,6 +1111,7 @@ priv fn md_draw_editor_pane<Msg: std.Clone + std.Storable>(
     mut v: ui.View<Msg>,
     key: str,
     editor: SyntaxEditorState,
+    pane_h: f32,
     t: hero.theme.Theme,
     panel_st: ui.StyleId,
     pane_hdr_st: ui.StyleId,
@@ -841,7 +1119,7 @@ priv fn md_draw_editor_pane<Msg: std.Clone + std.Storable>(
 ) {
     v.col(
         "${key}_edit_pane",
-        ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(12.0, 10.0), style: panel_st },
+        ui.Box { w: .Fill, min_w: 0.0, gap: 8.0, pad: ui.Insets.xy(12.0, 10.0), style: panel_st },
     ) { mut v =>
         v.row("${key}_edit_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
             v.text("${key}_edit_lbl", "MARKDOWN SOURCE", pane_hdr_st)
@@ -858,7 +1136,7 @@ priv fn md_draw_editor_pane<Msg: std.Clone + std.Storable>(
             "${key}_ta",
             "Markdown source editor",
             editor,
-            460.0,
+            pane_h,
             t,
         ) { move stroke, lie => send(.EditorStroke { stroke: move stroke, lie }) }
     }
@@ -868,15 +1146,18 @@ priv fn md_draw_preview_pane<Msg: std.Storable>(
     mut v: ui.View<Msg>,
     key: str,
     source: str,
+    pane_h: f32,
     t: hero.theme.Theme,
 ) {
     let hdr_st = md_text_style(mut v, t.font_xs, ui.FACE_SEMIBOLD, t.muted, t.font_xs * 1.4)
+    let pane_clip_st = v.style(ui.Style { clip_children: true })
+    let prev_scroll_st = v.style(ui.Style { clip_children: true })
     hero.surface(
         mut v,
         "${key}_prev_pane",
         t,
         .Default,
-        ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(16.0, 12.0) },
+        ui.Box { w: .Fill, min_w: 0.0, gap: 10.0, pad: ui.Insets.xy(16.0, 12.0), style: pane_clip_st },
     ) { mut v =>
         v.row("${key}_prev_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
             v.text("${key}_prev_lbl", "LIVE PREVIEW", hdr_st)
@@ -889,7 +1170,12 @@ priv fn md_draw_preview_pane<Msg: std.Storable>(
             )
         }
         hero.separator(mut v, "${key}_prev_sep", .Horizontal, t)
-        markdown_preview(mut v, "${key}_preview", source, t)
+        v.scroll(
+            "${key}_prev_scroll",
+            ui.Box { w: .Fill, h: .Fixed(pane_h), style: prev_scroll_st },
+        ) { mut v =>
+            markdown_preview(mut v, "${key}_preview", source, t)
+        }
     }
 }
 
@@ -910,174 +1196,107 @@ pub fn markdown_editor<Msg: std.Clone + std.Storable>(
     let panel_st = v.style(ui.Style {
         bg: .Some(hero.ink(t.surface_secondary))
         radius: t.radius * 2.0
+        clip_children: true
     })
 
     v.col(key, ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+        let avail_w = hero.available_width(mut v)
+        let compact_bar = avail_w < 840.0
+
         // Top toolbar
         v.col(
             "${key}_toolbar",
             ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.xy(14.0, 10.0), style: panel_st },
         ) { mut v =>
             // Row 1: Title, counters, TOC toggle, Sample button, Mode switcher
-            v.row("${key}_tb_top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                v.row("${key}_tb_title", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                    v.text("${key}_title_txt", s.title, title_st)
-                    hero.chip(
-                        mut v,
-                        "${key}_words",
-                        "${words} words",
-                        t,
-                        hero.Chip { color: .Default, variant: .Soft, size: .Sm },
-                    )
-                    hero.chip(
-                        mut v,
-                        "${key}_lines",
-                        "${lines} lines",
-                        t,
-                        hero.Chip { color: .Default, variant: .Soft, size: .Sm },
-                    )
+            if compact_bar {
+                v.col("${key}_tb_top", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.row("${key}_tb_title", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                        v.text("${key}_title_txt", s.title, title_st)
+                        hero.chip(
+                            mut v,
+                            "${key}_words",
+                            "${words} words",
+                            t,
+                            hero.Chip { color: .Default, variant: .Soft, size: .Sm },
+                        )
+                        hero.chip(
+                            mut v,
+                            "${key}_lines",
+                            "${lines} lines",
+                            t,
+                            hero.Chip { color: .Default, variant: .Soft, size: .Sm },
+                        )
+                    }
+                    v.row("${key}_tb_modes", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 6.0 }) { mut v =>
+                        hero.button(mut v, "${key}_btn_toc", "TOC", t, hero.Button { variant: md_mode_btn_variant(s.show_toc), size: .Sm, icon: .Some(.List) }, send(.ToggleToc))
+                        hero.button(mut v, "${key}_btn_sample", "Sample", t, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.FileText) }, send(.LoadSample))
+                        hero.button(mut v, "${key}_mode_split", "Split", t, hero.Button { variant: md_mode_btn_variant(s.mode == .Split), size: .Sm, icon: .Some(.Columns2) }, send(.SetMode { mode: .Split }))
+                        hero.button(mut v, "${key}_mode_edit", "Edit", t, hero.Button { variant: md_mode_btn_variant(s.mode == .EditOnly), size: .Sm, icon: .Some(.Pencil) }, send(.SetMode { mode: .EditOnly }))
+                        hero.button(mut v, "${key}_mode_preview", "Preview", t, hero.Button { variant: md_mode_btn_variant(s.mode == .PreviewOnly), size: .Sm, icon: .Some(.Eye) }, send(.SetMode { mode: .PreviewOnly }))
+                    }
                 }
+            } else {
+                v.row("${key}_tb_top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                    v.row("${key}_tb_title", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                        v.text("${key}_title_txt", s.title, title_st)
+                        hero.chip(
+                            mut v,
+                            "${key}_words",
+                            "${words} words",
+                            t,
+                            hero.Chip { color: .Default, variant: .Soft, size: .Sm },
+                        )
+                        hero.chip(
+                            mut v,
+                            "${key}_lines",
+                            "${lines} lines",
+                            t,
+                            hero.Chip { color: .Default, variant: .Soft, size: .Sm },
+                        )
+                    }
 
-                v.row("${key}_tb_modes", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
-                    hero.button(
-                        mut v,
-                        "${key}_btn_toc",
-                        "TOC",
-                        t,
-                        hero.Button {
-                            variant: md_mode_btn_variant(s.show_toc)
-                            size: .Sm
-                            icon: .Some(.List)
-                        },
-                        send(.ToggleToc),
-                    )
-                    hero.button(
-                        mut v,
-                        "${key}_btn_sample",
-                        "Sample",
-                        t,
-                        hero.Button {
-                            variant: .Outline
-                            size: .Sm
-                            icon: .Some(.FileText)
-                        },
-                        send(.LoadSample),
-                    )
-                    hero.button(
-                        mut v,
-                        "${key}_mode_split",
-                        "Split",
-                        t,
-                        hero.Button {
-                            variant: md_mode_btn_variant(s.mode == .Split)
-                            size: .Sm
-                            icon: .Some(.Columns2)
-                        },
-                        send(.SetMode { mode: .Split }),
-                    )
-                    hero.button(
-                        mut v,
-                        "${key}_mode_edit",
-                        "Edit",
-                        t,
-                        hero.Button {
-                            variant: md_mode_btn_variant(s.mode == .EditOnly)
-                            size: .Sm
-                            icon: .Some(.Pencil)
-                        },
-                        send(.SetMode { mode: .EditOnly }),
-                    )
-                    hero.button(
-                        mut v,
-                        "${key}_mode_preview",
-                        "Preview",
-                        t,
-                        hero.Button {
-                            variant: md_mode_btn_variant(s.mode == .PreviewOnly)
-                            size: .Sm
-                            icon: .Some(.Eye)
-                        },
-                        send(.SetMode { mode: .PreviewOnly }),
-                    )
+                    v.row("${key}_tb_modes", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                        hero.button(mut v, "${key}_btn_toc", "TOC", t, hero.Button { variant: md_mode_btn_variant(s.show_toc), size: .Sm, icon: .Some(.List) }, send(.ToggleToc))
+                        hero.button(mut v, "${key}_btn_sample", "Sample", t, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.FileText) }, send(.LoadSample))
+                        hero.button(mut v, "${key}_mode_split", "Split", t, hero.Button { variant: md_mode_btn_variant(s.mode == .Split), size: .Sm, icon: .Some(.Columns2) }, send(.SetMode { mode: .Split }))
+                        hero.button(mut v, "${key}_mode_edit", "Edit", t, hero.Button { variant: md_mode_btn_variant(s.mode == .EditOnly), size: .Sm, icon: .Some(.Pencil) }, send(.SetMode { mode: .EditOnly }))
+                        hero.button(mut v, "${key}_mode_preview", "Preview", t, hero.Button { variant: md_mode_btn_variant(s.mode == .PreviewOnly), size: .Sm, icon: .Some(.Eye) }, send(.SetMode { mode: .PreviewOnly }))
+                    }
                 }
             }
 
             hero.separator(mut v, "${key}_tb_sep", .Horizontal, t)
 
             // Row 2: Formatting snippet buttons
-            v.row("${key}_tb_fmt", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
-                hero.button(
-                    mut v,
-                    "${key}_fmt_h1",
-                    "H1",
-                    t,
-                    hero.Button { variant: .Ghost, size: .Sm },
-                    send(.InsertSnippet { snippet: "\n# New Heading\n" }),
-                )
-                hero.button(
-                    mut v,
-                    "${key}_fmt_h2",
-                    "H2",
-                    t,
-                    hero.Button { variant: .Ghost, size: .Sm },
-                    send(.InsertSnippet { snippet: "\n## Section Heading\n" }),
-                )
-                hero.button(
-                    mut v,
-                    "${key}_fmt_bold",
-                    "Bold",
-                    t,
-                    hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Bold) },
-                    send(.InsertSnippet { snippet: "**bold text**" }),
-                )
-                hero.button(
-                    mut v,
-                    "${key}_fmt_code",
-                    "Code",
-                    t,
-                    hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Code) },
-                    send(.InsertSnippet { snippet: "\n```blood\n// code here\n```\n" }),
-                )
-                hero.button(
-                    mut v,
-                    "${key}_fmt_callout",
-                    "Callout",
-                    t,
-                    hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Info) },
-                    send(.InsertSnippet { snippet: "\n> [!NOTE]\n> Key information here.\n" }),
-                )
-                hero.button(
-                    mut v,
-                    "${key}_fmt_list",
-                    "List",
-                    t,
-                    hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.List) },
-                    send(.InsertSnippet { snippet: "\n- First item\n- Second item\n" }),
-                )
-                hero.button(
-                    mut v,
-                    "${key}_fmt_task",
-                    "Task",
-                    t,
-                    hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ListChecks) },
-                    send(.InsertSnippet { snippet: "\n- [ ] New task\n" }),
-                )
-                hero.button(
-                    mut v,
-                    "${key}_fmt_table",
-                    "Table",
-                    t,
-                    hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Table) },
-                    send(.InsertSnippet { snippet: "\n| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |\n" }),
-                )
-                hero.button(
-                    mut v,
-                    "${key}_fmt_rule",
-                    "Rule",
-                    t,
-                    hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Minus) },
-                    send(.InsertSnippet { snippet: "\n---\n" }),
-                )
+            if compact_bar {
+                v.col("${key}_tb_fmt", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                    v.row("${key}_tb_fmt_r1", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                        hero.button(mut v, "${key}_fmt_h1", "H1", t, hero.Button { variant: .Ghost, size: .Sm }, send(.InsertSnippet { snippet: "\n# New Heading\n" }))
+                        hero.button(mut v, "${key}_fmt_h2", "H2", t, hero.Button { variant: .Ghost, size: .Sm }, send(.InsertSnippet { snippet: "\n## Section Heading\n" }))
+                        hero.button(mut v, "${key}_fmt_bold", "Bold", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Bold) }, send(.InsertSnippet { snippet: "**bold text**" }))
+                        hero.button(mut v, "${key}_fmt_code", "Code", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Code) }, send(.InsertSnippet { snippet: "\n```blood\n// code here\n```\n" }))
+                        hero.button(mut v, "${key}_fmt_callout", "Callout", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Info) }, send(.InsertSnippet { snippet: "\n> [!NOTE]\n> Key information here.\n" }))
+                    }
+                    v.row("${key}_tb_fmt_r2", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                        hero.button(mut v, "${key}_fmt_list", "List", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.List) }, send(.InsertSnippet { snippet: "\n- First item\n- Second item\n" }))
+                        hero.button(mut v, "${key}_fmt_task", "Task", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ListChecks) }, send(.InsertSnippet { snippet: "\n- [ ] New task\n" }))
+                        hero.button(mut v, "${key}_fmt_table", "Table", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Table) }, send(.InsertSnippet { snippet: "\n| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |\n" }))
+                        hero.button(mut v, "${key}_fmt_rule", "Rule", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Minus) }, send(.InsertSnippet { snippet: "\n---\n" }))
+                    }
+                }
+            } else {
+                v.row("${key}_tb_fmt", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                    hero.button(mut v, "${key}_fmt_h1", "H1", t, hero.Button { variant: .Ghost, size: .Sm }, send(.InsertSnippet { snippet: "\n# New Heading\n" }))
+                    hero.button(mut v, "${key}_fmt_h2", "H2", t, hero.Button { variant: .Ghost, size: .Sm }, send(.InsertSnippet { snippet: "\n## Section Heading\n" }))
+                    hero.button(mut v, "${key}_fmt_bold", "Bold", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Bold) }, send(.InsertSnippet { snippet: "**bold text**" }))
+                    hero.button(mut v, "${key}_fmt_code", "Code", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Code) }, send(.InsertSnippet { snippet: "\n```blood\n// code here\n```\n" }))
+                    hero.button(mut v, "${key}_fmt_callout", "Callout", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Info) }, send(.InsertSnippet { snippet: "\n> [!NOTE]\n> Key information here.\n" }))
+                    hero.button(mut v, "${key}_fmt_list", "List", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.List) }, send(.InsertSnippet { snippet: "\n- First item\n- Second item\n" }))
+                    hero.button(mut v, "${key}_fmt_task", "Task", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ListChecks) }, send(.InsertSnippet { snippet: "\n- [ ] New task\n" }))
+                    hero.button(mut v, "${key}_fmt_table", "Table", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Table) }, send(.InsertSnippet { snippet: "\n| Column A | Column B |\n| --- | --- |\n| Value 1 | Value 2 |\n" }))
+                    hero.button(mut v, "${key}_fmt_rule", "Rule", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Minus) }, send(.InsertSnippet { snippet: "\n---\n" }))
+                }
             }
         }
 
@@ -1134,12 +1353,18 @@ pub fn markdown_editor<Msg: std.Clone + std.Storable>(
         let show_edit = s.mode == .Split || s.mode == .EditOnly
         let show_preview = s.mode == .Split || s.mode == .PreviewOnly
         let cols_most: u64 = if s.mode == .Split { 2 } else { 1 }
-        hero.columns(mut v, "${key}_body", hero.Columns { min_width: 320.0, gap: 16.0, most: cols_most }) { mut v =>
+        let avail_h = hero.available_height(mut v)
+        let pane_h = if avail_h.is_finite() && avail_h > 200.0 {
+            std.f32.clamp(avail_h - 68.0, 380.0, 760.0)
+        } else {
+            460.0
+        }
+        hero.columns(mut v, "${key}_body", hero.Columns { min_width: 300.0, gap: 16.0, most: cols_most }) { mut v =>
             if show_edit {
-                md_draw_editor_pane(mut v, key, s.editor, t, panel_st, pane_hdr_st, send)
+                md_draw_editor_pane(mut v, key, s.editor, pane_h, t, panel_st, pane_hdr_st, send)
             }
             if show_preview {
-                md_draw_preview_pane(mut v, key, s.source, t)
+                md_draw_preview_pane(mut v, key, s.source, pane_h, t)
             }
         }
     }

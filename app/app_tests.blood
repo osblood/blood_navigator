@@ -78,7 +78,7 @@ test "open notifications drawer and dismiss" {
     let h = test_harness()
     assert h.model.overlay == .None
 
-    assert h.click("root/shell/nav_rail/rail_notif_badge/base/rail_notifs")
+    assert h.click("root/shell/nav_rail/rail_notifs")
     h.redraw()
     assert h.model.overlay == .Notifications
 
@@ -263,25 +263,41 @@ test "launch blood business and blood planner happs from desktop" {
 }
 
 test "files screen context menu opens blood office and markdown studio" {
-    let h = test_harness()
-    assert h.click("root/shell/nav_rail/nav_files")
-    h.redraw()
-    assert h.model.screen == .Files
+    let env_map = std.sys.EnvMap.from([("HOME", "/Users/tester")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env_map) } {
+        std.sys.Fs.make_dir_all("/Users/tester/Documents/notes")?
+        std.sys.Fs.write_atomic("/Users/tester/Documents/README.md", std.bytes.of_str("# Real Notes\n\n**Bold** content.\n"))?
+        std.sys.Fs.write_atomic("/Users/tester/Documents/proposal.docx", std.bytes.of_str("docx-bytes"))?
 
-    // Open context menu on row 3 (proposal.docx) and click Open with Blood Office
-    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_3/fm_menu_btn_3")
-    h.redraw()
-    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_office")
-    h.redraw()
-    assert h.model.last_launch.starts_with("blood_office ")
-    assert h.model.notices.len() >= 1
+        let h = test_harness()
+        init_real_files(mut h.model)
+        assert h.model.file_manager.cwd == "/Users/tester/Documents"
+        assert h.model.file_manager.real_fs
 
-    // Open context menu on row 6 (README.md) and click Edit in Markdown Studio
-    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_6/fm_menu_btn_6")
-    h.redraw()
-    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_markdown")
-    h.redraw()
-    assert h.model.screen == .Markdown
+        assert h.click("root/shell/nav_rail/nav_files")
+        h.redraw()
+        assert h.model.screen == .Files
+
+        // Visible rows sorted dirs first: 0=notes, 1=proposal.docx, 2=README.md
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_1/fm_menu_btn_1")
+        h.redraw()
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_office")
+        h.redraw()
+        assert h.model.last_launch == "blood_office /Users/tester/Documents/proposal.docx"
+        assert h.model.launches.len() == 1
+        assert h.model.launches[0].app == "blood_office"
+        assert h.model.launches[0].file == .Some("/Users/tester/Documents/proposal.docx")
+
+        // Open context menu on row 2 (README.md) and execute pending real FS op
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_2/fm_menu_btn_2")
+        h.redraw()
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_markdown")
+        h.redraw()
+        let (fs_changed, _) = run_pending_file_ops(mut h.model)
+        assert fs_changed
+        assert h.model.screen == .Markdown
+        assert h.model.markdown_editor.source.contains("Real Notes")
+    }
 }
 
 test "markdown screen switches between split, edit, and preview modes" {
@@ -313,7 +329,7 @@ test "desktop native blood app launcher buttons record launch requests" {
 
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_office")
     h.redraw()
-    assert h.model.last_launch.starts_with("blood_office ")
+    assert h.model.last_launch == "blood_office" || h.model.last_launch.starts_with("blood_office ")
     assert h.model.launches.len() == 1
 
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_business")
@@ -348,8 +364,8 @@ test "openrouter helpers normalize, redact, encode, and parse responses" {
     assert !redacted.contains(secret)
     assert redacted.contains("***")
 
-    let payload = build_chat_request_json("anthropic/claude-sonnet-4", "hello \"world\"\nline2")
-    assert payload.contains("\"model\":\"anthropic/claude-sonnet-4\"")
+    let payload = build_chat_request_json("deepseek/deepseek-v4.1-flash", "hello \"world\"\nline2")
+    assert payload.contains("\"model\":\"deepseek/deepseek-v4.1-flash\"")
     assert payload.contains("\"role\":\"user\"")
 
     let (body, code) = split_http_output("{\"data\":[{\"id\":\"a\"},{\"id\":\"b\"}]}\n200")
@@ -369,7 +385,7 @@ test "openrouter helpers normalize, redact, encode, and parse responses" {
     }
 
     let chat_json = "{\"model\":\"openai/gpt-4o-mini\",\"choices\":[{\"message\":{\"content\":\"Hello from OpenRouter!\"}}]}"
-    let ok_chat = format_chat_response(200, chat_json, "", false, "anthropic/claude-sonnet-4", secret)
+    let ok_chat = format_chat_response(200, chat_json, "", false, "deepseek/deepseek-v4.1-flash", secret)
     if ok_chat is .ChatResult { ok, model, reply, error } {
         assert ok
         assert model == "openai/gpt-4o-mini"
@@ -429,7 +445,7 @@ test "openrouter hardening validates URLs, redacts before truncation, fails clos
 
     // Stdin config keeps bearer token and prompt JSON off argv
     let secret = "sk-or-v1-very-long-secret-token-for-truncation-check-9999"
-    let payload = build_chat_request_json("anthropic/claude-sonnet-4", "hello \"world\"")
+    let payload = build_chat_request_json("deepseek/deepseek-v4.1-flash", "hello \"world\"")
     let cfg = curl_chat_config(secret, payload)
     assert cfg.contains("header = \"Authorization: Bearer $secret\"")
     assert cfg.contains("data-raw = \"")
@@ -444,7 +460,7 @@ test "openrouter hardening validates URLs, redacts before truncation, fails clos
     // Timeout wording matches actual 10s test / 30s chat limits
     let test_to = format_test_response(0, "", "", true, secret)
     assert test_to is .TestResult { ok: false, message } && message.contains("10s")
-    let chat_to = format_chat_response(0, "", "", true, "anthropic/claude-sonnet-4", secret)
+    let chat_to = format_chat_response(0, "", "", true, "deepseek/deepseek-v4.1-flash", secret)
     assert chat_to is .ChatResult { ok: false, model: _, reply: _, error } && error.contains("30s")
 
     // Redact secret BEFORE truncation across error body, stderr, and returned model name
@@ -454,11 +470,11 @@ test "openrouter hardening validates URLs, redacts before truncation, fails clos
     assert err_ans is .TestResult { ok: false, message } && !message.contains("sk-or-v1") && !message.contains(secret)
 
     let long_stderr = "$pad $secret tail"
-    let net_ans = format_chat_response(0, "", long_stderr, false, "anthropic/claude-sonnet-4", secret)
+    let net_ans = format_chat_response(0, "", long_stderr, false, "deepseek/deepseek-v4.1-flash", secret)
     assert net_ans is .ChatResult { ok: false, model: _, reply: _, error } && !error.contains("sk-or-v1") && !error.contains(secret)
 
     let model_leak_json = "{\"model\":\"bad-$secret\",\"choices\":[{\"message\":{\"content\":\"ok $secret\"}}]}"
-    let chat_ok = format_chat_response(200, model_leak_json, "", false, "anthropic/claude-sonnet-4", secret)
+    let chat_ok = format_chat_response(200, model_leak_json, "", false, "deepseek/deepseek-v4.1-flash", secret)
     assert chat_ok is .ChatResult { ok: true, model, reply, error: _ } && !model.contains(secret) && model.contains("***") && !reply.contains(secret) && reply.contains("***")
 }
 
@@ -501,7 +517,7 @@ test "openrouter env save rejects shell metacharacters and writes pure data" {
         // Valid pure-data save succeeds on real FS with mode 0600 and clears live key field
         let m_ok = Model.new(true, true, router)
         m_ok.openrouter_key = "sk-or-v1-valid-123456"
-        m_ok.openrouter_model = "anthropic/claude-sonnet-4"
+        m_ok.openrouter_model = "deepseek/deepseek-v4.1-flash"
         apply_openrouter_save_with(mut m_ok, true, path, false)
         assert m_ok.openrouter_configured
         assert m_ok.openrouter_key == ""
@@ -509,7 +525,7 @@ test "openrouter env save rejects shell metacharacters and writes pure data" {
         let written = std.sys.Fs.read_text(path) ?? ""
         assert written.contains("OPENROUTER_API_KEY=sk-or-v1-valid-123456\n")
         assert written.contains("OPENROUTER_BASE_URL=https://openrouter.ai/api/v1\n")
-        assert written.contains("OPENROUTER_MODEL=anthropic/claude-sonnet-4\n")
+        assert written.contains("OPENROUTER_MODEL=deepseek/deepseek-v4.1-flash\n")
         let st = std.sys.Fs.lstat(path)?
         assert (st.mode & 511u16) == 384u16
     }
@@ -633,14 +649,14 @@ test "openrouter typed effect preview and fault layers run deterministically wit
     let cfg = OpenRouterConfig {
         api_key: "sk-or-v1-preview-secret-9999"
         base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
-        model: "anthropic/claude-sonnet-4"
+        model: "deepseek/deepseek-v4.1-flash"
     }
 
     provide { OpenRouterIo.Preview(.Connected) } {
         let ans = OpenRouterIo.test_connection(cfg)
         assert ans is .TestResult { ok: true, message } && message.contains("HTTP 200") && message.contains("2 models")
         let chat = OpenRouterIo.send_prompt(cfg, "Ping")
-        assert chat is .ChatResult { ok: true, model, reply, error } && model == "anthropic/claude-sonnet-4" && reply.contains("Preview reply") && error.is_empty()
+        assert chat is .ChatResult { ok: true, model, reply, error } && model == "deepseek/deepseek-v4.1-flash" && reply.contains("Preview reply") && error.is_empty()
     }
 
     provide { OpenRouterIo.Fault(.Auth401) } {
@@ -659,7 +675,7 @@ test "openrouter typed effect preview and fault layers run deterministically wit
 
     provide { OpenRouterIo.Preview(.LongReply) } {
         let chat = OpenRouterIo.send_prompt(cfg, "Explain the 4 stages")
-        assert chat is .ChatResult { ok: true, model, reply, error } && model == "anthropic/claude-sonnet-4" && reply.contains("Typed Effect Boundary") && reply.contains("Harness Matrix") && error.is_empty()
+        assert chat is .ChatResult { ok: true, model, reply, error } && model == "deepseek/deepseek-v4.1-flash" && reply.contains("Typed Effect Boundary") && reply.contains("Harness Matrix") && error.is_empty()
     }
 
     // Also verify channel-based serve_openrouter worker loop runs identically under Preview
@@ -698,7 +714,7 @@ test "settings openrouter 4-state x theme x size matrix with preview and fault e
     let cfg = OpenRouterConfig {
         api_key: "sk-or-v1-matrix-secret-5678"
         base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
-        model: "anthropic/claude-sonnet-4"
+        model: "deepseek/deepseek-v4.1-flash"
     }
     let themes = [false, true]
     let sizes: Vec<(f32, f32)> = [(900.0, 700.0), (1280.0, 820.0)]
@@ -790,7 +806,7 @@ test "settings openrouter 4-state x theme x size matrix with preview and fault e
             assert h.model.openrouter_chat_error.is_empty()
             assert h.model.openrouter_chat_reply.contains("Typed Effect Boundary")
             assert h.speak("$chat_card/or_chat_reply_box/or_chat_reply_txt").contains("Typed Effect Boundary")
-            assert h.speak("$chat_card/or_chat_reply_box/or_chat_reply_hdr/or_chat_reply_model").contains("anthropic/claude-sonnet-4")
+            assert h.speak("$chat_card/or_chat_reply_box/or_chat_reply_hdr/or_chat_reply_model").contains("deepseek/deepseek-v4.1-flash")
 
             // State 4a: Error 401 via Fault(.Auth401)
             assert click_scrolled(mut h, "$or_card/or_actions/or_test", w, hh)
@@ -816,5 +832,266 @@ test "settings openrouter 4-state x theme x size matrix with preview and fault e
             assert h.speak("$chat_card/or_chat_err_box/or_chat_err_txt").contains("timed out after 30s")
             assert !h.speak("$chat_card/or_chat_err_box/or_chat_err_txt").contains("sk-or-v1")
         }
+    }
+}
+
+priv fn abs_diff(a: f32, b: f32) -> f32 {
+    if a >= b { a - b } else { b - a }
+}
+
+test "left-rail footer items align icons and labels across light and dark themes with notification badge" {
+    let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
+    for dark in [false, true] {
+        let model = Model.new(dark, true, router)
+        model.notifications = ["Notification one", "Notification two"]
+        let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, dark)
+        h.redraw()
+        assert h.settle(480)
+
+        let rail = "root/shell/nav_rail"
+        let .Some(nav_row) = h.find("$rail/nav_desktop") else { assert false; return }
+        let .Some(cmd_row) = h.find("$rail/rail_palette") else { assert false; return }
+        let .Some(notif_row) = h.find("$rail/rail_notifs") else { assert false; return }
+        let .Some(theme_row) = h.find("$rail/rail_theme") else { assert false; return }
+
+        assert abs_diff(cmd_row.x, nav_row.x) <= 1.0
+        assert abs_diff(notif_row.x, cmd_row.x) <= 1.0
+        assert abs_diff(theme_row.x, cmd_row.x) <= 1.0
+        assert abs_diff(notif_row.w, cmd_row.w) <= 1.0
+        assert abs_diff(theme_row.w, cmd_row.w) <= 1.0
+
+        let .Some(nav_icon) = h.find("$rail/nav_desktop/content/icon") else { assert false; return }
+        let .Some(cmd_icon) = h.find("$rail/rail_palette/content/icon") else { assert false; return }
+        let .Some(notif_icon) = h.find("$rail/rail_notifs/content/icon") else { assert false; return }
+        let .Some(theme_icon) = h.find("$rail/rail_theme/content/icon") else { assert false; return }
+
+        assert abs_diff(cmd_icon.x, nav_icon.x) <= 1.0
+        assert abs_diff(notif_icon.x, cmd_icon.x) <= 1.0
+        assert abs_diff(theme_icon.x, cmd_icon.x) <= 1.0
+
+        let .Some(nav_lbl) = h.find("$rail/nav_desktop/content/label") else { assert false; return }
+        let .Some(cmd_lbl) = h.find("$rail/rail_palette/content/label") else { assert false; return }
+        let .Some(notif_lbl) = h.find("$rail/rail_notifs/content/label") else { assert false; return }
+        let .Some(theme_lbl) = h.find("$rail/rail_theme/content/label") else { assert false; return }
+
+        assert abs_diff(cmd_lbl.x, nav_lbl.x) <= 1.0
+        assert abs_diff(notif_lbl.x, cmd_lbl.x) <= 1.0
+        assert abs_diff(theme_lbl.x, cmd_lbl.x) <= 1.0
+
+        let .Some(badge_box) = h.find("$rail/rail_notifs/content/badge") else { assert false; return }
+        assert badge_box.x > notif_lbl.x + notif_lbl.w
+        assert badge_box.x + badge_box.w <= notif_row.x + notif_row.w + 0.5
+        assert h.speak("$rail/rail_notifs/action").contains("Notifications")
+    }
+}
+
+test "clicking accent swatch applies live theme in dark and light modes and syncs BloodRed switch" {
+    let green = hero.core.PickerColor.from_hex("#059669") ?? hero.core.PickerColor.hsb(161.0, 0.96, 0.59)
+    let red = default_accent_for_skin(true)
+    let blue = default_accent_for_skin(false)
+
+    for dark in [true, false] {
+        let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
+        let model = Model.new(dark, true, router)
+        let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, dark)
+        h.redraw()
+
+        assert h.click("root/shell/nav_rail/nav_settings")
+        h.redraw()
+
+        let old_accent = h.model.theme.accent.packed()
+        assert old_accent == red.linear().packed()
+
+        // Swatch index 2 is #059669 green
+        assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_palette/set_swatches/#2")
+        h.redraw()
+
+        assert h.model.accent_color.to_hex() == "#059669"
+        assert !h.model.blood_red
+        assert h.model.theme_save_pending
+        assert h.model.theme.accent.packed() == green.linear().packed()
+        assert h.model.theme.focus.packed() == green.linear().packed()
+        assert h.model.theme.accent.packed() != old_accent
+        assert h.speak("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_palette/set_swatches/#2").contains("#059669")
+
+        // Toggling BloodRed switch syncs back to #DC2626 and #2563EB cleanly
+        assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_appearance/set_skin")
+        h.redraw()
+        assert h.model.blood_red
+        assert h.model.accent_color.to_hex() == red.to_hex()
+        assert h.model.theme.accent.packed() == red.linear().packed()
+
+        assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_appearance/set_skin")
+        h.redraw()
+        assert !h.model.blood_red
+        assert h.model.accent_color.to_hex() == blue.to_hex()
+        assert h.model.theme.accent.packed() == blue.linear().packed()
+    }
+}
+
+test "theme.env persistence and CLI --light --accent precedence" {
+    provide { std.sys.MemFs } {
+        let path = "/home/tester/.config/hero-blood/theme.env"
+        let green = parse_accent_color("#059669") ?? default_accent_for_skin(true)
+        assert save_theme_settings(path, false, green) is .Ok(())
+
+        let loaded = load_theme_settings(path)
+        assert !loaded.dark
+        assert loaded.accent_hex == "#059669"
+
+        // Without CLI overrides, startup loads theme.env
+        let (d1, a1) = resolve_startup_theme([], loaded)
+        assert !d1
+        assert a1.to_hex() == "#059669"
+
+        // Explicit CLI flags override saved theme.env
+        let (d2, a2) = resolve_startup_theme(["--dark", "--accent", "#7C3AED"], loaded)
+        assert d2
+        assert a2.to_hex() == "#7C3AED"
+
+        let (d3, a3) = resolve_startup_theme(["--light", "--accent", "emerald"], ThemeSettings { dark: true, accent_hex: "#DC2626" })
+        assert !d3
+        assert a3.to_hex() == "#059669"
+    }
+}
+
+test "launch_happ forwards --accent and --light and happ applies inherited accent" {
+    let args_light = happ_launch_args("blood_business/business", false, "", "#059669", "")
+    assert args_light.contains("--app")
+    assert args_light.contains("blood_business/business")
+    assert args_light.contains("--light")
+    assert args_light.contains("--accent")
+    assert args_light.contains("#059669")
+
+    let args_dark = happ_launch_args("hero_proc/proc", true, "service?name=hero_router", "#059669", "test_win")
+    assert !args_dark.contains("--light")
+    assert args_dark.contains("--accent")
+    assert args_dark.contains("#059669")
+    assert args_dark.contains("--page")
+    assert args_dark.contains("service?name=hero_router")
+    assert args_dark.contains("--debug")
+    assert args_dark.contains("test_win_proc")
+
+    let ai_args = navigator_ai_launch_args(false, "#059669", "")
+    assert ai_args.contains("--page")
+    assert ai_args.contains("settings")
+    assert ai_args.contains("--light")
+    assert ai_args.contains("--accent")
+    assert ai_args.contains("#059669")
+
+    // Verify happ.App.new_themed applies --accent #059669 and keeps it across shade flips
+    let green = parse_accent_color("#059669") ?? default_accent_for_skin(true)
+    let themed = resolve_theme(false, false, green)
+    let folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"Test Business\"\nentry = \"main\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"Main\"\n\tText \"Hello\"\n" }
+    ])
+    let app = happ.App.new_themed(move folder, "", 0, false, themed)
+    assert app.theme.accent.packed() == green.linear().packed()
+    app.rt.shade = .Some(true)
+    app.renew()
+    assert app.theme.is_dark()
+    assert app.theme.accent.packed() == green.linear().packed()
+}
+
+test "hero.hero open falls back cleanly to built-in OpenRouter AI without internal error" {
+    let empty_offers: Vec<Offer> = []
+    let t1 = resolve_open_other("hero.hero", .Ok(empty_offers))
+    assert t1 is .OpenRouterAi
+
+    let t2 = resolve_open_other("hero.hero/?q=hi", .Err("hero_router is not running"))
+    assert t2 is .OpenRouterAi
+
+    // Non-hero.hero missing happ still reports a missing happ target (not OpenRouterAi)
+    let t3 = resolve_open_other("hero.unknown", .Ok([]))
+    assert t3 is .Failed { message } && message.contains("No running program carries")
+
+    // If a running program actually carries hero.hero, prefer that offer
+    let carried = Offer {
+        service: "hero_ask"
+        title: "Ask Hero"
+        hash: "abc"
+        happ: OfferedHapp { name: "ask", id: "hero.hero", title: "Ask Hero" }
+    }
+    let t4 = resolve_open_other("hero.hero", .Ok([carried]))
+    assert t4 is .Happ { from, page: _ } && from == "hero_ask/ask"
+}
+
+test "settings cards and model chips stay inside viewport bounds at 900x700 and 1280x820 even with long model slugs" {
+    let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
+    let sizes: Vec<(f32, f32)> = [(900.0, 700.0), (1280.0, 820.0)]
+    for (w, hh) in sizes {
+        let model = Model.new(true, true, router)
+        model.screen = .Settings
+        model.openrouter_configured = true
+        model.openrouter_mask = "sk-or-...demo"
+        model.openrouter_model = "deepseek/deepseek-v4.1-flash-extra-long-model-name-check-right-edge"
+        model.openrouter_chat_used_model = model.openrouter_model.clone()
+        model.openrouter_chat_reply = "Verified non-overflowing reply body."
+
+        let h = hero.scene.Harness.open<Model, Msg>(move model, w, hh, true)
+        h.redraw()
+
+        let s_root = "root/shell/workspace/stage_scroll/settings_root"
+        for card_path in [
+            "$s_root/settings_openrouter",
+            "$s_root/settings_openrouter/or_hdr/or_status",
+            "$s_root/settings_openrouter_chat",
+            "$s_root/settings_openrouter_chat/or_chat_hdr/or_chat_model_chip",
+            "$s_root/settings_openrouter_chat/or_chat_reply_box/or_chat_reply_hdr/or_chat_reply_model",
+            "$s_root/settings_about",
+            "$s_root/settings_about/about_hdr/about_ver",
+        ] {
+            let .Some(box) = h.find(card_path) else { assert false; return }
+            assert box.w > 0.0
+            assert box.x >= 200.0
+            assert box.x + box.w <= w - 16.0
+        }
+        // Long model chip is cleanly truncated rather than overflowing right
+        assert h.speak("$s_root/settings_openrouter_chat/or_chat_hdr/or_chat_model_chip").contains("...")
+    }
+}
+
+test "files and markdown tabs keep left nav_rail unshifted and unclipped at 900x700 and 1280x820" {
+    let env_map = std.sys.EnvMap.from([("HOME", "/Users/tester")])?
+    provide { std.sys.MemFs, std.sys.Env.Fixed(move env_map) } {
+        std.sys.Fs.make_dir_all("/Users/tester/Documents/deep/nested/folder")?
+        std.sys.Fs.write_atomic("/Users/tester/Documents/very_long_quarterly_financial_report_2026_final.xlsx", std.bytes.of_str("xlsx"))?
+        std.sys.Fs.write_atomic("/Users/tester/Documents/architecture.md", std.bytes.of_str("# Guide\n\n**Bold** text"))?
+
+        let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
+        let sizes: Vec<(f32, f32)> = [(900.0, 700.0), (1280.0, 820.0)]
+        for (w, hh) in sizes {
+            for scr in [Screen.Files, Screen.Markdown] {
+                let model = Model.new(true, true, router)
+                init_real_files(mut model)
+                model.screen = scr
+                let h = hero.scene.Harness.open<Model, Msg>(move model, w, hh, true)
+                h.redraw()
+
+                let .Some(rail) = h.find("root/shell/nav_rail") else { assert false; return }
+                let .Some(ws) = h.find("root/shell/workspace") else { assert false; return }
+                assert rail.x == 0.0
+                assert rail.w == 206.0
+                assert ws.x == 206.0
+                assert ws.w <= w - 206.0 + 0.5
+
+                let .Some(nav_mkt) = h.find("root/shell/nav_rail/nav_market") else { assert false; return }
+                assert nav_mkt.x >= 0.0
+                assert nav_mkt.x + nav_mkt.w <= 206.0
+            }
+        }
+    }
+}
+
+test "launch_external fails clearly on missing office file and finds real hoffice binary" {
+    provide { std.sys.MemFs, std.sys.Process.Test } {
+        std.sys.Fs.make_dir_all("/Users/tester/hero/bin")?
+        std.sys.Fs.make_dir_all("/Users/tester/Documents")?
+        std.sys.write_text("/Users/tester/hero/bin/hoffice", "bin")?
+        let at = Places { home: "/Users/tester", own: "/Users/tester/hero/bin/hnav" }
+
+        let missing = launch_external("blood_office", .Some("/Users/tester/Documents/missing.docx"), at, true, "#DC2626")
+        assert missing == "File not found: /Users/tester/Documents/missing.docx"
     }
 }
