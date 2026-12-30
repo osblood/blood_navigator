@@ -868,3 +868,170 @@ test "left-rail footer items align icons and labels across light and dark themes
         assert h.speak("$rail/rail_notifs/action").contains("Notifications")
     }
 }
+
+test "clicking accent swatch applies live theme in dark and light modes and syncs BloodRed switch" {
+    let green = hero.core.PickerColor.from_hex("#059669") ?? hero.core.PickerColor.hsb(161.0, 0.96, 0.59)
+    let red = default_accent_for_skin(true)
+    let blue = default_accent_for_skin(false)
+
+    for dark in [true, false] {
+        let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
+        let model = Model.new(dark, true, router)
+        let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, dark)
+        h.redraw()
+
+        assert h.click("root/shell/nav_rail/nav_settings")
+        h.redraw()
+
+        let old_accent = h.model.theme.accent.packed()
+        assert old_accent == red.linear().packed()
+
+        // Swatch index 2 is #059669 green
+        assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_palette/set_swatches/#2")
+        h.redraw()
+
+        assert h.model.accent_color.to_hex() == "#059669"
+        assert !h.model.blood_red
+        assert h.model.theme_save_pending
+        assert h.model.theme.accent.packed() == green.linear().packed()
+        assert h.model.theme.focus.packed() == green.linear().packed()
+        assert h.model.theme.accent.packed() != old_accent
+        assert h.speak("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_palette/set_swatches/#2").contains("#059669")
+
+        // Toggling BloodRed switch syncs back to #DC2626 and #2563EB cleanly
+        assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_appearance/set_skin")
+        h.redraw()
+        assert h.model.blood_red
+        assert h.model.accent_color.to_hex() == red.to_hex()
+        assert h.model.theme.accent.packed() == red.linear().packed()
+
+        assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_appearance/set_skin")
+        h.redraw()
+        assert !h.model.blood_red
+        assert h.model.accent_color.to_hex() == blue.to_hex()
+        assert h.model.theme.accent.packed() == blue.linear().packed()
+    }
+}
+
+test "theme.env persistence and CLI --light --accent precedence" {
+    provide { std.sys.MemFs } {
+        let path = "/home/tester/.config/hero-blood/theme.env"
+        let green = parse_accent_color("#059669") ?? default_accent_for_skin(true)
+        assert save_theme_settings(path, false, green) is .Ok(())
+
+        let loaded = load_theme_settings(path)
+        assert !loaded.dark
+        assert loaded.accent_hex == "#059669"
+
+        // Without CLI overrides, startup loads theme.env
+        let (d1, a1) = resolve_startup_theme([], loaded)
+        assert !d1
+        assert a1.to_hex() == "#059669"
+
+        // Explicit CLI flags override saved theme.env
+        let (d2, a2) = resolve_startup_theme(["--dark", "--accent", "#7C3AED"], loaded)
+        assert d2
+        assert a2.to_hex() == "#7C3AED"
+
+        let (d3, a3) = resolve_startup_theme(["--light", "--accent", "emerald"], ThemeSettings { dark: true, accent_hex: "#DC2626" })
+        assert !d3
+        assert a3.to_hex() == "#059669"
+    }
+}
+
+test "launch_happ forwards --accent and --light and happ applies inherited accent" {
+    let args_light = happ_launch_args("blood_business/business", false, "", "#059669", "")
+    assert args_light.contains("--app")
+    assert args_light.contains("blood_business/business")
+    assert args_light.contains("--light")
+    assert args_light.contains("--accent")
+    assert args_light.contains("#059669")
+
+    let args_dark = happ_launch_args("hero_proc/proc", true, "service?name=hero_router", "#059669", "test_win")
+    assert !args_dark.contains("--light")
+    assert args_dark.contains("--accent")
+    assert args_dark.contains("#059669")
+    assert args_dark.contains("--page")
+    assert args_dark.contains("service?name=hero_router")
+    assert args_dark.contains("--debug")
+    assert args_dark.contains("test_win_proc")
+
+    let ai_args = navigator_ai_launch_args(false, "#059669", "")
+    assert ai_args.contains("--page")
+    assert ai_args.contains("settings")
+    assert ai_args.contains("--light")
+    assert ai_args.contains("--accent")
+    assert ai_args.contains("#059669")
+
+    // Verify happ.App.new_themed applies --accent #059669 and keeps it across shade flips
+    let green = parse_accent_color("#059669") ?? default_accent_for_skin(true)
+    let themed = resolve_theme(false, false, green)
+    let folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"Test Business\"\nentry = \"main\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"Main\"\n\tText \"Hello\"\n" }
+    ])
+    let app = happ.App.new_themed(move folder, "", 0, false, themed)
+    assert app.theme.accent.packed() == green.linear().packed()
+    app.rt.shade = .Some(true)
+    app.renew()
+    assert app.theme.is_dark()
+    assert app.theme.accent.packed() == green.linear().packed()
+}
+
+test "hero.hero open falls back cleanly to built-in OpenRouter AI without internal error" {
+    let empty_offers: Vec<Offer> = []
+    let t1 = resolve_open_other("hero.hero", .Ok(empty_offers))
+    assert t1 is .OpenRouterAi
+
+    let t2 = resolve_open_other("hero.hero/?q=hi", .Err("hero_router is not running"))
+    assert t2 is .OpenRouterAi
+
+    // Non-hero.hero missing happ still reports a missing happ target (not OpenRouterAi)
+    let t3 = resolve_open_other("hero.unknown", .Ok([]))
+    assert t3 is .Failed { message } && message.contains("No running program carries")
+
+    // If a running program actually carries hero.hero, prefer that offer
+    let carried = Offer {
+        service: "hero_ask"
+        title: "Ask Hero"
+        hash: "abc"
+        happ: OfferedHapp { name: "ask", id: "hero.hero", title: "Ask Hero" }
+    }
+    let t4 = resolve_open_other("hero.hero", .Ok([carried]))
+    assert t4 is .Happ { from, page: _ } && from == "hero_ask/ask"
+}
+
+test "settings cards and model chips stay inside viewport bounds at 900x700 and 1280x820 even with long model slugs" {
+    let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
+    let sizes: Vec<(f32, f32)> = [(900.0, 700.0), (1280.0, 820.0)]
+    for (w, hh) in sizes {
+        let model = Model.new(true, true, router)
+        model.screen = .Settings
+        model.openrouter_configured = true
+        model.openrouter_mask = "sk-or-...demo"
+        model.openrouter_model = "deepseek/deepseek-v4.1-flash-extra-long-model-name-check-right-edge"
+        model.openrouter_chat_used_model = model.openrouter_model.clone()
+        model.openrouter_chat_reply = "Verified non-overflowing reply body."
+
+        let h = hero.scene.Harness.open<Model, Msg>(move model, w, hh, true)
+        h.redraw()
+
+        let s_root = "root/shell/workspace/stage_scroll/settings_root"
+        for card_path in [
+            "$s_root/settings_openrouter",
+            "$s_root/settings_openrouter/or_hdr/or_status",
+            "$s_root/settings_openrouter_chat",
+            "$s_root/settings_openrouter_chat/or_chat_hdr/or_chat_model_chip",
+            "$s_root/settings_openrouter_chat/or_chat_reply_box/or_chat_reply_hdr/or_chat_reply_model",
+            "$s_root/settings_about",
+            "$s_root/settings_about/about_hdr/about_ver",
+        ] {
+            let .Some(box) = h.find(card_path) else { assert false; return }
+            assert box.w > 0.0
+            assert box.x >= 200.0
+            assert box.x + box.w <= w - 16.0
+        }
+        // Long model chip is cleanly truncated rather than overflowing right
+        assert h.speak("$s_root/settings_openrouter_chat/or_chat_hdr/or_chat_model_chip").contains("...")
+    }
+}

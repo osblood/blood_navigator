@@ -16,14 +16,40 @@ pub fn carrier(dir: str) -> str {
     if parts.len() >= 3 && parts[parts.len() - 2].starts_with("happs") { parts[parts.len() - 3].clone() } else { "" }
 }
 
-/// Opens the happ with this id in a window of its own: `hero.files/?file=a`, `hero.router/ai_models`.
-priv fn open_other(address: str, socket: str, at: Places, dark: bool) -> str needs { std.sys.Net, std.sys.Process } {
+pub enum OpenOtherTarget {
+    Happ { from: str, page: str }
+    OpenRouterAi
+    Failed { message: str }
+}
+
+pub fn resolve_open_other(address: str, offers_res: std.Result<Vec<Offer>, str>) -> OpenOtherTarget {
     let cut = address.find("/") ?? address.len()
     let id: str = address[0..cut].clone()
     let page: str = if cut < address.len() { address[cut + 1..address.len()].clone() } else { "" }
-    let offers = match ask_offers(socket) { .Ok(all) => all, .Err(why) => return why }
-    for o in offers { if o.happ.id == id || o.happ.name == id { return launch_happ("${o.service}/${o.happ.name}", at, dark, if page.starts_with("?") { "main$page" } else { page }) } }
-    "No running program carries $id for this Navigator"
+    let resolved_page = if page.starts_with("?") { "main$page" } else { page }
+    if offers_res is .Ok(offers) {
+        for o in offers {
+            if o.happ.id == id || o.happ.name == id {
+                return .Happ { from: "${o.service}/${o.happ.name}", page: resolved_page }
+            }
+        }
+    }
+    if id == "hero.hero" {
+        return .OpenRouterAi
+    }
+    match offers_res {
+        .Err(why) => .Failed { message: why.clone() }
+        .Ok(_) => .Failed { message: "No running program carries $id for this Navigator" }
+    }
+}
+
+/// Opens the happ with this id in a window of its own: `hero.files/?file=a`, `hero.router/ai_models`.
+priv fn open_other(address: str, socket: str, at: Places, dark: bool, accent_hex: str) -> str needs { std.sys.Net, std.sys.Process } {
+    match resolve_open_other(address, ask_offers(socket)) {
+        .Happ { from, page } => launch_happ(from, at, dark, page, accent_hex)
+        .OpenRouterAi => launch_navigator_ai(at, dark, accent_hex)
+        .Failed { message } => message
+    }
 }
 
 /// The folder of a happ, when that is what `--app` names.
@@ -38,7 +64,7 @@ pub fn of_program(name: str) -> Option<(str, str)> {
 }
 
 /// Opens the window, and returns when it closes.
-pub fn run_happ(dir: str, address: str, dark: bool, watch: std.sys.SignalWatcher) -> u8
+pub fn run_happ(dir: str, address: str, dark: bool, accent: hero.core.PickerColor, watch: std.sys.SignalWatcher) -> u8
     needs { ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
     let socket = router_client.router_socket()
@@ -54,7 +80,8 @@ pub fn run_happ(dir: str, address: str, dark: bool, watch: std.sys.SignalWatcher
     for x in folder.prog.problems { std.sys.Stdio.eprintln("${x.file}:${x.line}: ${x.text}") }
     let title = folder.about.title.clone()
     let home = std.sys.Env.var("HOME") ?? "."
-    let app = happ.App.new(move folder, address, millis(), dark)
+    let theme = resolve_theme(dark, is_blood_red_color(accent), accent)
+    let app = happ.App.new_themed(move folder, address, millis(), dark, theme)
     app.rt.offset = ahead_of_utc()
     app.rt.service = carrier(dir)
     let at = places()
@@ -77,7 +104,10 @@ pub fn run_happ(dir: str, address: str, dark: bool, watch: std.sys.SignalWatcher
                 let changed = a.tick(millis())
                 if heard && a.rt.dirty { a.renew(); changed = true }
                 for w in move std.mem.take(mut a.rt.want) {
-                    if w is .Launch { address } { a.rt.notify(open_other(address, socket, at, a.rt.dark), "info") }
+                    if w is .Launch { address } {
+                        let accent_hex = hero.core.PickerColor.from_linear(a.theme.accent).to_hex()
+                        a.rt.notify(open_other(address, socket, at, a.rt.dark, accent_hex), "info")
+                    }
                     else if !send(w, jobs, follows, left) { machine(w, home, mut a) }
                 }
                 ui_debug.Turn { changed: changed || heard }
@@ -180,14 +210,16 @@ priv fn listen(socket: str, follows: std.sync.Channel<Job>, news: std.sync.Chann
     }
 }
 
-/// `--app FOLDER` or `--app SERVICE/HAPP`, with `--page ADDRESS` and `--dark` or `--light`. `.None`: the command line does not ask for a happ.
+/// `--app FOLDER` or `--app SERVICE/HAPP`, with `--page ADDRESS`, `--dark` or `--light`, and `--accent HEX`. `.None`: the command line does not ask for a happ.
 pub fn happ_from_args(args: [str]) -> Option<u8> needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks } {
     let .Some(dir) = after(args, "--app") else { return .None }
     // A file is an `.hflow`, which the window of the Navigator opens.
     if !is_happ(dir) && (path_exists(dir) || of_program(dir) is .None) { return .None }
+    let saved = load_theme_settings(theme_env_path())
+    let (dark, accent) = resolve_startup_theme(args, saved)
     // Before the first task: one that was made earlier is ended by a signal, and all with it.
     let watch = rpcbin.stop_signals() catch { e => { std.sys.Stdio.eprintln("signals: ${e.kind}"); return .Some(1) } }
-    let code = run_happ(dir, after(args, "--page") ?? "", !has_flag(args, "--light"), watch)
+    let code = run_happ(dir, after(args, "--page") ?? "", dark, accent, watch)
     std.sys.Signals.close(move watch) ?? ()
     .Some(code)
 }

@@ -11,9 +11,44 @@ priv fn status_pill_theme(t: hero.theme.Theme, is_success: bool) -> hero.theme.T
     }
 }
 
+priv fn format_model_chip(model: str, avail: f32) -> str {
+    let clean = std.text.trim(model)
+    let cap: u64 = if avail < 520.0 { 26 } else { 40 }
+    if clean.len() <= cap { clean } else { truncate_text(clean, cap) }
+}
+
+priv struct CardHdrChip {
+    key: str
+    title: str
+    chip_key: str
+    chip_label: str
+    chip_theme: hero.theme.Theme
+    chip_spec: hero.Chip
+}
+
+priv fn draw_card_hdr_chip(
+    mut v: ui.View<Msg>,
+    hdr: CardHdrChip,
+    avail: f32,
+    t: hero.theme.Theme,
+) {
+    if avail < 460.0 {
+        v.col(hdr.key, ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            hero.card_title(mut v, hdr.title, t)
+            hero.chip(mut v, hdr.chip_key, hdr.chip_label, hdr.chip_theme, hdr.chip_spec)
+        }
+    } else {
+        v.row(hdr.key, ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+            hero.card_title(mut v, hdr.title, t)
+            hero.chip(mut v, hdr.chip_key, hdr.chip_label, hdr.chip_theme, hdr.chip_spec)
+        }
+    }
+}
+
 pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let palette = default_palette()
+    let avail = hero.available_width(mut v)
 
     v.col("settings_root", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
         v.col("settings_hdr", ui.Box { gap: 4.0 }) { mut v =>
@@ -36,7 +71,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                 hero.switch(
                     mut v,
                     "set_skin",
-                    "BloodRed accent skin (off = Default Blue)",
+                    "BloodRed accent (off = Default Blue)",
                     s.blood_red,
                     t,
                     hero.Choice { color: .Danger },
@@ -64,8 +99,8 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
             }
 
             hero.card(mut v, "settings_palette", t, hero.Card { padding: 18.0, gap: 14.0 }) { mut v =>
-                hero.card_title(mut v, "Color Palette Preview", t)
-                hero.card_description(mut v, "Pick a reference swatch to preview hex values alongside the active BloodHeroUI skin.", t)
+                hero.card_title(mut v, "Accent Color", t)
+                hero.card_description(mut v, "Choose the live accent color across buttons, active navigation, toggles, and spawned apps.", t)
                 hero.color_swatch_picker(mut v, "set_swatches", palette.view_of(), s.accent_color, t) { move ev => .SettingsAccentEvent { event: move ev } }
                 v.row("set_swatch_row", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
                     hero.color_swatch(mut v, "set_cur_swatch", s.accent_color, 30.0, t)
@@ -75,16 +110,19 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
         }
 
         hero.card(mut v, "settings_openrouter", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
-            v.row("or_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
-                hero.card_title(mut v, "AI Provider (OpenRouter)", t)
-                hero.chip(
-                    mut v,
-                    "or_status",
-                    if s.openrouter_configured { "Configured (${s.openrouter_mask})" } else { "Not configured" },
-                    status_pill_theme(t, s.openrouter_configured),
-                    hero.Chip { color: if s.openrouter_configured { .Success } else { .Warning }, size: .Sm },
-                )
-            }
+            draw_card_hdr_chip(
+                mut v,
+                CardHdrChip {
+                    key: "or_hdr"
+                    title: "AI Provider (OpenRouter)"
+                    chip_key: "or_status"
+                    chip_label: if s.openrouter_configured { "Configured (${s.openrouter_mask})" } else { "Not configured" }
+                    chip_theme: status_pill_theme(t, s.openrouter_configured)
+                    chip_spec: hero.Chip { color: if s.openrouter_configured { .Success } else { .Warning }, size: .Sm }
+                },
+                avail,
+                t,
+            )
             hero.card_description(
                 mut v,
                 "Minimal local Hero connects exclusively to OpenRouter. Saved locally to ~/.config/hero-blood/openrouter.env (chmod 600).",
@@ -161,11 +199,21 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
 
         if s.openrouter_configured {
             let active_model = if std.text.trim(s.openrouter_model).len() > 0 { std.text.trim(s.openrouter_model) } else { DEFAULT_OPENROUTER_MODEL }
+            let active_model_chip = format_model_chip(active_model, avail)
             hero.card(mut v, "settings_openrouter_chat", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
-                v.row("or_chat_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                    hero.card_title(mut v, "Quick AI Prompt", t)
-                    hero.chip(mut v, "or_chat_model_chip", active_model, t, hero.Chip { color: .Accent, size: .Sm })
-                }
+                draw_card_hdr_chip(
+                    mut v,
+                    CardHdrChip {
+                        key: "or_chat_hdr"
+                        title: "Quick AI Prompt"
+                        chip_key: "or_chat_model_chip"
+                        chip_label: active_model_chip.clone()
+                        chip_theme: t.clone()
+                        chip_spec: hero.Chip { color: .Accent, size: .Sm }
+                    },
+                    avail,
+                    t,
+                )
                 hero.card_description(
                     mut v,
                     "Send a live prompt to OpenRouter using your saved key and selected model.",
@@ -219,11 +267,21 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     }
                 } else if s.openrouter_chat_reply.len() > 0 {
                     let reply_model = if s.openrouter_chat_used_model.len() > 0 { s.openrouter_chat_used_model } else { active_model }
+                    let reply_model_chip = format_model_chip(reply_model, avail)
                     hero.surface(mut v, "or_chat_reply_box", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(12.0), gap: 6.0 }) { mut v =>
-                        v.row("or_chat_reply_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-                            hero.card_title(mut v, "Assistant reply", t)
-                            hero.chip(mut v, "or_chat_reply_model", reply_model, status_pill_theme(t, true), hero.Chip { color: .Success, size: .Sm })
-                        }
+                        draw_card_hdr_chip(
+                            mut v,
+                            CardHdrChip {
+                                key: "or_chat_reply_hdr"
+                                title: "Assistant reply"
+                                chip_key: "or_chat_reply_model"
+                                chip_label: reply_model_chip.clone()
+                                chip_theme: status_pill_theme(t, true)
+                                chip_spec: hero.Chip { color: .Success, size: .Sm }
+                            },
+                            avail - 24.0,
+                            t,
+                        )
                         hero.text(mut v, "or_chat_reply_txt", s.openrouter_chat_reply, t, hero.Text { width: .Fill })
                     }
                 }
@@ -231,21 +289,43 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
         }
 
         hero.card(mut v, "settings_about", t, hero.Card { padding: 18.0, gap: 10.0 }) { mut v =>
-            v.row("about_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
-                hero.card_title(mut v, "About Blood Navigator", t)
-                hero.chip(mut v, "about_ver", "Blood 0.0.26 · BloodHeroUI v0.2.0", t, hero.Chip { color: .Accent, size: .Sm })
-            }
+            draw_card_hdr_chip(
+                mut v,
+                CardHdrChip {
+                    key: "about_hdr"
+                    title: "About Blood Navigator"
+                    chip_key: "about_ver"
+                    chip_label: "Blood 0.0.26 · BloodHeroUI v0.2.0"
+                    chip_theme: t.clone()
+                    chip_spec: hero.Chip { color: .Accent, size: .Sm }
+                },
+                avail,
+                t,
+            )
             hero.description(
                 mut v,
                 "about_body",
                 "Pure native Blood desktop shell unifying declarative .hflow apps, Books handbook reader, Hero Browser, and external Rust hero_router / hero_proc inspection.",
                 t,
             )
-            v.row("about_chips", ui.Box { gap: 8.0 }) { mut v =>
-                hero.chip(mut v, "about_hflow", "hflow_ui ${hflow_ui.version()}", t, hero.Chip { size: .Sm })
-                hero.chip(mut v, "about_widgets", "widgets ${widgets.version()}", t, hero.Chip { size: .Sm })
-                hero.chip(mut v, "about_browser", "browser ${browser.version()}", t, hero.Chip { size: .Sm })
-                hero.chip(mut v, "about_router", "router_client ${router_client.version()}", t, hero.Chip { size: .Sm })
+            if avail < 480.0 {
+                v.col("about_chips", ui.Box { gap: 8.0 }) { mut v =>
+                    v.row("about_chips_1", ui.Box { gap: 8.0 }) { mut v =>
+                        hero.chip(mut v, "about_hflow", "hflow_ui ${hflow_ui.version()}", t, hero.Chip { size: .Sm })
+                        hero.chip(mut v, "about_widgets", "widgets ${widgets.version()}", t, hero.Chip { size: .Sm })
+                    }
+                    v.row("about_chips_2", ui.Box { gap: 8.0 }) { mut v =>
+                        hero.chip(mut v, "about_browser", "browser ${browser.version()}", t, hero.Chip { size: .Sm })
+                        hero.chip(mut v, "about_router", "router_client ${router_client.version()}", t, hero.Chip { size: .Sm })
+                    }
+                }
+            } else {
+                v.row("about_chips", ui.Box { gap: 8.0 }) { mut v =>
+                    hero.chip(mut v, "about_hflow", "hflow_ui ${hflow_ui.version()}", t, hero.Chip { size: .Sm })
+                    hero.chip(mut v, "about_widgets", "widgets ${widgets.version()}", t, hero.Chip { size: .Sm })
+                    hero.chip(mut v, "about_browser", "browser ${browser.version()}", t, hero.Chip { size: .Sm })
+                    hero.chip(mut v, "about_router", "router_client ${router_client.version()}", t, hero.Chip { size: .Sm })
+                }
             }
         }
     }

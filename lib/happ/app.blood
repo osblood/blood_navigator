@@ -76,10 +76,14 @@ pub struct App {
 }
 
 pub fn App.new(move f: Folder, address: str, now: i64, dark: bool) -> App {
+    App.new_themed(move f, address, now, dark, hero.theme.Theme.skin(if dark { .Dark } else { .Light }, .Violet))
+}
+
+pub fn App.new_themed(move f: Folder, address: str, now: i64, dark: bool, theme: hero.theme.Theme) -> App {
     let about = f.about.clone()
     let rt = Rt.new(move f.prog, if address == "" { about.entry.clone() } else { address.clone() }, now)
     rt.dark = dark
-    let a = App { about, rt: move rt, theme: hero.theme.Theme.skin(if dark { .Dark } else { .Light }, .Violet), width: std.sync.Atomic.new(1240u32), height: std.sync.Atomic.new(820u32) }
+    let a = App { about, rt: move rt, theme: theme.clone(), width: std.sync.Atomic.new(1240u32), height: std.sync.Atomic.new(820u32) }
     a.renew()
     move a
 }
@@ -97,7 +101,13 @@ priv fn App.shut(mut a: App, keep: u64, mut cmds: ui.Cmds<Msg>) {
 
 /// Draws the tree anew after something changed.
 pub fn App.renew(mut a: App) {
-    if a.rt.shade is .Some(dark) { a.rt.dark = dark; a.rt.shade = .None; a.theme = hero.theme.Theme.skin(if dark { .Dark } else { .Light }, a.theme.preset) }
+    if a.rt.shade is .Some(dark) {
+        a.rt.dark = dark
+        a.rt.shade = .None
+        let b = hero.theme.ThemeBuilder.new(if dark { .Dark } else { .Light }, a.theme.preset)
+        b.accent(a.theme.accent)
+        a.theme = b.build()
+    }
     a.rt.wide = std.sync.Atomic.load(a.width, .Relaxed).to_i64()
     a.rt.tall = std.sync.Atomic.load(a.height, .Relaxed).to_i64()
     a.rt.expand()

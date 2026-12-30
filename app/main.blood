@@ -14,8 +14,8 @@ priv fn draw_rail_item<Msg: std.Storable>(
     let h = hero.control_height(.Md)
     let radius = t.corner(.Lg)
     let role_fg = if active { t.soft_foreground(.Accent) } else { t.default_foreground }
-    let rest_bg = hero.for_blend(if active { t.default } else { hero.core.RgbaColor { a: 0.0 } }, t.surface)
-    let hover_bg = hero.for_blend(t.hover(.Default), t.surface)
+    let rest_bg = hero.for_blend(if active { t.soft(.Accent, false) } else { hero.core.RgbaColor { a: 0.0 } }, t.surface)
+    let hover_bg = hero.for_blend(if active { t.soft(.Accent, true) } else { t.hover(.Default) }, t.surface)
     let down_bg = hero.for_blend(t.pressed(.Default), t.surface)
     let owner = v.scope_id().child(key).child("action")
     let btn_style = ui.Style {
@@ -362,10 +362,13 @@ impl ui.App<Msg> for Model {
             .ToggleTheme => {
                 s.dark = !s.dark
                 apply_theme(mut s)
+                s.theme_save_pending = true
             }
             .ToggleSkin => {
                 s.blood_red = !s.blood_red
+                s.accent_color = default_accent_for_skin(s.blood_red)
                 apply_theme(mut s)
+                s.theme_save_pending = true
             }
             .ToggleCompactRail => s.compact_rail = !s.compact_rail
             .ToggleNotificationsEnabled => s.notify_enabled = !s.notify_enabled
@@ -568,8 +571,18 @@ impl ui.App<Msg> for Model {
 
             .SettingsAccentEvent { event } => {
                 match event {
-                    .Choose { value, .. } => s.accent_color = value
-                    .Set { value } => s.accent_color = value
+                    .Choose { value, .. } => {
+                        s.accent_color = value
+                        s.blood_red = is_blood_red_color(value)
+                        apply_theme(mut s)
+                        s.theme_save_pending = true
+                    }
+                    .Set { value } => {
+                        s.accent_color = value
+                        s.blood_red = is_blood_red_color(value)
+                        apply_theme(mut s)
+                        s.theme_save_pending = true
+                    }
                     _ => ()
                 }
             }
@@ -676,7 +689,7 @@ priv fn parse_app_cli_arg(args: [str]) -> Option<str> {
             }
             return .None
         }
-        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--books" || a == "--book" || a == "--reading" || a == "--debug" {
+        if a == "--scene" || a == "--theme" || a == "--accent" || a == "--snap" || a == "--size" || a == "--scale" || a == "--script" || a == "--out" || a == "--strip" || a == "--video" || a == "--trace" || a == "--fps" || a == "--frames" || a == "--open-office" || a == "--books" || a == "--book" || a == "--reading" || a == "--page" || a == "--debug" {
             i += 2
             continue
         }
@@ -710,6 +723,17 @@ priv fn parse_books_cli_arg(args: [str]) -> Option<str> {
     .None
 }
 
+priv fn parse_page_cli_arg(args: [str]) -> Option<str> {
+    let i: u64 = 0
+    while i < args.len() {
+        if args[i] == "--page" && i + 1 < args.len() {
+            return .Some(args[i + 1].clone())
+        }
+        i += 1
+    }
+    .None
+}
+
 priv fn write_cli_line(msg: str) -> u8 needs { std.sys.Stdio } {
     try {
         std.sys.Stdio.write_out("$msg\n")?
@@ -725,21 +749,23 @@ priv fn has_arg(args: [str], flag: str) -> bool {
 }
 
 priv fn maybe_handle_external_launch_cli(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    let dark = !has_arg(args, "--light")
+    let saved_theme = load_theme_settings(theme_env_path())
+    let (dark, accent) = resolve_startup_theme(args, saved_theme)
+    let accent_hex = accent.to_hex()
     let i: u64 = 0
     while i < args.len() {
         let a = args[i]
         if a == "--open-office" {
             let file_arg: Option<str> = if i + 1 < args.len() { .Some(args[i + 1].clone()) } else { .None }
-            let msg = launch_external("blood_office", file_arg, places(), dark)
+            let msg = launch_external("blood_office", file_arg, places(), dark, accent_hex)
             return .Some(write_cli_line(msg))
         }
         if a == "--open-business" {
-            let msg = launch_external("blood_business", .None, places(), dark)
+            let msg = launch_external("blood_business", .None, places(), dark, accent_hex)
             return .Some(write_cli_line(msg))
         }
         if a == "--open-planner" {
-            let msg = launch_external("blood_planner", .None, places(), dark)
+            let msg = launch_external("blood_planner", .None, places(), dark, accent_hex)
             return .Some(write_cli_line(msg))
         }
         i += 1
@@ -748,7 +774,7 @@ priv fn maybe_handle_external_launch_cli(args: [str]) -> Option<u8> needs { std.
 }
 
 priv fn wants_capture(args: [str]) -> bool {
-    for a in args { for w in ["--list-scenes", "--scene", "--snap", "--script", "--out", "--strip", "--video", "--trace", "--frames", "--theme", "--accent", "--size", "--scale", "--help"] { if a == w { return true } } }
+    for a in args { for w in ["--list-scenes", "--scene", "--snap", "--script", "--out", "--strip", "--video", "--trace", "--frames", "--size", "--scale", "--help"] { if a == w { return true } } }
     false
 }
 
@@ -759,8 +785,10 @@ priv const MARKET_FRESH: i64 = 10000
 priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, assets.Inside } {
     load_openrouter_settings(mut m)
     let or_path = openrouter_env_path()
+    let theme_path = theme_env_path()
     let or_fallback = read_openrouter_env_fallback()
     let watch = rpcbin.stop_signals() catch { e => { std.sys.Stdio.eprintln("signals: ${e.kind}"); return 1 } }
+    let last_dark = m.dark
     let theme = if m.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     let at = places()
     let socket = router_client.router_socket()
@@ -787,8 +815,17 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s, move news =>
                 let asked: Vec<Launch> = std.mem.take(mut s.launches)
-                for x in asked { push_toast(mut s, "Launcher", launch_external(x.app, x.file, at, s.dark), .Default) }
+                let accent_hex = s.accent_color.to_hex()
+                for x in asked { push_toast(mut s, "Launcher", launch_external(x.app, x.file, at, s.dark, accent_hex), .Default) }
                 let changed = asked.len() > 0
+                let wish_theme: Option<ui.tokens.Theme> = .None
+                if s.dark != last_dark {
+                    last_dark = s.dark
+                    wish_theme = .Some(if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
+                }
+                if std.mem.replace(mut s.theme_save_pending, false) {
+                    let _ = save_theme_settings(theme_path, s.dark, s.accent_color)
+                }
                 if std.mem.replace(mut s.openrouter_save_pending, .None) is .Some(save) {
                     apply_openrouter_save_with(mut s, save, or_path.clone(), allow_test_http)
                     changed = true
@@ -831,6 +868,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                 let t = if s.screen == .Books { s.docs.turn(news, room) } else { ui_debug.Turn {} }
                 if changed { t.changed = true }
                 t.wish.copy = copy
+                if wish_theme is .Some(_) { t.wish.theme = wish_theme }
                 t
             })
         // The place where the reader stopped is kept too.
@@ -892,9 +930,28 @@ pub fn main() -> u8 {
         let router = router_client.probe_system()
         // Without a picture to take it is the window that a person uses, which can start other programs.
         if !wants_capture(args.view_of()) {
-            let m = Model.new(!args.contains("--light"), true, router)
+            let saved_theme = load_theme_settings(theme_env_path())
+            let (dark, accent) = resolve_startup_theme(args.view_of(), saved_theme)
+            let m = Model.new_with_accent(dark, accent, router)
             if cli_app_rt is .Some(rt) { m.hflow_rt = rt.clone(); m.screen = .Happ }
             else if cli_book is .Some(p) { m.docs.on(.Open(p.clone())); m.screen = .Books }
+            else if parse_page_cli_arg(args.view_of()) is .Some(page) {
+                match std.text.trim(page).lower() {
+                    "settings" | "openrouter" | "ai" => {
+                        m.screen = .Settings
+                        push_toast(mut m, "OpenRouter AI", "Opened built-in OpenRouter AI (standalone mode)", .Accent)
+                    }
+                    "desktop" => m.screen = .Desktop
+                    "market" | "marketplace" => m.screen = .Market
+                    "studio" => m.screen = .Studio
+                    "files" => m.screen = .Files
+                    "markdown" => m.screen = .Markdown
+                    "books" => m.screen = .Books
+                    "browser" => m.screen = .Browser
+                    "system" => m.screen = .System
+                    _ => ()
+                }
+            }
             return run_window(mut m, reading)
         }
         let scenes = [

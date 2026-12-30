@@ -27,6 +27,43 @@ pub fn draw_system(s: Model, mut v: ui.View<Msg>) {
             }
         }
 
+        // OpenRPC Endpoint & JSON-RPC Request Builder
+        hero.card(mut v, "sys_rpc_card", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
+            hero.card_title(mut v, "OpenRPC Endpoint & JSON-RPC Request Builder", t)
+            hero.card_description(mut v, "Construct canonical hero_router endpoints and inspect JSON-RPC 2.0 envelopes.", t)
+
+            hero.columns(mut v, "rpc_inputs", hero.Columns { min_width: 220.0, gap: 12.0, most: 3 }) { mut v =>
+                hero.field(mut v, "rpc_svc_f", "Service", true, t) { mut v =>
+                    hero.input(mut v, "rpc_svc_in", "hero_router", s.rpc_service, t, hero.Input { width: .Fill, secondary: true }) { move val => .RpcServiceChanged { value: move val } }
+                }
+                hero.field(mut v, "rpc_dom_f", "Domain", true, t) { mut v =>
+                    hero.input(mut v, "rpc_dom_in", "system", s.rpc_domain, t, hero.Input { width: .Fill, secondary: true }) { move val => .RpcDomainChanged { value: move val } }
+                }
+                hero.field(mut v, "rpc_meth_f", "Method", true, t) { mut v =>
+                    hero.input(mut v, "rpc_meth_in", "status.ping", s.rpc_method, t, hero.Input { width: .Fill, secondary: true }) { move val => .RpcMethodChanged { value: move val } }
+                }
+            }
+
+            v.row("rpc_actions", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                v.row("rpc_ep_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    hero.card_description(mut v, "Endpoint:", t)
+                    hero.code(mut v, "rpc_ep_code", ep_path, t)
+                }
+                hero.button(
+                    mut v,
+                    "rpc_build_btn",
+                    "Build Request",
+                    t,
+                    hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Terminal) },
+                    .BuildRpcPreview,
+                )
+            }
+
+            hero.surface(mut v, "rpc_preview_box", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
+                hero.code(mut v, "rpc_preview_code", s.rpc_preview, t)
+            }
+        }
+
         // Services & Jobs side by side
         hero.columns(mut v, "sys_lists", hero.Columns { min_width: 340.0, gap: 16.0, most: 2 }) { mut v =>
             hero.card(mut v, "sys_services_card", t, hero.Card { padding: 16.0, gap: 10.0 }) { mut v =>
@@ -66,43 +103,6 @@ pub fn draw_system(s: Model, mut v: ui.View<Msg>) {
                         }
                     }
                 }
-            }
-        }
-
-        // OpenRPC Endpoint & JSON-RPC Request Builder
-        hero.card(mut v, "sys_rpc_card", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
-            hero.card_title(mut v, "OpenRPC Endpoint & JSON-RPC Request Builder", t)
-            hero.card_description(mut v, "Construct canonical hero_router endpoints and inspect JSON-RPC 2.0 envelopes.", t)
-
-            hero.columns(mut v, "rpc_inputs", hero.Columns { min_width: 220.0, gap: 12.0, most: 3 }) { mut v =>
-                hero.field(mut v, "rpc_svc_f", "Service", true, t) { mut v =>
-                    hero.input(mut v, "rpc_svc_in", "hero_router", s.rpc_service, t, hero.Input { width: .Fill, secondary: true }) { move val => .RpcServiceChanged { value: move val } }
-                }
-                hero.field(mut v, "rpc_dom_f", "Domain", true, t) { mut v =>
-                    hero.input(mut v, "rpc_dom_in", "system", s.rpc_domain, t, hero.Input { width: .Fill, secondary: true }) { move val => .RpcDomainChanged { value: move val } }
-                }
-                hero.field(mut v, "rpc_meth_f", "Method", true, t) { mut v =>
-                    hero.input(mut v, "rpc_meth_in", "status.ping", s.rpc_method, t, hero.Input { width: .Fill, secondary: true }) { move val => .RpcMethodChanged { value: move val } }
-                }
-            }
-
-            v.row("rpc_actions", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                v.row("rpc_ep_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                    hero.card_description(mut v, "Endpoint:", t)
-                    hero.code(mut v, "rpc_ep_code", ep_path, t)
-                }
-                hero.button(
-                    mut v,
-                    "rpc_build_btn",
-                    "Build Request",
-                    t,
-                    hero.Button { variant: .Primary, size: .Sm, icon: .Some(.Terminal) },
-                    .BuildRpcPreview,
-                )
-            }
-
-            hero.surface(mut v, "rpc_preview_box", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
-                hero.code(mut v, "rpc_preview_code", s.rpc_preview, t)
             }
         }
     }
