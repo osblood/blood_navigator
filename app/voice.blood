@@ -1,0 +1,567 @@
+/// OpenRouter Voice I/O (STT + TTS) behind a typed Blood effect boundary.
+namespace navigator
+
+pub const DEFAULT_OPENROUTER_STT_MODEL: str = "google/gemini-2.5-flash-lite"
+pub const DEFAULT_OPENROUTER_TTS_MODEL: str = "openai/gpt-audio-mini"
+pub const DEFAULT_VOICE_DURATION_SECS: u64 = 5
+
+pub struct VoiceSttResult {
+    pub ok: bool
+    pub transcript: str
+    pub error: str
+}
+
+pub struct VoiceTtsResult {
+    pub ok: bool
+    pub transcript: str
+    pub error: str
+}
+
+@derive(Copy, Eq)
+pub enum VoiceScenario {
+    Ready
+    MicUnavailable
+    AudioError
+}
+
+pub shareable service VoiceIo {
+    fn record_and_transcribe(cfg: OpenRouterConfig, duration_secs: u64) -> VoiceSttResult
+    fn synthesize_and_play(cfg: OpenRouterConfig, text: str) -> VoiceTtsResult
+}
+
+priv fn push_u16_le(mut out: Vec<u8>, v: u16) {
+    out.push((v & 255u16).to_u8())
+    out.push(((v >> 8) & 255u16).to_u8())
+}
+
+priv fn push_u32_le(mut out: Vec<u8>, v: u32) {
+    out.push((v & 255u32).to_u8())
+    out.push(((v >> 8) & 255u32).to_u8())
+    out.push(((v >> 16) & 255u32).to_u8())
+    out.push(((v >> 24) & 255u32).to_u8())
+}
+
+/// Wrap raw 16-bit mono PCM bytes at `sample_rate` Hz into a standard 44-byte RIFF/WAV container.
+pub fn wrap_pcm16_wav(pcm: Vec<u8>, sample_rate: u32) -> Vec<u8> {
+    let data_len = pcm.len().to_u32()
+    let byte_rate = sample_rate * 2u32
+    let out: Vec<u8> = Vec.with_capacity(44 + pcm.len())
+    for b in std.bytes.of_str("RIFF") { out.push(b) }
+    push_u32_le(mut out, 36u32 + data_len)
+    for b in std.bytes.of_str("WAVE") { out.push(b) }
+    for b in std.bytes.of_str("fmt ") { out.push(b) }
+    push_u32_le(mut out, 16u32)
+    push_u16_le(mut out, 1u16)
+    push_u16_le(mut out, 1u16)
+    push_u32_le(mut out, sample_rate)
+    push_u32_le(mut out, byte_rate)
+    push_u16_le(mut out, 2u16)
+    push_u16_le(mut out, 16u16)
+    for b in std.bytes.of_str("data") { out.push(b) }
+    push_u32_le(mut out, data_len)
+    for b in pcm { out.push(b) }
+    move out
+}
+
+pub fn build_tts_request_json(model: str, text: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("model", model)
+    w.field_bool("stream", true)
+    w.key("modalities")
+    w.begin_array()
+    w.str("text")
+    w.str("audio")
+    w.end_array()
+    w.key("audio")
+    w.begin_object()
+    w.field_str("voice", "alloy")
+    w.field_str("format", "pcm16")
+    w.end_object()
+    w.key("messages")
+    w.begin_array()
+    w.begin_object()
+    w.field_str("role", "system")
+    w.field_str("content", "You are a text-to-speech reader. Read the user's exact text aloud verbatim without answering, greeting, or adding any extra words.")
+    w.end_object()
+    w.begin_object()
+    w.field_str("role", "user")
+    w.field_str("content", "Read this exact text aloud verbatim: \"$text\"")
+    w.end_object()
+    w.end_array()
+    w.end_object()
+    w.finish()
+}
+
+pub fn build_stt_request_json(model: str, wav_b64: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("model", model)
+    w.key("messages")
+    w.begin_array()
+    w.begin_object()
+    w.field_str("role", "user")
+    w.key("content")
+    w.begin_array()
+    w.begin_object()
+    w.field_str("type", "text")
+    w.field_str("text", "Transcribe the spoken audio verbatim. Output only the transcript text.")
+    w.end_object()
+    w.begin_object()
+    w.field_str("type", "input_audio")
+    w.key("input_audio")
+    w.begin_object()
+    w.field_str("data", wav_b64)
+    w.field_str("format", "wav")
+    w.end_object()
+    w.end_object()
+    w.end_array()
+    w.end_object()
+    w.end_array()
+    w.end_object()
+    w.finish()
+}
+
+/// Parse OpenRouter streaming SSE `audio` deltas into WAV bytes + transcript.
+pub fn parse_tts_sse_pcm16(sse_body: str, api_key: str) -> std.Result<(Vec<u8>, str), str> {
+    let pcm: Vec<u8> = []
+    let transcript = ""
+    let normalized = std.text.replace(sse_body, "\r\n", "\n")
+    for raw_line in normalized.split("\n") {
+        let line = std.text.trim(raw_line)
+        if !line.starts_with("data:") {
+            continue
+        }
+        let payload = std.text.trim(line[5..line.len()])
+        if payload.len() == 0 || payload == "[DONE]" {
+            continue
+        }
+        let parsed = std.json.Value.parse(payload) catch {
+            std.json.Bad { .. } => continue
+        }
+        if parsed.get_view("error") is .Some(err_obj) {
+            let msg = if err_obj.get_view("message") is .Some(mv) { mv.as_str() ?? "OpenRouter TTS error" } else { "OpenRouter TTS error" }
+            let clean = redact_secret(std.text.trim(msg), api_key)
+            return .Err(truncate_text(clean, 200))
+        }
+        if parsed.get_view("choices") is .Some(choices) {
+            if choices.at_view(0) is .Some(first) {
+                if first.get_view("delta") is .Some(delta) {
+                    if delta.get_view("audio") is .Some(aud) {
+                        if aud.get_view("data") is .Some(dv) {
+                            if dv.as_str() is .Some(b64) && b64.len() > 0 {
+                                let decoded = std.enc.base64_decode_vec(std.bytes.of_str(b64), .Standard) catch {
+                                    _ => return .Err("Invalid base64 audio chunk from OpenRouter TTS.")
+                                }
+                                for b in decoded { pcm.push(b) }
+                            }
+                        }
+                        if aud.get_view("transcript") is .Some(tv) {
+                            if tv.as_str() is .Some(ts) {
+                                transcript.push(ts)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if pcm.is_empty() {
+        let fallback_err = extract_openrouter_error_redacted(sse_body, api_key)
+        if fallback_err.len() > 0 && sse_body.contains("\"error\"") {
+            return .Err(fallback_err)
+        }
+        return .Err("OpenRouter TTS returned no audio chunks.")
+    }
+    if pcm.len() >= 4 && pcm[0] == 'R' && pcm[1] == 'I' && pcm[2] == 'F' && pcm[3] == 'F' {
+        return .Ok((move pcm, std.text.trim(transcript)))
+    }
+    .Ok((wrap_pcm16_wav(pcm, 24000u32), std.text.trim(transcript)))
+}
+
+pub fn voice_cache_dir(home: str) -> str {
+    let clean = std.text.trim(home)
+    let base = if clean.len() > 0 { clean } else { "." }
+    "$base/.cache/hero-blood"
+}
+
+priv fn remove_quiet(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.remove(path)?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn write_private_bytes(path: str, data: [u8]) -> std.Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    if (try std.sys.Fs.lstat(path)) is .Ok(st) {
+        if st.kind is .Symlink {
+            return .Err("Refusing to write through symbolic link $path.")
+        }
+    }
+    let af = std.sys.AtomicFile.create(path, 384u32) catch {
+        e => return .Err("Could not create private audio file: ${e.kind}")
+    }
+    std.sys.AtomicFile.write_all(af, data) catch {
+        e => {
+            std.sys.AtomicFile.abort(move af)
+            return .Err("Could not write private audio file: ${e.kind}")
+        }
+    }
+    std.sys.AtomicFile.commit_with(move af, .None) catch {
+        e => return .Err("Could not commit private audio file: ${e.kind}")
+    }
+    let first_stat = try std.sys.Fs.lstat(path)
+    if should_retry_private_chmod(first_stat) {
+        let _ = run_cmd_ok(std.sys.Command { args: ["600", path.clone()], ..std.sys.command("chmod") }, false)
+    }
+    verify_private_stat(try std.sys.Fs.lstat(path), path)
+}
+
+priv fn prepare_private_audio_path(cache_dir: str, prefix: str, tag: str) -> std.Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    std.sys.Fs.make_dir_all(cache_dir) catch {
+        e => return .Err("Could not create audio cache directory: ${e.kind}")
+    }
+    let path = "$cache_dir/${prefix}_${tag}.wav"
+    if (write_private_bytes(path, [])) is .Err(why) {
+        return .Err(why)
+    }
+    .Ok(path)
+}
+
+priv fn run_cmd_ok(cmd: std.sys.Command, allow_timeout_exit: bool) -> bool needs { std.sys.Process } {
+    try {
+        let out = std.sys.Process.run_status(cmd)?
+        if out.timed_out { return false }
+        match out.status {
+            .Code { code } => {
+                if code == 0u8 { return true }
+                allow_timeout_exit && (code == 124u8 || code == 130u8)
+            }
+            _ => false
+        }
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn command_available(bin_name: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        args: ["-c", "command -v \"$1\" >/dev/null 2>&1", "sh", bin_name.clone()]
+        timeout_ns: 3_000_000_000
+        ..std.sys.command("/bin/sh")
+    }
+    run_cmd_ok(cmd, false)
+}
+
+priv fn record_wav_to_file(wav_path: str, duration_secs: u64) -> std.Result<(), str> needs { std.sys.Process } {
+    let secs = if duration_secs == 0 { DEFAULT_VOICE_DURATION_SECS } else if duration_secs > 20 { 20u64 } else { duration_secs }
+    let secs_str = "$secs"
+    let timeout_ns = (secs + 4) * 1_000_000_000
+    if std.os.target() is .MacOs {
+        if command_available("rec") {
+            let cmd = std.sys.Command {
+                args: ["-q", "-r", "16000", "-c", "1", "-b", "16", wav_path.clone(), "trim", "0", secs_str.clone()]
+                timeout_ns: timeout_ns
+                ..std.sys.command("rec")
+            }
+            if run_cmd_ok(cmd, false) { return .Ok(()) }
+        }
+        if command_available("sox") {
+            let cmd = std.sys.Command {
+                args: ["-d", "-q", "-r", "16000", "-c", "1", "-b", "16", wav_path.clone(), "trim", "0", secs_str.clone()]
+                timeout_ns: timeout_ns
+                ..std.sys.command("sox")
+            }
+            if run_cmd_ok(cmd, false) { return .Ok(()) }
+        }
+        if command_available("ffmpeg") {
+            let cmd = std.sys.Command {
+                args: ["-y", "-f", "avfoundation", "-i", ":0", "-t", secs_str, "-ar", "16000", "-ac", "1", wav_path.clone()]
+                timeout_ns: timeout_ns
+                ..std.sys.command("ffmpeg")
+            }
+            if run_cmd_ok(cmd, false) { return .Ok(()) }
+        }
+        return .Err("No microphone recorder available (install sox/rec or ffmpeg).")
+    }
+
+    if command_available("arecord") {
+        let cmd = std.sys.Command {
+            args: ["-q", "-f", "S16_LE", "-r", "16000", "-c", "1", "-d", secs_str.clone(), wav_path.clone()]
+            timeout_ns: timeout_ns
+            ..std.sys.command("arecord")
+        }
+        if run_cmd_ok(cmd, false) { return .Ok(()) }
+    }
+    if command_available("parecord") {
+        let cmd = std.sys.Command {
+            args: ["-s", "INT", secs_str, "parecord", "--file-format=wav", "--rate=16000", "--channels=1", wav_path.clone()]
+            timeout_ns: timeout_ns
+            ..std.sys.command("timeout")
+        }
+        if run_cmd_ok(cmd, true) { return .Ok(()) }
+    }
+    .Err("No working microphone recorder available (checked arecord and parecord).")
+}
+
+priv fn play_wav_file(wav_path: str) -> std.Result<(), str> needs { std.sys.Process } {
+    if std.os.target() is .MacOs {
+        if command_available("afplay") {
+            let cmd = std.sys.Command {
+                args: [wav_path.clone()]
+                timeout_ns: 60_000_000_000
+                ..std.sys.command("afplay")
+            }
+            if run_cmd_ok(cmd, false) { return .Ok(()) }
+            return .Err("afplay could not play audio.")
+        }
+        return .Err("No audio player available (missing afplay).")
+    }
+    if command_available("paplay") {
+        let cmd = std.sys.Command {
+            args: [wav_path.clone()]
+            timeout_ns: 60_000_000_000
+            ..std.sys.command("paplay")
+        }
+        if run_cmd_ok(cmd, false) { return .Ok(()) }
+    }
+    if command_available("aplay") {
+        let cmd = std.sys.Command {
+            args: ["-q", wav_path.clone()]
+            timeout_ns: 60_000_000_000
+            ..std.sys.command("aplay")
+        }
+        if run_cmd_ok(cmd, false) { return .Ok(()) }
+    }
+    .Err("No audio playback device available (checked paplay and aplay).")
+}
+
+pub fn synthesize_wav_bytes_with(cfg: OpenRouterConfig, text: str, allow_test_http: bool) -> std.Result<(Vec<u8>, str), str> needs { std.sys.Process } {
+    let key = match validate_env_value("API key", cfg.api_key) {
+        .Ok(k) => k
+        .Err(why) => return .Err(redact_secret(why, cfg.api_key))
+    }
+    if key.len() == 0 {
+        return .Err("No OpenRouter API key configured.")
+    }
+    let clean_base = match validate_base_url(cfg.base_url, allow_test_http) {
+        .Ok(u) => u
+        .Err(why) => return .Err(redact_secret(why, key))
+    }
+    let clean_text = std.text.trim(text)
+    if clean_text.len() == 0 {
+        return .Err("No text to speak.")
+    }
+    let raw_model = if std.text.trim(cfg.tts_model).len() > 0 { cfg.tts_model } else { DEFAULT_OPENROUTER_TTS_MODEL }
+    let clean_model = match validate_env_value("TTS Model", raw_model) {
+        .Ok(m) => if m.len() == 0 { DEFAULT_OPENROUTER_TTS_MODEL.clone() } else { m }
+        .Err(why) => return .Err(redact_secret(why, key))
+    }
+    let payload = build_tts_request_json(clean_model, clean_text)
+    let curl_cfg = curl_chat_config(key, payload)
+    let proto = if allow_test_http { "=http,https" } else { "=https" }
+    let url = "$clean_base/chat/completions"
+    let args: Vec<str> = [
+        "-q",
+        "-sS",
+        "--proto", proto,
+        "--max-redirs", "0",
+        "--connect-timeout", "5",
+        "--max-time", "45",
+        "-X", "POST",
+        "-H", "Content-Type: application/json",
+        "-K", "-",
+        "-w", "\n%{http_code}",
+        url,
+    ]
+    match run_curl_request(move args, curl_cfg, 50_000_000_000) {
+        .Ok((status, body, stderr_text, timed_out)) => {
+            if timed_out || status < 200 || status >= 300 {
+                return .Err(concise_http_error(status, body, stderr_text, timed_out, 45u64, key))
+            }
+            parse_tts_sse_pcm16(body, key)
+        }
+        .Err(err) => .Err(redact_secret(err, key))
+    }
+}
+
+pub fn transcribe_wav_bytes_with(cfg: OpenRouterConfig, wav: [u8], allow_test_http: bool) -> VoiceSttResult needs { std.sys.Process } {
+    let key = match validate_env_value("API key", cfg.api_key) {
+        .Ok(k) => k
+        .Err(why) => return VoiceSttResult { ok: false, transcript: "", error: redact_secret(why, cfg.api_key) }
+    }
+    if key.len() == 0 {
+        return VoiceSttResult { ok: false, transcript: "", error: "No OpenRouter API key configured." }
+    }
+    let clean_base = match validate_base_url(cfg.base_url, allow_test_http) {
+        .Ok(u) => u
+        .Err(why) => return VoiceSttResult { ok: false, transcript: "", error: redact_secret(why, key) }
+    }
+    if wav.len() < 44 {
+        return VoiceSttResult { ok: false, transcript: "", error: "Recorded audio clip is empty." }
+    }
+    let raw_model = if std.text.trim(cfg.stt_model).len() > 0 { cfg.stt_model } else { DEFAULT_OPENROUTER_STT_MODEL }
+    let clean_model = match validate_env_value("STT Model", raw_model) {
+        .Ok(m) => if m.len() == 0 { DEFAULT_OPENROUTER_STT_MODEL.clone() } else { m }
+        .Err(why) => return VoiceSttResult { ok: false, transcript: "", error: redact_secret(why, key) }
+    }
+    let b64 = std.enc.base64_str(wav, .Standard)
+    let payload = build_stt_request_json(clean_model, b64)
+    let curl_cfg = curl_chat_config(key, payload)
+    let proto = if allow_test_http { "=http,https" } else { "=https" }
+    let url = "$clean_base/chat/completions"
+    let args: Vec<str> = [
+        "-q",
+        "-sS",
+        "--proto", proto,
+        "--max-redirs", "0",
+        "--connect-timeout", "5",
+        "--max-time", "30",
+        "-X", "POST",
+        "-H", "Content-Type: application/json",
+        "-K", "-",
+        "-w", "\n%{http_code}",
+        url,
+    ]
+    match run_curl_request(move args, curl_cfg, 35_000_000_000) {
+        .Ok((status, body, stderr_text, timed_out)) => {
+            if timed_out || status < 200 || status >= 300 {
+                return VoiceSttResult {
+                    ok: false
+                    transcript: ""
+                    error: concise_http_error(status, body, stderr_text, timed_out, 30u64, key)
+                }
+            }
+            match parse_chat_reply_redacted(body, clean_model, key) {
+                .Ok((_, reply)) => VoiceSttResult { ok: true, transcript: reply, error: "" }
+                .Err(why) => VoiceSttResult { ok: false, transcript: "", error: redact_secret(why, key) }
+            }
+        }
+        .Err(err) => VoiceSttResult { ok: false, transcript: "", error: redact_secret(err, key) }
+    }
+}
+
+priv fn live_record_and_transcribe(
+    cfg: OpenRouterConfig,
+    duration_secs: u64,
+    cache_dir: str,
+    allow_test_http: bool,
+) -> VoiceSttResult needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let tag = "${std.sys.Clock.now()}"
+    let wav_path = match prepare_private_audio_path(cache_dir, "stt", tag) {
+        .Ok(p) => p
+        .Err(why) => return VoiceSttResult { ok: false, transcript: "", error: why }
+    }
+    defer { let _ = remove_quiet(wav_path) }
+    if (record_wav_to_file(wav_path, duration_secs)) is .Err(why) {
+        return VoiceSttResult { ok: false, transcript: "", error: why }
+    }
+    let wav_bytes = std.sys.Fs.read_regular_bounded(wav_path, 16_000_000) catch {
+        e => return VoiceSttResult { ok: false, transcript: "", error: "Could not read recorded WAV: ${e.kind}" }
+    }
+    transcribe_wav_bytes_with(cfg, wav_bytes.view_of(), allow_test_http)
+}
+
+priv fn live_synthesize_and_play(
+    cfg: OpenRouterConfig,
+    text: str,
+    cache_dir: str,
+    allow_test_http: bool,
+) -> VoiceTtsResult needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let (wav_bytes, spoken_txt) = match synthesize_wav_bytes_with(cfg, text, allow_test_http) {
+        .Ok((w, tr)) => (move w, tr)
+        .Err(why) => return VoiceTtsResult { ok: false, transcript: "", error: why }
+    }
+    let tag = "${std.sys.Clock.now()}"
+    let wav_path = match prepare_private_audio_path(cache_dir, "tts", tag) {
+        .Ok(p) => p
+        .Err(why) => return VoiceTtsResult { ok: false, transcript: spoken_txt, error: why }
+    }
+    defer { let _ = remove_quiet(wav_path) }
+    if (write_private_bytes(wav_path, wav_bytes.view_of())) is .Err(why) {
+        return VoiceTtsResult { ok: false, transcript: spoken_txt, error: why }
+    }
+    match play_wav_file(wav_path) {
+        .Ok(()) => VoiceTtsResult { ok: true, transcript: spoken_txt, error: "" }
+        .Err(why) => VoiceTtsResult { ok: false, transcript: spoken_txt, error: why }
+    }
+}
+
+priv fn preview_record_and_transcribe(scenario: VoiceScenario, cfg: OpenRouterConfig) -> VoiceSttResult {
+    if std.text.trim(cfg.api_key).len() == 0 {
+        return VoiceSttResult { ok: false, transcript: "", error: "No OpenRouter API key configured." }
+    }
+    match scenario {
+        .Ready => VoiceSttResult {
+            ok: true
+            transcript: "List my Planner projects"
+            error: ""
+        }
+        .MicUnavailable => VoiceSttResult {
+            ok: false
+            transcript: ""
+            error: "No working microphone recorder available (checked arecord and parecord)."
+        }
+        .AudioError => VoiceSttResult {
+            ok: false
+            transcript: ""
+            error: "OpenRouter STT failed (HTTP 401): Invalid OpenRouter API key."
+        }
+    }
+}
+
+priv fn preview_synthesize_and_play(scenario: VoiceScenario, cfg: OpenRouterConfig, text: str) -> VoiceTtsResult {
+    if std.text.trim(cfg.api_key).len() == 0 {
+        return VoiceTtsResult { ok: false, transcript: "", error: "No OpenRouter API key configured." }
+    }
+    let clean = std.text.trim(text)
+    if clean.len() == 0 {
+        return VoiceTtsResult { ok: false, transcript: "", error: "No text to speak." }
+    }
+    match scenario {
+        .Ready => VoiceTtsResult {
+            ok: true
+            transcript: clean
+            error: ""
+        }
+        .MicUnavailable => VoiceTtsResult {
+            ok: true
+            transcript: clean
+            error: ""
+        }
+        .AudioError => VoiceTtsResult {
+            ok: false
+            transcript: ""
+            error: "OpenRouter TTS failed: audio playback device unavailable."
+        }
+    }
+}
+
+pub layer VoiceIo.Live(cache_dir: str, allow_test_http: bool): VoiceIo needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    fn record_and_transcribe(cfg: OpenRouterConfig, duration_secs: u64) -> VoiceSttResult {
+        live_record_and_transcribe(cfg, duration_secs, cache_dir, allow_test_http)
+    }
+    fn synthesize_and_play(cfg: OpenRouterConfig, text: str) -> VoiceTtsResult {
+        live_synthesize_and_play(cfg, text, cache_dir, allow_test_http)
+    }
+}
+
+pub layer VoiceIo.Preview(scenario: VoiceScenario): VoiceIo {
+    fn record_and_transcribe(cfg: OpenRouterConfig, _duration_secs: u64) -> VoiceSttResult {
+        preview_record_and_transcribe(scenario, cfg)
+    }
+    fn synthesize_and_play(cfg: OpenRouterConfig, text: str) -> VoiceTtsResult {
+        preview_synthesize_and_play(scenario, cfg, text)
+    }
+}
+
+pub layer VoiceIo.Fault(scenario: VoiceScenario): VoiceIo {
+    fn record_and_transcribe(cfg: OpenRouterConfig, _duration_secs: u64) -> VoiceSttResult {
+        preview_record_and_transcribe(scenario, cfg)
+    }
+    fn synthesize_and_play(cfg: OpenRouterConfig, text: str) -> VoiceTtsResult {
+        preview_synthesize_and_play(scenario, cfg, text)
+    }
+}

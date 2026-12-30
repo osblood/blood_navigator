@@ -162,7 +162,7 @@ pub fn happ_launch_args(from: str, dark: bool, page: str, accent_hex: str, hidde
 }
 
 pub fn navigator_ai_launch_args(dark: bool, accent_hex: str, hidden: str) -> Vec<str> {
-    let args: Vec<str> = ["--page", "settings"]
+    let args: Vec<str> = ["--page", "ai"]
     if !dark { args.push("--light") }
     if parse_accent_color(accent_hex) is .Some(c) {
         args.push("--accent")
@@ -175,15 +175,15 @@ pub fn navigator_ai_launch_args(dark: bool, accent_hex: str, hidden: str) -> Vec
     args
 }
 
-/// Open Navigator's built-in OpenRouter AI Settings page as a standalone fallback when `hero.hero` is absent.
+/// Open Navigator's built-in Ask AI view as a standalone fallback when `hero.hero` is absent.
 pub fn launch_navigator_ai(at: Places, dark: bool, accent_hex: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command(at.own)
     for a in navigator_ai_launch_args(dark, accent_hex, at.hidden) {
         cmd.args.push(a.clone())
     }
-    let res = spawn_window("OpenRouter AI", mut cmd, at.child_env)
+    let res = spawn_window("Ask AI", mut cmd, at.child_env)
     if res.starts_with("Launched ") {
-        "Opened built-in OpenRouter AI (standalone mode)"
+        "Opened built-in Ask AI (standalone mode)"
     } else {
         res
     }

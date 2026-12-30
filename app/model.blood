@@ -3,6 +3,7 @@ namespace navigator
 @derive(Copy, Eq)
 pub enum Screen {
     Desktop
+    AskAi
     Studio
     Files
     Markdown
@@ -109,6 +110,16 @@ pub enum Msg {
     SendOpenRouterPrompt
     ClearOpenRouterChat
     BreadcrumbClicked { index: u64 }
+
+    // Ask AI conversational assistant & Voice (STT/TTS/Talk Mode)
+    AiPromptChanged { value: str }
+    AiSendPrompt
+    AiUsePromptChip { prompt: str }
+    AiConfirmDestructive { approved: bool }
+    AiRecordVoice
+    AiToggleAutoSpeak
+    AiToggleTalkMode
+    AiClearChat
 
     // Extended widgets (Dev & Reflex, Blocks & Viz, Rich & Media, HTML/CSS, Identity)
     DevJsonEvent { event: widgets.JsonEvent }
@@ -263,11 +274,29 @@ pub struct Model {
     pub openrouter_chat_reply: str
     pub openrouter_chat_error: str
     pub openrouter_chat_used_model: str
+
+    // Ask AI multi-turn conversation, tool calling, and OpenRouter Voice state
+    pub ai_turns: Vec<AiTurn>
+    pub ai_messages_json: str
+    pub ai_prompt: str
+    pub ai_busy: bool
+    pub ai_voice_phase: VoicePhase
+    pub ai_auto_speak: bool
+    pub ai_talk_mode: bool
+    pub ai_error: str
+    pub ai_pending_confirm: Option<PendingConfirm>
+    pub ai_turn_pending: bool
+    pub ai_confirm_pending: Option<bool>
+    pub ai_stt_pending: bool
+    pub ai_tts_pending: Option<str>
+    pub ai_stt_duration_secs: u64
+    pub ai_last_spoken: str
 }
 
 pub fn screen_title(screen: Screen) -> str {
     match screen {
         .Desktop => "Desktop"
+        .AskAi => "Ask AI"
         .Studio => "UI Studio"
         .Files => "Files"
         .Markdown => "Markdown Studio"
@@ -475,6 +504,7 @@ pub fn build_command_items() -> Vec<hero.Item> {
         hero.Item { key: "go_files", label: "Open Files", detail: "Browse files and launch Blood Office or Markdown", icon: .Some(.Folder) }
         hero.Item { key: "go_markdown", label: "Open Markdown Studio", detail: "Split-pane Markdown editor and live preview", icon: .Some(.FileText) }
         hero.Item { key: "go_market", label: "Open Marketplace", detail: "The happs in the programs that run on this Hero", icon: .Some(.Package) }
+        hero.Item { key: "go_ask_ai", label: "Open Ask Hero", detail: "Ask AI assistant with Blood OS tools and Voice", icon: .Some(.Bot), hint: "A" }
     ]
 }
 
@@ -696,6 +726,21 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         openrouter_chat_reply: ""
         openrouter_chat_error: ""
         openrouter_chat_used_model: ""
+        ai_turns: []
+        ai_messages_json: ""
+        ai_prompt: ""
+        ai_busy: false
+        ai_voice_phase: .Idle
+        ai_auto_speak: false
+        ai_talk_mode: false
+        ai_error: ""
+        ai_pending_confirm: .None
+        ai_turn_pending: false
+        ai_confirm_pending: .None
+        ai_stt_pending: false
+        ai_tts_pending: .None
+        ai_stt_duration_secs: DEFAULT_VOICE_DURATION_SECS
+        ai_last_spoken: ""
     }
 }
 
@@ -809,6 +854,77 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
             }
             provide { OpenRouterIo.Preview(.LongReply) } {
                 let _ = step_openrouter_with_effect(mut m, cfg)
+            }
+        }
+        "ask_ai_empty" => {
+            m.screen = .AskAi
+        }
+        "ask_ai_tool_call" => {
+            m.screen = .AskAi
+            m.openrouter_configured = true
+            m.openrouter_mask = "sk-or-...demo"
+            let prompt = "Create a company Acme and a Q1 Launch campaign in Business"
+            m.ai_prompt = prompt.clone()
+            m.ai_turns.push(AiTurn { user_text: prompt, tools: [], assistant_text: "", model: "", error: "" })
+            m.ai_turn_pending = true
+            let cfg = OpenRouterConfig {
+                api_key: "sk-or-preview-demo-key"
+                base_url: m.openrouter_base_url.clone()
+                model: m.openrouter_model.clone()
+            }
+            provide { OpenRouterIo.Preview(.ReplyOk) } {
+                provide { ToolBridge.Preview(.Ready) } {
+                    provide { VoiceIo.Preview(.Ready) } {
+                        let _ = step_ai_with_effect(mut m, cfg)
+                    }
+                }
+            }
+        }
+        "ask_ai_voice_talk" => {
+            m.screen = .AskAi
+            m.openrouter_configured = true
+            m.openrouter_mask = "sk-or-...demo"
+            m.ai_auto_speak = true
+            m.ai_talk_mode = true
+            let prompt = "List my Planner projects"
+            m.ai_prompt = prompt.clone()
+            m.ai_turns.push(AiTurn { user_text: prompt, tools: [], assistant_text: "", model: "", error: "" })
+            m.ai_turn_pending = true
+            let cfg = OpenRouterConfig {
+                api_key: "sk-or-preview-demo-key"
+                base_url: m.openrouter_base_url.clone()
+                model: m.openrouter_model.clone()
+            }
+            provide { OpenRouterIo.Preview(.ReplyOk) } {
+                provide { ToolBridge.Preview(.Ready) } {
+                    provide { VoiceIo.Preview(.Ready) } {
+                        let _ = step_ai_with_effect(mut m, cfg)
+                    }
+                }
+            }
+            m.ai_prompt = ""
+            m.ai_busy = true
+            m.ai_voice_phase = .Listening
+        }
+        "ask_ai_error" => {
+            m.screen = .AskAi
+            m.openrouter_configured = true
+            m.openrouter_mask = "sk-or-...demo"
+            let prompt = "Create a company Acme in Business"
+            m.ai_prompt = prompt.clone()
+            m.ai_turns.push(AiTurn { user_text: prompt, tools: [], assistant_text: "", model: "", error: "" })
+            m.ai_turn_pending = true
+            let cfg = OpenRouterConfig {
+                api_key: "sk-or-preview-demo-key"
+                base_url: m.openrouter_base_url.clone()
+                model: m.openrouter_model.clone()
+            }
+            provide { OpenRouterIo.Fault(.Auth401) } {
+                provide { ToolBridge.Preview(.Ready) } {
+                    provide { VoiceIo.Fault(.AudioError) } {
+                        let _ = step_ai_with_effect(mut m, cfg)
+                    }
+                }
             }
         }
         "palette" => {
@@ -934,6 +1050,7 @@ pub fn execute_command(mut s: Model, index: u64, mut cmds: ui.Cmds<Msg>) {
         10 => s.screen = .Files
         11 => s.screen = .Markdown
         12 => s.screen = .Market
+        13 => s.screen = .AskAi
         _ => ()
     }
 }

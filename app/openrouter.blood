@@ -8,6 +8,29 @@ pub struct OpenRouterConfig {
     pub api_key: str
     pub base_url: str
     pub model: str
+    pub stt_model: str = DEFAULT_OPENROUTER_STT_MODEL
+    pub tts_model: str = DEFAULT_OPENROUTER_TTS_MODEL
+}
+
+pub struct AgentToolCallReq {
+    pub id: str
+    pub name: str
+    pub args_json: str
+}
+
+pub struct AgentStepResult {
+    pub ok: bool
+    pub model: str
+    pub content: str
+    pub tool_calls: Vec<AgentToolCallReq>
+    pub assistant_msg_json: str
+    pub error: str
+}
+
+pub enum AgentTurnOutcome {
+    Reply { model: str, reply: str, tools: Vec<ToolCallInfo>, messages_json: str }
+    NeedsConfirm { model: str, pending: PendingConfirm, tools: Vec<ToolCallInfo> }
+    Error { error: str, tools: Vec<ToolCallInfo>, messages_json: str }
 }
 
 pub enum OpenRouterAsk {
@@ -18,6 +41,19 @@ pub enum OpenRouterAsk {
 pub enum OpenRouterAnswer {
     TestResult { ok: bool, message: str }
     ChatResult { ok: bool, model: str, reply: str, error: str }
+}
+
+pub enum AiAsk {
+    RunTurn { cfg: OpenRouterConfig, prior_messages_json: str, prompt: str }
+    ConfirmTool { cfg: OpenRouterConfig, pending: PendingConfirm, approved: bool }
+    VoiceRecord { cfg: OpenRouterConfig, duration_secs: u64 }
+    VoiceSpeak { cfg: OpenRouterConfig, text: str }
+}
+
+pub enum AiAnswer {
+    TurnOutcome { outcome: AgentTurnOutcome }
+    VoiceStt { result: VoiceSttResult }
+    VoiceTts { result: VoiceTtsResult }
 }
 
 @derive(Copy, Eq)
@@ -32,6 +68,7 @@ pub enum OpenRouterScenario {
 pub shareable service OpenRouterIo {
     fn test_connection(cfg: OpenRouterConfig) -> OpenRouterAnswer
     fn send_prompt(cfg: OpenRouterConfig, prompt: str) -> OpenRouterAnswer
+    fn send_agent_step(cfg: OpenRouterConfig, messages_json: str, tools_json: str) -> AgentStepResult
 }
 
 pub fn normalize_base_url(raw: str) -> str {
@@ -396,6 +433,14 @@ pub fn read_openrouter_env_fallback() -> OpenRouterConfig needs { std.sys.Env } 
             let m = std.text.trim(std.sys.Env.var("OPENROUTER_MODEL") ?? "")
             if m.len() > 0 { m } else { DEFAULT_OPENROUTER_MODEL.clone() }
         }
+        stt_model: {
+            let m = std.text.trim(std.sys.Env.var("OPENROUTER_STT_MODEL") ?? "")
+            if m.len() > 0 { m } else { DEFAULT_OPENROUTER_STT_MODEL.clone() }
+        }
+        tts_model: {
+            let m = std.text.trim(std.sys.Env.var("OPENROUTER_TTS_MODEL") ?? "")
+            if m.len() > 0 { m } else { DEFAULT_OPENROUTER_TTS_MODEL.clone() }
+        }
     }
 }
 
@@ -405,6 +450,8 @@ pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRout
     let found_key = fallback.api_key.clone()
     let found_base = fallback.base_url.clone()
     let found_model = fallback.model.clone()
+    let found_stt = fallback.stt_model.clone()
+    let found_tts = fallback.tts_model.clone()
     for line_raw in raw.split("\n") {
         let line = std.text.trim(line_raw)
         if line.starts_with("OPENROUTER_API_KEY=") {
@@ -419,16 +466,34 @@ pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRout
             if validate_env_value("Model", line[17..line.len()]) is .Ok(v) && v.len() > 0 {
                 found_model = v
             }
+        } else if line.starts_with("OPENROUTER_STT_MODEL=") {
+            if validate_env_value("STT Model", line[21..line.len()]) is .Ok(v) && v.len() > 0 {
+                found_stt = v
+            }
+        } else if line.starts_with("OPENROUTER_TTS_MODEL=") {
+            if validate_env_value("TTS Model", line[21..line.len()]) is .Ok(v) && v.len() > 0 {
+                found_tts = v
+            }
         }
     }
     let model = std.text.trim(found_model)
     if model.len() == 0 {
         model = DEFAULT_OPENROUTER_MODEL.clone()
     }
+    let stt_model = std.text.trim(found_stt)
+    if stt_model.len() == 0 {
+        stt_model = DEFAULT_OPENROUTER_STT_MODEL.clone()
+    }
+    let tts_model = std.text.trim(found_tts)
+    if tts_model.len() == 0 {
+        tts_model = DEFAULT_OPENROUTER_TTS_MODEL.clone()
+    }
     OpenRouterConfig {
         api_key: std.text.trim(found_key)
         base_url: normalize_base_url(found_base)
         model: model
+        stt_model: stt_model
+        tts_model: tts_model
     }
 }
 
@@ -812,6 +877,244 @@ priv fn preview_send_prompt(scenario: OpenRouterScenario, cfg: OpenRouterConfig,
     }
 }
 
+pub fn build_agent_chat_request_json(model: str, messages_json: str, tools_json: str) -> std.Result<str, str> {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("model", model)
+    w.key("messages")
+    w.raw(messages_json) catch {
+        std.json.Bad { .. } => return .Err("Invalid conversation messages JSON.")
+    }
+    let clean_tools = std.text.trim(tools_json)
+    if clean_tools.len() > 0 && clean_tools != "[]" {
+        w.key("tools")
+        w.raw(clean_tools) catch {
+            std.json.Bad { .. } => return .Err("Invalid tools schema JSON.")
+        }
+    }
+    w.end_object()
+    .Ok(w.finish())
+}
+
+pub fn parse_agent_step_redacted(body: str, fallback_model: str, api_key: str) -> AgentStepResult {
+    let parsed = std.json.Value.parse(body) catch {
+        std.json.Bad { .. } => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: "Invalid JSON response from OpenRouter." }
+    }
+    if parsed.get_view("error") is .Some(err_obj) {
+        let msg = if err_obj.get_view("message") is .Some(mv) { mv.as_str() ?? "OpenRouter returned an error." } else { "OpenRouter returned an error." }
+        let redacted = redact_secret(std.text.trim(msg), api_key)
+        return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: truncate_text(redacted, 220) }
+    }
+    let used_model = redact_secret(fallback_model, api_key)
+    if parsed.get_view("model") is .Some(m_val) {
+        if m_val.as_str() is .Some(m_str) {
+            let tm = redact_secret(std.text.trim(m_str), api_key)
+            if tm.len() > 0 { used_model = tm }
+        }
+    }
+    if parsed.get_view("choices") is .Some(choices) {
+        if choices.at_view(0) is .Some(first) {
+            if first.get_view("message") is .Some(msg) {
+                let content = ""
+                if msg.get_view("content") is .Some(cv) {
+                    if cv.as_str() is .Some(txt) {
+                        content = redact_secret(std.text.trim(txt), api_key)
+                    }
+                }
+                let tcs: Vec<AgentToolCallReq> = []
+                if msg.get_view("tool_calls") is .Some(tc_arr) && tc_arr.is_array() {
+                    for i in 0..tc_arr.len() {
+                        if tc_arr.at_view(i) is .Some(tc) {
+                            let id = if tc.get_view("id") is .Some(iv) { iv.as_str() ?? "call_$i" } else { "call_$i" }
+                            let name = ""
+                            let args_json = "{}"
+                            if tc.get_view("function") is .Some(fn_obj) {
+                                if fn_obj.get_view("name") is .Some(nv) {
+                                    name = std.text.trim(nv.as_str() ?? "")
+                                }
+                                if fn_obj.get_view("arguments") is .Some(av) {
+                                    if av.as_str() is .Some(astr) {
+                                        args_json = astr
+                                    } else if av.is_object() {
+                                        args_json = av.encode()
+                                    }
+                                }
+                            }
+                            if name.len() > 0 {
+                                tcs.push(AgentToolCallReq { id: id, name: name, args_json: args_json })
+                            }
+                        }
+                    }
+                }
+                // Build clean assistant message JSON for the multi-turn messages array
+                let mw = std.json.Writer.new()
+                mw.begin_object()
+                mw.field_str("role", "assistant")
+                if content.len() > 0 {
+                    mw.field_str("content", content)
+                } else {
+                    mw.field_null("content")
+                }
+                if tcs.len() > 0 {
+                    mw.key("tool_calls")
+                    mw.begin_array()
+                    for tc in tcs {
+                        mw.begin_object()
+                        mw.field_str("id", tc.id)
+                        mw.field_str("type", "function")
+                        mw.key("function")
+                        mw.begin_object()
+                        mw.field_str("name", tc.name)
+                        mw.field_str("arguments", tc.args_json)
+                        mw.end_object()
+                        mw.end_object()
+                    }
+                    mw.end_array()
+                }
+                mw.end_object()
+                if content.len() == 0 && tcs.len() == 0 {
+                    return AgentStepResult { ok: false, model: used_model, content: "", tool_calls: [], assistant_msg_json: "", error: "OpenRouter returned an empty assistant turn." }
+                }
+                return AgentStepResult {
+                    ok: true
+                    model: used_model
+                    content: content
+                    tool_calls: move tcs
+                    assistant_msg_json: mw.finish()
+                    error: ""
+                }
+            }
+        }
+    }
+    AgentStepResult { ok: false, model: used_model, content: "", tool_calls: [], assistant_msg_json: "", error: "OpenRouter response missing choices[0].message." }
+}
+
+pub fn execute_agent_step_with(cfg: OpenRouterConfig, messages_json: str, tools_json: str, allow_test_http: bool) -> AgentStepResult needs { std.sys.Process } {
+    let key = match validate_env_value("API key", cfg.api_key) {
+        .Ok(k) => k
+        .Err(why) => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(why, cfg.api_key) }
+    }
+    if key.len() == 0 {
+        return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: "No OpenRouter API key configured." }
+    }
+    let clean_base = match validate_base_url(cfg.base_url, allow_test_http) {
+        .Ok(u) => u
+        .Err(why) => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(why, key) }
+    }
+    let clean_model = match validate_env_value("Model", cfg.model) {
+        .Ok(m) => if m.len() == 0 { DEFAULT_OPENROUTER_MODEL.clone() } else { m }
+        .Err(why) => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(why, key) }
+    }
+    let payload = match build_agent_chat_request_json(clean_model, messages_json, tools_json) {
+        .Ok(p) => p
+        .Err(why) => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(why, key) }
+    }
+    let curl_cfg = curl_chat_config(key, payload)
+    let proto = if allow_test_http { "=http,https" } else { "=https" }
+    let url = "$clean_base/chat/completions"
+    let args: Vec<str> = [
+        "-q",
+        "-sS",
+        "--proto", proto,
+        "--max-redirs", "0",
+        "--connect-timeout", "5",
+        "--max-time", "30",
+        "-X", "POST",
+        "-H", "Content-Type: application/json",
+        "-K", "-",
+        "-w", "\n%{http_code}",
+        url,
+    ]
+    match run_curl_request(move args, curl_cfg, 35_000_000_000) {
+        .Ok((status, body, stderr_text, timed_out)) => {
+            if timed_out || status < 200 || status >= 300 {
+                return AgentStepResult {
+                    ok: false
+                    model: ""
+                    content: ""
+                    tool_calls: []
+                    assistant_msg_json: ""
+                    error: concise_http_error(status, body, stderr_text, timed_out, 30u64, key)
+                }
+            }
+            parse_agent_step_redacted(body, clean_model, key)
+        }
+        .Err(err) => AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(err, key) }
+    }
+}
+
+priv fn preview_agent_step(scenario: OpenRouterScenario, cfg: OpenRouterConfig, messages_json: str) -> AgentStepResult {
+    let key = match validate_env_value("API key", cfg.api_key) {
+        .Ok(k) => k
+        .Err(why) => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(why, cfg.api_key) }
+    }
+    if key.len() == 0 {
+        return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: "No OpenRouter API key configured." }
+    }
+    if validate_base_url(cfg.base_url, false) is .Err(why) {
+        return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: redact_secret(why, key) }
+    }
+    let clean_model = if std.text.trim(cfg.model).len() > 0 { std.text.trim(cfg.model) } else { DEFAULT_OPENROUTER_MODEL.clone() }
+    match scenario {
+        .Auth401 => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: "OpenRouter auth failed (HTTP 401): Invalid OpenRouter API key." }
+        .Timeout30s => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: "Request timed out after 30s." }
+        _ => ()
+    }
+    let parsed = std.json.Value.parse(messages_json) catch {
+        std.json.Bad { .. } => return AgentStepResult { ok: false, model: clean_model, content: "", tool_calls: [], assistant_msg_json: "", error: "Invalid messages JSON." }
+    }
+    let n = if parsed.is_array() { parsed.len() } else { 0u64 }
+    if n == 0 {
+        return AgentStepResult { ok: false, model: clean_model, content: "", tool_calls: [], assistant_msg_json: "", error: "No messages." }
+    }
+    let last_role = ""
+    let last_content = ""
+    if parsed.at_view(n - 1) is .Some(last) {
+        if last.get_view("role") is .Some(rv) { last_role = rv.as_str() ?? "" }
+        if last.get_view("content") is .Some(cv) { last_content = cv.as_str() ?? "" }
+    }
+    if last_role == "tool" {
+        let reply = if last_content.contains("Cancelled by user") {
+            "Cancelled the destructive action; no records were modified."
+        } else if last_content.contains("offline") || last_content.contains("Start Blood") {
+            "A local service appears offline: $last_content"
+        } else if last_content.contains("Q1 Launch") {
+            "Done. Created Acme Corp (sid 0101) and Q1 Launch campaign (sid 0011) in Blood Business."
+        } else if last_content.contains("Blood OS Release") {
+            "Done. Found 2 Planner projects: Blood OS Release (p001) and Q1 Roadmap (p002)."
+        } else {
+            "Done. Completed the requested Blood OS tool action."
+        }
+        let body = "{\"model\":${std.json.encode(clean_model)},\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":${std.json.encode(reply)}}}]}"
+        return parse_agent_step_redacted(body, clean_model, key)
+    }
+    let low = last_content.lower()
+    if low.contains("delete") {
+        let tc = "{\"id\":\"call_del_1\",\"type\":\"function\",\"function\":{\"name\":\"business_company_delete\",\"arguments\":\"{\\\"sid\\\":\\\"0101\\\"}\"}}"
+        let body = "{\"model\":${std.json.encode(clean_model)},\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[$tc]}}]}"
+        return parse_agent_step_redacted(body, clean_model, key)
+    }
+    if low.contains("acme") || (low.contains("company") && low.contains("campaign")) {
+        let tc1 = "{\"id\":\"call_co_1\",\"type\":\"function\",\"function\":{\"name\":\"business_company_create\",\"arguments\":\"{\\\"name\\\":\\\"Acme Corp\\\",\\\"company_type\\\":\\\"prospect\\\"}\"}}"
+        let tc2 = "{\"id\":\"call_ca_2\",\"type\":\"function\",\"function\":{\"name\":\"business_campaign_create\",\"arguments\":\"{\\\"name\\\":\\\"Q1 Launch\\\",\\\"kind\\\":\\\"email\\\",\\\"status\\\":\\\"planned\\\"}\"}}"
+        let body = "{\"model\":${std.json.encode(clean_model)},\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[$tc1,$tc2]}}]}"
+        return parse_agent_step_redacted(body, clean_model, key)
+    }
+    if low.contains("project") {
+        let tc = "{\"id\":\"call_proj_1\",\"type\":\"function\",\"function\":{\"name\":\"planner_project_list\",\"arguments\":\"{}\"}}"
+        let body = "{\"model\":${std.json.encode(clean_model)},\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[$tc]}}]}"
+        return parse_agent_step_redacted(body, clean_model, key)
+    }
+    if low.contains("repo") || low.contains("foundry") {
+        let tc = "{\"id\":\"call_repo_1\",\"type\":\"function\",\"function\":{\"name\":\"foundry_repo_list\",\"arguments\":\"{}\"}}"
+        let body = "{\"model\":${std.json.encode(clean_model)},\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[$tc]}}]}"
+        return parse_agent_step_redacted(body, clean_model, key)
+    }
+    let reply = "Preview reply (${clean_model}): ${truncate_text(last_content, 80)}"
+    let body = "{\"model\":${std.json.encode(clean_model)},\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":${std.json.encode(reply)}}}]}"
+    parse_agent_step_redacted(body, clean_model, key)
+}
+
 pub layer OpenRouterIo.Live(allow_test_http: bool): OpenRouterIo needs { std.sys.Process } {
     fn test_connection(cfg: OpenRouterConfig) -> OpenRouterAnswer {
         execute_test_connection_with(cfg.base_url, cfg.api_key, allow_test_http)
@@ -827,6 +1130,9 @@ pub layer OpenRouterIo.Live(allow_test_http: bool): OpenRouterIo needs { std.sys
             allow_test_http,
         )
     }
+    fn send_agent_step(cfg: OpenRouterConfig, messages_json: str, tools_json: str) -> AgentStepResult {
+        execute_agent_step_with(cfg, messages_json, tools_json, allow_test_http)
+    }
 }
 
 pub layer OpenRouterIo.Preview(scenario: OpenRouterScenario): OpenRouterIo {
@@ -835,6 +1141,9 @@ pub layer OpenRouterIo.Preview(scenario: OpenRouterScenario): OpenRouterIo {
     }
     fn send_prompt(cfg: OpenRouterConfig, prompt: str) -> OpenRouterAnswer {
         preview_send_prompt(scenario, cfg, prompt)
+    }
+    fn send_agent_step(cfg: OpenRouterConfig, messages_json: str, _tools_json: str) -> AgentStepResult {
+        preview_agent_step(scenario, cfg, messages_json)
     }
 }
 
@@ -845,6 +1154,156 @@ pub layer OpenRouterIo.Fault(scenario: OpenRouterScenario): OpenRouterIo {
     fn send_prompt(cfg: OpenRouterConfig, prompt: str) -> OpenRouterAnswer {
         preview_send_prompt(scenario, cfg, prompt)
     }
+    fn send_agent_step(cfg: OpenRouterConfig, messages_json: str, _tools_json: str) -> AgentStepResult {
+        preview_agent_step(scenario, cfg, messages_json)
+    }
+}
+
+priv fn append_json_message(messages_json: str, msg_json: str) -> str {
+    let trimmed = std.text.trim(messages_json)
+    if trimmed.len() <= 2 || !trimmed.starts_with("[") || !trimmed.ends_with("]") {
+        return "[$msg_json]"
+    }
+    let inner = std.text.trim(trimmed[1..trimmed.len() - 1])
+    if inner.len() == 0 {
+        return "[$msg_json]"
+    }
+    "[$inner,$msg_json]"
+}
+
+priv fn make_role_msg_json(role: str, content: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("role", role)
+    w.field_str("content", content)
+    w.end_object()
+    w.finish()
+}
+
+priv fn make_tool_result_msg_json(tool_call_id: str, content: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("role", "tool")
+    w.field_str("tool_call_id", tool_call_id)
+    w.field_str("content", content)
+    w.end_object()
+    w.finish()
+}
+
+priv fn agent_system_prompt() -> str {
+    "You are Hero, the local Blood OS assistant. Use the provided Blood OS tools to inspect and update Blood Business (companies, campaigns, deals, people), Blood Planner (projects, tasks), Blood Foundry (repositories), Blood Communicator (conversations/groups), and Blood Office (launch hoffice). Be concise, accurate, and report actual tool outcomes without inventing IDs or records."
+}
+
+priv fn run_agent_loop(
+    cfg: OpenRouterConfig,
+    start_messages_json: str,
+    start_tools: Vec<ToolCallInfo>,
+    start_hop: u64,
+) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
+    let msgs_json = start_messages_json.clone()
+    let tools_used = start_tools.clone()
+    let tools_schema = agent_tools_json()
+    let last_model = cfg.model.clone()
+
+    for hop in start_hop..MAX_TOOL_HOPS {
+        let step = OpenRouterIo.send_agent_step(cfg, msgs_json, tools_schema)
+        if !step.ok {
+            return .Error { error: step.error, tools: move tools_used, messages_json: msgs_json }
+        }
+        if step.model.len() > 0 {
+            last_model = step.model.clone()
+        }
+        msgs_json = append_json_message(msgs_json, step.assistant_msg_json)
+        if step.tool_calls.len() == 0 {
+            return .Reply {
+                model: last_model,
+                reply: step.content,
+                tools: move tools_used,
+                messages_json: msgs_json,
+            }
+        }
+        for tc in step.tool_calls {
+            if is_destructive_tool(tc.name) {
+                let pending = PendingConfirm {
+                    tool_call_id: tc.id.clone(),
+                    name: tc.name.clone(),
+                    args_json: tc.args_json.clone(),
+                    args_compact: compact_args_preview(tc.args_json),
+                    messages_json: msgs_json.clone(),
+                    prior_tools: tools_used.clone(),
+                }
+                return .NeedsConfirm {
+                    model: last_model,
+                    pending: move pending,
+                    tools: move tools_used,
+                }
+            }
+            let out = ToolBridge.execute_tool(tc.name, tc.args_json)
+            tools_used.push(ToolCallInfo {
+                id: tc.id.clone(),
+                name: tc.name.clone(),
+                args_compact: compact_args_preview(tc.args_json),
+                ok: out.ok,
+                status: out.status,
+                summary: out.summary,
+                result_json: out.result_json.clone(),
+            })
+            msgs_json = append_json_message(msgs_json, make_tool_result_msg_json(tc.id, out.result_json))
+        }
+        let _ = hop
+    }
+
+    // Final summary hop with tools disabled after MAX_TOOL_HOPS tool rounds.
+    let final_step = OpenRouterIo.send_agent_step(cfg, msgs_json, "[]")
+    if !final_step.ok {
+        return .Error { error: final_step.error, tools: move tools_used, messages_json: msgs_json }
+    }
+    msgs_json = append_json_message(msgs_json, final_step.assistant_msg_json)
+    .Reply {
+        model: if final_step.model.len() > 0 { final_step.model } else { last_model },
+        reply: final_step.content,
+        tools: move tools_used,
+        messages_json: msgs_json,
+    }
+}
+
+pub fn run_agent_turn(cfg: OpenRouterConfig, prior_messages_json: str, user_prompt: str) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
+    let clean_prompt = std.text.trim(user_prompt)
+    if clean_prompt.len() == 0 {
+        return .Error { error: "Enter a prompt first.", tools: [], messages_json: prior_messages_json.clone() }
+    }
+    let msgs_json = if std.text.trim(prior_messages_json).len() <= 2 {
+        "[${make_role_msg_json("system", agent_system_prompt())}]"
+    } else {
+        prior_messages_json.clone()
+    }
+    msgs_json = append_json_message(msgs_json, make_role_msg_json("user", clean_prompt))
+    run_agent_loop(cfg, msgs_json, [], 0u64)
+}
+
+pub fn resume_agent_turn(cfg: OpenRouterConfig, pending: PendingConfirm, approved: bool) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
+    let tools_used = pending.prior_tools.clone()
+    let outcome = if approved {
+        ToolBridge.execute_tool(pending.name, pending.args_json)
+    } else {
+        ToolOutcome {
+            ok: false,
+            status: "cancelled",
+            summary: "Cancelled by user",
+            result_json: "{\"error\":\"Cancelled by user\"}",
+        }
+    }
+    tools_used.push(ToolCallInfo {
+        id: pending.tool_call_id.clone(),
+        name: pending.name.clone(),
+        args_compact: pending.args_compact.clone(),
+        ok: outcome.ok,
+        status: outcome.status,
+        summary: outcome.summary,
+        result_json: outcome.result_json.clone(),
+    })
+    let msgs_json = append_json_message(pending.messages_json, make_tool_result_msg_json(pending.tool_call_id, outcome.result_json))
+    run_agent_loop(cfg, msgs_json, tools_used, 1u64)
 }
 
 pub fn dispatch_openrouter_ask(move ask: OpenRouterAsk) -> OpenRouterAnswer needs { OpenRouterIo } {
@@ -862,6 +1321,30 @@ pub fn dispatch_openrouter_ask(move ask: OpenRouterAsk) -> OpenRouterAnswer need
             },
             prompt,
         )
+    }
+}
+
+pub fn dispatch_ai_ask(move ask: AiAsk) -> AiAnswer needs { OpenRouterIo, ToolBridge, VoiceIo } {
+    match move ask {
+        .RunTurn { cfg, prior_messages_json, prompt } => {
+            .TurnOutcome { outcome: run_agent_turn(cfg, prior_messages_json, prompt) }
+        }
+        .ConfirmTool { cfg, pending, approved } => {
+            .TurnOutcome { outcome: resume_agent_turn(cfg, pending, approved) }
+        }
+        .VoiceRecord { cfg, duration_secs } => {
+            .VoiceStt { result: VoiceIo.record_and_transcribe(cfg, duration_secs) }
+        }
+        .VoiceSpeak { cfg, text } => {
+            .VoiceTts { result: VoiceIo.synthesize_and_play(cfg, text) }
+        }
+    }
+}
+
+pub fn serve_ai(asks: std.sync.Channel<AiAsk>, answers: std.sync.Channel<AiAnswer>) needs { OpenRouterIo, ToolBridge, VoiceIo } {
+    while (try asks.recv()) is .Ok(ask) {
+        let answer = dispatch_ai_ask(move ask)
+        let _ = answers.send(move answer)
     }
 }
 

@@ -103,10 +103,11 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
 
         v.spacer("brand_sp", .Hug, .Fixed(10.0))
 
-        let nav_keys = ["nav_desktop", "nav_market", "nav_studio", "nav_files", "nav_markdown", "nav_books", "nav_browser", "nav_system", "nav_settings"]
-        let nav_labels = ["Desktop", "Marketplace", "UI Studio", "Files", "Markdown", "Books", "Browser", "System", "Settings"]
+        let nav_keys = ["nav_desktop", "nav_ask_ai", "nav_market", "nav_studio", "nav_files", "nav_markdown", "nav_books", "nav_browser", "nav_system", "nav_settings"]
+        let nav_labels = ["Desktop", "Ask AI", "Marketplace", "UI Studio", "Files", "Markdown", "Books", "Browser", "System", "Settings"]
         let nav_icons = [
             hero.theme.IconName.LayoutDashboard,
+            .Bot,
             .Package,
             .Sparkles,
             .Folder,
@@ -118,6 +119,7 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
         ]
         let nav_screens = [
             Screen.Desktop,
+            .AskAi,
             .Market,
             .Studio,
             .Files,
@@ -128,7 +130,7 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
             .Settings,
         ]
 
-        for i in 0..9 {
+        for i in 0..10 {
             let active = s.screen == nav_screens[i]
             draw_rail_item(mut v, nav_keys[i], nav_labels[i], nav_icons[i], active, narrow, "", t, .Navigate { screen: nav_screens[i] })
         }
@@ -242,6 +244,12 @@ priv fn draw_stage(s: Model, mut v: ui.View<Msg>) {
             let md_clip_st = v.style(ui.Style { clip_children: true })
             v.scroll("stage_markdown", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(16.0), style: md_clip_st }) { mut v =>
                 widgets.markdown_editor(mut v, "md_studio", s.markdown_editor, s.theme) { move ev => .MarkdownEditorEvent { event: move ev } }
+            }
+        }
+        .AskAi => {
+            let ai_clip_st = v.style(ui.Style { clip_children: true })
+            v.col("stage_ask_ai", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(20.0), style: ai_clip_st }) { mut v =>
+                draw_ask_ai(s, mut v)
             }
         }
         _ => {
@@ -656,6 +664,101 @@ impl ui.App<Msg> for Model {
                 }
             }
 
+            .AiPromptChanged { value } => s.ai_prompt = value.clone()
+            .AiSendPrompt => {
+                if !s.ai_busy && s.ai_voice_phase == .Idle && s.ai_pending_confirm is .None {
+                    let prompt = std.text.trim(s.ai_prompt)
+                    if prompt.len() == 0 {
+                        s.ai_error = "Enter a prompt first."
+                    } else if !s.openrouter_configured {
+                        s.ai_error = "Configure OpenRouter API key in Settings first."
+                    } else {
+                        s.ai_error = ""
+                        s.ai_turns.push(AiTurn {
+                            user_text: prompt.clone(),
+                            tools: [],
+                            assistant_text: "",
+                            model: "",
+                            error: "",
+                        })
+                        s.ai_busy = true
+                        s.ai_voice_phase = .Thinking
+                        s.ai_turn_pending = true
+                    }
+                }
+            }
+            .AiUsePromptChip { prompt } => {
+                if !s.ai_busy && s.ai_voice_phase == .Idle && s.ai_pending_confirm is .None {
+                    s.ai_prompt = prompt.clone()
+                    if !s.openrouter_configured {
+                        s.ai_error = "Configure OpenRouter API key in Settings first."
+                    } else {
+                        s.ai_error = ""
+                        s.ai_turns.push(AiTurn {
+                            user_text: prompt.clone(),
+                            tools: [],
+                            assistant_text: "",
+                            model: "",
+                            error: "",
+                        })
+                        s.ai_busy = true
+                        s.ai_voice_phase = .Thinking
+                        s.ai_turn_pending = true
+                    }
+                }
+            }
+            .AiConfirmDestructive { approved } => {
+                if !s.ai_busy && s.ai_pending_confirm is .Some(_) {
+                    s.ai_busy = true
+                    s.ai_voice_phase = .Thinking
+                    s.ai_confirm_pending = .Some(approved)
+                }
+            }
+            .AiRecordVoice => {
+                if !s.ai_busy && s.ai_voice_phase == .Idle && s.ai_pending_confirm is .None {
+                    if !s.openrouter_configured {
+                        s.ai_error = "Configure OpenRouter API key in Settings first."
+                    } else {
+                        s.ai_error = ""
+                        s.ai_busy = true
+                        s.ai_voice_phase = .Listening
+                        s.ai_stt_pending = true
+                    }
+                }
+            }
+            .AiToggleAutoSpeak => s.ai_auto_speak = !s.ai_auto_speak
+            .AiToggleTalkMode => {
+                if s.ai_talk_mode {
+                    s.ai_talk_mode = false
+                } else if !s.openrouter_configured {
+                    s.ai_error = "Configure OpenRouter API key in Settings first."
+                } else {
+                    s.ai_talk_mode = true
+                    s.ai_auto_speak = true
+                    if !s.ai_busy && s.ai_voice_phase == .Idle && s.ai_pending_confirm is .None {
+                        s.ai_error = ""
+                        s.ai_busy = true
+                        s.ai_voice_phase = .Listening
+                        s.ai_stt_pending = true
+                    }
+                }
+            }
+            .AiClearChat => {
+                s.ai_turns.clear()
+                s.ai_messages_json = ""
+                s.ai_prompt = ""
+                s.ai_error = ""
+                s.ai_pending_confirm = .None
+                s.ai_turn_pending = false
+                s.ai_confirm_pending = .None
+                s.ai_stt_pending = false
+                s.ai_tts_pending = .None
+                s.ai_talk_mode = false
+                s.ai_busy = false
+                s.ai_voice_phase = .Idle
+                s.ai_last_spoken = ""
+            }
+
             .DevJsonEvent { event } => s.dev_json.apply(event.clone())
             .DevTermEvent { event } => s.dev_term.apply(event.clone())
             .ReflexFlowEvent { event } => s.reflex_flow.apply(event.clone())
@@ -831,6 +934,12 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     let doc_answers = std.sync.Channel.unbounded<docs_view.Answer>()
     let or_asks = std.sync.Channel.unbounded<OpenRouterAsk>()
     let or_answers = std.sync.Channel.unbounded<OpenRouterAnswer>()
+    let ai_asks = std.sync.Channel.unbounded<AiAsk>()
+    let ai_answers = std.sync.Channel.unbounded<AiAnswer>()
+    let sockets_root = router_client.resolve_socket_paths().root
+    let voice_cache = voice_cache_dir(at.home)
+    let init_dark = m.dark
+    let init_accent = m.accent_color.to_hex()
     // A task does not read the environment by itself: it gets it as it is now.
     let env = std.sys.Env.snapshot()
     let allow_test_http = test_http_allowed()
@@ -842,6 +951,16 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         let task = fork { while (try asks.recv()) is .Ok(_) { let _ = lists.send(ask_offers(socket)) } }
         // OpenRouter network requests run in a dedicated background task via typed effect layer.
         let or_task = fork { provide { OpenRouterIo.Live(allow_test_http) } { serve_openrouter(or_asks, or_answers) } }
+        // Ask AI tool-calling and Voice STT/TTS run in a dedicated background task.
+        let ai_task = fork {
+            provide { OpenRouterIo.Live(allow_test_http) } {
+                provide { ToolBridge.Live(socket.clone(), sockets_root.clone(), at, init_dark, init_accent.clone()) } {
+                    provide { VoiceIo.Live(voice_cache.clone(), allow_test_http) } {
+                        serve_ai(ai_asks, ai_answers)
+                    }
+                }
+            }
+        }
         let last: i64 = 0
         code = ui_debug.run_with_window(
             "Blood Navigator", 1280.0, 820.0, theme, watch, mut m, { s, mut v => ui.App.draw(s, mut v) },
@@ -893,6 +1012,42 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                     apply_openrouter_answer(mut s, move ans)
                     changed = true
                 }
+                if std.mem.replace(mut s.ai_turn_pending, false) {
+                    let cfg = read_openrouter_config(or_path, or_fallback.clone())
+                    if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
+                    let model = std.text.trim(s.openrouter_model)
+                    if model.len() > 0 { cfg.model = model }
+                    let prompt = std.text.trim(s.ai_prompt)
+                    s.ai_prompt = ""
+                    let _ = ai_asks.send(.RunTurn { cfg: cfg, prior_messages_json: s.ai_messages_json.clone(), prompt: prompt })
+                    changed = true
+                }
+                if std.mem.replace(mut s.ai_confirm_pending, .None) is .Some(approved) {
+                    if std.mem.replace(mut s.ai_pending_confirm, .None) is .Some(pending) {
+                        let cfg = read_openrouter_config(or_path, or_fallback.clone())
+                        if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
+                        let model = std.text.trim(s.openrouter_model)
+                        if model.len() > 0 { cfg.model = model }
+                        let _ = ai_asks.send(.ConfirmTool { cfg: cfg, pending: move pending, approved: approved })
+                        changed = true
+                    }
+                }
+                if std.mem.replace(mut s.ai_stt_pending, false) {
+                    let cfg = read_openrouter_config(or_path, or_fallback.clone())
+                    if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
+                    let _ = ai_asks.send(.VoiceRecord { cfg: cfg, duration_secs: s.ai_stt_duration_secs })
+                    changed = true
+                }
+                if std.mem.replace(mut s.ai_tts_pending, .None) is .Some(text) {
+                    let cfg = read_openrouter_config(or_path, or_fallback.clone())
+                    if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
+                    let _ = ai_asks.send(.VoiceSpeak { cfg: cfg, text: text })
+                    changed = true
+                }
+                while ai_answers.try_recv() is .Ok(ans) {
+                    apply_ai_answer(mut s, move ans)
+                    changed = true
+                }
                 while lists.try_recv() is .Ok(got) { s.market.heard(got); changed = true }
                 let now = millis()
                 // A program that starts or stops shows by itself, while somebody looks.
@@ -921,9 +1076,11 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         doc_asks.close()
         asks.close()
         or_asks.close()
+        ai_asks.close()
         std.tasks.Task.join_ok(move task)
         std.tasks.Task.join_ok(move reader)
         std.tasks.Task.join_ok(move or_task)
+        std.tasks.Task.join_ok(move ai_task)
     }
     std.sync.Channel.release(move doc_asks)
     std.sync.Channel.release(move doc_answers)
@@ -931,6 +1088,8 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     std.sync.Channel.release(move lists)
     std.sync.Channel.release(move or_asks)
     std.sync.Channel.release(move or_answers)
+    std.sync.Channel.release(move ai_asks)
+    std.sync.Channel.release(move ai_answers)
     std.sys.Signals.close(move watch) ?? ()
     code
 }
@@ -982,9 +1141,11 @@ pub fn main() -> u8 {
             else if cli_book is .Some(p) { m.docs.on(.Open(p.clone())); m.screen = .Books }
             else if parse_page_cli_arg(args.view_of()) is .Some(page) {
                 match std.text.trim(page).lower() {
-                    "settings" | "openrouter" | "ai" => {
+                    "ai" | "ask" | "ask-ai" => {
+                        m.screen = .AskAi
+                    }
+                    "settings" | "openrouter" => {
                         m.screen = .Settings
-                        push_toast(mut m, "OpenRouter AI", "Opened built-in OpenRouter AI (standalone mode)", .Accent)
                     }
                     "desktop" => m.screen = .Desktop
                     "market" | "marketplace" => m.screen = .Market
@@ -1018,6 +1179,10 @@ pub fn main() -> u8 {
             "settings_connected",
             "settings_error",
             "settings_reply",
+            "ask_ai_empty",
+            "ask_ai_tool_call",
+            "ask_ai_voice_talk",
+            "ask_ai_error",
             "palette",
             "notifications",
         ]
