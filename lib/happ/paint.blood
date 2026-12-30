@@ -117,6 +117,16 @@ priv fn fit(mut v: ui.View<Msg>, s: str, f: ui.Font, w: f32) -> str {
     "${one[0..one.floor_char_boundary(lo)]}…"
 }
 
+/// Whether a node is in a dialog or a drawer, which is painted over the page in one layer.
+pub fn on_dialog(rt: Rt, i: u64) -> bool {
+    let at = rt.nodes[i].up
+    while at > 0 { if rt.nodes[at].el == .Modal || rt.nodes[at].el == .Drawer { return true }; at = rt.nodes[at].up }
+    false
+}
+
+/// How far the open list of a choice reaches below its field: a gap, the rows and the edge around them.
+pub fn list_height(p: hero.Picker, options: u64) -> f32 { 6.0 + std.num.clamp(options, 1u64, p.rows).to_f32() * p.row_height + 16.0 }
+
 /// A box to tick stands out from what it lies on.
 priv fn seen(t: hero.theme.Theme) -> hero.theme.Theme { let u = t.clone(); u.field = hero.core.mix(t.surface, t.muted, 0.35); u }
 
@@ -537,8 +547,17 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
             let act = change_of(a, i)
             let hint = a.rt.text(i, "placeholder")
             let label = fit(mut v, if hint == "" { name_of(a, i, "Choose") } else { hint }, ui.Font { size_pt: 14.0, explicit_face: true }, std.f32.max(40.0, w - 48.0))
-            if truthy(a.rt.get(i, "find")) { hero.combo_box(mut v, key, label, x.state, t, hero.Picker { width: w, disabled: k.disabled }) { move event => .Pick { key: node.key, act, event: move event } } }
-            else { hero.select(mut v, key, label, x.state, t, hero.Picker { width: w, disabled: k.disabled, rows: 8 }) { move event => .Pick { key: node.key, act, event: move event } } }
+            let find = truthy(a.rt.get(i, "find"))
+            let pick = hero.Picker { width: w, disabled: k.disabled, rows: if find { 5 } else { 8 } }
+            // In a dialog the fields below would be painted over the open list: there it gets room of its own.
+            let own = on_dialog(a.rt, i)
+            let g: Option<ui.Group> = if own { .Some(v.open_col("$key room", ui.Box { w: .Fixed(w) })) } else { .None }
+            if find { hero.combo_box(mut v, key, label, x.state, t, pick) { move event => .Pick { key: node.key, act, event: move event } } }
+            else { hero.select(mut v, key, label, x.state, t, pick) { move event => .Pick { key: node.key, act, event: move event } } }
+            if (move g) is .Some(room) {
+                if x.state.overlay.open && !k.disabled { v.spacer("list", .Fixed(w), .Fixed(list_height(pick, x.state.data.len()))) }
+                v.end(move room)
+            }
         }
         .Segmented => tabs(a, i, w, true, mut v)
         .Tabs => { v.col(key, ui.Box { w: .Fixed(w), gap: if k.gap > 0.0 { k.gap } else { 14.0 } }) { mut v => tabs(a, i, w, false, mut v); stacked(a, n, i, w, false, mut v) } }

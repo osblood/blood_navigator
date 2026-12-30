@@ -710,3 +710,22 @@ test "a file of a happ that starts with a dot or an underscore is not part of it
     for x in f.prog.problems { assert !x.file.contains("old") && !x.file.contains(".main") }
     assert open_texts([Text { path: "views/old.hview", text: "this is ( broken" }]).prog.problems.len() > 0
 }
+
+test "an open list in a dialog keeps the fields below it free" {
+    let rt = started("""
+    view main "T"
+    Column
+        Select ["a", "b"] placeholder="page"
+        Modal "M" open=true
+            Column
+                Select ["a", "b"] placeholder="dialog"
+    """)
+    let seen: u64 = 0
+    for i in 1..rt.nodes.len() {
+        if rt.text(i, "placeholder") == "page" { assert !on_dialog(rt, i); seen += 1 }
+        if rt.text(i, "placeholder") == "dialog" { assert on_dialog(rt, i); seen += 1 }
+    }
+    assert seen == 2
+    let p = hero.Picker { rows: 5 }
+    assert list_height(p, 0) == 62.0 && list_height(p, 3) == 142.0 && list_height(p, 90) == 222.0
+}
