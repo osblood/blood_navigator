@@ -98,8 +98,12 @@ pub enum Msg {
     StudioPieChartEvent { event: hero.ChartEvent }
     StudioRadialChartEvent { event: hero.ChartEvent }
 
-    // Settings accent color
+    // Settings accent color & OpenRouter AI provider
     SettingsAccentEvent { event: hero.ColorEvent }
+    OpenRouterKeyChanged { value: str }
+    OpenRouterModelChanged { value: str }
+    SaveOpenRouter
+    ClearOpenRouter
     BreadcrumbClicked { index: u64 }
 
     // Extended widgets (Dev & Reflex, Blocks & Viz, Rich & Media, HTML/CSS, Identity)
@@ -234,6 +238,14 @@ pub struct Model {
     pub id_pair: widgets.PairState
     pub id_profiles: widgets.ProfilesState
     pub id_store: widgets.AppStoreState
+
+    // Local OpenRouter AI provider settings (~/.config/hero-blood/openrouter.env)
+    pub openrouter_key: str
+    pub openrouter_model: str
+    pub openrouter_configured: bool
+    pub openrouter_mask: str
+    pub openrouter_note: str
+    pub openrouter_save_pending: Option<bool>
 }
 
 pub fn screen_title(screen: Screen) -> str {
@@ -648,6 +660,12 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         id_pair: widgets.PairState.sample()
         id_profiles: widgets.ProfilesState.sample()
         id_store: widgets.AppStoreState.sample()
+        openrouter_key: ""
+        openrouter_model: "anthropic/claude-sonnet-4"
+        openrouter_configured: false
+        openrouter_mask: ""
+        openrouter_note: ""
+        openrouter_save_pending: .None
     }
 }
 
