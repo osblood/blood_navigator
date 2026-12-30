@@ -108,5 +108,5 @@ run-fg: ## Run built Blood Navigator in foreground
 	@exec $(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM)
 
 ##@ Repo
-push: libs-pin ## Commit and push via lab
+push: libs-pushed ## Commit and push via lab
 	@lab repo push -m "$(or $(M),Update blood_navigator)"

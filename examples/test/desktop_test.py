@@ -10,7 +10,7 @@ from tour_test import ask
 
 NAME = "test_hnav"
 # What the first page of each happ says.
-SHOWS = {"proc": "Overview", "terminal": "Terminal|shell", "router": "Services", "vaults": "vault", "planner": "Yours to do"}
+SHOWS = {"proc": "Overview", "terminal": "Terminal|shell", "router": "Services", "vaults": "vault", "planner": "Yours to do|Plan your first project"}
 
 
 def offers(kind): return ask("hero_router", "services", "happ_list", {"req": {"hero": "", "kind": kind}})
