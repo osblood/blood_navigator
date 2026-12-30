@@ -1,14 +1,106 @@
-/// OpenRouter Voice I/O (STT + TTS) behind a typed Blood effect boundary.
+/// OpenRouter & local blood_voice Voice I/O (STT + TTS) behind a typed Blood effect boundary.
 namespace navigator
 
 pub const DEFAULT_OPENROUTER_STT_MODEL: str = "google/gemini-2.5-flash-lite"
 pub const DEFAULT_OPENROUTER_TTS_MODEL: str = "openai/gpt-audio-mini"
 pub const DEFAULT_VOICE_DURATION_SECS: u64 = 5
 
+@derive(Copy, Eq)
+pub enum SttEngine {
+    Auto
+    Local
+    OpenRouter
+}
+
+pub fn SttEngine.as_str(e: SttEngine) -> str {
+    match e {
+        .Auto => "auto"
+        .Local => "local"
+        .OpenRouter => "openrouter"
+    }
+}
+
+pub fn parse_stt_engine(raw: str) -> SttEngine {
+    match std.text.trim(raw).lower() {
+        "local" | "blood_voice" | "hvoice" => .Local
+        "openrouter" | "cloud" => .OpenRouter
+        _ => .Auto
+    }
+}
+
+pub fn stt_engine_label(e: SttEngine) -> str {
+    match e {
+        .Auto => "Auto (Local blood_voice -> OpenRouter)"
+        .Local => "Local (blood_voice CPU)"
+        .OpenRouter => "Cloud (OpenRouter)"
+    }
+}
+
+pub fn effective_stt_is_local(engine: SttEngine, local_available: bool) -> bool {
+    match engine {
+        .Local => true
+        .OpenRouter => false
+        .Auto => local_available
+    }
+}
+
+pub fn stt_badge_label(engine: SttEngine, local_available: bool) -> str {
+    if effective_stt_is_local(engine, local_available) {
+        "Local STT"
+    } else {
+        "OpenRouter STT"
+    }
+}
+
+pub struct SttEnginePreset {
+    pub engine: SttEngine
+    pub key: str
+    pub label: str
+    pub detail: str
+}
+
+pub fn stt_engine_presets() -> Vec<SttEnginePreset> {
+    [
+        SttEnginePreset {
+            engine: .Auto
+            key: "auto"
+            label: "Auto (Local blood_voice -> OpenRouter)"
+            detail: "Uses offline CPU blood_voice (hvoice) when installed, else OpenRouter STT"
+        }
+        SttEnginePreset {
+            engine: .Local
+            key: "local"
+            label: "Local (blood_voice CPU)"
+            detail: "100% offline CPU transcription via hvoice (requires ~/hero/var/voice models)"
+        }
+        SttEnginePreset {
+            engine: .OpenRouter
+            key: "openrouter"
+            label: "Cloud (OpenRouter)"
+            detail: "Cloud transcription via OpenRouter ($DEFAULT_OPENROUTER_STT_MODEL)"
+        }
+    ]
+}
+
+pub fn sync_stt_engine_picker(mut picker: hero.PickerState, engine: SttEngine) {
+    picker.data.selected = hero.core.SelectedKeys.from_keys([engine.as_str()], .Single)
+}
+
+pub fn build_stt_engine_picker(engine: SttEngine) -> hero.PickerState {
+    let items: Vec<hero.Item> = []
+    for p in stt_engine_presets() {
+        items.push(hero.Item { key: p.key.clone(), label: p.label.clone(), detail: p.detail.clone() })
+    }
+    let st = hero.PickerState.new(move items)
+    sync_stt_engine_picker(mut st, engine)
+    move st
+}
+
 pub struct VoiceSttResult {
     pub ok: bool
     pub transcript: str
     pub error: str
+    pub used_engine: SttEngine = .OpenRouter
 }
 
 pub struct VoiceTtsResult {
@@ -20,6 +112,8 @@ pub struct VoiceTtsResult {
 @derive(Copy, Eq)
 pub enum VoiceScenario {
     Ready
+    LocalReady
+    LocalMissingFallback
     MicUnavailable
     AudioError
 }
@@ -443,25 +537,383 @@ pub fn transcribe_wav_bytes_with(cfg: OpenRouterConfig, wav: [u8], allow_test_ht
     }
 }
 
+priv fn regular_nonempty_file(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat(path)?
+        st.kind is .File && st.len > 0
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn regular_file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat(path)?
+        st.kind is .File
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+pub fn blood_voice_models_dir_with(home: str, models_override: str) -> str {
+    let trimmed_ov = std.text.trim(models_override)
+    if trimmed_ov.len() > 0 {
+        return trimmed_ov
+    }
+    let clean = std.text.trim(home)
+    let base = if clean.len() > 0 { clean } else { "." }
+    std.path.join(base, "hero/var/voice")
+}
+
+pub fn blood_voice_models_dir(home: str) -> str needs { std.sys.Env } {
+    blood_voice_models_dir_with(home, std.sys.Env.var("HERO_VOICE_MODELS_DIR") ?? "")
+}
+
+pub fn blood_voice_models_ready(models_dir: str) -> bool needs { std.sys.Fs } {
+    regular_nonempty_file(std.path.join(models_dir, "en-es-it-pt.tzf.gz"))
+        && regular_nonempty_file(std.path.join(models_dir, "silero_vad.onnx.gz"))
+}
+
+pub fn blood_voice_has_paragraphs(models_dir: str) -> bool needs { std.sys.Fs } {
+    regular_nonempty_file(std.path.join(models_dir, "tinypar.tpar.gz"))
+}
+
+priv fn command_which(bin_name: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let cmd = std.sys.Command {
+        args: ["-c", "command -v \"$1\" 2>/dev/null", "sh", bin_name.clone()]
+        timeout_ns: 3_000_000_000
+        ..std.sys.command("/bin/sh")
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => return .None
+    }
+    if out.timed_out {
+        return .None
+    }
+    let ok = match out.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !ok {
+        return .None
+    }
+    let p = std.text.trim(out.stdout)
+    if p.len() > 0 && regular_file_exists(p) { .Some(p) } else { .None }
+}
+
+pub fn resolve_blood_voice_bin_with(home: str, own_exe: str, bin_override: str) -> Option<str> needs { std.sys.Fs, std.sys.Process } {
+    let env_bin = std.text.trim(bin_override)
+    if env_bin.len() > 0 && regular_file_exists(env_bin) {
+        return .Some(env_bin)
+    }
+    let dirs: Vec<str> = []
+    let clean_own = std.text.trim(own_exe)
+    if clean_own.len() > 0 {
+        if (try std.path.parent(clean_own)) is .Ok(sib) {
+            let clean_sib = std.text.trim(sib)
+            if clean_sib.len() > 0 {
+                dirs.push(clean_sib)
+            }
+        }
+    }
+    if !dirs.contains(OPT_HERO_BIN) {
+        dirs.push(OPT_HERO_BIN.clone())
+    }
+    let clean_home = std.text.trim(home)
+    if clean_home.len() > 0 {
+        let user_bin = std.path.join(clean_home, "hero/bin")
+        if !dirs.contains(user_bin) {
+            dirs.push(user_bin)
+        }
+    }
+    for dir in dirs {
+        for cand in ["hvoice", "blood_voice"] {
+            let p = std.path.join(dir, cand)
+            if regular_file_exists(p) {
+                return .Some(p)
+            }
+        }
+    }
+    if clean_home.len() > 0 {
+        let target_bin = std.path.join(clean_home, "hero/code/blood_voice/target/hvoice")
+        if regular_file_exists(target_bin) {
+            return .Some(target_bin)
+        }
+    }
+    if command_which("hvoice") is .Some(p) {
+        return .Some(p)
+    }
+    command_which("blood_voice")
+}
+
+pub fn resolve_blood_voice_bin(home: str, own_exe: str) -> Option<str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    resolve_blood_voice_bin_with(home, own_exe, std.sys.Env.var("HERO_VOICE_BIN") ?? "")
+}
+
+pub struct LocalVoiceStatus {
+    pub bin_path: str = ""
+    pub models_dir: str = ""
+    pub models_ready: bool = false
+    pub has_paragraphs: bool = false
+}
+
+pub fn LocalVoiceStatus.ready(s: LocalVoiceStatus) -> bool {
+    s.bin_path.len() > 0 && s.models_ready
+}
+
+pub fn LocalVoiceStatus.summary(s: LocalVoiceStatus) -> str {
+    if s.bin_path.len() == 0 {
+        return "Local hvoice: Not installed"
+    }
+    if !s.models_ready {
+        return "Local hvoice: Models missing"
+    }
+    "Local hvoice: Ready"
+}
+
+pub fn detect_local_voice_status_with(home: str, own_exe: str, bin_override: str, models_override: str) -> LocalVoiceStatus needs { std.sys.Fs, std.sys.Process } {
+    let bin = resolve_blood_voice_bin_with(home, own_exe, bin_override) ?? ""
+    let mdir = blood_voice_models_dir_with(home, models_override)
+    LocalVoiceStatus {
+        bin_path: bin
+        models_dir: mdir.clone()
+        models_ready: blood_voice_models_ready(mdir)
+        has_paragraphs: blood_voice_has_paragraphs(mdir)
+    }
+}
+
+pub fn detect_local_voice_status(home: str, own_exe: str) -> LocalVoiceStatus needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    detect_local_voice_status_with(
+        home,
+        own_exe,
+        std.sys.Env.var("HERO_VOICE_BIN") ?? "",
+        std.sys.Env.var("HERO_VOICE_MODELS_DIR") ?? "",
+    )
+}
+
+priv fn is_decimal_stamp(token: str) -> bool {
+    if token.len() < 3 {
+        return false
+    }
+    let dots: u64 = 0
+    let digits_before: u64 = 0
+    let digits_after: u64 = 0
+    for b in std.bytes.of_str(token) {
+        if b == '.' {
+            dots += 1
+            if dots > 1 { return false }
+        } else if b >= '0' && b <= '9' {
+            if dots == 0 { digits_before += 1 } else { digits_after += 1 }
+        } else {
+            return false
+        }
+    }
+    dots == 1 && digits_before > 0 && digits_after > 0
+}
+
+priv fn extract_timestamped_word(line: str) -> Option<str> {
+    let trimmed = std.text.trim(line)
+    if trimmed.len() == 0 {
+        return .None
+    }
+    let s1 = trimmed.find(" ") ?? return .None
+    let t1 = trimmed[0..s1]
+    if !is_decimal_stamp(t1) {
+        return .None
+    }
+    let rest1 = std.text.trim(trimmed[s1 + 1..trimmed.len()])
+    let s2 = rest1.find(" ") ?? return .None
+    let t2 = rest1[0..s2]
+    if !is_decimal_stamp(t2) {
+        return .None
+    }
+    let word = std.text.trim(rest1[s2 + 1..rest1.len()])
+    if word.len() == 0 { .None } else { .Some(word) }
+}
+
+/// Parse stdout from `hvoice --file ... [--paragraphs]`: handles both clean paragraph lines
+/// and raw timestamped word lines (`0.12 0.34 Word`).
+pub fn parse_blood_voice_output(raw_stdout: str) -> str {
+    let normalized = std.text.replace(raw_stdout, "\r\n", "\n")
+    let lines: Vec<str> = []
+    for raw in normalized.split("\n") {
+        let t = std.text.trim(raw)
+        if t.len() > 0 {
+            lines.push(t)
+        }
+    }
+    if lines.is_empty() {
+        return ""
+    }
+    let words: Vec<str> = []
+    let all_timestamped = true
+    for l in lines {
+        if extract_timestamped_word(l) is .Some(w) {
+            words.push(w)
+        } else {
+            all_timestamped = false
+            break
+        }
+    }
+    let out = ""
+    let src = if all_timestamped { words } else { lines }
+    for part in src {
+        if out.len() > 0 {
+            out.push(" ")
+        }
+        out.push(part)
+    }
+    std.text.trim(out)
+}
+
+pub fn transcribe_wav_file_with_blood_voice(
+    bin_path: str,
+    wav_path: str,
+    lang: str,
+    use_paragraphs: bool,
+) -> VoiceSttResult needs { std.sys.Process } {
+    if std.text.trim(bin_path).len() == 0 {
+        return VoiceSttResult {
+            ok: false
+            transcript: ""
+            error: "Local blood_voice (hvoice) binary not found."
+            used_engine: .Local
+        }
+    }
+    let args: Vec<str> = ["--file", wav_path.clone(), "--lang", if std.text.trim(lang).len() > 0 { lang.clone() } else { "en" }]
+    if use_paragraphs {
+        args.push("--paragraphs")
+    }
+    let cmd = std.sys.Command {
+        args: move args
+        timeout_ns: 120_000_000_000
+        ..std.sys.command(bin_path)
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        e => return VoiceSttResult {
+            ok: false
+            transcript: ""
+            error: "Failed to run blood_voice: ${e.kind}"
+            used_engine: .Local
+        }
+    }
+    if out.timed_out {
+        return VoiceSttResult {
+            ok: false
+            transcript: ""
+            error: "Local blood_voice timed out after 120s."
+            used_engine: .Local
+        }
+    }
+    let exit_ok = match out.status {
+        .Code { code } => code == 0u8
+        _ => false
+    }
+    if !exit_ok {
+        let err_msg = std.text.trim(out.stderr)
+        if err_msg.len() == 0 {
+            err_msg = std.text.trim(out.stdout)
+        }
+        if err_msg.len() == 0 {
+            err_msg = "Local blood_voice exited with an error."
+        }
+        return VoiceSttResult {
+            ok: false
+            transcript: ""
+            error: truncate_text(err_msg, 200)
+            used_engine: .Local
+        }
+    }
+    let transcript = parse_blood_voice_output(out.stdout)
+    VoiceSttResult {
+        ok: true
+        transcript: transcript
+        error: ""
+        used_engine: .Local
+    }
+}
+
+pub fn transcribe_wav_with_engine(
+    cfg: OpenRouterConfig,
+    wav_path: str,
+    wav_bytes: [u8],
+    status: LocalVoiceStatus,
+    allow_test_http: bool,
+) -> VoiceSttResult needs { std.sys.Process } {
+    match cfg.stt_engine {
+        .OpenRouter => transcribe_wav_bytes_with(cfg, wav_bytes, allow_test_http)
+        .Local => {
+            if status.bin_path.len() == 0 {
+                return VoiceSttResult {
+                    ok: false
+                    transcript: ""
+                    error: "Local blood_voice (hvoice) binary not found. Install hvoice or switch STT Engine to Auto/OpenRouter in Settings."
+                    used_engine: .Local
+                }
+            }
+            if !status.models_ready {
+                return VoiceSttResult {
+                    ok: false
+                    transcript: ""
+                    error: "Local blood_voice models not found in ${status.models_dir}. Run `make models` in blood_voice or switch STT Engine in Settings."
+                    used_engine: .Local
+                }
+            }
+            transcribe_wav_file_with_blood_voice(status.bin_path, wav_path, "en", status.has_paragraphs)
+        }
+        .Auto => {
+            if status.ready() {
+                let local_res = transcribe_wav_file_with_blood_voice(status.bin_path, wav_path, "en", status.has_paragraphs)
+                if local_res.ok {
+                    return local_res
+                }
+                if std.text.trim(cfg.api_key).len() > 0 {
+                    return transcribe_wav_bytes_with(cfg, wav_bytes, allow_test_http)
+                }
+                return local_res
+            }
+            if std.text.trim(cfg.api_key).len() > 0 {
+                return transcribe_wav_bytes_with(cfg, wav_bytes, allow_test_http)
+            }
+            VoiceSttResult {
+                ok: false
+                transcript: ""
+                error: "Local blood_voice unavailable and no OpenRouter API key configured."
+                used_engine: .Auto
+            }
+        }
+    }
+}
+
 priv fn live_record_and_transcribe(
     cfg: OpenRouterConfig,
     duration_secs: u64,
     cache_dir: str,
+    home: str,
+    own_exe: str,
+    bin_override: str,
+    models_override: str,
     allow_test_http: bool,
 ) -> VoiceSttResult needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    let status = detect_local_voice_status_with(home, own_exe, bin_override, models_override)
     let tag = "${std.sys.Clock.now()}"
     let wav_path = match prepare_private_audio_path(cache_dir, "stt", tag) {
         .Ok(p) => p
-        .Err(why) => return VoiceSttResult { ok: false, transcript: "", error: why }
+        .Err(why) => return VoiceSttResult { ok: false, transcript: "", error: why, used_engine: cfg.stt_engine }
     }
     defer { let _ = remove_quiet(wav_path) }
     if (record_wav_to_file(wav_path, duration_secs)) is .Err(why) {
-        return VoiceSttResult { ok: false, transcript: "", error: why }
+        return VoiceSttResult { ok: false, transcript: "", error: why, used_engine: cfg.stt_engine }
     }
-    let wav_bytes = std.sys.Fs.read_regular_bounded(wav_path, 16_000_000) catch {
-        e => return VoiceSttResult { ok: false, transcript: "", error: "Could not read recorded WAV: ${e.kind}" }
+    let need_bytes = cfg.stt_engine == .OpenRouter || (cfg.stt_engine == .Auto && std.text.trim(cfg.api_key).len() > 0)
+    let wav_bytes = if need_bytes {
+        std.sys.Fs.read_regular_bounded(wav_path, 16_000_000) catch {
+            e => return VoiceSttResult { ok: false, transcript: "", error: "Could not read recorded WAV: ${e.kind}", used_engine: cfg.stt_engine }
+        }
+    } else {
+        std.bytes.Bytes.new()
     }
-    transcribe_wav_bytes_with(cfg, wav_bytes.view_of(), allow_test_http)
+    transcribe_wav_with_engine(cfg, wav_path, wav_bytes.view_of(), status, allow_test_http)
 }
 
 priv fn live_synthesize_and_play(
@@ -490,24 +942,71 @@ priv fn live_synthesize_and_play(
 }
 
 priv fn preview_record_and_transcribe(scenario: VoiceScenario, cfg: OpenRouterConfig) -> VoiceSttResult {
-    if std.text.trim(cfg.api_key).len() == 0 {
-        return VoiceSttResult { ok: false, transcript: "", error: "No OpenRouter API key configured." }
-    }
+    let has_key = std.text.trim(cfg.api_key).len() > 0
     match scenario {
-        .Ready => VoiceSttResult {
+        .Ready => {
+            let use_local = cfg.stt_engine == .Local || (cfg.stt_engine == .Auto && !has_key)
+            if !use_local && !has_key {
+                return VoiceSttResult { ok: false, transcript: "", error: "No OpenRouter API key configured.", used_engine: .OpenRouter }
+            }
+            VoiceSttResult {
+                ok: true
+                transcript: "List my Planner projects"
+                error: ""
+                used_engine: if cfg.stt_engine == .OpenRouter { .OpenRouter } else if cfg.stt_engine == .Local { .Local } else { .Local }
+            }
+        }
+        .LocalReady => VoiceSttResult {
             ok: true
             transcript: "List my Planner projects"
             error: ""
+            used_engine: .Local
+        }
+        .LocalMissingFallback => {
+            if cfg.stt_engine == .Local {
+                return VoiceSttResult {
+                    ok: false
+                    transcript: ""
+                    error: "Local blood_voice (hvoice) binary not found. Install hvoice or switch STT Engine to Auto/OpenRouter in Settings."
+                    used_engine: .Local
+                }
+            }
+            if !has_key {
+                return VoiceSttResult {
+                    ok: false
+                    transcript: ""
+                    error: "Local blood_voice unavailable and no OpenRouter API key configured."
+                    used_engine: cfg.stt_engine
+                }
+            }
+            VoiceSttResult {
+                ok: true
+                transcript: "List my Planner projects"
+                error: ""
+                used_engine: .OpenRouter
+            }
         }
         .MicUnavailable => VoiceSttResult {
             ok: false
             transcript: ""
             error: "No working microphone recorder available (checked arecord and parecord)."
+            used_engine: cfg.stt_engine
         }
-        .AudioError => VoiceSttResult {
-            ok: false
-            transcript: ""
-            error: "OpenRouter STT failed (HTTP 401): Invalid OpenRouter API key."
+        .AudioError => {
+            if cfg.stt_engine == .Local {
+                return VoiceSttResult {
+                    ok: false
+                    transcript: ""
+                    error: "Local blood_voice transcription failed."
+                    used_engine: .Local
+                }
+            }
+            VoiceSttResult {
+                ok: false
+                transcript: ""
+                error: "OpenRouter STT failed (HTTP 401): Invalid OpenRouter API key."
+                used_engine: .OpenRouter
+            }
         }
     }
 }
@@ -521,12 +1020,7 @@ priv fn preview_synthesize_and_play(scenario: VoiceScenario, cfg: OpenRouterConf
         return VoiceTtsResult { ok: false, transcript: "", error: "No text to speak." }
     }
     match scenario {
-        .Ready => VoiceTtsResult {
-            ok: true
-            transcript: clean
-            error: ""
-        }
-        .MicUnavailable => VoiceTtsResult {
+        .Ready | .LocalReady | .LocalMissingFallback | .MicUnavailable => VoiceTtsResult {
             ok: true
             transcript: clean
             error: ""
@@ -539,9 +1033,9 @@ priv fn preview_synthesize_and_play(scenario: VoiceScenario, cfg: OpenRouterConf
     }
 }
 
-pub layer VoiceIo.Live(cache_dir: str, allow_test_http: bool): VoiceIo needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+pub layer VoiceIo.Live(cache_dir: str, home: str, own_exe: str, bin_override: str, models_override: str, allow_test_http: bool): VoiceIo needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
     fn record_and_transcribe(cfg: OpenRouterConfig, duration_secs: u64) -> VoiceSttResult {
-        live_record_and_transcribe(cfg, duration_secs, cache_dir, allow_test_http)
+        live_record_and_transcribe(cfg, duration_secs, cache_dir, home, own_exe, bin_override, models_override, allow_test_http)
     }
     fn synthesize_and_play(cfg: OpenRouterConfig, text: str) -> VoiceTtsResult {
         live_synthesize_and_play(cfg, text, cache_dir, allow_test_http)

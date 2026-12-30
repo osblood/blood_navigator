@@ -119,7 +119,7 @@ pub fn HappWin.new(hero_name: str, move app: happ.App, start_fullscreen: bool) -
     }
 }
 
-pub fn HappWin.load_openrouter(mut s: HappWin) needs { std.sys.Env, std.sys.Fs } {
+pub fn HappWin.load_openrouter(mut s: HappWin) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let path = openrouter_env_path()
     let cfg = read_openrouter_config(path, read_openrouter_env_fallback())
     s.ai.openrouter_base_url = match validate_base_url(cfg.base_url, test_http_allowed()) {
@@ -127,6 +127,9 @@ pub fn HappWin.load_openrouter(mut s: HappWin) needs { std.sys.Env, std.sys.Fs }
         .Err(_) => cfg.base_url.clone()
     }
     s.ai.openrouter_model = cfg.model
+    s.ai.stt_engine = cfg.stt_engine
+    let at = places()
+    s.ai.local_stt_available = detect_local_voice_status(at.home, at.own).ready()
     if cfg.api_key.len() > 0 {
         s.ai.openrouter_configured = true
         s.ai.openrouter_mask = mask_openrouter_key(cfg.api_key)
@@ -277,6 +280,8 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
     let voice_cache = voice_cache_dir(at.home)
     let init_accent = accent.to_hex()
     let allow_test_http = test_http_allowed()
+    let voice_bin_ov = std.sys.Env.var("HERO_VOICE_BIN") ?? ""
+    let voice_models_ov = std.sys.Env.var("HERO_VOICE_MODELS_DIR") ?? ""
     let jobs = std.sync.Channel.unbounded<Job>()
     let follows = std.sync.Channel.unbounded<Job>()
     let news = std.sync.Channel.unbounded<Came>()
@@ -293,7 +298,7 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
         let ai_task = fork {
             provide { OpenRouterIo.Live(allow_test_http) } {
                 provide { ToolBridge.Live(socket.clone(), sockets_root.clone(), at, dark, init_accent.clone()) } {
-                    provide { VoiceIo.Live(voice_cache.clone(), allow_test_http) } {
+                    provide { VoiceIo.Live(voice_cache.clone(), at.home.clone(), at.own.clone(), voice_bin_ov.clone(), voice_models_ov.clone(), allow_test_http) } {
                         serve_ai(ai_asks, ai_answers)
                     }
                 }

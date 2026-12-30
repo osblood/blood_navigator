@@ -63,6 +63,7 @@ pub struct OpenRouterConfig {
     pub model: str
     pub stt_model: str = DEFAULT_OPENROUTER_STT_MODEL
     pub tts_model: str = DEFAULT_OPENROUTER_TTS_MODEL
+    pub stt_engine: SttEngine = .Auto
 }
 
 pub struct AgentToolCallReq {
@@ -494,6 +495,7 @@ pub fn read_openrouter_env_fallback() -> OpenRouterConfig needs { std.sys.Env } 
             let m = std.text.trim(std.sys.Env.var("OPENROUTER_TTS_MODEL") ?? "")
             if m.len() > 0 { m } else { DEFAULT_OPENROUTER_TTS_MODEL.clone() }
         }
+        stt_engine: parse_stt_engine(std.sys.Env.var("STT_ENGINE") ?? "")
     }
 }
 
@@ -505,6 +507,7 @@ pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRout
     let found_model = fallback.model.clone()
     let found_stt = fallback.stt_model.clone()
     let found_tts = fallback.tts_model.clone()
+    let found_stt_engine = fallback.stt_engine
     for line_raw in raw.split("\n") {
         let line = std.text.trim(line_raw)
         if line.starts_with("OPENROUTER_API_KEY=") {
@@ -527,6 +530,10 @@ pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRout
             if validate_env_value("TTS Model", line[21..line.len()]) is .Ok(v) && v.len() > 0 {
                 found_tts = v
             }
+        } else if line.starts_with("STT_ENGINE=") {
+            if validate_env_value("STT Engine", line[11..line.len()]) is .Ok(v) && v.len() > 0 {
+                found_stt_engine = parse_stt_engine(v)
+            }
         }
     }
     let model = std.text.trim(found_model)
@@ -547,6 +554,7 @@ pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRout
         model: model
         stt_model: stt_model
         tts_model: tts_model
+        stt_engine: found_stt_engine
     }
 }
 
@@ -564,6 +572,8 @@ pub fn load_openrouter_settings(mut m: Model) needs { std.sys.Env, std.sys.Fs } 
     m.openrouter_model = cfg.model
     m.openrouter_custom_model = !is_preset_model(m.openrouter_model)
     sync_openrouter_model_picker(mut m.openrouter_model_picker, m.openrouter_model)
+    m.stt_engine = cfg.stt_engine
+    sync_stt_engine_picker(mut m.stt_engine_picker, m.stt_engine)
     if cfg.api_key.len() > 0 {
         m.openrouter_configured = true
         m.openrouter_mask = mask_openrouter_key(cfg.api_key)
@@ -667,8 +677,9 @@ priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_te
             DEFAULT_OPENROUTER_MODEL.clone()
         }
     }
+    let stt_str = s.stt_engine.as_str()
     if !save {
-        let content = "# OpenRouter-only configuration for Minimal Local Hero in Blood.\nOPENROUTER_API_KEY=\nOPENROUTER_BASE_URL=$base_url\nOPENROUTER_MODEL=$model\n"
+        let content = "# OpenRouter-only configuration for Minimal Local Hero in Blood.\nOPENROUTER_API_KEY=\nOPENROUTER_BASE_URL=$base_url\nOPENROUTER_MODEL=$model\nSTT_ENGINE=$stt_str\n"
         if write_private_env_file(path, content) is .Err(why) {
             s.openrouter_note = why
             return
@@ -708,7 +719,7 @@ priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_te
         s.openrouter_note = "Paste your OPENROUTER_API_KEY first."
         return
     }
-    let content = "# OpenRouter-only configuration for Minimal Local Hero in Blood.\nOPENROUTER_API_KEY=$key\nOPENROUTER_BASE_URL=$base_url\nOPENROUTER_MODEL=$model\n"
+    let content = "# OpenRouter-only configuration for Minimal Local Hero in Blood.\nOPENROUTER_API_KEY=$key\nOPENROUTER_BASE_URL=$base_url\nOPENROUTER_MODEL=$model\nSTT_ENGINE=$stt_str\n"
     if write_private_env_file(path, content) is .Err(why) {
         s.openrouter_note = why
         return
@@ -722,6 +733,39 @@ priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_te
     sync_openrouter_model_picker(mut s.openrouter_model_picker, model)
     s.openrouter_test_ok = .None
     s.openrouter_note = "Saved locally (chmod 600)."
+}
+
+pub fn save_stt_engine_only(mut s: Model, path: str, allow_test_http: bool) needs { std.sys.Fs, std.sys.Process } {
+    let slash = path.rfind("/") catch { std.NotFound { .. } => 0u64 }
+    if slash > 0 {
+        std.sys.Fs.make_dir_all(path[0..slash].clone()) catch {
+            e => { s.openrouter_note = "Could not create config directory: ${e.kind}"; return }
+        }
+    }
+    let empty_cfg = OpenRouterConfig {
+        api_key: ""
+        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
+        model: DEFAULT_OPENROUTER_MODEL.clone()
+    }
+    let existing_cfg = read_openrouter_config(path, empty_cfg)
+    let raw_base = if s.openrouter_base_url.len() > 0 { s.openrouter_base_url } else { existing_cfg.base_url }
+    let base_url = match validate_base_url(raw_base, allow_test_http) {
+        .Ok(u) => u
+        .Err(_) => DEFAULT_OPENROUTER_BASE_URL.clone()
+    }
+    let raw_model = if std.text.trim(s.openrouter_model).len() > 0 { s.openrouter_model } else { existing_cfg.model }
+    let model = match validate_env_value("Model", raw_model) {
+        .Ok(m) => if m.len() == 0 { DEFAULT_OPENROUTER_MODEL.clone() } else { m }
+        .Err(_) => DEFAULT_OPENROUTER_MODEL.clone()
+    }
+    let stt_str = s.stt_engine.as_str()
+    let key = existing_cfg.api_key.clone()
+    let content = "# OpenRouter-only configuration for Minimal Local Hero in Blood.\nOPENROUTER_API_KEY=$key\nOPENROUTER_BASE_URL=$base_url\nOPENROUTER_MODEL=$model\nSTT_ENGINE=$stt_str\n"
+    if write_private_env_file(path, content) is .Err(why) {
+        s.openrouter_note = why
+        return
+    }
+    sync_stt_engine_picker(mut s.stt_engine_picker, s.stt_engine)
 }
 
 pub fn apply_openrouter_save(mut s: Model, save: bool, path: str) needs { std.sys.Fs, std.sys.Process } {

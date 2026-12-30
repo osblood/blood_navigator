@@ -109,6 +109,7 @@ pub enum Msg {
     OpenRouterKeyChanged { value: str }
     OpenRouterModelChanged { value: str }
     OpenRouterModelPickerEvent { event: hero.PickerEvent }
+    SttEnginePickerEvent { event: hero.PickerEvent }
     SaveOpenRouter
     ClearOpenRouter
     TestOpenRouter
@@ -284,6 +285,11 @@ pub struct Model {
     pub openrouter_model: str
     pub openrouter_model_picker: hero.PickerState
     pub openrouter_custom_model: bool = false
+    pub stt_engine: SttEngine = .Auto
+    pub stt_engine_picker: hero.PickerState
+    pub stt_engine_save_pending: bool = false
+    pub local_stt_available: bool = false
+    pub local_stt_note: str = "Local hvoice: Not installed"
     pub openrouter_configured: bool
     pub openrouter_mask: str
     pub openrouter_note: str
@@ -746,6 +752,11 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         openrouter_model: DEFAULT_OPENROUTER_MODEL.clone()
         openrouter_model_picker: build_openrouter_model_picker(DEFAULT_OPENROUTER_MODEL)
         openrouter_custom_model: false
+        stt_engine: .Auto
+        stt_engine_picker: build_stt_engine_picker(.Auto)
+        stt_engine_save_pending: false
+        local_stt_available: false
+        local_stt_note: "Local hvoice: Not installed"
         openrouter_configured: false
         openrouter_mask: ""
         openrouter_note: ""
@@ -847,6 +858,8 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
             m.screen = .Settings
             m.openrouter_configured = true
             m.openrouter_mask = "sk-or-...demo"
+            m.local_stt_available = true
+            m.local_stt_note = "Local hvoice: Ready"
             m.openrouter_test_pending = true
             let cfg = OpenRouterConfig {
                 api_key: "sk-or-preview-demo-key"
@@ -917,6 +930,9 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
             m.screen = .AskAi
             m.openrouter_configured = true
             m.openrouter_mask = "sk-or-...demo"
+            m.stt_engine = .Auto
+            m.local_stt_available = true
+            m.local_stt_note = "Local hvoice: Ready"
             m.ai_auto_speak = true
             m.ai_talk_mode = true
             let prompt = "List my Planner projects"

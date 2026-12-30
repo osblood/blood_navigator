@@ -779,6 +779,15 @@ impl ui.App<Msg> for Model {
                     }
                 }
             }
+            .SttEnginePickerEvent { event } => {
+                if s.stt_engine_picker.apply(event, mut cmds) is .Some(idx) {
+                    let presets = stt_engine_presets()
+                    if idx < presets.len() {
+                        s.stt_engine = presets[idx].engine
+                        s.stt_engine_save_pending = true
+                    }
+                }
+            }
             .ToggleShowWelcomeOnStartup => {
                 s.show_welcome_on_startup = !s.show_welcome_on_startup
                 s.welcome_save_pending = true
@@ -1072,6 +1081,9 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     let last_dark = m.dark
     let theme = if m.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     let at = places()
+    let local_stt = detect_local_voice_status(at.home, at.own)
+    m.local_stt_available = local_stt.ready()
+    m.local_stt_note = local_stt.summary()
     let socket = router_client.router_socket()
     // With each list goes whose it is.
     let asks = std.sync.Channel.unbounded<router_client.Door>()
@@ -1094,6 +1106,8 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     // A task does not read the environment by itself: it gets it as it is now.
     let env = std.sys.Env.snapshot()
     let allow_test_http = test_http_allowed()
+    let voice_bin_ov = std.sys.Env.var("HERO_VOICE_BIN") ?? ""
+    let voice_models_ov = std.sys.Env.var("HERO_VOICE_MODELS_DIR") ?? ""
     let code: u8 = 0
     scope {
         // Books are found and read beside the window too.
@@ -1113,7 +1127,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         let ai_task = fork {
             provide { OpenRouterIo.Live(allow_test_http) } {
                 provide { ToolBridge.Live(socket.clone(), sockets_root.clone(), at, init_dark, init_accent.clone()) } {
-                    provide { VoiceIo.Live(voice_cache.clone(), allow_test_http) } {
+                    provide { VoiceIo.Live(voice_cache.clone(), at.home.clone(), at.own.clone(), voice_bin_ov.clone(), voice_models_ov.clone(), allow_test_http) } {
                         serve_ai(ai_asks, ai_answers)
                     }
                 }
@@ -1153,6 +1167,10 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                 }
                 if std.mem.replace(mut s.openrouter_save_pending, .None) is .Some(save) {
                     apply_openrouter_save_with(mut s, save, or_path.clone(), allow_test_http)
+                    changed = true
+                }
+                if std.mem.replace(mut s.stt_engine_save_pending, false) {
+                    save_stt_engine_only(mut s, or_path.clone(), allow_test_http)
                     changed = true
                 }
                 if std.mem.replace(mut s.openrouter_test_pending, false) {

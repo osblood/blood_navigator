@@ -1832,3 +1832,177 @@ test "welcome startup popup defaults open, saves openrouter key inline, toggles 
         assert h.find(panel).is_none()
     }
 }
+
+test "stt_engine parses, persists across auto/local/openrouter, and preserves openrouter key" {
+    provide { std.sys.Host } {
+        assert parse_stt_engine("") == .Auto
+        assert parse_stt_engine("auto") == .Auto
+        assert parse_stt_engine("local") == .Local
+        assert parse_stt_engine("OPENROUTER") == .OpenRouter
+        assert stt_badge_label(.Local, false) == "Local STT"
+        assert stt_badge_label(.OpenRouter, true) == "OpenRouter STT"
+        assert stt_badge_label(.Auto, true) == "Local STT"
+        assert stt_badge_label(.Auto, false) == "OpenRouter STT"
+
+        let router = router_client.standalone_snapshot("/hero/test/sockets")
+        let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+        let base = "$var_dir/tmp/test_blood_nav_stt"
+        if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? }
+        defer { try { if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $base: $kind") } }
+        std.sys.Fs.make_dir_all(base)?
+        let path = "$base/openrouter.env"
+        let empty_fb = OpenRouterConfig { api_key: "", base_url: DEFAULT_OPENROUTER_BASE_URL.clone(), model: DEFAULT_OPENROUTER_MODEL.clone() }
+
+        // Save STT_ENGINE=local before OpenRouter key is configured
+        let m = Model.new(true, true, router)
+        m.stt_engine = .Local
+        save_stt_engine_only(mut m, path, false)
+        let cfg1 = read_openrouter_config(path, empty_fb.clone())
+        assert cfg1.stt_engine == .Local
+        assert cfg1.api_key == ""
+
+        // Save OpenRouter key while preserving STT_ENGINE=local
+        m.openrouter_key = "sk-or-v1-stt-persist-1234"
+        apply_openrouter_save_with(mut m, true, path, false)
+        let cfg2 = read_openrouter_config(path, empty_fb.clone())
+        assert cfg2.api_key == "sk-or-v1-stt-persist-1234"
+        assert cfg2.stt_engine == .Local
+
+        // Switch STT_ENGINE=openrouter and verify key is preserved
+        m.stt_engine = .OpenRouter
+        save_stt_engine_only(mut m, path, false)
+        let cfg3 = read_openrouter_config(path, empty_fb.clone())
+        assert cfg3.api_key == "sk-or-v1-stt-persist-1234"
+        assert cfg3.stt_engine == .OpenRouter
+    }
+}
+
+test "settings stt engine dropdown switches modes and updates ask ai voice badge" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let model = Model.new(true, true, router)
+    model.screen = .Settings
+    model.local_stt_available = true
+    model.local_stt_note = "Local hvoice: Ready"
+
+    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 900.0, true)
+    h.redraw()
+
+    let or_card = "root/shell/workspace/stage_scroll/settings_root/settings_openrouter"
+    let stt_select = "$or_card/or_stt_section/or_stt_row/or_stt_select"
+    let trigger = "$stt_select/field/control/action"
+    assert h.speak(trigger).contains("Auto")
+    assert h.speak("$or_card/or_stt_section/or_stt_row/or_stt_local_chip").contains("Ready")
+
+    // Switch to Local (row 1)
+    assert click_scrolled(mut h, trigger, 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert h.model.stt_engine_picker.overlay.open
+    assert click_scrolled(mut h, "$stt_select/place/panel/menu/rows/#1/line", 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert h.model.stt_engine == .Local
+    assert h.model.stt_engine_save_pending
+    assert h.speak(trigger).contains("Local (blood_voice CPU)")
+
+    // Ask AI composer badge shows Local STT
+    assert h.click("root/shell/nav_rail/nav_ask_ai")
+    h.redraw()
+    let ai_root = "root/shell/workspace/stage_ask_ai/ask_ai_root"
+    assert h.speak("$ai_root/ai_composer/ai_actions_row/ai_toggles_right/ai_stt_engine_badge").contains("Local STT")
+
+    // Switch to Cloud OpenRouter (row 2) in Settings -> Ask AI badge updates to OpenRouter STT
+    assert h.click("root/shell/nav_rail/nav_settings")
+    h.redraw()
+    assert click_scrolled(mut h, trigger, 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert click_scrolled(mut h, "$stt_select/place/panel/menu/rows/#2/line", 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert h.model.stt_engine == .OpenRouter
+    assert h.click("root/shell/nav_rail/nav_ask_ai")
+    h.redraw()
+    assert h.speak("$ai_root/ai_composer/ai_actions_row/ai_toggles_right/ai_stt_engine_badge").contains("OpenRouter STT")
+
+    // Switch back to Auto (row 0) with local_stt_available=false -> Ask AI badge shows OpenRouter STT
+    h.model.local_stt_available = false
+    assert h.click("root/shell/nav_rail/nav_settings")
+    h.redraw()
+    assert click_scrolled(mut h, trigger, 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert click_scrolled(mut h, "$stt_select/place/panel/menu/rows/#0/line", 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert h.model.stt_engine == .Auto
+    assert h.click("root/shell/nav_rail/nav_ask_ai")
+    h.redraw()
+    assert h.speak("$ai_root/ai_composer/ai_actions_row/ai_toggles_right/ai_stt_engine_badge").contains("OpenRouter STT")
+}
+
+test "blood_voice output parsing, local invocation, and graceful fallback when binary is absent" {
+    // Paragraph output and raw timestamped word lines both parse cleanly
+    assert parse_blood_voice_output("List my Planner projects.\n\nCreate Acme.\n") == "List my Planner projects. Create Acme."
+    assert parse_blood_voice_output("0.12 0.34 List\n0.35 0.45 my\n0.46 0.89 Planner\n0.90 1.25 projects.\n") == "List my Planner projects."
+    assert parse_blood_voice_output("") == ""
+
+    provide { std.sys.Host } {
+        let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+        let base = "$var_dir/tmp/test_blood_nav_voice"
+        if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? }
+        defer { try { if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $base: $kind") } }
+        std.sys.Fs.make_dir_all("$base/models")?
+
+        let wav_path = "$base/clip.wav"
+        std.sys.Fs.write_atomic(wav_path, wrap_pcm16_wav([1u8, 0u8, 2u8, 0u8], 16000u32))?
+        std.sys.Fs.write_atomic("$base/models/en-es-it-pt.tzf.gz", std.bytes.of_str("tzf"))?
+        std.sys.Fs.write_atomic("$base/models/silero_vad.onnx.gz", std.bytes.of_str("vad"))?
+        std.sys.Fs.write_atomic("$base/models/tinypar.tpar.gz", std.bytes.of_str("par"))?
+        assert blood_voice_models_ready("$base/models")
+        assert blood_voice_has_paragraphs("$base/models")
+
+        let fake_hvoice = "$base/hvoice_fake.sh"
+        std.sys.Fs.write_atomic(fake_hvoice, std.bytes.of_str("#!/bin/sh\necho \"List my Planner projects\"\necho \"load 5 ms\" >&2\n"))?
+        let _ = std.sys.Process.run_status(std.sys.Command { args: ["+x", fake_hvoice.clone()], ..std.sys.command("chmod") })?
+
+        // Local mode runs local blood_voice script with zero OpenRouter key
+        let local_cfg = OpenRouterConfig { api_key: "", base_url: DEFAULT_OPENROUTER_BASE_URL.clone(), model: DEFAULT_OPENROUTER_MODEL.clone(), stt_engine: .Local }
+        let local_status = LocalVoiceStatus { bin_path: fake_hvoice, models_dir: "$base/models", models_ready: true, has_paragraphs: true }
+        let local_res = transcribe_wav_with_engine(local_cfg, wav_path, [], local_status, false)
+        assert local_res.ok && local_res.transcript == "List my Planner projects" && local_res.used_engine == .Local
+
+        // Missing binary under .Local fails clearly without touching OpenRouter
+        let missing_status = LocalVoiceStatus { bin_path: "", models_dir: "$base/models", models_ready: false, has_paragraphs: false }
+        let missing_local = transcribe_wav_with_engine(local_cfg, wav_path, [], missing_status, false)
+        assert !missing_local.ok && missing_local.error.contains("not found") && missing_local.used_engine == .Local
+    }
+
+    // Graceful fallback to OpenRouter under Auto when local blood_voice is absent, while TTS & Talk Mode keep working
+    let auto_cfg = OpenRouterConfig {
+        api_key: "sk-or-v1-fallback-5678"
+        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
+        model: DEFAULT_OPENROUTER_MODEL.clone()
+        stt_engine: .Auto
+    }
+    provide { VoiceIo.Preview(.LocalMissingFallback) } {
+        let fb = VoiceIo.record_and_transcribe(auto_cfg, 5u64)
+        assert fb.ok && fb.transcript == "List my Planner projects" && fb.used_engine == .OpenRouter
+        let tts = VoiceIo.synthesize_and_play(auto_cfg, "Done.")
+        assert tts.ok && tts.transcript == "Done."
+    }
+    provide { VoiceIo.Preview(.LocalReady) } {
+        let router = router_client.standalone_snapshot("/hero/test/sockets")
+        let model = Model.new(true, true, router)
+        model.screen = .AskAi
+        model.openrouter_configured = true
+        model.openrouter_mask = "sk-or-...5678"
+        model.stt_engine = .Local
+        model.local_stt_available = true
+        let st = model.to_ai_state()
+        st.handle(.ToggleTalkMode)
+        assert st.talk_mode && st.auto_speak && st.stt_pending
+        provide { OpenRouterIo.Preview(.ReplyOk) } {
+            provide { ToolBridge.Preview(.Ready) } {
+                assert st.step_with_effect(OpenRouterConfig { api_key: "sk-or-v1-fallback-5678", base_url: DEFAULT_OPENROUTER_BASE_URL.clone(), model: DEFAULT_OPENROUTER_MODEL.clone(), stt_engine: .Local })
+                assert st.last_stt_engine == .Some(.Local)
+                assert st.step_with_effect(OpenRouterConfig { api_key: "sk-or-v1-fallback-5678", base_url: DEFAULT_OPENROUTER_BASE_URL.clone(), model: DEFAULT_OPENROUTER_MODEL.clone(), stt_engine: .Local })
+                assert st.last_spoken.len() > 0 && st.voice_phase == .Listening
+            }
+        }
+    }
+}

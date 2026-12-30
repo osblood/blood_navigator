@@ -53,6 +53,9 @@ pub struct AiState {
     pub openrouter_mask: str = ""
     pub openrouter_base_url: str = DEFAULT_OPENROUTER_BASE_URL
     pub openrouter_model: str = DEFAULT_OPENROUTER_MODEL
+    pub stt_engine: SttEngine = .Auto
+    pub local_stt_available: bool = false
+    pub last_stt_engine: Option<SttEngine> = .None
 }
 
 pub const ASK_DRAWER_WIDTH: f32 = 400.0
@@ -395,6 +398,8 @@ priv fn draw_ai_composer<M: std.Clone + std.Storable>(
     is_voice_active: bool,
     auto_speak: bool,
     talk_mode: bool,
+    stt_engine: SttEngine,
+    local_stt_available: bool,
     msg_send: M,
     msg_record: M,
     msg_clear: M,
@@ -407,6 +412,9 @@ priv fn draw_ai_composer<M: std.Clone + std.Storable>(
 
         let send_disabled = busy || std.text.trim(prompt_val).len() == 0 || has_pending_confirm
         let stt_label = if drawer_mode { "Mic" } else { "Mic (STT)" }
+        let stt_badge = stt_badge_label(stt_engine, local_stt_available)
+        let stt_is_local = effective_stt_is_local(stt_engine, local_stt_available)
+        let stt_badge_theme = pill_theme(t)
 
         if drawer_mode || avail < 680.0 {
             v.col("ai_actions_col", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
@@ -436,7 +444,19 @@ priv fn draw_ai_composer<M: std.Clone + std.Storable>(
                         msg_clear.clone(),
                     )
                 }
-                v.row("ai_toggles_row", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                v.row("ai_toggles_row", ui.Box { gap: 10.0, align: .Center }) { mut v =>
+                    hero.chip(
+                        mut v,
+                        "ai_stt_engine_badge",
+                        stt_badge.clone(),
+                        stt_badge_theme,
+                        hero.Chip {
+                            color: if stt_is_local { .Success } else { .Default }
+                            variant: .Secondary
+                            size: .Sm
+                            icon: .Some(if stt_is_local { .Cpu } else { .Cloud })
+                        },
+                    )
                     hero.switch(mut v, "ai_tts_toggle", if drawer_mode { "TTS" } else { "Auto-Speak (TTS)" }, auto_speak, t, hero.Choice { color: .Success }, msg_tts.clone())
                     hero.switch(mut v, "ai_talk_toggle", "Talk Mode", talk_mode, t, hero.Choice { color: .Success }, msg_talk.clone())
                 }
@@ -469,7 +489,19 @@ priv fn draw_ai_composer<M: std.Clone + std.Storable>(
                         msg_clear.clone(),
                     )
                 }
-                v.row("ai_toggles_right", ui.Box { gap: 14.0, align: .Center }) { mut v =>
+                v.row("ai_toggles_right", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                    hero.chip(
+                        mut v,
+                        "ai_stt_engine_badge",
+                        stt_badge,
+                        stt_badge_theme,
+                        hero.Chip {
+                            color: if stt_is_local { .Success } else { .Default }
+                            variant: .Secondary
+                            size: .Sm
+                            icon: .Some(if stt_is_local { .Cpu } else { .Cloud })
+                        },
+                    )
                     hero.switch(mut v, "ai_tts_toggle", "Auto-Speak (TTS)", auto_speak, t, hero.Choice { color: .Success }, msg_tts.clone())
                     hero.switch(mut v, "ai_talk_toggle", "Talk Mode", talk_mode, t, hero.Choice { color: .Success }, msg_talk.clone())
                 }
@@ -674,9 +706,10 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
             }
 
             if busy {
+                let stt_is_local = effective_stt_is_local(st.stt_engine, st.local_stt_available)
                 let wait_text = match st.voice_phase {
                     .Listening => "Listening to microphone..."
-                    .Transcribing => "Transcribing audio with OpenRouter..."
+                    .Transcribing => if stt_is_local { "Transcribing audio with blood_voice (CPU)..." } else { "Transcribing audio with OpenRouter..." }
                     .Speaking => "Synthesizing and speaking reply..."
                     _ => "Thinking and running Blood OS tools..."
                 }
@@ -724,6 +757,8 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
             is_voice_active,
             auto_speak,
             talk_mode,
+            st.stt_engine,
+            st.local_stt_available,
             msg_send,
             msg_record,
             msg_clear,
@@ -854,8 +889,9 @@ pub fn AiState.handle(mut s: AiState, msg: AiMsg) {
         }
         .RecordVoice => {
             if !s.busy && s.voice_phase == .Idle && s.pending_confirm is .None {
-                if !s.openrouter_configured {
-                    s.error = "Configure OpenRouter API key in Settings first."
+                let can_stt = s.openrouter_configured || s.stt_engine == .Local || (s.stt_engine == .Auto && s.local_stt_available)
+                if !can_stt {
+                    s.error = "Configure OpenRouter API key in Settings or install local blood_voice (hvoice)."
                 } else {
                     s.error = ""
                     s.busy = true
@@ -959,6 +995,7 @@ pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
             }
         }
         .VoiceStt { result } => {
+            s.last_stt_engine = .Some(result.used_engine)
             if !result.ok {
                 s.busy = false
                 s.voice_phase = .Idle
@@ -975,6 +1012,12 @@ pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
             }
             s.prompt = transcript.clone()
             s.error = ""
+            if !s.openrouter_configured {
+                s.busy = false
+                s.voice_phase = .Idle
+                s.talk_mode = false
+                return
+            }
             s.turns.push(AiTurn {
                 user_text: transcript,
                 tools: [],
@@ -1066,6 +1109,7 @@ pub fn pump_ai_state(
     if std.mem.replace(mut s.stt_pending, false) {
         let cfg = read_openrouter_config(or_path, or_fallback)
         if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
+        cfg.stt_engine = s.stt_engine
         let _ = ai_asks.send(.VoiceRecord { cfg: cfg, duration_secs: s.stt_duration_secs })
         changed = true
     }
@@ -1104,6 +1148,8 @@ pub fn Model.to_ai_state(s: Model) -> AiState {
         openrouter_mask: s.openrouter_mask.clone()
         openrouter_base_url: s.openrouter_base_url.clone()
         openrouter_model: s.openrouter_model.clone()
+        stt_engine: s.stt_engine
+        local_stt_available: s.local_stt_available
     }
 }
 

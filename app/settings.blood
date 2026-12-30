@@ -187,6 +187,49 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     ) { move val => .OpenRouterModelChanged { value: move val } }
                 }
             }
+            v.col("or_stt_section", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                hero.label(mut v, "or_stt_lbl", "Voice Speech-to-Text (STT) Engine", false, t)
+                if avail < 640.0 {
+                    v.col("or_stt_row", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                        hero.select(
+                            mut v,
+                            "or_stt_select",
+                            "Select STT engine",
+                            s.stt_engine_picker,
+                            t,
+                            hero.Picker { width: if avail < 520.0 { 260.0 } else { 320.0 }, rows: 3 },
+                        ) { move ev => .SttEnginePickerEvent { event: move ev } }
+                        hero.chip(
+                            mut v,
+                            "or_stt_local_chip",
+                            s.local_stt_note.clone(),
+                            status_pill_theme(t, s.local_stt_available),
+                            hero.Chip { color: if s.local_stt_available { .Success } else { .Warning }, size: .Sm },
+                        )
+                    }
+                } else {
+                    v.row("or_stt_row", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                        hero.select(
+                            mut v,
+                            "or_stt_select",
+                            "Select STT engine",
+                            s.stt_engine_picker,
+                            t,
+                            hero.Picker { width: 340.0, rows: 3 },
+                        ) { move ev => .SttEnginePickerEvent { event: move ev } }
+                        hero.chip(
+                            mut v,
+                            "or_stt_local_chip",
+                            s.local_stt_note.clone(),
+                            status_pill_theme(t, s.local_stt_available),
+                            hero.Chip { color: if s.local_stt_available { .Success } else { .Warning }, size: .Sm },
+                        )
+                    }
+                }
+                if s.stt_engine_picker.overlay.open {
+                    v.spacer("or_stt_menu_room", .Fixed(1.0), .Fixed(148.0))
+                }
+            }
             v.row("or_actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
                 hero.button(
                     mut v,
