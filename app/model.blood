@@ -104,6 +104,10 @@ pub enum Msg {
     OpenRouterModelChanged { value: str }
     SaveOpenRouter
     ClearOpenRouter
+    TestOpenRouter
+    OpenRouterPromptChanged { value: str }
+    SendOpenRouterPrompt
+    ClearOpenRouterChat
     BreadcrumbClicked { index: u64 }
 
     // Extended widgets (Dev & Reflex, Blocks & Viz, Rich & Media, HTML/CSS, Identity)
@@ -241,11 +245,21 @@ pub struct Model {
 
     // Local OpenRouter AI provider settings (~/.config/hero-blood/openrouter.env)
     pub openrouter_key: str
+    pub openrouter_base_url: str
     pub openrouter_model: str
     pub openrouter_configured: bool
     pub openrouter_mask: str
     pub openrouter_note: str
     pub openrouter_save_pending: Option<bool>
+    pub openrouter_testing: bool
+    pub openrouter_test_pending: bool
+    pub openrouter_test_ok: Option<bool>
+    pub openrouter_prompt: str
+    pub openrouter_chat_busy: bool
+    pub openrouter_chat_pending: bool
+    pub openrouter_chat_reply: str
+    pub openrouter_chat_error: str
+    pub openrouter_chat_used_model: str
 }
 
 pub fn screen_title(screen: Screen) -> str {
@@ -661,11 +675,21 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         id_profiles: widgets.ProfilesState.sample()
         id_store: widgets.AppStoreState.sample()
         openrouter_key: ""
+        openrouter_base_url: "https://openrouter.ai/api/v1"
         openrouter_model: "anthropic/claude-sonnet-4"
         openrouter_configured: false
         openrouter_mask: ""
         openrouter_note: ""
         openrouter_save_pending: .None
+        openrouter_testing: false
+        openrouter_test_pending: false
+        openrouter_test_ok: .None
+        openrouter_prompt: ""
+        openrouter_chat_busy: false
+        openrouter_chat_pending: false
+        openrouter_chat_reply: ""
+        openrouter_chat_error: ""
+        openrouter_chat_used_model: ""
     }
 }
 

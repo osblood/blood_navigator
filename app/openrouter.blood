@@ -1,0 +1,519 @@
+/// Local OpenRouter configuration, connection test, and prompt dispatch.
+namespace navigator
+
+pub const DEFAULT_OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
+pub const DEFAULT_OPENROUTER_MODEL: str = "anthropic/claude-sonnet-4"
+
+pub struct OpenRouterConfig {
+    pub api_key: str
+    pub base_url: str
+    pub model: str
+}
+
+pub enum OpenRouterAsk {
+    TestConnection { base_url: str, api_key: str }
+    SendPrompt { base_url: str, api_key: str, model: str, prompt: str }
+}
+
+pub enum OpenRouterAnswer {
+    TestResult { ok: bool, message: str }
+    ChatResult { ok: bool, model: str, reply: str, error: str }
+}
+
+pub fn normalize_base_url(raw: str) -> str {
+    let trimmed = std.text.trim(raw)
+    if trimmed.len() == 0 {
+        return DEFAULT_OPENROUTER_BASE_URL.clone()
+    }
+    let end = trimmed.len()
+    while end > 0 && trimmed[end - 1..end] == "/" {
+        end -= 1
+    }
+    if end == 0 {
+        return DEFAULT_OPENROUTER_BASE_URL.clone()
+    }
+    trimmed[0..end].clone()
+}
+
+pub fn redact_secret(text: str, secret: str) -> str {
+    let trimmed = std.text.trim(secret)
+    if trimmed.len() < 4 {
+        return text.clone()
+    }
+    std.text.replace(text, trimmed, "***")
+}
+
+pub fn truncate_text(text: str, max_len: u64) -> str {
+    if text.len() <= max_len {
+        return text.clone()
+    }
+    let cut = std.text.floor_char_boundary(text, max_len)
+    "${text[0..cut]}..."
+}
+
+priv fn escape_curl_header_value(raw: str) -> str {
+    let cleaned = std.text.replace(std.text.replace(std.text.trim(raw), "\r", ""), "\n", "")
+    let out = ""
+    for ch in cleaned.chars() {
+        if ch == '\\' {
+            out.push("\\\\")
+        } else if ch == '"' {
+            out.push("\\\"")
+        } else {
+            std.text.push_scalar(mut out, ch)
+        }
+    }
+    move out
+}
+
+pub fn curl_header_config(api_key: str) -> str {
+    let safe_key = escape_curl_header_value(api_key)
+    "header = \"Authorization: Bearer $safe_key\"\n"
+}
+
+pub fn build_chat_request_json(model: str, prompt: str) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.field_str("model", model)
+    w.key("messages")
+    w.begin_array()
+    w.begin_object()
+    w.field_str("role", "user")
+    w.field_str("content", prompt)
+    w.end_object()
+    w.end_array()
+    w.end_object()
+    w.finish()
+}
+
+pub fn split_http_output(raw: str) -> (str, u64) {
+    let trimmed = raw
+    while trimmed.ends_with("\r") || trimmed.ends_with("\n") {
+        trimmed = trimmed[0..trimmed.len() - 1]
+    }
+    let idx_opt: Option<u64> = try trimmed.rfind("\n")
+    if idx_opt is .Some(idx) {
+        let body = trimmed[0..idx].clone()
+        let code_str = std.text.trim(trimmed[idx + 1..trimmed.len()])
+        let code = std.text.parse_u64(code_str) catch { std.Malformed { .. } | std.Overflow { .. } => 0u64 }
+        return (body, code)
+    }
+    let only_code = std.text.parse_u64(std.text.trim(trimmed)) catch { std.Malformed { .. } | std.Overflow { .. } => 0u64 }
+    if only_code > 0 {
+        return ("", only_code)
+    }
+    (raw.clone(), 0u64)
+}
+
+pub fn extract_openrouter_error(body: str) -> str {
+    let trimmed = std.text.trim(body)
+    if trimmed.len() == 0 {
+        return ""
+    }
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(trimmed)
+    if parsed is .Some(root) {
+        if root.get_view("error") is .Some(err_obj) {
+            if err_obj.get_view("message") is .Some(msg_val) {
+                if msg_val.as_str() is .Some(msg) {
+                    let clean = std.text.trim(msg)
+                    if clean.len() > 0 {
+                        return truncate_text(clean, 180)
+                    }
+                }
+            }
+        }
+        if root.get_view("message") is .Some(msg_val) {
+            if msg_val.as_str() is .Some(msg) {
+                let clean = std.text.trim(msg)
+                if clean.len() > 0 {
+                    return truncate_text(clean, 180)
+                }
+            }
+        }
+    }
+    truncate_text(trimmed, 180)
+}
+
+pub fn parse_models_count(body: str) -> Option<u64> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(body)
+    if parsed is .Some(root) {
+        if root.get_view("data") is .Some(data) {
+            if data.is_array() {
+                return .Some(data.len())
+            }
+        }
+    }
+    .None
+}
+
+pub fn parse_chat_reply(body: str, fallback_model: str) -> std.Result<(str, str), str> {
+    let parsed = std.json.Value.parse(body) catch {
+        _ => return .Err("Invalid JSON response from OpenRouter.")
+    }
+    if parsed.get_view("error") is .Some(err_obj) {
+        if err_obj.get_view("message") is .Some(msg_val) {
+            if msg_val.as_str() is .Some(msg) {
+                return .Err(truncate_text(std.text.trim(msg), 220))
+            }
+        }
+        return .Err("OpenRouter returned an error response.")
+    }
+    let used_model = fallback_model.clone()
+    if parsed.get_view("model") is .Some(m_val) {
+        if m_val.as_str() is .Some(m_str) {
+            let tm = std.text.trim(m_str)
+            if tm.len() > 0 {
+                used_model = tm
+            }
+        }
+    }
+    if parsed.get_view("choices") is .Some(choices) {
+        if choices.at_view(0) is .Some(first) {
+            if first.get_view("message") is .Some(msg) {
+                if msg.get_view("content") is .Some(content_val) {
+                    if content_val.as_str() is .Some(text) {
+                        let clean = std.text.trim(text)
+                        if clean.len() > 0 {
+                            return .Ok((used_model, clean))
+                        }
+                        return .Err("OpenRouter returned an empty message.")
+                    }
+                }
+            }
+        }
+    }
+    .Err("OpenRouter response did not include choices[0].message.content.")
+}
+
+priv fn concise_http_error(status: u64, body: str, stderr_text: str, timed_out: bool, api_key: str) -> str {
+    if timed_out {
+        return "Request timed out after 10s."
+    }
+    if status == 0 {
+        let err = std.text.trim(stderr_text)
+        let msg = if err.len() > 0 {
+            "Network error: ${truncate_text(err, 160)}"
+        } else {
+            "Network error: could not reach OpenRouter."
+        }
+        return redact_secret(msg, api_key)
+    }
+    let detail = extract_openrouter_error(body)
+    let raw = if status == 401 || status == 403 {
+        if detail.len() > 0 {
+            "OpenRouter auth failed (HTTP $status): $detail"
+        } else {
+            "OpenRouter auth failed (HTTP $status)."
+        }
+    } else if detail.len() > 0 {
+        "OpenRouter HTTP $status: $detail"
+    } else {
+        "OpenRouter returned HTTP $status."
+    }
+    redact_secret(raw, api_key)
+}
+
+pub fn format_test_response(status: u64, body: str, stderr_text: str, timed_out: bool, api_key: str) -> OpenRouterAnswer {
+    if !timed_out && status >= 200 && status < 300 {
+        let msg = match parse_models_count(body) {
+            .Some(count) => "Connected to OpenRouter (HTTP $status, $count models available)."
+            .None => "Connected to OpenRouter (HTTP $status)."
+        }
+        return .TestResult { ok: true, message: msg }
+    }
+    .TestResult {
+        ok: false
+        message: concise_http_error(status, body, stderr_text, timed_out, api_key)
+    }
+}
+
+pub fn format_chat_response(status: u64, body: str, stderr_text: str, timed_out: bool, fallback_model: str, api_key: str) -> OpenRouterAnswer {
+    if !timed_out && status >= 200 && status < 300 {
+        match parse_chat_reply(body, fallback_model) {
+            .Ok((used_model, reply)) => {
+                return .ChatResult {
+                    ok: true
+                    model: used_model
+                    reply: redact_secret(reply, api_key)
+                    error: ""
+                }
+            }
+            .Err(err) => {
+                return .ChatResult {
+                    ok: false
+                    model: ""
+                    reply: ""
+                    error: redact_secret(err, api_key)
+                }
+            }
+        }
+    }
+    .ChatResult {
+        ok: false
+        model: ""
+        reply: ""
+        error: concise_http_error(status, body, stderr_text, timed_out, api_key)
+    }
+}
+
+pub fn openrouter_env_path() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("HERO_OPENROUTER_ENV") is .Some(p) && std.text.trim(p).len() > 0 {
+        return p
+    }
+    let home = std.sys.Env.var("HOME") ?? "."
+    "$home/.config/hero-blood/openrouter.env"
+}
+
+pub fn mask_openrouter_key(key: str) -> str {
+    let k = std.text.trim(key)
+    if k.len() <= 8 {
+        return "***"
+    }
+    "${k[0..6]}...${k[k.len() - 4..k.len()]}"
+}
+
+pub fn read_openrouter_env_fallback() -> OpenRouterConfig needs { std.sys.Env } {
+    OpenRouterConfig {
+        api_key: std.text.trim(std.sys.Env.var("OPENROUTER_API_KEY") ?? "")
+        base_url: normalize_base_url(std.sys.Env.var("OPENROUTER_BASE_URL") ?? "")
+        model: {
+            let m = std.text.trim(std.sys.Env.var("OPENROUTER_MODEL") ?? "")
+            if m.len() > 0 { m } else { DEFAULT_OPENROUTER_MODEL.clone() }
+        }
+    }
+}
+
+pub fn read_openrouter_config(path: str, fallback: OpenRouterConfig) -> OpenRouterConfig needs { std.sys.Fs } {
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(path)
+    let raw = raw_opt ?? ""
+    let found_key = fallback.api_key.clone()
+    let found_base = fallback.base_url.clone()
+    let found_model = fallback.model.clone()
+    for line_raw in raw.split("\n") {
+        let line = std.text.trim(line_raw)
+        if line.starts_with("OPENROUTER_API_KEY=") {
+            found_key = std.text.trim(line[19..line.len()]).clone()
+        } else if line.starts_with("OPENROUTER_BASE_URL=") {
+            let v = std.text.trim(line[20..line.len()])
+            if v.len() > 0 {
+                found_base = v.clone()
+            }
+        } else if line.starts_with("OPENROUTER_MODEL=") {
+            let v = std.text.trim(line[17..line.len()])
+            if v.len() > 0 {
+                found_model = v.clone()
+            }
+        }
+    }
+    let model = std.text.trim(found_model)
+    if model.len() == 0 {
+        model = DEFAULT_OPENROUTER_MODEL.clone()
+    }
+    OpenRouterConfig {
+        api_key: std.text.trim(found_key)
+        base_url: normalize_base_url(found_base)
+        model: model
+    }
+}
+
+pub fn load_openrouter_settings(mut m: Model) needs { std.sys.Env, std.sys.Fs } {
+    let path = openrouter_env_path()
+    let cfg = read_openrouter_config(path, read_openrouter_env_fallback())
+    m.openrouter_base_url = cfg.base_url
+    m.openrouter_model = cfg.model
+    if cfg.api_key.len() > 0 {
+        m.openrouter_configured = true
+        m.openrouter_mask = mask_openrouter_key(cfg.api_key)
+    }
+}
+
+pub fn apply_openrouter_save(mut s: Model, save: bool, path: str) needs { std.sys.Fs, std.sys.Process } {
+    let slash = path.rfind("/") catch { std.NotFound { .. } => 0u64 }
+    if slash > 0 {
+        std.sys.Fs.make_dir_all(path[0..slash]) catch {
+            e => { s.openrouter_note = "Could not create config directory: ${e.kind}"; return }
+        }
+    }
+    let empty_cfg = OpenRouterConfig {
+        api_key: ""
+        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
+        model: DEFAULT_OPENROUTER_MODEL.clone()
+    }
+    let existing_cfg = read_openrouter_config(path, empty_cfg)
+    let base_url = normalize_base_url(if s.openrouter_base_url.len() > 0 { s.openrouter_base_url } else { existing_cfg.base_url })
+    let model = std.text.trim(s.openrouter_model)
+    if model.len() == 0 {
+        model = DEFAULT_OPENROUTER_MODEL.clone()
+    }
+    if !save {
+        let content = "# OpenRouter-only configuration for Minimal Local Hero in Blood.\nOPENROUTER_API_KEY=\nOPENROUTER_BASE_URL=$base_url\nOPENROUTER_MODEL=$model\n"
+        std.sys.write_text(path, content) catch { e => { s.openrouter_note = "Could not write $path: ${e.kind}"; return } }
+        let _chmod = std.sys.Process.run_status(std.sys.Command { args: ["600", path.clone()], ..std.sys.command("chmod") }) catch {
+            e => { s.openrouter_note = "Cleared key, chmod 600 failed: ${e.kind}"; return }
+        }
+        s.openrouter_key = ""
+        s.openrouter_base_url = base_url
+        s.openrouter_configured = false
+        s.openrouter_mask = ""
+        s.openrouter_note = "Cleared local OpenRouter API key."
+        s.openrouter_testing = false
+        s.openrouter_test_ok = .None
+        s.openrouter_prompt = ""
+        s.openrouter_chat_busy = false
+        s.openrouter_chat_reply = ""
+        s.openrouter_chat_error = ""
+        s.openrouter_chat_used_model = ""
+        return
+    }
+    let key = std.text.trim(s.openrouter_key).clone()
+    if key.len() == 0 && s.openrouter_configured {
+        // Keep existing key on disk while updating default model
+        let existing_opt: Option<str> = try std.sys.Fs.read_text(path)
+        let existing = existing_opt ?? ""
+        for line_raw in existing.split("\n") {
+            let line = std.text.trim(line_raw)
+            if line.starts_with("OPENROUTER_API_KEY=") {
+                let v = std.text.trim(line[19..line.len()])
+                if v.len() > 0 {
+                    key = v.clone()
+                }
+            }
+        }
+    }
+    if key.len() == 0 {
+        s.openrouter_note = "Paste your OPENROUTER_API_KEY first."
+        return
+    }
+    let content = "# OpenRouter-only configuration for Minimal Local Hero in Blood.\nOPENROUTER_API_KEY=$key\nOPENROUTER_BASE_URL=$base_url\nOPENROUTER_MODEL=$model\n"
+    std.sys.write_text(path, content) catch { e => { s.openrouter_note = "Could not write $path: ${e.kind}"; return } }
+    let _chmod = std.sys.Process.run_status(std.sys.Command { args: ["600", path.clone()], ..std.sys.command("chmod") }) catch {
+        e => { s.openrouter_note = "Saved locally, chmod 600 failed: ${e.kind}"; return }
+    }
+    s.openrouter_configured = true
+    s.openrouter_mask = mask_openrouter_key(key)
+    s.openrouter_key = ""
+    s.openrouter_base_url = base_url
+    s.openrouter_model = model.clone()
+    s.openrouter_test_ok = .None
+    s.openrouter_note = "Saved locally (chmod 600)."
+}
+
+priv fn run_curl_request(move args: Vec<str>, api_key: str, timeout_ns: u64) -> std.Result<(u64, str, str, bool), str> needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        args: move args
+        timeout_ns: timeout_ns
+        ..std.sys.command("curl")
+    }
+    let child = std.sys.spawn_stdin(cmd) catch {
+        e => return .Err("Failed to launch curl: ${e.kind}")
+    }
+    let cfg = curl_header_config(api_key)
+    std.sys.PipeChild.write_all(mut child, std.bytes.of_str(cfg)) catch {
+        e => {
+            std.sys.PipeChild.abort(move child)
+            return .Err("Failed to pass curl header config: ${e.kind}")
+        }
+    }
+    let out = std.sys.PipeChild.close(move child) catch {
+        e => return .Err("curl I/O error: ${e.kind}")
+    }
+    let (body, status) = split_http_output(out.stdout)
+    .Ok((status, body, out.stderr, out.timed_out))
+}
+
+priv struct SendPromptReq {
+    base_url: str
+    api_key: str
+    model: str
+    prompt: str
+}
+
+priv fn execute_test_connection(base_url: str, api_key: str) -> OpenRouterAnswer needs { std.sys.Process } {
+    let key = std.text.trim(api_key)
+    if key.len() == 0 {
+        return .TestResult { ok: false, message: "No OpenRouter API key configured." }
+    }
+    let clean_base = normalize_base_url(base_url)
+    let models_url = "$clean_base/models"
+    let models_args: Vec<str> = [
+        "-sS",
+        "--connect-timeout", "5",
+        "--max-time", "10",
+        "-K", "-",
+        "-w", "\n%{http_code}",
+        models_url,
+    ]
+    let models_res = match run_curl_request(move models_args, key, 12_000_000_000) {
+        .Ok((status, body, stderr_text, timed_out)) => {
+            if timed_out || status < 200 || status >= 300 {
+                return format_test_response(status, body, stderr_text, timed_out, key)
+            }
+            format_test_response(status, body, stderr_text, timed_out, key)
+        }
+        .Err(err) => return .TestResult { ok: false, message: redact_secret(err, key) }
+    }
+    // OpenRouter /models is public even with an invalid key; verify auth via /auth/key when supported.
+    let auth_url = "$clean_base/auth/key"
+    let auth_args: Vec<str> = [
+        "-sS",
+        "--connect-timeout", "5",
+        "--max-time", "10",
+        "-K", "-",
+        "-w", "\n%{http_code}",
+        auth_url,
+    ]
+    match run_curl_request(move auth_args, key, 12_000_000_000) {
+        .Ok((status, body, stderr_text, timed_out)) => {
+            if !timed_out && (status == 404 || (status >= 200 && status < 300)) {
+                return models_res
+            }
+            .TestResult {
+                ok: false
+                message: concise_http_error(status, body, stderr_text, timed_out, key)
+            }
+        }
+        .Err(err) => .TestResult { ok: false, message: redact_secret(err, key) }
+    }
+}
+
+priv fn execute_send_prompt(req: SendPromptReq) -> OpenRouterAnswer needs { std.sys.Process } {
+    let key = std.text.trim(req.api_key)
+    if key.len() == 0 {
+        return .ChatResult { ok: false, model: "", reply: "", error: "No OpenRouter API key configured." }
+    }
+    let clean_prompt = std.text.trim(req.prompt)
+    if clean_prompt.len() == 0 {
+        return .ChatResult { ok: false, model: "", reply: "", error: "Enter a prompt first." }
+    }
+    let clean_model = std.text.trim(req.model)
+    if clean_model.len() == 0 {
+        clean_model = DEFAULT_OPENROUTER_MODEL.clone()
+    }
+    let payload = build_chat_request_json(clean_model, clean_prompt)
+    let url = "${normalize_base_url(req.base_url)}/chat/completions"
+    let args: Vec<str> = [
+        "-sS",
+        "--connect-timeout", "5",
+        "--max-time", "30",
+        "-X", "POST",
+        "-H", "Content-Type: application/json",
+        "-K", "-",
+        "-d", payload,
+        "-w", "\n%{http_code}",
+        url,
+    ]
+    match run_curl_request(move args, key, 35_000_000_000) {
+        .Ok((status, body, stderr_text, timed_out)) => format_chat_response(status, body, stderr_text, timed_out, clean_model, key)
+        .Err(err) => .ChatResult { ok: false, model: "", reply: "", error: redact_secret(err, key) }
+    }
+}
+
+pub fn serve_openrouter(asks: std.sync.Channel<OpenRouterAsk>, answers: std.sync.Channel<OpenRouterAnswer>) needs { std.sys.Process } {
+    while (try asks.recv()) is .Ok(ask) {
+        let answer = match ask {
+            .TestConnection { base_url, api_key } => execute_test_connection(base_url, api_key)
+            .SendPrompt { base_url, api_key, model, prompt } => execute_send_prompt(SendPromptReq { base_url, api_key, model, prompt })
+        }
+        let _ = answers.send(move answer)
+    }
+}

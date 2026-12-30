@@ -338,3 +338,76 @@ test "the happs of the desktop are those of the router, and are handed to the wi
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/happs_btns/happs_all")
     assert h.model.screen == .Market
 }
+
+test "openrouter helpers normalize, redact, encode, and parse responses" {
+    assert normalize_base_url("") == "https://openrouter.ai/api/v1"
+    assert normalize_base_url("  https://openrouter.ai/api/v1/// ") == "https://openrouter.ai/api/v1"
+
+    let secret = "sk-or-v1-secret-123456"
+    let redacted = redact_secret("failed with key sk-or-v1-secret-123456 in header", secret)
+    assert !redacted.contains(secret)
+    assert redacted.contains("***")
+
+    let payload = build_chat_request_json("anthropic/claude-sonnet-4", "hello \"world\"\nline2")
+    assert payload.contains("\"model\":\"anthropic/claude-sonnet-4\"")
+    assert payload.contains("\"role\":\"user\"")
+
+    let (body, code) = split_http_output("{\"data\":[{\"id\":\"a\"},{\"id\":\"b\"}]}\n200")
+    assert code == 200
+    assert parse_models_count(body) == .Some(2)
+
+    let ok_test = format_test_response(200, body, "", false, secret)
+    assert ok_test is .TestResult { ok: true, message: _ }
+
+    let bad_test = format_test_response(401, "{\"error\":{\"message\":\"Invalid key sk-or-v1-secret-123456\"}}", "", false, secret)
+    if bad_test is .TestResult { ok, message } {
+        assert !ok
+        assert message.contains("401")
+        assert !message.contains(secret)
+    } else {
+        assert false
+    }
+
+    let chat_json = "{\"model\":\"openai/gpt-4o-mini\",\"choices\":[{\"message\":{\"content\":\"Hello from OpenRouter!\"}}]}"
+    let ok_chat = format_chat_response(200, chat_json, "", false, "anthropic/claude-sonnet-4", secret)
+    if ok_chat is .ChatResult { ok, model, reply, error } {
+        assert ok
+        assert model == "openai/gpt-4o-mini"
+        assert reply == "Hello from OpenRouter!"
+        assert error.is_empty()
+    } else {
+        assert false
+    }
+}
+
+test "settings openrouter ui workflow in harness" {
+    let h = test_harness()
+    assert h.click("root/shell/nav_rail/nav_settings")
+    h.redraw()
+    assert h.model.screen == .Settings
+    assert !h.model.openrouter_configured
+    assert h.find("root/shell/workspace/stage_scroll/settings_root/settings_openrouter/or_actions/or_test").is_none()
+    assert h.find("root/shell/workspace/stage_scroll/settings_root/settings_openrouter_chat").is_none()
+
+    // Simulate configured OpenRouter state
+    h.model.openrouter_configured = true
+    h.model.openrouter_mask = "sk-or-...1234"
+    h.redraw()
+
+    assert h.find("root/shell/workspace/stage_scroll/settings_root/settings_openrouter/or_actions/or_test").is_some()
+    assert h.find("root/shell/workspace/stage_scroll/settings_root/settings_openrouter_chat").is_some()
+
+    // Clicking Test connection sets testing state without blocking
+    assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_openrouter/or_actions/or_test")
+    h.redraw()
+    assert h.model.openrouter_testing
+    assert h.model.openrouter_test_pending
+
+    // Entering a prompt and clicking Send queues chat request
+    h.model.openrouter_prompt = "Say hi"
+    h.redraw()
+    assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_openrouter_chat/or_chat_actions/or_send_btn")
+    h.redraw()
+    assert h.model.openrouter_chat_busy
+    assert h.model.openrouter_chat_pending
+}
