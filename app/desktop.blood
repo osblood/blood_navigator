@@ -192,7 +192,7 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                 hero.card_description(mut v, "Happs:", t)
                 for i in 0..std.num.min(s.market.offers.len(), 6) {
                     let o = s.market.offers[i]
-                    hero.button(mut v, "happ_${o.service}_${o.happ.name}", o.happ.title, t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(happ.icon_of(o.happ.icon) ?? .LayoutGrid) }, .LaunchExternalApp { app: o.address(), file: .None })
+                    hero.button(mut v, "happ_${o.service}_${o.happ.name}", o.happ.title, t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(happ_draw.icon_of(o.happ.icon) ?? .LayoutGrid) }, .LaunchExternalApp { app: o.address(), file: .None })
                 }
                 hero.button(mut v, "happs_all", "Marketplace", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Package) }, .Navigate { screen: .Market })
             }

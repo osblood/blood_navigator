@@ -15,8 +15,9 @@ PROGRAM  := $(CURDIR)/target/$(NAME)
 BIN      := $(or $(PATH_BIN),$(HOME)/hero/bin)
 UI_HOME  ?= $(HOME)/.local/blood-ui
 M        ?=
-# What is written here: the app, and the libraries that lib.own names
-OWN      := app $(addprefix lib/,$(shell cat lib.own))
+# What is written here: the app, and the libraries that lib.own names. happ_draw is of blood_lib, but it
+# needs poraui, which is not there: so it is tested here.
+OWN      := app $(addprefix lib/,$(shell cat lib.own)) lib/happ_draw
 
 .PHONY: help build install check lint test test-hflow test-happ test-live test-browser test-router test-app snap ui-qa run run-fg docs-check push
 
@@ -49,8 +50,8 @@ test: libs ## Run unit & hostless harness tests for all packages
 test-hflow: libs ## Test hflow_ui package
 	@$(BLOOD) test --guard lib/hflow_ui
 
-test-happ: libs ## Test the happ engine
-	@$(BLOOD) test --guard lib/happ
+test-happ: libs ## Test the happ engine, which comes from blood_lib
+	@$(BLOOD) test --guard lib/happ lib/happ_draw
 
 test-live: build ## Use the happs in the running programs of this Hero. HAPPS2=disk: from the repos beside this one
 	@python3 examples/test/tour_test.py --hnav $(PROGRAM)
