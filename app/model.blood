@@ -739,8 +739,63 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
         "system" => {
             m.screen = .System
         }
-        "settings" => {
+        "settings" | "settings_empty" => {
             m.screen = .Settings
+        }
+        "settings_loading" => {
+            m.screen = .Settings
+            m.openrouter_configured = true
+            m.openrouter_mask = "sk-or-...demo"
+            m.openrouter_testing = true
+            m.openrouter_note = "Testing connection to OpenRouter..."
+            m.openrouter_prompt = "Summarize today's Blood build status."
+            m.openrouter_chat_busy = true
+        }
+        "settings_connected" => {
+            m.screen = .Settings
+            m.openrouter_configured = true
+            m.openrouter_mask = "sk-or-...demo"
+            m.openrouter_test_pending = true
+            let cfg = OpenRouterConfig {
+                api_key: "sk-or-preview-demo-key"
+                base_url: m.openrouter_base_url.clone()
+                model: m.openrouter_model.clone()
+            }
+            provide { OpenRouterIo.Preview(.Connected) } {
+                let _ = step_openrouter_with_effect(mut m, cfg)
+            }
+        }
+        "settings_error" => {
+            m.screen = .Settings
+            m.openrouter_configured = true
+            m.openrouter_mask = "sk-or-...demo"
+            m.openrouter_prompt = "Verify OpenRouter credentials"
+            m.openrouter_test_pending = true
+            m.openrouter_chat_pending = true
+            let cfg = OpenRouterConfig {
+                api_key: "sk-or-preview-demo-key"
+                base_url: m.openrouter_base_url.clone()
+                model: m.openrouter_model.clone()
+            }
+            provide { OpenRouterIo.Fault(.Auth401) } {
+                let _ = step_openrouter_with_effect(mut m, cfg)
+            }
+        }
+        "settings_reply" => {
+            m.screen = .Settings
+            m.openrouter_configured = true
+            m.openrouter_mask = "sk-or-...demo"
+            m.openrouter_prompt = "Summarize the 4-stage Blood UI testing flow"
+            m.openrouter_test_pending = true
+            m.openrouter_chat_pending = true
+            let cfg = OpenRouterConfig {
+                api_key: "sk-or-preview-demo-key"
+                base_url: m.openrouter_base_url.clone()
+                model: m.openrouter_model.clone()
+            }
+            provide { OpenRouterIo.Preview(.LongReply) } {
+                let _ = step_openrouter_with_effect(mut m, cfg)
+            }
         }
         "palette" => {
             m.screen = .Desktop

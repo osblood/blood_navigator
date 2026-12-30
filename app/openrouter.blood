@@ -20,6 +20,20 @@ pub enum OpenRouterAnswer {
     ChatResult { ok: bool, model: str, reply: str, error: str }
 }
 
+@derive(Copy, Eq)
+pub enum OpenRouterScenario {
+    Connected
+    Auth401
+    Timeout30s
+    ReplyOk
+    LongReply
+}
+
+pub shareable service OpenRouterIo {
+    fn test_connection(cfg: OpenRouterConfig) -> OpenRouterAnswer
+    fn send_prompt(cfg: OpenRouterConfig, prompt: str) -> OpenRouterAnswer
+}
+
 pub fn normalize_base_url(raw: str) -> str {
     let trimmed = std.text.trim(raw)
     if trimmed.len() == 0 {
@@ -442,6 +456,9 @@ pub fn verify_private_stat(st_res: std.Result<std.sys.Stat, std.sys.IoError>, pa
             if st.kind is .Symlink {
                 return .Err("Refusing private file symlink $path.")
             }
+            if !(st.kind is .File) {
+                return .Err("Refusing non-regular private file $path.")
+            }
             let perm = st.mode & 511u16
             // Fail closed on missing/zero mode (e.g. unimplemented stat) or any group/other/non-0600 bits.
             if st.mode == 0u16 || (perm & 63u16) != 0u16 || perm != 384u16 {
@@ -450,6 +467,19 @@ pub fn verify_private_stat(st_res: std.Result<std.sys.Stat, std.sys.IoError>, pa
             .Ok(())
         }
         .Err(e) => .Err("Could not verify permissions for $path: ${e.kind}")
+    }
+}
+
+pub fn should_retry_private_chmod(st_res: std.Result<std.sys.Stat, std.sys.IoError>) -> bool {
+    match st_res {
+        .Ok(st) => {
+            if !(st.kind is .File) {
+                return false
+            }
+            let perm = st.mode & 511u16
+            st.mode != 0u16 && perm != 384u16
+        }
+        .Err(_) => false
     }
 }
 
@@ -471,9 +501,11 @@ pub fn write_private_env_file(path: str, content: str) -> std.Result<(), str> ne
     std.sys.AtomicFile.commit_with(move af, .None) catch {
         e => return .Err("Could not commit $path: ${e.kind}")
     }
-    let first_check = verify_private_stat(try std.sys.Fs.lstat(path), path)
-    if first_check is .Ok(()) {
-        return .Ok(())
+    let first_stat = try std.sys.Fs.lstat(path)
+    let can_retry_chmod = should_retry_private_chmod(first_stat)
+    let first_check = verify_private_stat(first_stat, path)
+    if first_check is .Ok(()) || !can_retry_chmod {
+        return first_check
     }
     let _chmod = std.sys.Process.run_status(std.sys.Command { args: ["600", path.clone()], ..std.sys.command("chmod") }) catch {
         e => return .Err("Saved locally, chmod 600 failed: ${e.kind}")
@@ -708,12 +740,170 @@ pub fn execute_send_prompt_with(req: SendPromptReq, allow_test_http: bool) -> Op
     }
 }
 
-pub fn serve_openrouter(asks: std.sync.Channel<OpenRouterAsk>, answers: std.sync.Channel<OpenRouterAnswer>, allow_test_http: bool) needs { std.sys.Process } {
-    while (try asks.recv()) is .Ok(ask) {
-        let answer = match ask {
-            .TestConnection { base_url, api_key } => execute_test_connection_with(base_url, api_key, allow_test_http)
-            .SendPrompt { base_url, api_key, model, prompt } => execute_send_prompt_with(SendPromptReq { base_url, api_key, model, prompt }, allow_test_http)
+priv fn preview_test_connection(scenario: OpenRouterScenario, cfg: OpenRouterConfig) -> OpenRouterAnswer {
+    let key = match validate_env_value("API key", cfg.api_key) {
+        .Ok(k) => k
+        .Err(why) => return .TestResult { ok: false, message: redact_secret(why, cfg.api_key) }
+    }
+    if key.len() == 0 {
+        return .TestResult { ok: false, message: "No OpenRouter API key configured." }
+    }
+    if validate_base_url(cfg.base_url, false) is .Err(why) {
+        return .TestResult { ok: false, message: redact_secret(why, key) }
+    }
+    match scenario {
+        .Connected | .ReplyOk | .LongReply => {
+            format_test_response(
+                200,
+                "{\"data\":[{\"id\":\"anthropic/claude-sonnet-4\"},{\"id\":\"openai/gpt-4o-mini\"}]}",
+                "",
+                false,
+                key,
+            )
         }
+        .Auth401 => format_test_response(401, "{\"error\":{\"message\":\"Invalid OpenRouter API key.\"}}", "", false, key)
+        .Timeout30s => format_test_response(0, "", "", true, key)
+    }
+}
+
+priv fn preview_send_prompt(scenario: OpenRouterScenario, cfg: OpenRouterConfig, prompt: str) -> OpenRouterAnswer {
+    let key = match validate_env_value("API key", cfg.api_key) {
+        .Ok(k) => k
+        .Err(why) => return .ChatResult { ok: false, model: "", reply: "", error: redact_secret(why, cfg.api_key) }
+    }
+    if key.len() == 0 {
+        return .ChatResult { ok: false, model: "", reply: "", error: "No OpenRouter API key configured." }
+    }
+    if validate_base_url(cfg.base_url, false) is .Err(why) {
+        return .ChatResult { ok: false, model: "", reply: "", error: redact_secret(why, key) }
+    }
+    let clean_prompt = std.text.trim(prompt)
+    if clean_prompt.len() == 0 {
+        return .ChatResult { ok: false, model: "", reply: "", error: "Enter a prompt first." }
+    }
+    let clean_model = match validate_env_value("Model", cfg.model) {
+        .Ok(m) => if m.len() == 0 { DEFAULT_OPENROUTER_MODEL.clone() } else { m }
+        .Err(why) => return .ChatResult { ok: false, model: "", reply: "", error: redact_secret(why, key) }
+    }
+    match scenario {
+        .Auth401 => format_chat_response(401, "{\"error\":{\"message\":\"Invalid OpenRouter API key.\"}}", "", false, clean_model, key)
+        .Timeout30s => format_chat_response(0, "", "", true, clean_model, key)
+        .Connected | .ReplyOk | .LongReply => {
+            let reply_text = match scenario {
+                .LongReply => "1. Typed Effect Boundary: OpenRouterIo swaps Live curl for Preview/Fault without changing UI logic.\n2. Harness Matrix: All 4 states pass across light/dark themes and desktop/narrow sizes.\n3. Headless Capture: Deterministic PNGs and strips verify layout before live checks."
+                _ => "Preview reply (${clean_model}): ${truncate_text(clean_prompt, 80)}"
+            }
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_str("model", clean_model)
+            w.key("choices")
+            w.begin_array()
+            w.begin_object()
+            w.key("message")
+            w.begin_object()
+            w.field_str("content", reply_text)
+            w.end_object()
+            w.end_object()
+            w.end_array()
+            w.end_object()
+            let body = w.finish()
+            format_chat_response(200, body, "", false, clean_model, key)
+        }
+    }
+}
+
+pub layer OpenRouterIo.Live(allow_test_http: bool): OpenRouterIo needs { std.sys.Process } {
+    fn test_connection(cfg: OpenRouterConfig) -> OpenRouterAnswer {
+        execute_test_connection_with(cfg.base_url, cfg.api_key, allow_test_http)
+    }
+    fn send_prompt(cfg: OpenRouterConfig, prompt: str) -> OpenRouterAnswer {
+        execute_send_prompt_with(
+            SendPromptReq {
+                base_url: cfg.base_url.clone(),
+                api_key: cfg.api_key.clone(),
+                model: cfg.model.clone(),
+                prompt: prompt.clone(),
+            },
+            allow_test_http,
+        )
+    }
+}
+
+pub layer OpenRouterIo.Preview(scenario: OpenRouterScenario): OpenRouterIo {
+    fn test_connection(cfg: OpenRouterConfig) -> OpenRouterAnswer {
+        preview_test_connection(scenario, cfg)
+    }
+    fn send_prompt(cfg: OpenRouterConfig, prompt: str) -> OpenRouterAnswer {
+        preview_send_prompt(scenario, cfg, prompt)
+    }
+}
+
+pub layer OpenRouterIo.Fault(scenario: OpenRouterScenario): OpenRouterIo {
+    fn test_connection(cfg: OpenRouterConfig) -> OpenRouterAnswer {
+        preview_test_connection(scenario, cfg)
+    }
+    fn send_prompt(cfg: OpenRouterConfig, prompt: str) -> OpenRouterAnswer {
+        preview_send_prompt(scenario, cfg, prompt)
+    }
+}
+
+pub fn dispatch_openrouter_ask(move ask: OpenRouterAsk) -> OpenRouterAnswer needs { OpenRouterIo } {
+    match move ask {
+        .TestConnection { base_url, api_key } => OpenRouterIo.test_connection(OpenRouterConfig {
+            api_key: api_key
+            base_url: base_url
+            model: DEFAULT_OPENROUTER_MODEL.clone()
+        })
+        .SendPrompt { base_url, api_key, model, prompt } => OpenRouterIo.send_prompt(
+            OpenRouterConfig {
+                api_key: api_key
+                base_url: base_url
+                model: model
+            },
+            prompt,
+        )
+    }
+}
+
+pub fn apply_openrouter_answer(mut s: Model, move ans: OpenRouterAnswer) {
+    match move ans {
+        .TestResult { ok, message } => {
+            s.openrouter_testing = false
+            s.openrouter_test_ok = .Some(ok)
+            s.openrouter_note = message
+        }
+        .ChatResult { ok, model, reply, error } => {
+            s.openrouter_chat_busy = false
+            if ok {
+                s.openrouter_chat_used_model = model
+                s.openrouter_chat_reply = reply
+                s.openrouter_chat_error = ""
+            } else {
+                s.openrouter_chat_error = error
+            }
+        }
+    }
+}
+
+pub fn step_openrouter_with_effect(mut s: Model, cfg: OpenRouterConfig) -> bool needs { OpenRouterIo } {
+    let handled = false
+    if std.mem.replace(mut s.openrouter_test_pending, false) {
+        let ans = OpenRouterIo.test_connection(cfg)
+        apply_openrouter_answer(mut s, move ans)
+        handled = true
+    }
+    if std.mem.replace(mut s.openrouter_chat_pending, false) {
+        let prompt = std.text.trim(s.openrouter_prompt)
+        let ans = OpenRouterIo.send_prompt(cfg, prompt)
+        apply_openrouter_answer(mut s, move ans)
+        handled = true
+    }
+    handled
+}
+
+pub fn serve_openrouter(asks: std.sync.Channel<OpenRouterAsk>, answers: std.sync.Channel<OpenRouterAnswer>) needs { OpenRouterIo } {
+    while (try asks.recv()) is .Ok(ask) {
+        let answer = dispatch_openrouter_ask(move ask)
         let _ = answers.send(move answer)
     }
 }

@@ -524,8 +524,18 @@ test "write_private_env_file fails closed on missing stat or non-0600 mode" {
     assert verify_private_stat(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 388u16 }), "/p") is .Err(_)
     assert verify_private_stat(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 448u16 }), "/p") is .Err(_)
     assert verify_private_stat(.Ok(std.sys.Stat { kind: .Symlink, len: 1u64, modified: ts, inode: 1u64, mode: 384u16 }), "/p") is .Err(_)
+    assert verify_private_stat(.Ok(std.sys.Stat { kind: .Dir, len: 1u64, modified: ts, inode: 1u64, mode: 384u16 }), "/p") is .Err(_)
     assert verify_private_stat(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 384u16 }), "/p") is .Ok(())
     assert verify_private_stat(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 33152u16 }), "/p") is .Ok(())
+
+    // Only retry path-based chmod for a confirmed regular file with non-zero wrong permission bits
+    assert !should_retry_private_chmod(.Err(std.sys.io(.NotFound, "/missing")))
+    assert !should_retry_private_chmod(.Ok(std.sys.Stat { kind: .Symlink, len: 1u64, modified: ts, inode: 1u64, mode: 420u16 }))
+    assert !should_retry_private_chmod(.Ok(std.sys.Stat { kind: .Dir, len: 1u64, modified: ts, inode: 1u64, mode: 493u16 }))
+    assert !should_retry_private_chmod(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 0u16 }))
+    assert !should_retry_private_chmod(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 33152u16 }))
+    assert should_retry_private_chmod(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 33188u16 }))
+    assert should_retry_private_chmod(.Ok(std.sys.Stat { kind: .File, len: 1u64, modified: ts, inode: 1u64, mode: 32768u16 }))
 
     provide { std.sys.MemFs, std.sys.Process.Test } {
         std.sys.Fs.make_dir_all("/home/test/.config/hero-blood")?
@@ -544,6 +554,8 @@ test "launcher scrubs OpenRouter env vars from child env" {
         ("OPENROUTER_API_KEY", "sk-or-v1-secret-should-not-leak"),
         ("OPENROUTER_MODEL", "openai/gpt-4o-mini"),
         ("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1"),
+        ("OPENROUTER_SITE_URL", "https://example.invalid"),
+        ("OPENROUTER_CUSTOM_TOKEN", "custom-secret"),
         ("KEEP_ME", "yes"),
     ])
     assert pairs.contains("HOME=/home/tester")
@@ -552,6 +564,8 @@ test "launcher scrubs OpenRouter env vars from child env" {
     assert !pairs.contains("OPENROUTER_API_KEY=sk-or-v1-secret-should-not-leak")
     assert !pairs.contains("OPENROUTER_MODEL=openai/gpt-4o-mini")
     assert !pairs.contains("OPENROUTER_BASE_URL=https://openrouter.ai/api/v1")
+    assert !pairs.contains("OPENROUTER_SITE_URL=https://example.invalid")
+    assert !pairs.contains("OPENROUTER_CUSTOM_TOKEN=custom-secret")
 
     provide { std.sys.Host } {
         let cmd = std.sys.Command {
@@ -565,6 +579,8 @@ test "launcher scrubs OpenRouter env vars from child env" {
         assert !out.stdout.contains("sk-or-v1-secret-should-not-leak")
         assert !out.stdout.contains("OPENROUTER_MODEL")
         assert !out.stdout.contains("OPENROUTER_BASE_URL")
+        assert !out.stdout.contains("OPENROUTER_SITE_URL")
+        assert !out.stdout.contains("OPENROUTER_CUSTOM_TOKEN")
     }
 }
 
@@ -611,4 +627,194 @@ test "settings masks api key input with bullets while unmasking on edit" {
     let spoken2 = h.speak("root/shell/workspace/stage_scroll/settings_root/settings_openrouter/or_key_in/edit")
     assert !spoken2.contains("sk-or-abcd")
     assert spoken2.len() > spoken.len()
+}
+
+test "openrouter typed effect preview and fault layers run deterministically with zero io" {
+    let cfg = OpenRouterConfig {
+        api_key: "sk-or-v1-preview-secret-9999"
+        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
+        model: "anthropic/claude-sonnet-4"
+    }
+
+    provide { OpenRouterIo.Preview(.Connected) } {
+        let ans = OpenRouterIo.test_connection(cfg)
+        assert ans is .TestResult { ok: true, message } && message.contains("HTTP 200") && message.contains("2 models")
+        let chat = OpenRouterIo.send_prompt(cfg, "Ping")
+        assert chat is .ChatResult { ok: true, model, reply, error } && model == "anthropic/claude-sonnet-4" && reply.contains("Preview reply") && error.is_empty()
+    }
+
+    provide { OpenRouterIo.Fault(.Auth401) } {
+        let ans = OpenRouterIo.test_connection(cfg)
+        assert ans is .TestResult { ok: false, message } && message.contains("401") && !message.contains("sk-or-v1")
+        let chat = OpenRouterIo.send_prompt(cfg, "Ping")
+        assert chat is .ChatResult { ok: false, model: _, reply: _, error } && error.contains("401") && !error.contains("sk-or-v1")
+    }
+
+    provide { OpenRouterIo.Fault(.Timeout30s) } {
+        let ans = OpenRouterIo.test_connection(cfg)
+        assert ans is .TestResult { ok: false, message } && message.contains("10s")
+        let chat = OpenRouterIo.send_prompt(cfg, "Ping")
+        assert chat is .ChatResult { ok: false, model: _, reply: _, error } && error.contains("30s")
+    }
+
+    provide { OpenRouterIo.Preview(.LongReply) } {
+        let chat = OpenRouterIo.send_prompt(cfg, "Explain the 4 stages")
+        assert chat is .ChatResult { ok: true, model, reply, error } && model == "anthropic/claude-sonnet-4" && reply.contains("Typed Effect Boundary") && reply.contains("Harness Matrix") && error.is_empty()
+    }
+
+    // Also verify channel-based serve_openrouter worker loop runs identically under Preview
+    let asks = std.sync.Channel.unbounded<OpenRouterAsk>()
+    let answers = std.sync.Channel.unbounded<OpenRouterAnswer>()
+    let _ = asks.send(.TestConnection { base_url: cfg.base_url.clone(), api_key: cfg.api_key.clone() })
+    let _ = asks.send(.SendPrompt { base_url: cfg.base_url.clone(), api_key: cfg.api_key.clone(), model: cfg.model.clone(), prompt: "Channel ping" })
+    asks.close()
+    provide { OpenRouterIo.Preview(.ReplyOk) } {
+        serve_openrouter(asks, answers)
+    }
+    let a1 = answers.try_recv()
+    let a2 = answers.try_recv()
+    assert a1 is .Ok(.TestResult { ok: true, message: _ })
+    assert a2 is .Ok(.ChatResult { ok: true, model: _, reply, error: _ }) && reply.contains("Channel ping")
+    std.sync.Channel.release(move asks)
+    std.sync.Channel.release(move answers)
+}
+
+priv fn click_scrolled(mut h: hero.scene.Harness<Model, Msg>, path: str, vp_w: f32, vp_h: f32) -> bool {
+    for _ in 0..10 {
+        let .Some(box) = h.find(path) else { return false }
+        let cy = box.y + box.h * 0.5
+        if cy >= 60.0 && cy <= vp_h - 10.0 {
+            return h.click(path)
+        }
+        let step_y: f32 = if cy > vp_h - 10.0 { 200.0 } else { -200.0 }
+        h.input(.Wheel { x: vp_w * 0.6, y: vp_h * 0.5, dy: step_y })
+        h.redraw()
+    }
+    false
+}
+
+test "settings openrouter 4-state x theme x size matrix with preview and fault effects" {
+    let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
+    let cfg = OpenRouterConfig {
+        api_key: "sk-or-v1-matrix-secret-5678"
+        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
+        model: "anthropic/claude-sonnet-4"
+    }
+    let themes = [false, true]
+    let sizes: Vec<(f32, f32)> = [(900.0, 700.0), (1280.0, 820.0)]
+
+    for dark in themes {
+        for (w, hh) in sizes {
+            let model = Model.new(dark, true, router)
+            let h = hero.scene.Harness.open<Model, Msg>(move model, w, hh, dark)
+            h.redraw()
+            assert h.model.theme.is_dark() == dark
+            assert h.settle(480)
+
+            // Navigate to Settings
+            assert h.click("root/shell/nav_rail/nav_settings")
+            h.redraw()
+            assert h.model.screen == .Settings
+            assert h.settle(480)
+
+            let s_root = "root/shell/workspace/stage_scroll/settings_root"
+            let or_card = "$s_root/settings_openrouter"
+            let chat_card = "$s_root/settings_openrouter_chat"
+
+            // State 1: Empty / unconfigured
+            assert !h.model.openrouter_configured
+            assert h.speak("$or_card/or_hdr/or_status").contains("Not configured")
+            assert h.find("$or_card/or_actions/or_test").is_none()
+            assert h.find(chat_card).is_none()
+            let card_box = h.find(or_card)
+            assert card_box is .Some(r) && r.w > 0.0 && r.h > 0.0 && r.x + r.w <= w + 1.0
+
+            // Keyboard navigation + settle check (Ctrl+K opens palette, Escape closes, Tab moves focus)
+            h.input(.Key { key: .Char(107), mods: ui.Mods { ctrl: true } })
+            assert h.settle(480)
+            assert h.model.overlay == .CommandPalette
+            h.key(.Escape)
+            assert h.settle(480)
+            assert h.model.overlay == .None
+            h.key(.Tab)
+            let _ = h.frame(16_666_667)
+
+            // Configure provider in memory (zero disk writes)
+            h.model.openrouter_configured = true
+            h.model.openrouter_mask = "sk-or-...5678"
+            h.redraw()
+            assert h.settle(480)
+            assert h.speak("$or_card/or_hdr/or_status").contains("Configured")
+            assert h.find("$or_card/or_actions/or_test").is_some()
+            assert h.find(chat_card).is_some()
+
+            // State 2: Loading / busy (indeterminate spinner runs on frame ticks)
+            assert click_scrolled(mut h, "$or_card/or_actions/or_test", w, hh)
+            h.redraw()
+            let _ = h.frame(16_666_667)
+            assert h.model.openrouter_testing
+            assert h.model.openrouter_test_pending
+            assert h.speak("$or_card/or_actions/or_test/action").contains("Testing...")
+            assert h.speak("$or_card/or_test_busy/or_test_wait").contains("Testing connection to OpenRouter...")
+
+            // State 3: Connected + LongReply via Preview effect
+            provide { OpenRouterIo.Preview(.Connected) } {
+                assert step_openrouter_with_effect(mut h.model, cfg)
+            }
+            h.redraw()
+            assert h.settle(480)
+            assert !h.model.openrouter_testing
+            assert h.model.openrouter_test_ok == .Some(true)
+            assert h.speak("$or_card/or_test_result/or_test_chip").contains("Connected")
+            assert h.speak("$or_card/or_test_result/or_note").contains("HTTP 200")
+
+            // Enter prompt, trigger busy, then resolve via Preview(.LongReply)
+            assert click_scrolled(mut h, "$chat_card/or_prompt_in/edit", w, hh)
+            h.redraw()
+            h.input(.Commit { text: "Summarize 4-stage QA" })
+            h.redraw()
+            assert h.model.openrouter_prompt == "Summarize 4-stage QA"
+            assert click_scrolled(mut h, "$chat_card/or_chat_actions/or_send_btn", w, hh)
+            h.redraw()
+            let _ = h.frame(16_666_667)
+            assert h.model.openrouter_chat_busy
+            assert h.speak("$chat_card/or_chat_actions/or_send_btn/action").contains("Sending...")
+            assert h.speak("$chat_card/or_chat_busy_row/or_chat_wait").contains("Waiting for reply")
+
+            provide { OpenRouterIo.Preview(.LongReply) } {
+                assert step_openrouter_with_effect(mut h.model, cfg)
+            }
+            h.redraw()
+            assert h.settle(480)
+            assert !h.model.openrouter_chat_busy
+            assert h.model.openrouter_chat_error.is_empty()
+            assert h.model.openrouter_chat_reply.contains("Typed Effect Boundary")
+            assert h.speak("$chat_card/or_chat_reply_box/or_chat_reply_txt").contains("Typed Effect Boundary")
+            assert h.speak("$chat_card/or_chat_reply_box/or_chat_reply_hdr/or_chat_reply_model").contains("anthropic/claude-sonnet-4")
+
+            // State 4a: Error 401 via Fault(.Auth401)
+            assert click_scrolled(mut h, "$or_card/or_actions/or_test", w, hh)
+            h.redraw()
+            provide { OpenRouterIo.Fault(.Auth401) } {
+                assert step_openrouter_with_effect(mut h.model, cfg)
+            }
+            h.redraw()
+            assert h.settle(480)
+            assert h.model.openrouter_test_ok == .Some(false)
+            assert h.speak("$or_card/or_test_result/or_test_chip").contains("Connection error")
+            assert h.speak("$or_card/or_test_result/or_note").contains("401")
+
+            // State 4b: Error Timeout30s via Fault(.Timeout30s)
+            assert click_scrolled(mut h, "$chat_card/or_chat_actions/or_send_btn", w, hh)
+            h.redraw()
+            provide { OpenRouterIo.Fault(.Timeout30s) } {
+                assert step_openrouter_with_effect(mut h.model, cfg)
+            }
+            h.redraw()
+            assert h.settle(480)
+            assert h.model.openrouter_chat_error.contains("30s")
+            assert h.speak("$chat_card/or_chat_err_box/or_chat_err_txt").contains("timed out after 30s")
+            assert !h.speak("$chat_card/or_chat_err_box/or_chat_err_txt").contains("sk-or-v1")
+        }
+    }
 }

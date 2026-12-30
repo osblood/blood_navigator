@@ -18,7 +18,7 @@ M        ?=
 # What is written here: the app, and the libraries that lib.own names
 OWN      := app $(addprefix lib/,$(shell cat lib.own))
 
-.PHONY: help build install check lint test test-hflow test-happ test-live test-browser test-router test-app snap run run-fg docs-check push
+.PHONY: help build install check lint test test-hflow test-happ test-live test-browser test-router test-app snap ui-qa run run-fg docs-check push
 
 help: ## Show available targets
 	@echo "$(NAME): $$(sed -n 's/^description *= *"\(.*\)"/\1/p' hero_repo.toml | head -1)"
@@ -79,6 +79,21 @@ snap: build ## Capture headless PNG screenshots of key workflows
 	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene studio --theme light --snap target/snaps/studio_light.png
 	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene books --theme dark --snap target/snaps/books_dark.png
 	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene browser --theme light --snap target/snaps/browser_light.png
+
+ui-qa: build ## Capture light and dark Settings OpenRouter QA PNGs and strips and validate each PNG
+	@mkdir -p target/snaps
+	@scenes="$$($(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --list-scenes)"; \
+	for s in settings_empty settings_loading settings_connected settings_error settings_reply; do \
+	  echo "$$scenes" | grep -qx "$$s" || { echo "Missing scene: $$s" >&2; exit 1; }; \
+	done
+	@for s in settings_empty settings_loading settings_connected settings_error settings_reply; do \
+	  for th in light dark; do \
+	    $(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene $$s --theme $$th --size 1280x1040 --snap target/snaps/$${s}_$${th}.png || exit 1; \
+	  done; \
+	done
+	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene settings_loading --theme light --size 1280x820 --frames 24 --strip target/snaps/settings_loading_light_strip.png
+	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene settings_loading --theme dark --size 1280x820 --frames 24 --strip target/snaps/settings_loading_dark_strip.png
+	@python3 -c 'import pathlib, struct; files = [f"target/snaps/{s}_{t}.png" for s in ("settings_empty","settings_loading","settings_connected","settings_error","settings_reply") for t in ("light","dark")] + ["target/snaps/settings_loading_light_strip.png", "target/snaps/settings_loading_dark_strip.png"]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} PNG captures in target/snaps/")'
 
 docs-check: ## Validate ebook specifications with hdocs
 	@hdocs check docs/blood_navigator_specs

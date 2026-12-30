@@ -675,7 +675,7 @@ priv fn maybe_handle_external_launch_cli(args: [str]) -> Option<u8> needs { std.
 }
 
 priv fn wants_capture(args: [str]) -> bool {
-    for a in args { for w in ["--scene", "--snap", "--script", "--out", "--strip", "--video", "--trace", "--frames", "--theme", "--accent", "--size", "--scale", "--help"] { if a == w { return true } } }
+    for a in args { for w in ["--list-scenes", "--scene", "--snap", "--script", "--out", "--strip", "--video", "--trace", "--frames", "--theme", "--accent", "--size", "--scale", "--help"] { if a == w { return true } } }
     false
 }
 
@@ -706,8 +706,8 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         let reader = fork { provide { std.sys.Env.Fixed(env.clone()) } { provide { docgen_live.Services("hnav") } { docs_view.serve(doc_asks, doc_answers, reading) } } }
         // The router is asked beside the window, which goes on meanwhile.
         let task = fork { while (try asks.recv()) is .Ok(_) { let _ = lists.send(ask_offers(socket)) } }
-        // OpenRouter network requests run in a dedicated background task.
-        let or_task = fork { serve_openrouter(or_asks, or_answers, allow_test_http) }
+        // OpenRouter network requests run in a dedicated background task via typed effect layer.
+        let or_task = fork { provide { OpenRouterIo.Live(allow_test_http) } { serve_openrouter(or_asks, or_answers) } }
         let last: i64 = 0
         code = ui_debug.run_with_window(
             "Blood Navigator", 1280.0, 820.0, theme, watch, mut m, { s, mut v => ui.App.draw(s, mut v) },
@@ -736,23 +736,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                     changed = true
                 }
                 while or_answers.try_recv() is .Ok(ans) {
-                    match ans {
-                        .TestResult { ok, message } => {
-                            s.openrouter_testing = false
-                            s.openrouter_test_ok = .Some(ok)
-                            s.openrouter_note = message
-                        }
-                        .ChatResult { ok, model, reply, error } => {
-                            s.openrouter_chat_busy = false
-                            if ok {
-                                s.openrouter_chat_used_model = model
-                                s.openrouter_chat_reply = reply
-                                s.openrouter_chat_error = ""
-                            } else {
-                                s.openrouter_chat_error = error
-                            }
-                        }
-                    }
+                    apply_openrouter_answer(mut s, move ans)
                     changed = true
                 }
                 while lists.try_recv() is .Ok(got) { s.market.heard(got); changed = true }
@@ -854,6 +838,11 @@ pub fn main() -> u8 {
             "browser",
             "system",
             "settings",
+            "settings_empty",
+            "settings_loading",
+            "settings_connected",
+            "settings_error",
+            "settings_reply",
             "palette",
             "notifications",
         ]
