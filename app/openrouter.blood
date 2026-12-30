@@ -2,7 +2,60 @@
 namespace navigator
 
 pub const DEFAULT_OPENROUTER_BASE_URL: str = "https://openrouter.ai/api/v1"
-pub const DEFAULT_OPENROUTER_MODEL: str = "deepseek/deepseek-v4.1-flash"
+pub const DEFAULT_OPENROUTER_MODEL: str = "qwen/qwen4-35b-a3b"
+pub const CUSTOM_MODEL_KEY: str = "__custom__"
+
+pub struct ModelPreset {
+    pub key: str
+    pub label: str
+    pub detail: str
+}
+
+pub fn openrouter_model_presets() -> Vec<ModelPreset> {
+    [
+        ModelPreset { key: "qwen/qwen4-35b-a3b", label: "Qwen 4 (Default)", detail: "qwen/qwen4-35b-a3b · Qwen4 35B A3B (tool calling)" }
+        ModelPreset { key: "deepseek/deepseek-v4.1-flash", label: "DeepSeek V4.1 Flash", detail: "deepseek/deepseek-v4.1-flash · Fast tool calling" }
+        ModelPreset { key: "qwen/qwen4-max", label: "Qwen 4 Max", detail: "qwen/qwen4-max · Frontier Qwen 4" }
+        ModelPreset { key: "anthropic/claude-sonnet-5.6", label: "Claude Sonnet 5.6", detail: "anthropic/claude-sonnet-5.6 · Anthropic" }
+        ModelPreset { key: "google/gemini-3.8-flash", label: "Gemini 3.8 Flash", detail: "google/gemini-3.8-flash · Google" }
+        ModelPreset { key: CUSTOM_MODEL_KEY, label: "Custom model...", detail: "Enter any OpenRouter model ID" }
+    ]
+}
+
+pub fn is_preset_model(model: str) -> bool {
+    let clean = std.text.trim(model)
+    if clean.is_empty() || clean == CUSTOM_MODEL_KEY {
+        return false
+    }
+    for p in openrouter_model_presets() {
+        if p.key != CUSTOM_MODEL_KEY && p.key == clean {
+            return true
+        }
+    }
+    false
+}
+
+pub fn sync_openrouter_model_picker(mut picker: hero.PickerState, current_model: str) {
+    let clean = std.text.trim(current_model)
+    let target_key = if clean.is_empty() {
+        DEFAULT_OPENROUTER_MODEL.clone()
+    } else if is_preset_model(clean) {
+        clean
+    } else {
+        CUSTOM_MODEL_KEY.clone()
+    }
+    picker.data.selected = hero.core.SelectedKeys.from_keys([target_key], .Single)
+}
+
+pub fn build_openrouter_model_picker(current_model: str) -> hero.PickerState {
+    let items: Vec<hero.Item> = []
+    for p in openrouter_model_presets() {
+        items.push(hero.Item { key: p.key.clone(), label: p.label.clone(), detail: p.detail.clone() })
+    }
+    let st = hero.PickerState.new(move items)
+    sync_openrouter_model_picker(mut st, current_model)
+    move st
+}
 
 pub struct OpenRouterConfig {
     pub api_key: str
@@ -509,6 +562,8 @@ pub fn load_openrouter_settings(mut m: Model) needs { std.sys.Env, std.sys.Fs } 
         }
     }
     m.openrouter_model = cfg.model
+    m.openrouter_custom_model = !is_preset_model(m.openrouter_model)
+    sync_openrouter_model_picker(mut m.openrouter_model_picker, m.openrouter_model)
     if cfg.api_key.len() > 0 {
         m.openrouter_configured = true
         m.openrouter_mask = mask_openrouter_key(cfg.api_key)
@@ -663,6 +718,8 @@ priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_te
     s.openrouter_key = ""
     s.openrouter_base_url = base_url
     s.openrouter_model = model.clone()
+    s.openrouter_custom_model = !is_preset_model(model)
+    sync_openrouter_model_picker(mut s.openrouter_model_picker, model)
     s.openrouter_test_ok = .None
     s.openrouter_note = "Saved locally (chmod 600)."
 }
@@ -820,7 +877,7 @@ priv fn preview_test_connection(scenario: OpenRouterScenario, cfg: OpenRouterCon
         .Connected | .ReplyOk | .LongReply => {
             format_test_response(
                 200,
-                "{\"data\":[{\"id\":\"deepseek/deepseek-v4.1-flash\"},{\"id\":\"openai/gpt-4o-mini\"}]}",
+                "{\"data\":[{\"id\":\"qwen/qwen4-35b-a3b\"},{\"id\":\"deepseek/deepseek-v4.1-flash\"}]}",
                 "",
                 false,
                 key,

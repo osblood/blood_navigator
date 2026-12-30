@@ -99,7 +99,7 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     hero.description(
                         mut v,
                         "welcome_desc",
-                        "Pure Blood desktop workspace on BloodHeroUI — node '${s.router.node_name}' · ${s.router.services.len()} services · ${docs_count(s)} books.",
+                        "Pure Blood desktop workspace on BloodHeroUI - node '${s.router.node_name}' · ${s.router.services.len()} services · ${docs_count(s)} books.",
                         t,
                     )
                 }
@@ -111,7 +111,7 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
         }
 
         // KPI Stat Cards with Sparklines
-        hero.columns(mut v, "kpi_grid", hero.Columns { min_width: 240.0, gap: 14.0, most: 3 }) { mut v =>
+        hero.columns(mut v, "kpi_grid", hero.Columns { min_width: 240.0, gap: 14.0, most: if s.ai_drawer_open { 2 } else { 3 } }) { mut v =>
             draw_kpi_card(
                 mut v,
                 KpiSpec {
@@ -202,10 +202,10 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
         v.col("apps_section", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
             v.col("apps_hdr", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
                 hero.heading(mut v, "apps_title", "Pinned h-Apps & Workspaces", t, .H3)
-                hero.description(mut v, "apps_sub", "Click any h-app to run its declarative .hflow view in UI Studio.", t)
+                hero.description(mut v, "apps_sub", "Click any h-app to open its declarative .hflow view full-screen.", t)
             }
 
-            hero.columns(mut v, "apps_grid", hero.Columns { min_width: 260.0, gap: 14.0, most: 3 }) { mut v =>
+            hero.columns(mut v, "apps_grid", hero.Columns { min_width: 260.0, gap: 14.0, most: if s.ai_drawer_open { 2 } else { 3 } }) { mut v =>
                 draw_app_tile(
                     mut v,
                     TileSpec {

@@ -92,6 +92,12 @@ pub fn scrubbed_child_env_pairs(vars: Vec<(str, str)>) -> Vec<str> {
     out
 }
 
+/// Launch a standalone native Blood desktop binary (`hoffice`, `hbiz_ui`, `hplanner_ui`,
+/// `hfoundry_ui`, `hchat`, `hmail`, `hcal`, `hcontacts`, `hlab_ui`).
+/// Standalone binaries open in their built-in desktop window geometry (`hoffice` 1240x860 with
+/// F11 fullscreen, `hbiz_ui` 1320x860, `hplanner_ui` 1240x820, `hfoundry_ui` 1320x880, `hchat`
+/// 1160x820) and reject unrecognized CLI flags such as `--fullscreen`; `hnav --app` happ windows
+/// open full screen via `happ_launch_args`.
 pub fn launch_external(
     app_name: str,
     file_arg: Option<str>,
@@ -146,7 +152,7 @@ pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
 }
 
 pub fn happ_launch_args(from: str, dark: bool, page: str, accent_hex: str, hidden: str) -> Vec<str> {
-    let args: Vec<str> = ["--app", from.clone()]
+    let args: Vec<str> = ["--app", from.clone(), "--fullscreen"]
     if page != "" { args.push("--page"); args.push(page.clone()) }
     if !dark { args.push("--light") }
     if parse_accent_color(accent_hex) is .Some(c) {
@@ -162,8 +168,8 @@ pub fn happ_launch_args(from: str, dark: bool, page: str, accent_hex: str, hidde
     args
 }
 
-pub fn navigator_ai_launch_args(dark: bool, accent_hex: str, hidden: str) -> Vec<str> {
-    let args: Vec<str> = ["--page", "ai"]
+pub fn navigator_page_launch_args(page: str, dark: bool, accent_hex: str, hidden: str, debug_suffix: str) -> Vec<str> {
+    let args: Vec<str> = ["--page", page.clone()]
     if !dark { args.push("--light") }
     if parse_accent_color(accent_hex) is .Some(c) {
         args.push("--accent")
@@ -171,9 +177,13 @@ pub fn navigator_ai_launch_args(dark: bool, accent_hex: str, hidden: str) -> Vec
     }
     if hidden != "" {
         args.push("--debug")
-        args.push("${hidden}_openrouter")
+        args.push("${hidden}_$debug_suffix")
     }
     args
+}
+
+pub fn navigator_ai_launch_args(dark: bool, accent_hex: str, hidden: str) -> Vec<str> {
+    navigator_page_launch_args("ai", dark, accent_hex, hidden, "openrouter")
 }
 
 /// Open Navigator's built-in Ask AI view as a standalone fallback when `hero.hero` is absent.
@@ -188,6 +198,15 @@ pub fn launch_navigator_ai(at: Places, dark: bool, accent_hex: str) -> str needs
     } else {
         res
     }
+}
+
+/// Open Navigator Settings so the user can configure OpenRouter credentials.
+pub fn launch_navigator_settings(at: Places, dark: bool, accent_hex: str) -> str needs { std.sys.Process } {
+    let cmd = std.sys.command(at.own)
+    for a in navigator_page_launch_args("settings", dark, accent_hex, at.hidden, "settings") {
+        cmd.args.push(a.clone())
+    }
+    spawn_window("Settings", mut cmd, at.child_env)
 }
 
 /// A happ gets a window of its own, from this same program. `from`: the service that carries it, and its name.
@@ -210,6 +229,7 @@ pub fn launch_path(root: str, path: str, at: Places, dark: bool) -> str needs { 
     let cmd = std.sys.command(at.own)
     cmd.args.push("--app")
     cmd.args.push(full)
+    cmd.args.push("--fullscreen")
     if !dark { cmd.args.push("--light") }
     if at.hero != "local" { cmd.args.push("--hero"); cmd.args.push(at.hero.clone()) }
     if at.hidden != "" { cmd.args.push("--debug"); cmd.args.push("${at.hidden}_${name.replace(".hflow", "")}") }

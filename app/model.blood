@@ -35,6 +35,7 @@ pub enum StudioTab {
 @derive(Copy, Eq)
 pub enum OverlayKind {
     None
+    Welcome
     CommandPalette
     Notifications
     ConfirmClear
@@ -59,6 +60,8 @@ pub enum Msg {
 
     // Desktop & hflow_ui
     LaunchHflowApp { name: str, source: str }
+    ExitHappFullscreen
+    ToggleOsFullscreen
     HflowEditorChange { change: ui.FieldChange }
     ApplyHflowSource
     HflowEvent { event: hflow_ui.Event }
@@ -105,6 +108,7 @@ pub enum Msg {
     SettingsAccentEvent { event: hero.ColorEvent }
     OpenRouterKeyChanged { value: str }
     OpenRouterModelChanged { value: str }
+    OpenRouterModelPickerEvent { event: hero.PickerEvent }
     SaveOpenRouter
     ClearOpenRouter
     TestOpenRouter
@@ -113,7 +117,18 @@ pub enum Msg {
     ClearOpenRouterChat
     BreadcrumbClicked { index: u64 }
 
-    // Ask AI conversational assistant & Voice (STT/TTS/Talk Mode)
+    // Welcome startup popup
+    ToggleShowWelcomeOnStartup
+    OpenWelcome
+    DismissWelcome
+    WelcomeSaveKey
+    WelcomeSaveAndStart
+
+    // Ask AI conversational assistant, right-side drawer, & Voice (STT/TTS/Talk Mode)
+    ToggleAskDrawer
+    OpenAskDrawer
+    CloseAskDrawer
+    AiDrawer { msg: AiMsg }
     AiPromptChanged { value: str }
     AiSendPrompt
     AiUsePromptChip { prompt: str }
@@ -175,6 +190,9 @@ pub struct Model {
     pub hflow_error: str
     pub hflow_rt: hflow_ui.Runtime
     pub active_app_name: str
+    pub happ_return_screen: Screen = .Desktop
+    pub os_fullscreen: bool = false
+    pub ai_drawer_open: bool = false
 
     pub docs: docs_view.Reader
     pub browser: browser.BrowserState
@@ -264,6 +282,8 @@ pub struct Model {
     pub openrouter_key: str
     pub openrouter_base_url: str
     pub openrouter_model: str
+    pub openrouter_model_picker: hero.PickerState
+    pub openrouter_custom_model: bool = false
     pub openrouter_configured: bool
     pub openrouter_mask: str
     pub openrouter_note: str
@@ -277,6 +297,10 @@ pub struct Model {
     pub openrouter_chat_reply: str
     pub openrouter_chat_error: str
     pub openrouter_chat_used_model: str
+
+    // Welcome startup popup preference (~/.config/hero-blood/welcome.env)
+    pub show_welcome_on_startup: bool = true
+    pub welcome_save_pending: bool = false
 
     // Ask AI multi-turn conversation, tool calling, and OpenRouter Voice state
     pub ai_turns: Vec<AiTurn>
@@ -294,6 +318,7 @@ pub struct Model {
     pub ai_tts_pending: Option<str>
     pub ai_stt_duration_secs: u64
     pub ai_last_spoken: str
+    pub ai_scroll_to_bottom: bool = false
 }
 
 pub fn screen_title(screen: Screen) -> str {
@@ -719,6 +744,8 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         openrouter_key: ""
         openrouter_base_url: "https://openrouter.ai/api/v1"
         openrouter_model: DEFAULT_OPENROUTER_MODEL.clone()
+        openrouter_model_picker: build_openrouter_model_picker(DEFAULT_OPENROUTER_MODEL)
+        openrouter_custom_model: false
         openrouter_configured: false
         openrouter_mask: ""
         openrouter_note: ""
@@ -933,6 +960,77 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
                 }
             }
         }
+        "ask_ai_markdown" => {
+            m.screen = .AskAi
+            m.openrouter_configured = true
+            m.openrouter_mask = "sk-or-...demo"
+            m.ai_turns.push(AiTurn {
+                user_text: "Summarize the release status and list the open deals for Acme Corp with a CLI snippet."
+                tools: [ToolCallInfo {
+                    id: "call_demo_1"
+                    name: "business_deal_list"
+                    args_compact: "{\"company\":\"Acme Corp\",\"include_archived\":false,\"stage\":\"proposal\"}"
+                    ok: true
+                    status: "done"
+                    summary: "Found 2 deals for Acme Corp"
+                    result_json: "{\"count\":2}"
+                }]
+                assistant_text: "## Summary\n\n- **Acme Corp** enterprise deal is in `proposal` stage (`$48,000`).\n- **Q1 Launch** campaign is active with zero blockers across desktop and Linux packaging.\n\n```bash\nhbiz list --company \"Acme Corp\" --stage proposal\n```"
+                model: DEFAULT_OPENROUTER_MODEL.clone()
+                error: ""
+            })
+        }
+        "happ_business" => {
+            m.active_app_name = "Blood Business"
+            m.hflow_source = sample_business_hflow()
+            m.hflow_rt = initial_hflow_runtime(m.hflow_source)
+            m.happ_return_screen = .Desktop
+            m.screen = .Happ
+        }
+        "desktop_drawer" => {
+            m.screen = .Desktop
+            m.ai_drawer_open = true
+            m.openrouter_configured = true
+            m.openrouter_mask = "sk-or-...demo"
+            m.ai_turns.push(AiTurn {
+                user_text: "List Business deals for Acme Corp"
+                tools: [ToolCallInfo {
+                    id: "call_drawer_1"
+                    name: "business_deal_list"
+                    args_compact: "{\"company\":\"Acme Corp\",\"stage\":\"proposal\"}"
+                    ok: true
+                    status: "done"
+                    summary: "Found 2 deals for Acme Corp"
+                    result_json: "{\"count\":2}"
+                }]
+                assistant_text: "## Acme Corp\n\n- **Enterprise License** (`$48,000`) in `proposal`\n- Run `hbiz list --company Acme` for details."
+                model: DEFAULT_OPENROUTER_MODEL.clone()
+                error: ""
+            })
+        }
+        "happ_drawer" => {
+            m.active_app_name = "Blood Business"
+            m.hflow_source = sample_business_hflow()
+            m.hflow_rt = initial_hflow_runtime(m.hflow_source)
+            m.happ_return_screen = .Desktop
+            m.screen = .Happ
+            m.ai_drawer_open = true
+            m.openrouter_configured = true
+            m.openrouter_mask = "sk-or-...demo"
+            m.ai_turns.push(AiTurn {
+                user_text: "Summarize Acme Q1 campaign"
+                tools: []
+                assistant_text: "## Summary\n\n- **Acme** Q1 Launch is active.\n\n```\nhbiz campaign list\n```"
+                model: DEFAULT_OPENROUTER_MODEL.clone()
+                error: ""
+            })
+        }
+        "welcome" => {
+            m.screen = .Desktop
+            m.show_welcome_on_startup = true
+            m.overlay = .Welcome
+            m.layer.open = true
+        }
         "palette" => {
             m.screen = .Desktop
             m.overlay = .CommandPalette
@@ -1000,6 +1098,28 @@ pub fn load_hflow_app(mut s: Model, name: str, source: str) {
     s.studio_tab = .Playground
 }
 
+pub fn open_hflow_fullscreen(mut s: Model, name: str, source: str, mut cmds: ui.Cmds<Msg>) {
+    s.active_app_name = name.clone()
+    s.hflow_source = source.clone()
+    s.hflow_editor = hero.TextAreaState.new(source.clone())
+    match hflow_ui.Runtime.from_source(source) {
+        .Ok(rt) => {
+            s.hflow_rt = move rt
+            s.hflow_error = ""
+        }
+        .Err(err) => {
+            s.hflow_error = err.format()
+            push_toast(mut s, "Parse error in $name", s.hflow_error.clone(), .Danger)
+        }
+    }
+    s.happ_return_screen = if s.screen == .Studio { .Studio } else { .Desktop }
+    s.screen = .Happ
+    if !s.os_fullscreen {
+        s.os_fullscreen = true
+        cmds.fullscreen()
+    }
+}
+
 pub fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui.Cmds<Msg>) {
     let root = ui.key("root")
     s.overlay = kind
@@ -1019,6 +1139,10 @@ pub fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui.
         }
         .StudioModal => {
             let target = root.child("studio_modal").child("place").child("panel").child("title").child("close").child("action")
+            s.layer.show(owner, target, mut cmds)
+        }
+        .Welcome => {
+            let target = root.child("welcome_modal").child("place").child("panel").child("title").child("close").child("action")
             s.layer.show(owner, target, mut cmds)
         }
         .None => {

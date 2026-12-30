@@ -1,0 +1,216 @@
+/// Welcome startup popup and startup preference persistence (~/.config/hero-blood/welcome.env).
+namespace navigator
+
+pub struct WelcomeSettings {
+    pub show_on_startup: bool = true
+}
+
+pub fn welcome_env_path() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("HERO_WELCOME_ENV") is .Some(p) && std.text.trim(p).len() > 0 {
+        return p
+    }
+    let home = std.sys.Env.var("HOME") ?? "."
+    "$home/.config/hero-blood/welcome.env"
+}
+
+priv fn parse_welcome_bool(raw: str) -> Option<bool> {
+    match std.text.trim(raw).lower() {
+        "true" | "1" | "yes" => .Some(true)
+        "false" | "0" | "no" => .Some(false)
+        _ => .None
+    }
+}
+
+pub fn parse_welcome_settings_text(raw: str) -> WelcomeSettings {
+    let out = WelcomeSettings {}
+    for line_raw in raw.split("\n") {
+        let line = std.text.trim(line_raw)
+        if line.is_empty() || line.starts_with("#") {
+            continue
+        }
+        if line.starts_with("SHOW_WELCOME=") {
+            if parse_welcome_bool(line[13..line.len()]) is .Some(b) {
+                out.show_on_startup = b
+            }
+        }
+    }
+    out
+}
+
+pub fn format_welcome_settings_text(show_on_startup: bool) -> str {
+    let val = if show_on_startup { "true" } else { "false" }
+    "# Blood Navigator welcome popup preference.\nSHOW_WELCOME=$val\n"
+}
+
+pub fn load_welcome_settings(path: str) -> WelcomeSettings needs { std.sys.Fs } {
+    let raw_opt: Option<str> = try std.sys.Fs.read_text(path)
+    match raw_opt {
+        .Some(raw) => parse_welcome_settings_text(raw)
+        .None => WelcomeSettings {}
+    }
+}
+
+pub fn save_welcome_settings(path: str, show_on_startup: bool) -> std.Result<(), str> needs { std.sys.Fs } {
+    let slash = path.rfind("/") catch { std.NotFound { .. } => 0u64 }
+    if slash > 0 {
+        std.sys.Fs.make_dir_all(path[0..slash].clone()) catch {
+            e => return .Err("Could not create welcome config directory: ${e.kind}")
+        }
+    }
+    if (try std.sys.Fs.lstat(path)) is .Ok(st) {
+        if st.kind is .Symlink {
+            return .Err("Refusing to write welcome config through symlink $path.")
+        }
+    }
+    let content = format_welcome_settings_text(show_on_startup)
+    std.sys.Fs.write_atomic(path, std.bytes.of_str(content)) catch {
+        e => return .Err("Could not save welcome settings $path: ${e.kind}")
+    }
+    .Ok(())
+}
+
+pub fn apply_startup_welcome(mut m: Model, show_on_startup: bool, suppressed: bool) {
+    m.show_welcome_on_startup = show_on_startup
+    if show_on_startup && !suppressed {
+        m.overlay = .Welcome
+        m.layer.open = true
+    }
+}
+
+priv fn draw_welcome_badge(mut v: ui.View<Msg>, t: hero.theme.Theme) {
+    let badge_bg = hero.core.PickerColor.from_hex("#DC2626") ?? hero.core.PickerColor.hsb(0.0, 0.82, 0.86)
+    let badge_st = v.style(ui.Style {
+        bg: .Some(hero.ink(badge_bg.linear()))
+        radius: t.corner(.Md)
+    })
+    let white = hero.core.RgbaColor { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    let txt_st = v.style(ui.Style {
+        color: .Some(hero.ink(white))
+        font: ui.Font { size_pt: 20.0, face: ui.FACE_BOLD, explicit_face: true }
+        text_trim: .Cap
+    })
+    v.row("welcome_h_badge", ui.Box { w: .Fixed(38.0), h: .Fixed(38.0), align: .Center, justify: .Center, style: badge_st }) { mut v =>
+        v.text("h_mark", "h", txt_st)
+    }
+}
+
+priv fn draw_welcome_highlight(
+    mut v: ui.View<Msg>,
+    key: str,
+    icon: hero.theme.IconName,
+    text: str,
+    t: hero.theme.Theme,
+) {
+    v.row(key, ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+        hero.hero_icon(mut v, "ico", icon, 16.0, t.accent, "")
+        hero.text(mut v, "txt", text, t, hero.Text { size: t.font_sm, width: .Fill })
+    }
+}
+
+pub fn draw_welcome_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let key_nonempty = std.text.trim(s.openrouter_key).len() > 0
+    let masked_key = mask_key_dots(s.openrouter_key)
+
+    hero.modal(
+        mut v,
+        "welcome_modal",
+        "Welcome to Blood OS",
+        t,
+        hero.Panel { width: 560.0, padding: 24.0, gap: 14.0, close_button: true, dismiss_outside: true },
+        .DismissWelcome,
+    ) { mut v =>
+        v.row("welcome_brand_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+            v.row("welcome_brand_left", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                draw_welcome_badge(mut v, t)
+                v.col("welcome_brand_titles", ui.Box { gap: 2.0 }) { mut v =>
+                    hero.card_title(mut v, "Blood Navigator", t)
+                    hero.card_description(mut v, "Local GPU workspace with OpenRouter AI", t)
+                }
+            }
+            hero.chip(mut v, "welcome_default_chip", "Qwen 4 Default", t, hero.Chip { color: .Accent, size: .Sm })
+        }
+
+        hero.text(
+            mut v,
+            "welcome_guidance",
+            "To get going, paste your OpenRouter API key below. The default AI model is Qwen 4, and you can switch to DeepSeek or any tool-calling model anytime in Settings.",
+            t,
+            hero.Text { width: .Fill },
+        )
+
+        hero.surface(mut v, "welcome_or_card", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
+            v.row("welcome_or_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                hero.card_title(mut v, "OpenRouter API Key", t)
+                hero.chip(
+                    mut v,
+                    "welcome_or_status",
+                    if s.openrouter_configured { "API key configured (${s.openrouter_mask})" } else { "Not configured" },
+                    status_pill_theme(t, s.openrouter_configured),
+                    hero.Chip { color: if s.openrouter_configured { .Success } else { .Warning }, size: .Sm },
+                )
+            }
+            v.row("welcome_or_input_row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                v.col("welcome_or_key_wrap", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
+                    hero.input(
+                        mut v,
+                        "welcome_or_key",
+                        "Paste OpenRouter API key (sk-or-...)",
+                        masked_key,
+                        t,
+                        hero.Input { width: .Fill, secondary: false, icon: .Some(.Key) },
+                    ) { move val => .OpenRouterKeyChanged { value: move val } }
+                }
+                hero.button(
+                    mut v,
+                    "welcome_save_key",
+                    "Save Key",
+                    t,
+                    hero.Button { variant: .Secondary, size: .Sm, disabled: !key_nonempty },
+                    .WelcomeSaveKey,
+                )
+            }
+            if s.openrouter_note.len() > 0 {
+                hero.text(mut v, "welcome_or_note", s.openrouter_note.clone(), t, hero.Text { muted: true, size: t.font_xs, width: .Fill })
+            }
+        }
+
+        v.col("welcome_highlights", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            draw_welcome_highlight(mut v, "hl_0", .Bot, "Ask AI & Voice in every app via the bottom-right bubble (Ctrl+/).", t)
+            draw_welcome_highlight(mut v, "hl_1", .Sparkles, "Native GPU apps, Markdown Studio, and .hflow Office workflows.", t)
+            draw_welcome_highlight(mut v, "hl_2", .SlidersHorizontal, "Switch between Qwen 4, DeepSeek, or any custom model anytime in Settings.", t)
+        }
+
+        hero.separator(mut v, "welcome_sep", .Horizontal, t)
+
+        v.row("welcome_footer", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+            hero.checkbox(
+                mut v,
+                "welcome_show_startup",
+                "Show on startup",
+                s.show_welcome_on_startup,
+                t,
+                hero.Choice { color: .Accent },
+                .ToggleShowWelcomeOnStartup,
+            )
+            v.row("welcome_btns", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                hero.button(
+                    mut v,
+                    "welcome_skip",
+                    "Skip for now",
+                    t,
+                    hero.Button { variant: .Ghost, size: .Sm },
+                    .DismissWelcome,
+                )
+                hero.button(
+                    mut v,
+                    "welcome_start",
+                    "Save & Get Started",
+                    t,
+                    hero.Button { variant: .Primary, size: .Md, icon: .Some(.ArrowRight), trailing: true },
+                    .WelcomeSaveAndStart,
+                )
+            }
+        }
+    }
+}

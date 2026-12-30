@@ -76,13 +76,178 @@ priv fn below_bar() -> ui.Id { ui.key("window").child("happ") }
 /// The happ, and above it whose services it talks to. The happ has to know the box that it is drawn in: `below_bar`.
 priv fn with_bar(hero_name: str, a: happ.App, mut v: ui.View<happ.Msg>) {
     v.col("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-        hero_bar(hero_name, a.theme, mut v)
+        hero_bar(hero_name, 30.0, a.theme, mut v) { _ => () }
         v.col("happ", ui.Box { w: .Fill, h: .Fill }) { mut v => happ.draw(a, mut v) }
     }
 }
 
+pub fn is_ask_hero_address(address: str) -> bool {
+    let cut1 = address.find("/") ?? address.len()
+    let cut2 = address.find("?") ?? address.len()
+    let cut = std.num.min(cut1, cut2)
+    address[0..cut] == "hero.hero"
+}
+
+pub struct HappWin {
+    pub hero_name: str
+    pub app: happ.App
+    pub ai_open: bool = false
+    pub ai: AiState = AiState {}
+    pub os_fullscreen: bool = false
+    pub open_settings_pending: bool = false
+}
+
+pub enum HappWinMsg {
+    Happ { msg: happ.Msg }
+    ToggleAskDrawer
+    OpenAskDrawer
+    CloseAskDrawer
+    ToggleOsFullscreen
+    Ai { msg: AiMsg }
+}
+
+pub fn happ_win_inside_id() -> ui.Id {
+    ui.key("window").child("layout").child("body").child("happ_pane").child("happ")
+}
+
+pub fn HappWin.new(hero_name: str, move app: happ.App, start_fullscreen: bool) -> HappWin {
+    app.inside = .Some(happ_win_inside_id())
+    HappWin {
+        hero_name: hero_name.clone()
+        app: move app
+        os_fullscreen: start_fullscreen
+    }
+}
+
+pub fn HappWin.load_openrouter(mut s: HappWin) needs { std.sys.Env, std.sys.Fs } {
+    let path = openrouter_env_path()
+    let cfg = read_openrouter_config(path, read_openrouter_env_fallback())
+    s.ai.openrouter_base_url = match validate_base_url(cfg.base_url, test_http_allowed()) {
+        .Ok(u) => u
+        .Err(_) => cfg.base_url.clone()
+    }
+    s.ai.openrouter_model = cfg.model
+    if cfg.api_key.len() > 0 {
+        s.ai.openrouter_configured = true
+        s.ai.openrouter_mask = mask_openrouter_key(cfg.api_key)
+    }
+}
+
+/// Top strip for a happ window: Hero indicator on the left, Ask AI drawer & Fullscreen toggles on the right.
+priv fn happ_top_bar(hero_name: str, ai_open: bool, os_fullscreen: bool, t: hero.theme.Theme, mut v: ui.View<HappWinMsg>) {
+    hero_bar(hero_name, 38.0, t, mut v) { mut v =>
+        v.row("right", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            hero.button(
+                mut v,
+                "hero_ask_ai",
+                if ai_open { "Hide Ask AI" } else { "Ask AI (Ctrl+/)" },
+                t,
+                hero.Button { variant: if ai_open { .Primary } else { .Outline }, size: .Sm, icon: .Some(.Bot) },
+                .ToggleAskDrawer,
+            )
+            hero.button(
+                mut v,
+                "hero_toggle_fs",
+                if os_fullscreen { "Exit Fullscreen (F11)" } else { "Fullscreen (F11)" },
+                t,
+                hero.Button { variant: .Outline, size: .Sm, icon: .Some(if os_fullscreen { .Minimize2 } else { .Maximize2 }) },
+                .ToggleOsFullscreen,
+            )
+        }
+    }
+}
+
+priv fn wrap_happ_ai(move am: AiMsg) -> HappWinMsg {
+    .Ai { msg: move am }
+}
+
+pub fn draw_happ_win(s: HappWin, mut v: ui.View<HappWinMsg>) {
+    let pane_clip = v.style(ui.Style { clip_children: true })
+    v.stack("window", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+        v.col("layout", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+            happ_top_bar(s.hero_name, s.ai_open, s.os_fullscreen, s.app.theme, mut v)
+            hero.separator(mut v, "bar_sep", .Horizontal, s.app.theme)
+            v.row("body", ui.Box { w: .Fill, min_w: 0.0, h: .Fill }) { mut v =>
+                v.col("happ_pane", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, style: pane_clip }) { mut v =>
+                    v.scope("happ", { move hm: happ.Msg => HappWinMsg.Happ { msg: move hm } }) { mut cv =>
+                        happ.draw(s.app, mut cv)
+                    }
+                }
+                if s.ai_open {
+                    draw_ask_ai_drawer(s.ai, s.app.theme, mut v, wrap_happ_ai)
+                }
+            }
+        }
+        if !s.ai_open {
+            draw_ask_ai_bubble(s.app.theme, mut v, .OpenAskDrawer)
+        }
+        v.key(.F { n: 11u8 }, ui.Mods {}, .ToggleOsFullscreen)
+        for i in 0..2 {
+            let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
+            v.key(.Char(47), mods, .ToggleAskDrawer)
+        }
+    }
+}
+
+pub fn happ_win_on(mut s: HappWin, move msg: HappWinMsg, mut cmds: ui.Cmds<HappWinMsg>) {
+    match move msg {
+        .Happ { msg: hm } => {
+            let child = ui.Cmds.new<happ.Msg>()
+            s.app.on(move hm, mut child)
+            let tmp = ui.Cmds.new<HappWinMsg>()
+            while child.pop() is .Some(e) {
+                tmp.push(e.map { move cm => HappWinMsg.Happ { msg: move cm } })
+            }
+            while tmp.pop() is .Some(e) {
+                cmds.push(move e)
+            }
+        }
+        .ToggleAskDrawer => {
+            s.ai_open = !s.ai_open
+            if s.ai_open && s.ai.turns.len() > 0 {
+                s.ai.scroll_to_bottom = true
+            }
+        }
+        .OpenAskDrawer => {
+            s.ai_open = true
+            if s.ai.turns.len() > 0 {
+                s.ai.scroll_to_bottom = true
+            }
+        }
+        .CloseAskDrawer => s.ai_open = false
+        .ToggleOsFullscreen => {
+            s.os_fullscreen = !s.os_fullscreen
+            cmds.fullscreen()
+        }
+        .Ai { msg: am } => {
+            match am {
+                .Close => s.ai_open = false
+                .OpenSettings => s.open_settings_pending = true
+                other => s.ai.handle(other)
+            }
+        }
+    }
+}
+
+/// Apply a single happ `Launch` request inside a HappWin.
+/// Launches to `hero.hero` open the docked right-side Ask AI drawer in-place without leaving the app.
+pub fn handle_happ_win_launch(mut s: HappWin, address: str, root: str, door: router_client.Door, at: Places, accent_hex: str) needs { std.sys.Net, std.sys.Process } {
+    if root != "" && address.starts_with("here/") {
+        s.app.rt.notify(launch_path(root, address[5..address.len()].clone(), at, s.app.rt.dark), "info")
+        return
+    }
+    if is_ask_hero_address(address) {
+        s.ai_open = true
+        if s.ai.turns.len() > 0 {
+            s.ai.scroll_to_bottom = true
+        }
+        return
+    }
+    s.app.rt.notify(open_other(address, door, at, s.app.rt.dark, accent_hex), "info")
+}
+
 /// Opens the window, and returns when it closes. `root`: the folder whose things are listed, "" for a happ.
-pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dark: bool, accent: hero.core.PickerColor, watch: std.sys.SignalWatcher) -> u8
+pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dark: bool, accent: hero.core.PickerColor, start_fullscreen: bool, watch: std.sys.SignalWatcher) -> u8
     needs { ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
     let folder = if root != "" { folder_screen(root) } else if is_happ(dir) {
@@ -101,12 +266,22 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
     let app = happ.App.new_themed(move folder, address, millis(), dark, theme)
     app.rt.offset = ahead_of_utc()
     app.rt.service = if root == "" { carrier(dir) } else { "" }
-    app.inside = .Some(below_bar())
+    let win = HappWin.new(door.hero, move app, start_fullscreen)
+    win.load_openrouter()
     let at = places()
     at.hero = door.hero.clone()
+    let or_path = openrouter_env_path()
+    let or_fallback = read_openrouter_env_fallback()
+    let socket = router_client.router_socket()
+    let sockets_root = router_client.resolve_socket_paths().root
+    let voice_cache = voice_cache_dir(at.home)
+    let init_accent = accent.to_hex()
+    let allow_test_http = test_http_allowed()
     let jobs = std.sync.Channel.unbounded<Job>()
     let follows = std.sync.Channel.unbounded<Job>()
     let news = std.sync.Channel.unbounded<Came>()
+    let ai_asks = std.sync.Channel.unbounded<AiAsk>()
+    let ai_answers = std.sync.Channel.unbounded<AiAnswer>()
     // The streams that nobody looks at any more.
     let left = std.sync.Mutex.new<Vec<u64>>([])
     let going = std.sync.Mutex.new<Going>(Going {})
@@ -115,33 +290,62 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
         let tasks = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for _ in 0..CALLERS { tasks.push_linear(fork { work(door, root, going, jobs, news) }) }
         for _ in 0..FOLLOWERS { tasks.push_linear(fork { listen(door, follows, news, left) }) }
-        code = ui_debug.run_with(
-            if door.is_local() { title } else { "$title — ${door.hero}" }, 1240.0, 820.0, if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, watch, mut app, { a, mut v => with_bar(door.hero, a, mut v) },
-            { mut a, move msg, move cmds => { a.on(move msg, mut cmds); cmds } },
-            { mut a =>
-                let heard = false
-                while news.try_recv() is .Ok(c) { heard = true; take(mut a, c) }
-                let changed = a.tick(millis())
-                if heard && a.rt.dirty { a.renew(); changed = true }
-                for w in move std.mem.take(mut a.rt.want) {
-                    if w is .Launch { address } && root != "" && address.starts_with("here/") { a.rt.notify(launch_path(root, address[5..address.len()].clone(), at, a.rt.dark), "info") }
-                    else if w is .Launch { address } {
-                        let accent_hex = hero.core.PickerColor.from_linear(a.theme.accent).to_hex()
-                        a.rt.notify(open_other(address, door, at, a.rt.dark, accent_hex), "info")
+        let ai_task = fork {
+            provide { OpenRouterIo.Live(allow_test_http) } {
+                provide { ToolBridge.Live(socket.clone(), sockets_root.clone(), at, dark, init_accent.clone()) } {
+                    provide { VoiceIo.Live(voice_cache.clone(), allow_test_http) } {
+                        serve_ai(ai_asks, ai_answers)
                     }
-                    else if !send(w, jobs, follows, left) { machine(w, home, mut a) }
                 }
-                ui_debug.Turn { changed: changed || heard }
+            }
+        }
+        code = ui_debug.run_with_window(
+            if door.is_local() { title } else { "$title - ${door.hero}" }, 1240.0, 820.0, if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, watch, mut win, { s, mut v => draw_happ_win(s, mut v) },
+            { mut s, move msg, move cmds => { happ_win_on(mut s, move msg, mut cmds); cmds } },
+            { mut s, move win_news =>
+                let heard = false
+                while news.try_recv() is .Ok(c) { heard = true; take(mut s.app, c) }
+                let changed = s.app.tick(millis())
+                if heard && s.app.rt.dirty { s.app.renew(); changed = true }
+                for w in move std.mem.take(mut s.app.rt.want) {
+                    if w is .Launch { address: target } {
+                        let accent_hex = hero.core.PickerColor.from_linear(s.app.theme.accent).to_hex()
+                        handle_happ_win_launch(mut s, target, root, door, at, accent_hex)
+                        changed = true
+                    } else if !send(w, jobs, follows, left) {
+                        machine(w, home, mut s.app)
+                    }
+                }
+                if std.mem.replace(mut s.open_settings_pending, false) {
+                    let accent_hex = hero.core.PickerColor.from_linear(s.app.theme.accent).to_hex()
+                    s.app.rt.notify(launch_navigator_settings(at, s.app.rt.dark, accent_hex), "info")
+                    changed = true
+                }
+                if pump_ai_state(mut s.ai, or_path, or_fallback.clone(), ai_asks, ai_answers) {
+                    changed = true
+                }
+                let then: Option<ui.Input> = .None
+                if s.ai_open {
+                    if take_drawer_scroll_input(mut s.ai, win_news.w, win_news.h) is .Some(wheel) {
+                        then = .Some(wheel)
+                        changed = true
+                    }
+                }
+                ui_debug.Turn { changed: changed || heard, then }
             })
         left.with { mut l => l.push(0) }
         going.with { mut g => g.series = "" }
         jobs.close()
         follows.close()
+        ai_asks.close()
         for t in move tasks { std.tasks.Task.join_ok(move t) }
+        std.tasks.Task.join_ok(move ai_task)
     }
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move follows)
     std.sync.Channel.release(move news)
+    std.sync.Channel.release(move ai_asks)
+    std.sync.Channel.release(move ai_answers)
     let _ = std.sync.Mutex.into_inner(move left)
     let _ = std.sync.Mutex.into_inner(move going)
     code
@@ -270,7 +474,7 @@ priv fn bare_path(args: [str]) -> Option<str> {
     let i: u64 = 0
     while i < args.len() {
         let a = args[i]
-        if a == "--light" || a == "--dark" { i += 1; continue }
+        if a == "--light" || a == "--dark" || a == "--fullscreen" { i += 1; continue }
         if a == "--page" || a == "--hero" || a == "--debug" || a == "--reading" || a == "--accent" { i += 2; continue }
         // With any other option it is not for these windows.
         if a.starts_with("-") { return .None }
@@ -300,9 +504,10 @@ pub fn happ_from_args(args: [str]) -> Option<u8> needs { ui.WindowHost, std.sys.
     if known_hero(door) is .Err(why) { std.sys.Stdio.eprintln("hnav: $why"); return .Some(1) }
     let saved = load_theme_settings(theme_env_path())
     let (dark, accent) = resolve_startup_theme(args, saved)
+    let start_fullscreen = has_flag(args, "--fullscreen")
     // Before the first task: one that was made earlier is ended by a signal, and all with it.
     let watch = rpcbin.stop_signals() catch { e => { std.sys.Stdio.eprintln("signals: ${e.kind}"); return .Some(1) } }
-    let code = run_happ(door, dir, root, page, dark, accent, watch)
+    let code = run_happ(door, dir, root, page, dark, accent, start_fullscreen, watch)
     std.sys.Signals.close(move watch) ?? ()
     .Some(code)
 }

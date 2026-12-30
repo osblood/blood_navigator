@@ -26,8 +26,8 @@ priv struct CardHdrChip {
     chip_spec: hero.Chip
 }
 
-priv fn draw_card_hdr_chip(
-    mut v: ui.View<Msg>,
+priv fn draw_card_hdr_chip<M: std.Storable>(
+    mut v: ui.View<M>,
     hdr: CardHdrChip,
     avail: f32,
     t: hero.theme.Theme,
@@ -96,6 +96,24 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     hero.Choice { color: .Success },
                     .ToggleNotificationsEnabled,
                 )
+                hero.separator(mut v, "set_sep_2", .Horizontal, t)
+                hero.switch(
+                    mut v,
+                    "set_welcome",
+                    "Show Welcome on startup",
+                    s.show_welcome_on_startup,
+                    t,
+                    hero.Choice { color: .Accent },
+                    .ToggleShowWelcomeOnStartup,
+                )
+                hero.button(
+                    mut v,
+                    "set_open_welcome",
+                    "Open Welcome popup",
+                    t,
+                    hero.Button { variant: .Outline, size: .Sm, icon: .Some(.Sparkles) },
+                    .OpenWelcome,
+                )
             }
 
             hero.card(mut v, "settings_palette", t, hero.Card { padding: 18.0, gap: 14.0 }) { mut v =>
@@ -140,14 +158,35 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                 t,
                 hero.Input { width: .Fill, secondary: true, icon: .Some(.Key) },
             ) { move val => .OpenRouterKeyChanged { value: move val } }
-            hero.input(
-                mut v,
-                "or_model_in",
-                "Default model (e.g. deepseek/deepseek-v4.1-flash)",
-                s.openrouter_model,
-                t,
-                hero.Input { width: .Fill, secondary: true },
-            ) { move val => .OpenRouterModelChanged { value: move val } }
+            v.col("or_model_section", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                hero.label(mut v, "or_model_lbl", "OpenRouter AI Model", false, t)
+                v.row("or_model_row", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                    hero.select(
+                        mut v,
+                        "or_model_select",
+                        "Select OpenRouter model",
+                        s.openrouter_model_picker,
+                        t,
+                        hero.Picker { width: if avail < 520.0 { 260.0 } else { 320.0 }, rows: 6 },
+                    ) { move ev => .OpenRouterModelPickerEvent { event: move ev } }
+                    if !s.openrouter_custom_model && avail >= 580.0 {
+                        hero.code(mut v, "or_model_slug", s.openrouter_model.clone(), t)
+                    }
+                }
+                if s.openrouter_model_picker.overlay.open {
+                    v.spacer("or_model_menu_room", .Fixed(1.0), .Fixed(264.0))
+                }
+                if s.openrouter_custom_model {
+                    hero.input(
+                        mut v,
+                        "or_model_in",
+                        "Custom OpenRouter model ID (e.g. openai/gpt-5.6-luna)",
+                        s.openrouter_model,
+                        t,
+                        hero.Input { width: .Fill, secondary: true },
+                    ) { move val => .OpenRouterModelChanged { value: move val } }
+                }
+            }
             v.row("or_actions", ui.Box { gap: 10.0, align: .Center }) { mut v =>
                 hero.button(
                     mut v,

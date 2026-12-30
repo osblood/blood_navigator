@@ -88,20 +88,41 @@ test "open notifications drawer and dismiss" {
     assert h.model.overlay == .None
 }
 
-test "launch hflow app from desktop and interact in studio playground" {
+test "launch hflow app from desktop opens full-screen stage and exits back cleanly" {
     let h = test_harness()
     assert h.model.screen == .Desktop
+    assert !h.model.os_fullscreen
 
-    // Launch Task Board from Desktop pinned h-apps grid
+    // Launch Task Board from Desktop pinned h-apps grid -> enters full-screen stage
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/apps_section/apps_grid/app_tasks/foot/launch")
     h.redraw()
 
-    assert h.model.screen == .Studio
-    assert h.model.studio_tab == .Playground
+    assert h.model.screen == .Happ
+    assert h.model.os_fullscreen
     assert h.model.active_app_name == "Task Board"
     assert h.model.hflow_error.is_empty()
+    assert h.find("root/shell/nav_rail").is_none()
+    assert h.find("root/happ_stage/happ_bar/happ_bar_row/happ_bar_right/happ_exit_btn").is_some()
 
-    // Switch to Charts tab in Studio and verify it renders cleanly
+    // F11 toggles OS fullscreen off and on without leaving the app
+    h.input(.Key { key: .F { n: 11u8 }, mods: ui.Mods {} })
+    h.redraw()
+    assert h.model.screen == .Happ
+    assert !h.model.os_fullscreen
+    h.input(.Key { key: .F { n: 11u8 }, mods: ui.Mods {} })
+    h.redraw()
+    assert h.model.os_fullscreen
+
+    // Esc exits full-screen stage back to Desktop and restores normal window state
+    h.key(.Escape)
+    h.redraw()
+    assert h.model.screen == .Desktop
+    assert !h.model.os_fullscreen
+    assert h.find("root/shell/nav_rail").is_some()
+
+    // Switch to Studio and Charts tab via Command Palette / nav rail
+    assert h.click("root/shell/nav_rail/nav_studio")
+    h.redraw()
     assert h.click("root/shell/workspace/stage_scroll/studio_root/studio_tabs/items/#6")
     h.redraw()
     assert h.model.studio_tab == .Charts
@@ -239,25 +260,32 @@ test "navigate studio extended widget tabs and trigger html/css actions" {
     assert h.model.notices.len() == 3
 }
 
-test "launch blood business and blood planner happs from desktop" {
+test "launch blood business and blood planner happs from desktop full-screen and exit with button" {
     let h = test_harness()
     assert h.model.screen == .Desktop
 
-    // Launch Blood Business
+    // Launch Blood Business -> opens full-screen stage hiding desktop chrome
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/apps_section/apps_grid/app_business/foot/launch")
     h.redraw()
-    assert h.model.screen == .Studio
-    assert h.model.studio_tab == .Playground
+    assert h.model.screen == .Happ
+    assert h.model.os_fullscreen
     assert h.model.active_app_name == "Blood Business"
     assert h.model.hflow_error.is_empty()
+    assert h.find("root/shell/nav_rail").is_none()
+    let .Some(stage_box) = h.find("root/happ_stage") else { assert false; return }
+    assert stage_box.x == 0.0 && stage_box.y == 0.0 && stage_box.w == 1280.0 && stage_box.h == 1000.0
 
-    // Return to Desktop and launch Blood Planner
-    assert h.click("root/shell/nav_rail/nav_desktop")
+    // Click Back to Desktop button -> returns cleanly to Desktop and clears OS fullscreen
+    assert h.click("root/happ_stage/happ_bar/happ_bar_row/happ_bar_right/happ_exit_btn")
     h.redraw()
+    assert h.model.screen == .Desktop
+    assert !h.model.os_fullscreen
+
+    // Launch Blood Planner -> opens full-screen stage
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/apps_section/apps_grid/app_planner/foot/launch")
     h.redraw()
-    assert h.model.screen == .Studio
-    assert h.model.studio_tab == .Playground
+    assert h.model.screen == .Happ
+    assert h.model.os_fullscreen
     assert h.model.active_app_name == "Blood Planner"
     assert h.model.hflow_error.is_empty()
 }
@@ -959,12 +987,14 @@ test "launch_happ forwards --accent and --light and happ applies inherited accen
     let args_light = happ_launch_args("blood_business/business", false, "", "#059669", "")
     assert args_light.contains("--app")
     assert args_light.contains("blood_business/business")
+    assert args_light.contains("--fullscreen")
     assert args_light.contains("--light")
     assert args_light.contains("--accent")
     assert args_light.contains("#059669")
 
     let args_dark = happ_launch_args("hero_proc/proc", true, "service?name=hero_router", "#059669", "test_win")
     assert !args_dark.contains("--light")
+    assert args_dark.contains("--fullscreen")
     assert args_dark.contains("--accent")
     assert args_dark.contains("#059669")
     assert args_dark.contains("--page")
@@ -1229,7 +1259,7 @@ test "ask ai 4-state x theme x size harness matrix and hero.hero command routing
             assert h.model.ai_turns[0].tools.len() == 2
             assert h.speak("$timeline/ai_turn_0/ai_turn_0_tool_0/summary").contains("Acme Corp")
             assert h.speak("$timeline/ai_turn_0/ai_turn_0_tool_1/summary").contains("Q1 Launch")
-            assert h.speak("$timeline/ai_turn_0/assistant_box/reply_txt").contains("Done.")
+            assert h.speak("$timeline/ai_turn_0/assistant_box/reply_md/reply_md_p_0").contains("Done.")
 
             // Destructive tool confirmation bar: never execute deletes silently!
             h.model.ai_prompt = "Delete company 0101"
@@ -1257,7 +1287,7 @@ test "ask ai 4-state x theme x size harness matrix and hero.hero command routing
             }
             h.redraw()
             assert h.model.ai_pending_confirm is .None
-            assert h.speak("$timeline/ai_turn_1/assistant_box/reply_txt").contains("Cancelled")
+            assert h.speak("$timeline/ai_turn_1/assistant_box/reply_md/reply_md_p_0").contains("Cancelled")
 
             // State 3: Voice + Talk Mode active loop (STT -> tool-calling chat -> TTS -> ready)
             assert click_scrolled(mut h, "$composer/ai_actions_row/ai_toggles_right/ai_talk_toggle", w, hh) || click_scrolled(mut h, "$composer/ai_actions_col/ai_toggles_row/ai_talk_toggle", w, hh)
@@ -1308,6 +1338,339 @@ test "ask ai 4-state x theme x size harness matrix and hero.hero command routing
     }
 }
 
+test "ask ai Enter submits prompt while Shift+Enter does not" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let model = Model.new(true, true, router)
+    model.screen = .AskAi
+    model.openrouter_configured = true
+    model.openrouter_mask = "sk-or-...enter"
+    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, true)
+    h.redraw()
+
+    let prompt_edit = "root/shell/workspace/stage_ask_ai/ask_ai_root/ai_composer/ai_prompt_in/edit"
+    assert h.click(prompt_edit)
+    h.redraw()
+    h.input(.Commit { text: "List Foundry repos" })
+    h.redraw()
+    assert h.model.ai_prompt == "List Foundry repos"
+
+    // Shift+Enter does not submit
+    h.input(.Key { key: .Enter, mods: ui.Mods { shift: true } })
+    h.redraw()
+    assert !h.model.ai_busy
+    assert h.model.ai_turns.is_empty()
+
+    // Bare Enter dispatches AiSendPrompt identically to clicking Send
+    h.key(.Enter)
+    h.redraw()
+    assert h.model.ai_busy
+    assert h.model.ai_turn_pending
+    assert h.model.ai_scroll_to_bottom
+    assert h.model.ai_turns.len() == 1
+    assert h.model.ai_turns[0].user_text == "List Foundry repos"
+}
+
+test "ask ai renders structured markdown without raw markers and wraps cleanly at 900x700 and 1280x820" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let md_reply = "## Summary\n- **Acme** created with `hbiz` and a very long continuous identifier `super_long_campaign_identifier_that_must_wrap_cleanly_inside_narrow_bubbles_without_clipping`\n```\nhbiz list --company \"Acme\" --format json --extra-long-argument-to-check-wrapping\n```"
+    let sizes: Vec<(f32, f32)> = [(900.0, 700.0), (1280.0, 820.0)]
+    for (w, hh) in sizes {
+        let model = Model.new(true, true, router)
+        model.screen = .AskAi
+        model.openrouter_configured = true
+        model.openrouter_mask = "sk-or-...md"
+        model.ai_turns.push(AiTurn {
+            user_text: "Create Acme"
+            tools: []
+            assistant_text: md_reply.clone()
+            model: "deepseek/deepseek-v4.1-flash"
+            error: ""
+        })
+        let h = hero.scene.Harness.open<Model, Msg>(move model, w, hh, true)
+        h.redraw()
+
+        let box_path = "root/shell/workspace/stage_ask_ai/ask_ai_root/ai_timeline_scroll/ai_timeline/ai_turn_0/assistant_box"
+        let md_path = "$box_path/reply_md"
+        assert h.find("$md_path/reply_md_h_0").is_some()
+        assert h.find("$md_path/reply_md_bul_1").is_some()
+        assert h.find("$md_path/reply_md_code_2").is_some()
+
+        let h_spoken = h.speak("$md_path/reply_md_h_0")
+        assert h_spoken.contains("Summary")
+        assert !h_spoken.contains("##")
+
+        let bul_spoken = h.speak("$md_path/reply_md_bul_1/reply_md_bul_r_1_0/reply_md_bul_w_1_0/reply_md_bul_t_1_0")
+        assert bul_spoken.contains("Acme")
+        assert !bul_spoken.contains("**")
+
+        let .Some(card_box) = h.find(box_path) else { assert false; return }
+        let .Some(bul_box) = h.find("$md_path/reply_md_bul_1") else { assert false; return }
+        let .Some(code_box) = h.find("$md_path/reply_md_code_2") else { assert false; return }
+        assert card_box.x + card_box.w <= w + 0.5
+        assert bul_box.x + bul_box.w <= card_box.x + card_box.w + 0.5
+        assert code_box.x + code_box.w <= card_box.x + card_box.w + 0.5
+    }
+}
+
+test "ask ai auto-scroll triggers on user send and assistant reply and scrolls latest turn into view" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let model = Model.new(true, true, router)
+    model.screen = .AskAi
+    model.openrouter_configured = true
+    model.openrouter_mask = "sk-or-...scroll"
+    for i in 0..6 {
+        model.ai_turns.push(AiTurn {
+            user_text: "Turn $i user prompt asking for a full status report."
+            tools: []
+            assistant_text: "## Turn $i\n- Item one for turn $i\n- Item two for turn $i"
+            model: "deepseek/deepseek-v4.1-flash"
+            error: ""
+        })
+    }
+    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, true)
+    h.redraw()
+
+    let scroll_path = "root/shell/workspace/stage_ask_ai/ask_ai_root/ai_timeline_scroll"
+    let last_box_path = "$scroll_path/ai_timeline/ai_turn_5/assistant_box"
+    let .Some(scroll_box) = h.find(scroll_path) else { assert false; return }
+    let .Some(before_box) = h.find(last_box_path) else { assert false; return }
+    // Before scrolling, the 6th turn sits below the visible scroll viewport
+    assert before_box.y > scroll_box.y + scroll_box.h
+
+    // Simulating an incoming TurnOutcome sets ai_scroll_to_bottom and take_ai_scroll_input produces the scroll wheel event
+    let st_scroll = h.model.to_ai_state()
+    st_scroll.apply_answer(.TurnOutcome {
+        outcome: .Reply {
+            model: "deepseek/deepseek-v4.1-flash"
+            reply: "## Latest Reply\nAll done and visible at the bottom."
+            tools: []
+            messages_json: "[]"
+        }
+    })
+    h.model.sync_ai_state(move st_scroll)
+    assert h.model.ai_scroll_to_bottom
+    let .Some(wheel) = take_ai_scroll_input(mut h.model, 1280.0, 820.0) else { assert false; return }
+    assert !h.model.ai_scroll_to_bottom
+    h.redraw()
+    h.input(move wheel)
+    let _ = h.settle(30)
+
+    let .Some(after_box) = h.find(last_box_path) else { assert false; return }
+    assert after_box.y < before_box.y
+    assert after_box.y + after_box.h <= scroll_box.y + scroll_box.h + 2.0
+}
+
+test "cli parser skips --fullscreen flag without misinterpreting as happ or book path" {
+    assert parse_app_cli_arg(["--fullscreen"]) is .None
+    assert parse_app_cli_arg(["--fullscreen", "--app", "hero_proc/proc"]) == .Some("hero_proc/proc")
+    assert parse_books_cli_arg(["--fullscreen"]) is .None
+    assert has_arg(["--fullscreen", "--page", "ai"], "--fullscreen")
+    assert !has_arg(["--page", "ai"], "--fullscreen")
+    // Default hnav Model starts in normal resizable 1280x820 window mode (not fullscreen)
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let def_model = Model.new(true, true, router)
+    assert !def_model.os_fullscreen
+}
+
+test "persistent bottom-right ask ai bubble and right-side drawer in navigator shell" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let cfg = OpenRouterConfig {
+        api_key: "sk-or-v1-drawer-5678"
+        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
+        model: DEFAULT_OPENROUTER_MODEL.clone()
+    }
+    let model = Model.new(true, true, router)
+    model.openrouter_configured = true
+    model.openrouter_mask = "sk-or-...5678"
+    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, true)
+    h.redraw()
+
+    let bubble_path = "root/ask_bubble_slot/ask_bubble_btn"
+    let drawer_path = "root/shell/ask_ai_drawer_wrap/ai_drawer_surface/ask_ai_drawer"
+
+    // 1. Bubble is shown on Desktop when drawer is closed; drawer is absent
+    assert !h.model.ai_drawer_open
+    assert h.find(bubble_path).is_some()
+    assert h.find(drawer_path).is_none()
+    let .Some(b_box) = h.find(bubble_path) else { assert false; return }
+    assert b_box.x > 1000.0 && b_box.y > 700.0
+
+    // 2. Clicking the bottom-right bubble opens the docked 400px right-side drawer and hides the bubble
+    assert h.click(bubble_path)
+    h.redraw()
+    assert h.model.ai_drawer_open
+    assert h.find(bubble_path).is_none()
+    let .Some(d_box) = h.find(drawer_path) else { assert false; return }
+    let .Some(ws_box) = h.find("root/shell/workspace") else { assert false; return }
+    assert d_box.w > 350.0 && d_box.x >= 870.0 && d_box.x + d_box.w <= 1280.5
+    assert ws_box.w > 600.0 && ws_box.x + ws_box.w <= 882.0
+
+    // 3. Typing and pressing Enter in the right-side drawer submits and renders Markdown reply within 400px bounds
+    let edit_path = "$drawer_path/ai_composer/ai_prompt_in/edit"
+    assert h.click(edit_path)
+    h.redraw()
+    h.input(.Commit { text: "Create company Acme and campaign Q1 Launch" })
+    h.redraw()
+    h.key(.Enter)
+    h.redraw()
+    assert h.model.ai_turn_pending
+    assert h.model.ai_turns.len() == 1
+    provide { OpenRouterIo.Preview(.ReplyOk) } {
+        provide { ToolBridge.Preview(.Ready) } {
+            provide { VoiceIo.Preview(.Ready) } {
+                assert step_ai_with_effect(mut h.model, cfg)
+            }
+        }
+    }
+    h.redraw()
+    assert h.model.ai_scroll_to_bottom
+    assert take_ai_scroll_input(mut h.model, 1280.0, 820.0) is .Some(_)
+    let reply_box = "$drawer_path/ai_timeline_scroll/ai_timeline/ai_turn_0/assistant_box"
+    let .Some(r_box) = h.find(reply_box) else { assert false; return }
+    assert r_box.x >= d_box.x && r_box.x + r_box.w <= 1280.5
+
+    // 4. Close button closes the drawer and brings back the bubble; navigating to full AskAi hides the bubble
+    assert h.click("$drawer_path/ai_hdr_card/ai_hdr_top/ai_pills/ai_drawer_close")
+    h.redraw()
+    assert !h.model.ai_drawer_open
+    assert h.find(bubble_path).is_some()
+
+    assert h.click("root/shell/nav_rail/nav_ask_ai")
+    h.redraw()
+    assert h.model.screen == .AskAi
+    assert h.find(bubble_path).is_none()
+
+    // 5. Navigating back to Desktop restores the bubble; Ctrl+/ toggles the drawer
+    assert h.click("root/shell/nav_rail/nav_desktop")
+    h.redraw()
+    assert h.find(bubble_path).is_some()
+    h.input(.Key { key: .Char(47), mods: ui.Mods { ctrl: true } })
+    h.redraw()
+    assert h.model.ai_drawer_open
+    assert h.find(bubble_path).is_none()
+}
+
+priv struct TestHappWin {
+    win: HappWin
+}
+
+impl ui.App<HappWinMsg> for TestHappWin {
+    fn draw(s: TestHappWin, mut v: ui.View<HappWinMsg>) { draw_happ_win(s.win, mut v) }
+    fn on(mut s: TestHappWin, msg: HappWinMsg, mut cmds: ui.Cmds<HappWinMsg>) { happ_win_on(mut s.win, msg.clone(), mut cmds) }
+}
+
+test "happ window opens fullscreen when requested, shows Ask AI bubble, and launch hero.hero opens right-side drawer in-place" {
+    let green = default_accent_for_skin(true)
+    let themed = resolve_theme(true, true, green)
+    let folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"Business\"\nentry = \"main\"\n" }
+        happ.Text {
+            path: "views/main.hview"
+            text: "view main \"Business\"\nColumn gap=12\n    Text \"Business Workspace\"\n    Button \"Open Ask Hero\"\n        on click: launch \"hero.hero\"\n"
+        }
+    ])
+    let app = happ.App.new_themed(move folder, "", 0, true, themed)
+    let hw = HappWin.new("local", move app, true)
+    hw.ai.openrouter_configured = true
+    hw.ai.openrouter_mask = "sk-or-...biz"
+    assert hw.os_fullscreen
+    assert !hw.ai_open
+    assert is_ask_hero_address("hero.hero")
+    assert is_ask_hero_address("hero.hero/?q=deals")
+    assert !is_ask_hero_address("hero.files")
+
+    let h = hero.scene.Harness.open<TestHappWin, HappWinMsg>(TestHappWin { win: move hw }, 1240.0, 820.0, true)
+    h.redraw()
+
+    let bubble_path = "window/ask_bubble_slot/ask_bubble_btn"
+    let drawer_path = "window/layout/body/ask_ai_drawer_wrap/ai_drawer_surface/ask_ai_drawer"
+    let happ_pane = "window/layout/body/happ_pane"
+
+    assert h.find(bubble_path).is_some()
+    assert h.find(drawer_path).is_none()
+
+    // Clicking "Open Ask Hero" inside the happ emits .Launch { address: "hero.hero" }
+    let btn_i: u64 = 0
+    for idx in 1..h.model.win.app.rt.nodes.len() {
+        if h.model.win.app.rt.nodes[idx].el == .Button { btn_i = idx; break }
+    }
+    assert btn_i > 0
+    let col_i = h.model.win.app.rt.nodes[btn_i].up
+    assert col_i > 0
+    let col_num = h.model.win.app.rt.nodes[col_i].key
+    let btn_key = "k${h.model.win.app.rt.nodes[btn_i].key}"
+    let btn_id = hero.scene.id("$happ_pane/happ/root/page").index(col_num).child(btn_key)
+    match h.scene.rect_of(btn_id) {
+        .Some(r) => {
+            h.input(ui.Input.Down { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 })
+            h.input(ui.Input.Up { x: r.x + r.w * 0.5, y: r.y + r.h * 0.5 })
+        }
+        .None => assert false
+    }
+    h.redraw()
+    assert h.model.win.app.rt.want.len() == 1
+    let door = provide { std.sys.Env.Empty } { router_client.door_to("local") }
+    let at = Places { home: "/Users/tester", own: "/Users/tester/hero/bin/hnav" }
+    for w in move std.mem.take(mut h.model.win.app.rt.want) {
+        if w is .Launch { address } {
+            provide { std.sys.Host } {
+                handle_happ_win_launch(mut h.model.win, address, "", door, at, "#DC2626")
+            }
+        }
+    }
+    h.redraw()
+
+    // Docked right-side Ask AI drawer opens inside the same Business window without leaving Business
+    assert h.model.win.ai_open
+    assert h.find(bubble_path).is_none()
+    let .Some(d_box) = h.find(drawer_path) else { assert false; return }
+    let .Some(hp_box) = h.find(happ_pane) else { assert false; return }
+    assert d_box.x >= 830.0 && d_box.x + d_box.w <= 1240.5
+    assert hp_box.w >= 800.0 && hp_box.x + hp_box.w <= 842.0
+    let txt_i: u64 = 0
+    for idx in 1..h.model.win.app.rt.nodes.len() {
+        if h.model.win.app.rt.nodes[idx].el == .Text { txt_i = idx; break }
+    }
+    assert txt_i > 0
+    let txt_id = hero.scene.id("$happ_pane/happ/root/page").index(col_num).child("k${h.model.win.app.rt.nodes[txt_i].key}")
+    assert h.scene.a11y.speak(txt_id).contains("Business Workspace")
+
+    // Pressing Enter inside the happ_window Ask AI drawer submits prompt while Business stays visible on left
+    let edit_path = "$drawer_path/ai_composer/ai_prompt_in/edit"
+    assert h.click(edit_path)
+    h.redraw()
+    h.input(.Commit { text: "List my Planner projects" })
+    h.redraw()
+    h.key(.Enter)
+    h.redraw()
+    assert h.model.win.ai.turn_pending
+    assert h.model.win.ai.turns.len() == 1
+    let cfg = OpenRouterConfig {
+        api_key: "sk-or-v1-biz-drawer"
+        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
+        model: DEFAULT_OPENROUTER_MODEL.clone()
+    }
+    provide { OpenRouterIo.Preview(.ReplyOk) } {
+        provide { ToolBridge.Preview(.Ready) } {
+            provide { VoiceIo.Preview(.Ready) } {
+                assert h.model.win.ai.step_with_effect(cfg)
+            }
+        }
+    }
+    h.redraw()
+    assert h.model.win.ai.scroll_to_bottom
+    assert take_drawer_scroll_input(mut h.model.win.ai, 1240.0, 820.0) is .Some(_)
+
+    // F11 toggles os_fullscreen state cleanly (started fullscreen -> exits -> re-enters)
+    assert h.model.win.os_fullscreen
+    h.input(.Key { key: .F { n: 11u8 }, mods: ui.Mods {} })
+    h.redraw()
+    assert !h.model.win.os_fullscreen
+    h.input(.Key { key: .F { n: 11u8 }, mods: ui.Mods {} })
+    h.redraw()
+    assert h.model.win.os_fullscreen
+}
+
 test "live openrouter tts to stt round-trip when HERO_LIVE_VOICE_E2E is enabled" {
     provide { std.sys.Host } {
         if std.sys.Env.var("HERO_LIVE_VOICE_E2E") != .Some("1") {
@@ -1321,5 +1684,151 @@ test "live openrouter tts to stt round-trip when HERO_LIVE_VOICE_E2E is enabled"
         std.sys.Stdio.eprintln("TTS transcript: $tts_tr | STT transcript: ${stt.transcript} | err: ${stt.error}")
         assert stt.ok
         assert stt.transcript.lower().contains("acme")
+    }
+}
+
+test "openrouter defaults to qwen 4 and model dropdown switches presets and custom model" {
+    assert DEFAULT_OPENROUTER_MODEL == "qwen/qwen4-35b-a3b"
+    assert is_preset_model("qwen/qwen4-35b-a3b")
+    assert is_preset_model("deepseek/deepseek-v4.1-flash")
+    assert !is_preset_model("openai/gpt-5.6-luna")
+
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let model = Model.new(true, true, router)
+    assert model.openrouter_model == "qwen/qwen4-35b-a3b"
+    assert !model.openrouter_custom_model
+    assert model.openrouter_model_picker.data.label("") == "Qwen 4 (Default)"
+    model.screen = .Settings
+
+    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 900.0, true)
+    h.redraw()
+
+    let or_card = "root/shell/workspace/stage_scroll/settings_root/settings_openrouter"
+    let select_path = "$or_card/or_model_section/or_model_row/or_model_select"
+    let trigger = "$select_path/field/control/action"
+    assert h.speak(trigger).contains("Qwen 4 (Default)")
+    assert h.find("$or_card/or_model_section/or_model_in").is_none()
+
+    // Open dropdown and select DeepSeek V4.1 Flash (row 1)
+    assert click_scrolled(mut h, trigger, 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert h.model.openrouter_model_picker.overlay.open
+    assert click_scrolled(mut h, "$select_path/place/panel/menu/rows/#1/line", 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert !h.model.openrouter_model_picker.overlay.open
+    assert h.model.openrouter_model == "deepseek/deepseek-v4.1-flash"
+    assert !h.model.openrouter_custom_model
+    assert h.speak(trigger).contains("DeepSeek V4.1 Flash")
+    assert h.find("$or_card/or_model_section/or_model_in").is_none()
+
+    // Open dropdown and select Custom model... (row 5) -> reveals free-text field
+    assert click_scrolled(mut h, trigger, 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert click_scrolled(mut h, "$select_path/place/panel/menu/rows/#5/line", 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert h.model.openrouter_custom_model
+    let custom_edit = "$or_card/or_model_section/or_model_in/edit"
+    assert h.find(custom_edit).is_some()
+    assert click_scrolled(mut h, custom_edit, 1280.0, 900.0)
+    h.redraw()
+    h.input(.Commit { text: "openai/gpt-5.6-luna" })
+    h.redraw()
+    assert h.model.openrouter_model == "openai/gpt-5.6-luna"
+    assert h.model.openrouter_custom_model
+
+    // Switching back to Qwen 4 (Default) (row 0) restores Qwen 4 and hides custom input
+    assert click_scrolled(mut h, trigger, 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert click_scrolled(mut h, "$select_path/place/panel/menu/rows/#0/line", 1280.0, 900.0)
+    let _ = h.settle(60)
+    assert h.model.openrouter_model == "qwen/qwen4-35b-a3b"
+    assert !h.model.openrouter_custom_model
+    assert h.find("$or_card/or_model_section/or_model_in").is_none()
+}
+
+test "welcome startup popup defaults open, saves openrouter key inline, toggles persistence, and dismisses cleanly" {
+    provide { std.sys.Host } {
+        let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+        let base = "$var_dir/tmp/test_blood_nav_welcome"
+        if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? }
+        defer { try { if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $base: $kind") } }
+        std.sys.Fs.make_dir_all(base)?
+        let w_path = "$base/welcome.env"
+        let or_path = "$base/openrouter.env"
+
+        // Fresh startup defaults show_on_startup == true and opens Welcome modal
+        let fresh_cfg = load_welcome_settings(w_path)
+        assert fresh_cfg.show_on_startup
+
+        let router = router_client.standalone_snapshot("/hero/test/sockets")
+        let model = Model.new(true, true, router)
+        apply_startup_welcome(mut model, fresh_cfg.show_on_startup, false)
+        assert model.overlay == .Welcome
+        assert model.show_welcome_on_startup
+
+        // Suppressed startup (e.g. --app / --page) does not force Welcome modal
+        let suppressed_m = Model.new(true, true, router)
+        apply_startup_welcome(mut suppressed_m, fresh_cfg.show_on_startup, true)
+        assert suppressed_m.overlay == .None
+
+        let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, true)
+        h.redraw()
+        let _ = h.settle(240)
+
+        let panel = "root/welcome_modal/place/panel"
+        assert h.find(panel).is_some()
+        assert h.speak("$panel/welcome_guidance").contains("Qwen 4")
+        assert h.speak("$panel/welcome_or_card/welcome_or_hdr/welcome_or_status").contains("Not configured")
+
+        // Paste OpenRouter key inline in Welcome popup and click Save Key
+        let key_edit = "$panel/welcome_or_card/welcome_or_input_row/welcome_or_key_wrap/welcome_or_key/edit"
+        assert h.click(key_edit)
+        h.redraw()
+        h.input(.Commit { text: "sk-or-v1-welcome-key-9876" })
+        h.redraw()
+        assert h.model.openrouter_key == "sk-or-v1-welcome-key-9876"
+        assert h.click("$panel/welcome_or_card/welcome_or_input_row/welcome_save_key")
+        h.redraw()
+        assert h.model.openrouter_save_pending == .Some(true)
+        let _ = std.mem.replace(mut h.model.openrouter_save_pending, .None)
+        apply_openrouter_save_with(mut h.model, true, or_path, false)
+        h.redraw()
+        assert h.model.openrouter_configured
+        assert h.model.openrouter_mask == "sk-or-...9876"
+        assert h.speak("$panel/welcome_or_card/welcome_or_hdr/welcome_or_status").contains("API key configured")
+
+        // Uncheck "Show on startup" and persist false -> next startup stays closed
+        assert h.click("$panel/welcome_footer/welcome_show_startup")
+        h.redraw()
+        assert !h.model.show_welcome_on_startup
+        assert h.model.welcome_save_pending
+        let _ = std.mem.replace(mut h.model.welcome_save_pending, false)
+        assert save_welcome_settings(w_path, h.model.show_welcome_on_startup) is .Ok(())
+        let reloaded = load_welcome_settings(w_path)
+        assert !reloaded.show_on_startup
+        let next_m = Model.new(true, true, router)
+        apply_startup_welcome(mut next_m, reloaded.show_on_startup, false)
+        assert next_m.overlay == .None
+
+        // Skip for now dismisses cleanly; re-opening from Settings and pressing Escape also dismisses cleanly
+        assert h.click("$panel/welcome_footer/welcome_btns/welcome_skip")
+        h.redraw()
+        let _ = h.settle(240)
+        assert h.model.overlay == .None
+        assert h.find(panel).is_none()
+
+        assert h.click("root/shell/nav_rail/nav_settings")
+        h.redraw()
+        assert click_scrolled(mut h, "root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_appearance/set_open_welcome", 1280.0, 820.0)
+        h.redraw()
+        let _ = h.settle(240)
+        assert h.model.overlay == .Welcome
+        assert h.find(panel).is_some()
+
+        h.key(.Escape)
+        h.redraw()
+        let _ = h.settle(240)
+        assert h.model.overlay == .None
+        assert h.find(panel).is_none()
     }
 }

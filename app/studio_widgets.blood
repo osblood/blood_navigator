@@ -84,7 +84,7 @@ pub fn draw_html_css_tab(s: Model, mut v: ui.View<Msg>) {
             v.row("html_bar_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
                 v.col("html_bar_txt", ui.Box { gap: 2.0 }) { mut v =>
                     hero.card_title(mut v, "Live Native GPU HTML + CSS Studio", t)
-                    hero.card_description(mut v, "Zero WebView, zero JavaScript — pure Blood CSS cascade rendered to BloodHeroUI.", t)
+                    hero.card_description(mut v, "Zero WebView, zero JavaScript - pure Blood CSS cascade rendered to BloodHeroUI.", t)
                 }
                 hero.button(
                     mut v,

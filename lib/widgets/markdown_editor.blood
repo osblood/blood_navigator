@@ -60,7 +60,7 @@ priv fn md_sample_source() -> str {
 Welcome to the **BloodHeroUI** real-time Markdown editor. Edit on the left and watch native UI blocks update live on the right.
 
 > [!NOTE]
-> Everything rendered here is pure native Blood UI — no browser engine or HTML wrapper is involved.
+> Everything rendered here is pure native Blood UI - no browser engine or HTML wrapper is involved.
 
 ## Core Capabilities
 
@@ -98,7 +98,7 @@ pub fn greet(name: str) -> str {
 
 ---
 
-> Simplicity is prerequisite for reliability. — Edsger W. Dijkstra
+> Simplicity is prerequisite for reliability. - Edsger W. Dijkstra
 """
 }
 
@@ -805,7 +805,7 @@ priv fn md_draw_inline<Msg: std.Storable>(
     }
     if spans.len() == 1 && spans[0].kind == .Plain {
         let plain_st = md_text_style(mut v, size_pt, ui.FACE_REGULAR, base_color, line_h)
-        v.text(key, spans[0].text, plain_st)
+        v.text_box(key, spans[0].text, .Fill, .Hug, plain_st)
         return
     }
 
@@ -815,7 +815,7 @@ priv fn md_draw_inline<Msg: std.Storable>(
     let code_st = md_text_style(mut v, size_pt * 0.92, ui.FACE_MONO, code_color, line_h)
     let italic_st = md_text_style(mut v, size_pt, ui.FACE_REGULAR, t.muted, line_h)
 
-    let limit = if max_w > 60.0 { max_w } else { 480.0 }
+    let limit = if max_w > 64.0 { max_w - 4.0 } else { 480.0 }
     let lines: Vec<Vec<MdInlineSeg>> = []
     let cur_line: Vec<MdInlineSeg> = []
     let cur_w: f32 = 0.0
@@ -857,8 +857,47 @@ priv fn md_draw_inline<Msg: std.Storable>(
                 cur_line = []
                 cur_w = 0.0
             }
-            md_push_line_seg(mut cur_line, sp.kind, piece)
-            cur_w += pw
+            // Break overlong single tokens (e.g. long URLs/identifiers) so nothing clips right.
+            if !is_ws && pw > limit && piece.len() > 1 {
+                let sub_start: u64 = 0
+                while sub_start < piece.len() {
+                    let rem = piece[sub_start..piece.len()].clone()
+                    let rem_w = v.measure_text(rem, font)
+                    if cur_w + rem_w <= limit {
+                        md_push_line_seg(mut cur_line, sp.kind, rem)
+                        cur_w += rem_w
+                        break
+                    }
+                    if !cur_line.is_empty() {
+                        lines.push(move cur_line)
+                        cur_line = []
+                        cur_w = 0.0
+                    }
+                    let room = std.f32.max(24.0, limit - cur_w)
+                    let est_chars = std.num.max(1u64, ((room / rem_w) * rem.len().to_f32()).to_u64())
+                    let cut = std.num.min(piece.len(), sub_start + est_chars)
+                    let safe_cut = piece.floor_char_boundary(cut)
+                    if safe_cut <= sub_start {
+                        safe_cut = std.num.min(piece.len(), sub_start + 1)
+                        while safe_cut < piece.len() && !piece.is_char_boundary(safe_cut) {
+                            safe_cut += 1
+                        }
+                    }
+                    let chunk = piece[sub_start..safe_cut].clone()
+                    let cw = v.measure_text(chunk, font)
+                    md_push_line_seg(mut cur_line, sp.kind, chunk)
+                    cur_w += cw
+                    sub_start = safe_cut
+                    if sub_start < piece.len() {
+                        lines.push(move cur_line)
+                        cur_line = []
+                        cur_w = 0.0
+                    }
+                }
+            } else {
+                md_push_line_seg(mut cur_line, sp.kind, piece)
+                cur_w += pw
+            }
             pos = end
         }
     }
@@ -891,6 +930,35 @@ priv fn md_draw_inline<Msg: std.Storable>(
 // Reusable live native Markdown viewer
 // ============================================================================
 
+priv fn md_wrap_code_lines(code: str, max_cols: u64) -> str {
+    if max_cols < 16 {
+        return code.clone()
+    }
+    let lines = md_split_lines(code)
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        let ln = lines[i]
+        if ln.len() <= max_cols {
+            out.push(ln.clone())
+        } else {
+            let pos: u64 = 0
+            while pos < ln.len() {
+                let end = std.num.min(ln.len(), pos + max_cols)
+                let cut = ln.floor_char_boundary(end)
+                if cut <= pos {
+                    cut = std.num.min(ln.len(), pos + 1)
+                    while cut < ln.len() && !ln.is_char_boundary(cut) {
+                        cut += 1
+                    }
+                }
+                out.push(ln[pos..cut].clone())
+                pos = cut
+            }
+        }
+    }
+    std.text.join(out, "\n")
+}
+
 priv fn md_draw_block<Msg: std.Storable>(
     mut v: ui.View<Msg>,
     key: str,
@@ -903,10 +971,12 @@ priv fn md_draw_block<Msg: std.Storable>(
     let body_lh = t.font_sm * t.line_height
     match block {
         .Heading { level, text } => {
-            hero.typography(mut v, "${key}_h_$bi", t, hero.Typography {
-                title: md_plain_text(text)
-                level: md_heading_level(level)
+            let h_st = v.style(ui.Style {
+                color: .Some(hero.ink(t.foreground))
+                font: hero.heading_font(t, md_heading_level(level))
             })
+            v.text_box("${key}_h_$bi", md_plain_text(text), .Fill, .Hug, h_st)
+            v.describe_heading()
         }
         .Paragraph { text } => {
             let avail = hero.available_width(mut v)
@@ -965,12 +1035,18 @@ priv fn md_draw_block<Msg: std.Storable>(
             }
         }
         .CodeBlock { lang, code } => {
+            let avail = hero.available_width(mut v)
+            let code_room = if avail > 64.0 { avail - 32.0 } else { 420.0 }
+            let char_w = std.f32.max(6.5, t.font_xs * 0.65)
+            let max_cols = std.num.max(20u64, (code_room / char_w).to_u64())
+            let wrapped_code = md_wrap_code_lines(code, max_cols)
+            let code_clip_st = v.style(ui.Style { clip_children: true })
             hero.surface(
                 mut v,
                 "${key}_code_$bi",
                 t,
                 .Tertiary,
-                ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 12.0) },
+                ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 12.0), style: code_clip_st },
             ) { mut v =>
                 if !lang.is_empty() {
                     v.row("${key}_code_hdr_$bi", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
@@ -983,7 +1059,7 @@ priv fn md_draw_block<Msg: std.Storable>(
                         )
                     }
                 }
-                syntax_code_lines(mut v, "${key}_code_body_$bi", code, lang, false, t.font_xs, t)
+                syntax_code_lines(mut v, "${key}_code_body_$bi", wrapped_code, lang, false, t.font_xs, t)
             }
         }
         .BulletList { items } => {

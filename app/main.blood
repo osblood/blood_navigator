@@ -213,6 +213,16 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
                     .Navigate { screen: .Heroes },
                 )
                 let parent = v.scope_id()
+                if s.screen != .AskAi {
+                    hero.button(
+                        mut v,
+                        "topbar_ask_ai",
+                        if s.ai_drawer_open { "Hide Ask AI" } else { "Ask AI" },
+                        t,
+                        hero.Button { variant: if s.ai_drawer_open { .Primary } else { .Outline }, size: .Sm, icon: .Some(.Bot) },
+                        .ToggleAskDrawer,
+                    )
+                }
                 hero.button(
                     mut v,
                     "topbar_commands",
@@ -336,9 +346,64 @@ priv fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
                 }
             }
         }
+        .Welcome => draw_welcome_modal(s, mut v)
         .None => ()
     }
-    hero.toast_region(mut v, "toasts", s.notices.view_of(), t) { key => .DismissToast { key: key.clone() } }
+    let bubble_up = s.overlay == .None && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open)
+    if bubble_up {
+        let lift_st = v.style(ui.Style { overlay: true, blocks_input: false })
+        v.col("toasts_lift", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { bottom: 64.0 }, style: lift_st }) { mut v =>
+            hero.toast_region(mut v, "toasts", s.notices.view_of(), t) { key => .DismissToast { key: key.clone() } }
+        }
+    } else {
+        hero.toast_region(mut v, "toasts", s.notices.view_of(), t) { key => .DismissToast { key: key.clone() } }
+    }
+}
+
+priv fn draw_happ_bar(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let title = if s.active_app_name.is_empty() { "App" } else { s.active_app_name.clone() }
+    let pad_top: f32 = if s.control_height > 0.0 { s.control_height } else { 0.0 }
+    hero.surface(
+        mut v,
+        "happ_bar",
+        t,
+        .Default,
+        ui.Box { w: .Fill, h: .Fixed(46.0 + pad_top), justify: .Center, pad: ui.Insets { left: 16.0, right: 16.0, top: pad_top, bottom: 0.0 } },
+    ) { mut v =>
+        v.row("happ_bar_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+            v.row("happ_bar_left", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                hero.card_title(mut v, title, t)
+                hero.chip(mut v, "happ_fs_chip", if s.os_fullscreen { "Fullscreen" } else { "Full View" }, t, hero.Chip { color: .Accent, size: .Sm })
+            }
+            v.row("happ_bar_right", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                hero.button(
+                    mut v,
+                    "happ_ask_ai",
+                    if s.ai_drawer_open { "Hide Ask AI" } else { "Ask AI (Ctrl+/)" },
+                    t,
+                    hero.Button { variant: if s.ai_drawer_open { .Primary } else { .Outline }, size: .Sm, icon: .Some(.Bot) },
+                    .ToggleAskDrawer,
+                )
+                hero.button(
+                    mut v,
+                    "happ_toggle_fs",
+                    if s.os_fullscreen { "Exit OS Fullscreen (F11)" } else { "OS Fullscreen (F11)" },
+                    t,
+                    hero.Button { variant: .Outline, size: .Sm, icon: .Some(if s.os_fullscreen { .Minimize2 } else { .Maximize2 }) },
+                    .ToggleOsFullscreen,
+                )
+                hero.button(
+                    mut v,
+                    "happ_exit_btn",
+                    "Back to Desktop (Esc)",
+                    t,
+                    hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowLeft) },
+                    .ExitHappFullscreen,
+                )
+            }
+        }
+    }
 }
 
 impl ui.App<Msg> for Model {
@@ -346,8 +411,18 @@ impl ui.App<Msg> for Model {
         let bg = ui.Style { bg: .Some(hero.ink(s.theme.background)) }
         v.stack("root", ui.Box { w: .Fill, h: .Fill, style: v.style(bg) }) { mut v =>
             if s.screen == .Happ {
-                v.scroll("happ_full", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets.all(20.0) }) { mut v =>
-                    hflow_ui.render(s.hflow_rt, s.theme, mut v) { move ev => .HflowEvent { event: move ev } }
+                v.col("happ_stage", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                    draw_happ_bar(s, mut v)
+                    hero.separator(mut v, "happ_sep", .Horizontal, s.theme)
+                    v.row("happ_body", ui.Box { w: .Fill, min_w: 0.0, h: .Fill }) { mut v =>
+                        let happ_clip_st = v.style(ui.Style { clip_children: true })
+                        v.scroll("happ_full", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, pad: ui.Insets.all(20.0), style: happ_clip_st }) { mut v =>
+                            hflow_ui.render(s.hflow_rt, s.theme, mut v) { move ev => .HflowEvent { event: move ev } }
+                        }
+                        if s.ai_drawer_open {
+                            draw_model_ask_ai_drawer(s, mut v)
+                        }
+                    }
                 }
             } else {
                 v.row("shell", ui.Box { w: .Fill, h: .Fill }) { mut v =>
@@ -358,14 +433,31 @@ impl ui.App<Msg> for Model {
                         hero.separator(mut v, "top_sep", .Horizontal, s.theme)
                         draw_stage(s, mut v)
                     }
+                    if s.ai_drawer_open && s.screen != .AskAi {
+                        draw_model_ask_ai_drawer(s, mut v)
+                    }
                 }
+            }
+            if s.overlay == .None && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) {
+                draw_ask_ai_bubble(s.theme, mut v, .OpenAskDrawer)
             }
             draw_overlays(s, mut v)
             if s.overlay == .None {
-                let owner = ui.key("root").child("shell").child("workspace").child("topbar").child("topbar_row").child("topbar_right").child("topbar_commands").child("action")
-                for i in 0..2 {
-                    let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
-                    v.key(.Char(107), mods, .OpenOverlay { kind: .CommandPalette, owner: owner })
+                v.key(.F { n: 11u8 }, ui.Mods {}, .ToggleOsFullscreen)
+                if s.screen != .AskAi {
+                    for i in 0..2 {
+                        let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
+                        v.key(.Char(47), mods, .ToggleAskDrawer)
+                    }
+                }
+                if s.screen == .Happ {
+                    v.key(.Escape, ui.Mods {}, .ExitHappFullscreen)
+                } else {
+                    let owner = ui.key("root").child("shell").child("workspace").child("topbar").child("topbar_row").child("topbar_right").child("topbar_commands").child("action")
+                    for i in 0..2 {
+                        let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
+                        v.key(.Char(107), mods, .OpenOverlay { kind: .CommandPalette, owner: owner })
+                    }
                 }
             }
         }
@@ -373,7 +465,12 @@ impl ui.App<Msg> for Model {
 
     fn on(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         match msg {
-            .Navigate { screen } => s.screen = screen
+            .Navigate { screen } => {
+                s.screen = screen
+                if screen == .AskAi && s.ai_turns.len() > 0 {
+                    s.ai_scroll_to_bottom = true
+                }
+            }
             .SelectStudioTab { nav } => {
                 s.studio_tab = studio_tab_from_index(nav.index)
                 if nav.from_key { cmds.focus(nav.target) }
@@ -412,7 +509,18 @@ impl ui.App<Msg> for Model {
                 push_toast(mut s, "Notifications cleared", "Session log is now empty.", .Success)
             }
 
-            .LaunchHflowApp { name, source } => load_hflow_app(mut s, name, source)
+            .LaunchHflowApp { name, source } => open_hflow_fullscreen(mut s, name, source, mut cmds)
+            .ExitHappFullscreen => {
+                s.screen = s.happ_return_screen
+                if s.os_fullscreen {
+                    s.os_fullscreen = false
+                    cmds.fullscreen()
+                }
+            }
+            .ToggleOsFullscreen => {
+                s.os_fullscreen = !s.os_fullscreen
+                cmds.fullscreen()
+            }
             .HflowEditorChange { change } => {
                 let _ = s.hflow_editor.apply(change)
                 s.hflow_source = s.hflow_editor.value().to_owned()
@@ -441,7 +549,13 @@ impl ui.App<Msg> for Model {
                         .Navigate(target) => {
                             push_notification(mut s, "Navigate requested: $target")
                             match target {
-                                "desktop" => s.screen = .Desktop
+                                "desktop" => {
+                                    s.screen = .Desktop
+                                    if s.os_fullscreen {
+                                        s.os_fullscreen = false
+                                        cmds.fullscreen()
+                                    }
+                                }
                                 "books" => s.screen = .Books
                                 "browser" => s.screen = .Browser
                                 "system" => s.screen = .System
@@ -635,7 +749,54 @@ impl ui.App<Msg> for Model {
                 }
             }
             .OpenRouterKeyChanged { value } => s.openrouter_key = happ.unmask(s.openrouter_key, value)
-            .OpenRouterModelChanged { value } => s.openrouter_model = value.clone()
+            .OpenRouterModelChanged { value } => {
+                s.openrouter_model = value.clone()
+                if std.text.trim(value).is_empty() {
+                    s.openrouter_custom_model = true
+                    sync_openrouter_model_picker(mut s.openrouter_model_picker, CUSTOM_MODEL_KEY)
+                } else {
+                    s.openrouter_custom_model = !is_preset_model(value)
+                    sync_openrouter_model_picker(mut s.openrouter_model_picker, value)
+                }
+            }
+            .OpenRouterModelPickerEvent { event } => {
+                if s.openrouter_model_picker.apply(event, mut cmds) is .Some(idx) {
+                    let presets = openrouter_model_presets()
+                    if idx < presets.len() {
+                        let picked = presets[idx].key.clone()
+                        if picked == CUSTOM_MODEL_KEY {
+                            s.openrouter_custom_model = true
+                            if is_preset_model(s.openrouter_model) {
+                                s.openrouter_model = ""
+                            }
+                        } else {
+                            s.openrouter_custom_model = false
+                            s.openrouter_model = picked
+                            if s.openrouter_configured && std.text.trim(s.openrouter_key).len() == 0 {
+                                s.openrouter_save_pending = .Some(true)
+                            }
+                        }
+                    }
+                }
+            }
+            .ToggleShowWelcomeOnStartup => {
+                s.show_welcome_on_startup = !s.show_welcome_on_startup
+                s.welcome_save_pending = true
+            }
+            .OpenWelcome => {
+                s.overlay = .Welcome
+                s.layer.open = true
+            }
+            .DismissWelcome => close_overlay(mut s, mut cmds)
+            .WelcomeSaveKey => {
+                s.openrouter_save_pending = .Some(true)
+            }
+            .WelcomeSaveAndStart => {
+                if std.text.trim(s.openrouter_key).len() > 0 {
+                    s.openrouter_save_pending = .Some(true)
+                }
+                close_overlay(mut s, mut cmds)
+            }
             .SaveOpenRouter => s.openrouter_save_pending = .Some(true)
             .ClearOpenRouter => s.openrouter_save_pending = .Some(false)
             .TestOpenRouter => {
@@ -671,99 +832,72 @@ impl ui.App<Msg> for Model {
                 }
             }
 
-            .AiPromptChanged { value } => s.ai_prompt = value.clone()
-            .AiSendPrompt => {
-                if !s.ai_busy && s.ai_voice_phase == .Idle && s.ai_pending_confirm is .None {
-                    let prompt = std.text.trim(s.ai_prompt)
-                    if prompt.len() == 0 {
-                        s.ai_error = "Enter a prompt first."
-                    } else if !s.openrouter_configured {
-                        s.ai_error = "Configure OpenRouter API key in Settings first."
-                    } else {
-                        s.ai_error = ""
-                        s.ai_turns.push(AiTurn {
-                            user_text: prompt.clone(),
-                            tools: [],
-                            assistant_text: "",
-                            model: "",
-                            error: "",
-                        })
-                        s.ai_busy = true
-                        s.ai_voice_phase = .Thinking
-                        s.ai_turn_pending = true
+            .ToggleAskDrawer => {
+                s.ai_drawer_open = !s.ai_drawer_open
+                if s.ai_drawer_open && s.ai_turns.len() > 0 {
+                    s.ai_scroll_to_bottom = true
+                }
+            }
+            .OpenAskDrawer => {
+                s.ai_drawer_open = true
+                if s.ai_turns.len() > 0 {
+                    s.ai_scroll_to_bottom = true
+                }
+            }
+            .CloseAskDrawer => s.ai_drawer_open = false
+            .AiDrawer { msg: am } => {
+                match am {
+                    .Close => s.ai_drawer_open = false
+                    .OpenSettings => {
+                        s.ai_drawer_open = false
+                        s.screen = .Settings
+                    }
+                    other => {
+                        let st = s.to_ai_state()
+                        st.handle(other)
+                        s.sync_ai_state(move st)
                     }
                 }
+            }
+            .AiPromptChanged { value } => {
+                let st = s.to_ai_state()
+                st.handle(.PromptChanged { value: value.clone() })
+                s.sync_ai_state(move st)
+            }
+            .AiSendPrompt => {
+                let st = s.to_ai_state()
+                st.handle(.SendPrompt)
+                s.sync_ai_state(move st)
             }
             .AiUsePromptChip { prompt } => {
-                if !s.ai_busy && s.ai_voice_phase == .Idle && s.ai_pending_confirm is .None {
-                    s.ai_prompt = prompt.clone()
-                    if !s.openrouter_configured {
-                        s.ai_error = "Configure OpenRouter API key in Settings first."
-                    } else {
-                        s.ai_error = ""
-                        s.ai_turns.push(AiTurn {
-                            user_text: prompt.clone(),
-                            tools: [],
-                            assistant_text: "",
-                            model: "",
-                            error: "",
-                        })
-                        s.ai_busy = true
-                        s.ai_voice_phase = .Thinking
-                        s.ai_turn_pending = true
-                    }
-                }
+                let st = s.to_ai_state()
+                st.handle(.UsePromptChip { prompt: prompt.clone() })
+                s.sync_ai_state(move st)
             }
             .AiConfirmDestructive { approved } => {
-                if !s.ai_busy && s.ai_pending_confirm is .Some(_) {
-                    s.ai_busy = true
-                    s.ai_voice_phase = .Thinking
-                    s.ai_confirm_pending = .Some(approved)
-                }
+                let st = s.to_ai_state()
+                st.handle(.ConfirmDestructive { approved })
+                s.sync_ai_state(move st)
             }
             .AiRecordVoice => {
-                if !s.ai_busy && s.ai_voice_phase == .Idle && s.ai_pending_confirm is .None {
-                    if !s.openrouter_configured {
-                        s.ai_error = "Configure OpenRouter API key in Settings first."
-                    } else {
-                        s.ai_error = ""
-                        s.ai_busy = true
-                        s.ai_voice_phase = .Listening
-                        s.ai_stt_pending = true
-                    }
-                }
+                let st = s.to_ai_state()
+                st.handle(.RecordVoice)
+                s.sync_ai_state(move st)
             }
-            .AiToggleAutoSpeak => s.ai_auto_speak = !s.ai_auto_speak
+            .AiToggleAutoSpeak => {
+                let st = s.to_ai_state()
+                st.handle(.ToggleAutoSpeak)
+                s.sync_ai_state(move st)
+            }
             .AiToggleTalkMode => {
-                if s.ai_talk_mode {
-                    s.ai_talk_mode = false
-                } else if !s.openrouter_configured {
-                    s.ai_error = "Configure OpenRouter API key in Settings first."
-                } else {
-                    s.ai_talk_mode = true
-                    s.ai_auto_speak = true
-                    if !s.ai_busy && s.ai_voice_phase == .Idle && s.ai_pending_confirm is .None {
-                        s.ai_error = ""
-                        s.ai_busy = true
-                        s.ai_voice_phase = .Listening
-                        s.ai_stt_pending = true
-                    }
-                }
+                let st = s.to_ai_state()
+                st.handle(.ToggleTalkMode)
+                s.sync_ai_state(move st)
             }
             .AiClearChat => {
-                s.ai_turns.clear()
-                s.ai_messages_json = ""
-                s.ai_prompt = ""
-                s.ai_error = ""
-                s.ai_pending_confirm = .None
-                s.ai_turn_pending = false
-                s.ai_confirm_pending = .None
-                s.ai_stt_pending = false
-                s.ai_tts_pending = .None
-                s.ai_talk_mode = false
-                s.ai_busy = false
-                s.ai_voice_phase = .Idle
-                s.ai_last_spoken = ""
+                let st = s.to_ai_state()
+                st.handle(.ClearChat)
+                s.sync_ai_state(move st)
             }
 
             .DevJsonEvent { event } => s.dev_json.apply(event.clone())
@@ -932,6 +1066,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     load_openrouter_settings(mut m)
     let or_path = openrouter_env_path()
     let theme_path = theme_env_path()
+    let welcome_path = welcome_env_path()
     let or_fallback = read_openrouter_env_fallback()
     let watch = rpcbin.stop_signals() catch { e => { std.sys.Stdio.eprintln("signals: ${e.kind}"); return 1 } }
     let last_dark = m.dark
@@ -1013,6 +1148,9 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                 if std.mem.replace(mut s.theme_save_pending, false) {
                     let _ = save_theme_settings(theme_path, s.dark, s.accent_color)
                 }
+                if std.mem.replace(mut s.welcome_save_pending, false) {
+                    let _ = save_welcome_settings(welcome_path, s.show_welcome_on_startup)
+                }
                 if std.mem.replace(mut s.openrouter_save_pending, .None) is .Some(save) {
                     apply_openrouter_save_with(mut s, save, or_path.clone(), allow_test_http)
                     changed = true
@@ -1036,40 +1174,9 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                     apply_openrouter_answer(mut s, move ans)
                     changed = true
                 }
-                if std.mem.replace(mut s.ai_turn_pending, false) {
-                    let cfg = read_openrouter_config(or_path, or_fallback.clone())
-                    if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
-                    let model = std.text.trim(s.openrouter_model)
-                    if model.len() > 0 { cfg.model = model }
-                    let prompt = std.text.trim(s.ai_prompt)
-                    s.ai_prompt = ""
-                    let _ = ai_asks.send(.RunTurn { cfg: cfg, prior_messages_json: s.ai_messages_json.clone(), prompt: prompt })
-                    changed = true
-                }
-                if std.mem.replace(mut s.ai_confirm_pending, .None) is .Some(approved) {
-                    if std.mem.replace(mut s.ai_pending_confirm, .None) is .Some(pending) {
-                        let cfg = read_openrouter_config(or_path, or_fallback.clone())
-                        if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
-                        let model = std.text.trim(s.openrouter_model)
-                        if model.len() > 0 { cfg.model = model }
-                        let _ = ai_asks.send(.ConfirmTool { cfg: cfg, pending: move pending, approved: approved })
-                        changed = true
-                    }
-                }
-                if std.mem.replace(mut s.ai_stt_pending, false) {
-                    let cfg = read_openrouter_config(or_path, or_fallback.clone())
-                    if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
-                    let _ = ai_asks.send(.VoiceRecord { cfg: cfg, duration_secs: s.ai_stt_duration_secs })
-                    changed = true
-                }
-                if std.mem.replace(mut s.ai_tts_pending, .None) is .Some(text) {
-                    let cfg = read_openrouter_config(or_path, or_fallback.clone())
-                    if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
-                    let _ = ai_asks.send(.VoiceSpeak { cfg: cfg, text: text })
-                    changed = true
-                }
-                while ai_answers.try_recv() is .Ok(ans) {
-                    apply_ai_answer(mut s, move ans)
+                let ai_st = s.to_ai_state()
+                if pump_ai_state(mut ai_st, or_path, or_fallback.clone(), ai_asks, ai_answers) {
+                    s.sync_ai_state(move ai_st)
                     changed = true
                 }
                 while lists.try_recv() is .Ok((whose, got)) { if whose == s.heroes.chosen { s.market.heard(got); changed = true } }
@@ -1093,6 +1200,10 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                 // Nothing is laid out for a screen that nobody sees.
                 let room = docs_room(s, news.w, news.h)
                 let t = if s.screen == .Books { s.docs.turn(news, room) } else { ui_debug.Turn {} }
+                if take_ai_scroll_input(mut s, news.w, news.h) is .Some(wheel) {
+                    t.then = .Some(wheel)
+                    changed = true
+                }
                 if changed { t.changed = true }
                 t.wish.copy = copy
                 if wish_theme is .Some(_) { t.wish.theme = wish_theme }
@@ -1174,8 +1285,9 @@ pub fn main() -> u8 {
             m.heroes.chosen = if after(args.view_of(), "--hero") is .Some(h) { h } else { load_chosen(chosen_path()) }
             if after(args.view_of(), "--hero") is .Some(_) && known_hero(router_client.door_to(m.heroes.chosen)) is .Err(why) { std.sys.Stdio.eprintln("hnav: $why"); return 1 }
             let link = clicked_link(args.view_of())
+            let has_link = link != ""
             // A click fills the form in. To join, a person has to press the button.
-            if link != "" { let _ = m.heroes.on(.Link { text: link }); m.screen = .Heroes }
+            if has_link { let _ = m.heroes.on(.Link { text: link }); m.screen = .Heroes }
             if cli_app_rt is .Some(rt) { m.hflow_rt = rt.clone(); m.screen = .Happ }
             else if cli_book is .Some(p) { m.docs.on(.Open(p.clone())); m.screen = .Books }
             else if parse_page_cli_arg(args.view_of()) is .Some(page) {
@@ -1198,10 +1310,18 @@ pub fn main() -> u8 {
                     _ => ()
                 }
             }
+            if has_arg(args.view_of(), "--fullscreen") {
+                m.os_fullscreen = true
+            }
+            let welcome_cfg = load_welcome_settings(welcome_env_path())
+            let suppress_welcome = cli_app_rt is .Some(_) || cli_book is .Some(_) || parse_page_cli_arg(args.view_of()) is .Some(_) || has_link || has_arg(args.view_of(), "--no-welcome")
+            apply_startup_welcome(mut m, welcome_cfg.show_on_startup, suppress_welcome)
             return run_window(mut m, reading)
         }
         let scenes = [
             "desktop",
+            "welcome",
+            "desktop_drawer",
             "studio",
             "dev_reflex",
             "blocks_viz",
@@ -1223,6 +1343,9 @@ pub fn main() -> u8 {
             "ask_ai_tool_call",
             "ask_ai_voice_talk",
             "ask_ai_error",
+            "ask_ai_markdown",
+            "happ_business",
+            "happ_drawer",
             "palette",
             "notifications",
         ]
