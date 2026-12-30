@@ -1,6 +1,6 @@
 # Blood Navigator (`blood_navigator`)
 
-A clean-slate native GPU Hero Navigator written in **Blood (`0.0.26`)** and built directly on **BloodHeroUI (`hero.*` / PoraUI `v0.2.0`)**.
+A clean-slate native GPU Hero Navigator written in **Blood (`0.0.28`)** and built directly on **BloodHeroUI (`hero.*` / PoraUI `v0.2.0`)**.
 
 - **No backwards compatibility** with the legacy Rust/Blitz HTML/CSS DOM or legacy El/hview HTML lowering: hview itself runs, drawn natively by `happ`.
 - **Full BloodHeroUI coverage**: Display, Buttons & Navigation, Forms & Inputs, Overlays & Pickers, Colors, Dates & Time, and Charts & DataViz.

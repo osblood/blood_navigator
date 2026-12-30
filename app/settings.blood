@@ -295,7 +295,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     key: "about_hdr"
                     title: "About Blood Navigator"
                     chip_key: "about_ver"
-                    chip_label: "Blood 0.0.26 · BloodHeroUI v0.2.0"
+                    chip_label: "Blood 0.0.28 · BloodHeroUI v0.2.0"
                     chip_theme: t.clone()
                     chip_spec: hero.Chip { color: .Accent, size: .Sm }
                 },
