@@ -980,14 +980,14 @@ test "launch_happ forwards --accent and --light and happ applies inherited accen
     assert ai_args.contains("--accent")
     assert ai_args.contains("#059669")
 
-    // Verify happ_draw.App.new_themed applies --accent #059669 and keeps it across shade flips
+    // Verify happ.App.new_themed applies --accent #059669 and keeps it across shade flips
     let green = parse_accent_color("#059669") ?? default_accent_for_skin(true)
     let themed = resolve_theme(false, false, green)
     let folder = happ.open_texts([
         happ.Text { path: "happ.otoml", text: "title = \"Test Business\"\nentry = \"main\"\n" }
         happ.Text { path: "views/main.hview", text: "view main \"Main\"\n\tText \"Hello\"\n" }
     ])
-    let app = happ_draw.App.new_themed(move folder, "", 0, false, themed)
+    let app = happ.App.new_themed(move folder, "", 0, false, themed)
     assert app.theme.accent.packed() == green.linear().packed()
     app.rt.shade = .Some(true)
     app.renew()

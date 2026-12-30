@@ -1,0 +1,567 @@
+/// The larger parts: tables, boards, trees, texts, graphs, and what lies over the page.
+namespace happ
+
+// ---- the table ----
+
+priv fn cells(a: App, row: u64) -> Vec<u64> { let out: Vec<u64> = []; let c = a.rt.nodes[row].first; while c > 0 { out.push(c); c = a.rt.nodes[c].next }; out }
+
+priv fn table(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let key = a.rt.nodes[i].key
+    let extra: f32 = (if truthy(a.rt.get(i, "ticks")) { 34.0 } else { 0.0 }) + (if truthy(a.rt.get(i, "opens")) { 26.0 } else { 0.0 })
+    let widths = columns_of(a, n, i, w - extra - 16.0, mut v)
+    let g = v.open_col_ix(key, ui.Box { w: .Fixed(w), gap: 6.0 })
+    let search = truthy(a.rt.get(i, "search"))
+    let c = a.rt.nodes[i].first
+    let tools: u64 = 0
+    while c > 0 { if a.rt.p.syms.names[a.rt.nodes[c].name] == "tools" { tools = c }; c = a.rt.nodes[c].next }
+    if search || tools > 0 {
+        let q = v.open_row("bar", ui.Box { gap: 10.0, align: .Center })
+        if search {
+            let hint = a.rt.text(i, "placeholder")
+            hero.search_field(mut v, "find", if hint == "" { "Find" } else { hint }, a.rt.text(i, "find"), t, hero.Input { width: .Fixed(std.f32.min(260.0, std.f32.max(80.0, w - 90.0))), size: .Sm, secondary: true, clearable: true }) { move text => .Say { act: a.rt.does(i, "@find"), text: move text } }
+        }
+        if tools > 0 { one(a, n, tools, std.f32.max(80.0, w - (if search { 270.0 } else { 0.0 }) - 110.0), false, mut v) }
+        // How many there are, and how many of them were found.
+        let (many, whole) = (int(a.rt.get(i, "many")), int(a.rt.get(i, "whole")))
+        v.spacer("room", .Fill, .Hug)
+        hero.text(mut v, "count", if many < whole { "$many of $whole" } else if many == 1 { "1 row" } else { "$many rows" }, t, hero.Text { size: 12.5, muted: true })
+        v.end(move q)
+    }
+    let c = a.rt.nodes[i].first
+    let line = v.style(ui.Style { bg: .Some(hero.ink(t.separator)) })
+    let first = true
+    let rows = v.open_col("rows", ui.Box { w: .Fixed(w) })
+    while c > 0 {
+        let k = a.rt.nodes[c].key
+        match a.rt.p.syms.names[a.rt.nodes[c].name] {
+            "bulk" => {
+                let q = v.open_row_ix(k, ui.Box { w: .Fixed(w), gap: 8.0, align: .Center, pad: sides(10.0, 6.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.soft(.Accent, false))), radius: 10.0 }) })
+                hero.text(mut v, "count", "${a.rt.text(i, "chosen")} selected", t, hero.Text { size: 13.0, face: ui.FACE_MEDIUM, color: .Some(t.soft_foreground(.Accent)) })
+                for b in cells(a, c) { one(a, n, b, n[b], false, mut v) }
+                v.end(move q)
+            }
+            "filter" => { let q = v.open_row_ix(k, ui.Box { w: .Fixed(w), pad: ui.Insets { bottom: 6.0 } }); for b in cells(a, c) { one(a, n, b, std.f32.min(n[b], w), false, mut v) }; v.end(move q) }
+            "head" => heading(a, i, c, w, widths, extra, mut v)
+            "row" => {
+                if !first { v.rect("l$k", ui.Box { w: .Fixed(w), h: .Fixed(1.0), style: line }) }
+                first = false
+                table_row(a, n, i, c, w, widths, mut v)
+            }
+            "detail" => { let q = v.open_col_ix(k, ui.Box { w: .Fixed(w), gap: 10.0, pad: sides(12.0, 10.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.background)), radius: 10.0 }) }); stacked(a, n, c, w - 24.0, false, mut v); v.end(move q) }
+            "empty" => { let q = v.open_col_ix(k, ui.Box { w: .Fixed(w), pad: sides(10.0, 14.0), align: .Center }); stacked(a, n, c, w - 20.0, false, mut v); v.end(move q) }
+            _ => {}
+        }
+        c = a.rt.nodes[c].next
+    }
+    v.end(move rows)
+    let pages = int(a.rt.get(i, "pages"))
+    if pages > 1 {
+        let page = int(a.rt.get(i, "page"))
+        v.row("pages", ui.Box { w: .Fixed(w), gap: 6.0, align: .Center }) { mut v =>
+            hero.text(mut v, "of", "Page ${page + 1} of $pages · ${a.rt.text(i, "many")} in all", t, hero.Text { size: 12.5, muted: true })
+            v.spacer("gap", .Fill, .Hug)
+            hero.button(mut v, "prev", "Previous page", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ChevronLeft), icon_only: true, disabled: page == 0 }, .Do { act: a.rt.does(i, "@prev") })
+            hero.button(mut v, "next", "Next page", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.ChevronRight), icon_only: true, disabled: page + 1 >= pages }, .Do { act: a.rt.does(i, "@next") })
+        }
+    }
+    v.end(move g)
+}
+
+pub fn sides(x: f32, y: f32) -> ui.Insets { ui.Insets { left: x, right: x, top: y, bottom: y } }
+
+/// The columns share the width: what is asked, then by what stands in them. A word is broken only when nothing else gives.
+priv fn columns_of(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let fixed: Vec<bool> = []
+    let c = a.rt.nodes[i].first
+    // What the cells of a column with a width of its own would like, when that is more.
+    let like: Vec<f32> = []
+    let least: Vec<f32> = []
+    let count: u64 = 0
+    while c > 0 {
+        let name = a.rt.p.syms.names[a.rt.nodes[c].name].clone()
+        if name == "head" || name == "row" && count < 60 {
+            let q = cells(a, c)
+            for j in 0..q.len() {
+                if name == "head" {
+                    let k = a.looks[q[j]]
+                    out.push(if k.w > 0.0 { k.w } else if k.share > 0.0 { w * k.share } else { n[q[j]] + 22.0 })
+                    fixed.push(k.w > 0.0 || k.share > 0.0)
+                    like.push(0.0)
+                    let word = a.rt.text(q[j], "pos")
+                    least.push(if word == "" { 24.0 } else { wide_of(mut v, word, ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM, explicit_face: true }) + 28.0 })
+                    continue
+                }
+                if j >= out.len() { continue }
+                if fixed[j] { like[j] = std.f32.max(like[j], n[q[j]] + 12.0) } else { out[j] = std.f32.max(out[j], std.f32.min(420.0, n[q[j]] + 22.0)) }
+                if n[q[j]] + 12.0 > least[j] { least[j] = std.f32.max(least[j], least_of(a, n, q[j], mut v) + 12.0) }
+            }
+            count += 1
+        }
+        c = a.rt.nodes[c].next
+    }
+    settle(out, fixed, like, least, w)
+}
+
+/// The width of each column out of what they want (`wish`) and the least they can do with. `fixed` ones asked for a width themselves.
+priv fn settle(wish: Vec<f32>, fixed: Vec<bool>, like: Vec<f32>, least: Vec<f32>, w: f32) -> Vec<f32> {
+    let out = wish.clone()
+    for j in 0..out.len() { if fixed[j] { out[j] = std.f32.max(out[j], least[j]) } }
+    // It gets that, up to twice what was asked, from what the free ones can miss.
+    let spare = w
+    for j in 0..out.len() { spare -= if fixed[j] { out[j] } else { std.f32.min(out[j], std.f32.max(least[j], 160.0)) } }
+    for j in 0..out.len() {
+        let more = std.f32.min(std.f32.min(like[j], out[j] * 2.0) - out[j], spare)
+        if fixed[j] && more > 0.0 { out[j] += more; spare -= more }
+    }
+    let (sum, free): (f32, f32) = (0.0, 0.0)
+    for j in 0..out.len() { sum += out[j]; if !fixed[j] { free += out[j] } }
+    if sum < w && free > 0.0 { for j in 0..out.len() { if !fixed[j] { out[j] += (w - sum) * out[j] / free } } }
+    if sum > w {
+        // First the free ones give, down to their longest word, then those with a width of their own, then all.
+        for turn in 0..2 {
+            let give: f32 = 0.0
+            for j in 0..out.len() { if fixed[j] == (turn == 1) { give += std.f32.max(0.0, out[j] - least[j]) } }
+            let part = if give > 0.0 { std.f32.clamp((sum - w) / give, 0.0, 1.0) } else { 0.0 }
+            for j in 0..out.len() { if fixed[j] == (turn == 1) { let less = std.f32.max(0.0, out[j] - least[j]) * part; out[j] -= less; sum -= less } }
+        }
+        // A long word is broken before a label or a number is cut.
+        let give: f32 = 0.0
+        for x in out { give += std.f32.max(0.0, x - LONG) }
+        let part = if give > 0.0 { std.f32.clamp((sum - w) / give, 0.0, 1.0) } else { 0.0 }
+        for j in 0..out.len() { let less = std.f32.max(0.0, out[j] - LONG) * part; out[j] -= less; sum -= less }
+        if sum > w + 0.5 { for j in 0..out.len() { out[j] = out[j] * w / sum } }
+    }
+    move out
+}
+
+const LONG: f32 = 110.0
+
+// ---- a table written with the tags of HTML ----
+
+pub fn tagged(rt: Rt, i: u64, tag: str) -> bool { rt.nodes[i].el == .Box && rt.text(i, "tag") == tag }
+
+/// The rows under `i`, also those in a `thead`, a `tbody` or a loop.
+priv fn tag_rows(a: App, i: u64, mut out: Vec<u64>) {
+    let c = a.rt.nodes[i].first
+    while c > 0 {
+        if !a.looks[c].hidden { if tagged(a.rt, c, "tr") { out.push(c) } else { tag_rows(a, c, mut out) } }
+        c = a.rt.nodes[c].next
+    }
+}
+
+/// Its cells stand under each other in columns, as those of a `Table` do.
+priv fn tag_table(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let k = a.looks[i]
+    let inner = std.f32.max(1.0, w - k.left - k.right)
+    let rows: Vec<u64> = []
+    tag_rows(a, i, mut rows)
+    let (wish, fixed, like, least): (Vec<f32>, Vec<bool>, Vec<f32>, Vec<f32>) = ([], [], [], [])
+    for r in 0..std.num.min(rows.len(), 60) {
+        let q = cells(a, rows[r])
+        for j in 0..q.len() {
+            if j >= wish.len() { wish.push(24.0); fixed.push(false); like.push(0.0); least.push(24.0) }
+            if a.looks[q[j]].w > 0.0 { fixed[j] = true; wish[j] = a.looks[q[j]].w }
+            if !fixed[j] { wish[j] = std.f32.max(wish[j], std.f32.min(420.0, n[q[j]] + 2.0)) }
+            least[j] = std.f32.max(least[j], least_of(a, n, q[j], mut v) + 2.0)
+        }
+    }
+    let widths = settle(wish, fixed, like, least, inner)
+    let line = v.style(ui.Style { bg: .Some(hero.ink(a.theme.separator)) })
+    let g = v.open_col_ix(a.rt.nodes[i].key, box_of(k, w, false, a.theme, mut v))
+    for r in 0..rows.len() {
+        let c = rows[r]
+        if r > 0 { v.rect("l$r", ui.Box { w: .Fixed(inner), h: .Fixed(1.0), style: line }) }
+        let look = a.looks[c]
+        // The line between two rows is drawn above.
+        look.border = .None
+        let q = v.open_row_ix(a.rt.nodes[c].key, box_of(look, inner, false, a.theme, mut v))
+        let x = cells(a, c)
+        for j in 0..x.len() {
+            if j >= widths.len() { break }
+            let to = a.looks[x[j]].align
+            let cell = v.open_row_ix(j, ui.Box { w: .Fixed(widths[j]), align: .Center, justify: justify_of(to) })
+            one(a, n, x[j], if to == 0u8 || a.rt.nodes[x[j]].first > 0 && stretches(a, a.rt.nodes[x[j]].first) { widths[j] } else { std.f32.min(widths[j], n[x[j]] + 1.0) }, false, mut v)
+            v.end(move cell)
+        }
+        v.end(move q)
+        presses(a, c, mut v)
+    }
+    v.end(move g)
+}
+
+/// How narrow a node can be before a word of it breaks.
+priv fn least_of(a: App, n: Vec<f32>, i: u64, mut v: ui.View<Msg>) -> f32 {
+    let k = a.looks[i]
+    if k.hidden { return 0.0 }
+    let el = a.rt.nodes[i].el
+    let own = if el == .Text || el == .Box { label_of(a, i) } else { "" }
+    if own != "" && n[i] > 90.0 {
+        if k.nowrap { return std.f32.min(n[i], 130.0) }
+        let w: f32 = 0.0
+        for line in own.split("\n") { for word in line.split(" ") { w = std.f32.max(w, wide_of(mut v, word, font_of(k))) } }
+        return std.f32.min(w + 1.0, 280.0) + k.left + k.right
+    }
+    match el {
+        .Row | .Column | .Box | .Stack => {
+            let (sum, most, count): (f32, f32, u64) = (0.0, 0.0, 0)
+            let c = a.rt.nodes[i].first
+            while c > 0 { let x = least_of(a, n, c, mut v); if !a.looks[c].hidden { sum += x; most = std.f32.max(most, x); count += 1 }; c = a.rt.nodes[c].next }
+            if count == 0 { return std.f32.min(n[i], 130.0) }
+            let side = k.left + k.right
+            if (el == .Row || k.sideways) && !k.wrap { sum + k.gap * (count - 1).to_f32() + side } else { most + side }
+        }
+        .Button | .Menu | .Pill | .Switch | .Check | .Icon | .Text | .Segmented | .Avatar | .Ring => n[i]
+        _ => std.f32.min(n[i], 120.0)
+    }
+}
+
+priv fn heading(a: App, i: u64, c: u64, w: f32, widths: Vec<f32>, extra: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let q = cells(a, c)
+    let any = false
+    for x in q { if a.rt.text(x, "pos") != "" { any = true } }
+    if !any && extra == 0.0 { return }
+    let g = v.open_row_ix(a.rt.nodes[c].key, ui.Box { w: .Fixed(w), h: .Fixed(32.0), align: .Center, pad: sides(8.0, 0.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 8.0 }) })
+    if truthy(a.rt.get(i, "ticks")) { tick(a, "all", int(a.rt.get(i, "chosen")) > 0, "Select all", .Do { act: a.rt.does(c, "@all") }, mut v) }
+    if truthy(a.rt.get(i, "opens")) { v.spacer("arrow", .Fixed(26.0), .Hug) }
+    for j in 0..q.len() {
+        let x = q[j]
+        let word = a.rt.text(x, "pos")
+        let act = a.rt.does(x, "@click")
+        let cell = v.open_row_ix(j, ui.Box { w: .Fixed(widths[j]), gap: 4.0, align: .Center, justify: justify_of(a.looks[x].align), pad: ui.Insets { right: 10.0 } })
+        hero.text(mut v, "t", fit(mut v, word, ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM, explicit_face: true }, widths[j] - 14.0), t, hero.Text { size: 12.0, face: ui.FACE_MEDIUM, muted: true })
+        let down = a.rt.get(x, "down")
+        if down is .Bool(d) { hero.hero_icon(mut v, "way", if d { .ChevronDown } else { .ChevronUp }, 12.0, t.muted, "") }
+        v.end(move cell)
+        if act > 0 { v.on_click(.Do { act }); v.describe_click_label("Sort by $word") }
+    }
+    v.end(move g)
+}
+
+/// The box of a row. All of its cell can be pressed, not only the small square.
+priv fn tick(a: App, key: str, on: bool, label: str, move press: Msg, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let accent = t.role(.Accent)
+    let q = v.open_row(key, ui.Box { w: .Fixed(34.0), h: .Fixed(28.0), align: .Center, pad: ui.Insets { left: 4.0 }, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), radius: 6.0 }) })
+    v.row("box", ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(if on { hero.ink(accent.color) } else { ui.Color.clear() }), border: .Some(hero.ink(if on { accent.color } else { hero.core.soft_mix(t.muted, 0.75) })), border_w: 1.5, radius: 4.0 }) }) { mut v => if on { hero.hero_icon(mut v, "on", .Check, 12.0, accent.foreground, "") } }
+    v.end(move q)
+    v.on_click(move press)
+    v.describe_label(label)
+}
+
+priv fn table_row(a: App, n: Vec<f32>, i: u64, c: u64, w: f32, widths: Vec<f32>, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let on = truthy(a.rt.get(c, "on")) || truthy(a.rt.get(c, "ticked"))
+    let select = a.rt.does(c, "@select")
+    let href = a.rt.text(c, "href")
+    let id = a.rt.text(c, "id")
+    let live = select > 0 || href != ""
+    let look = v.style(ui.Style { bg: .Some(if on { hero.ink(t.soft(.Accent, false)) } else { ui.Color.clear() }), hover_bg: if live { .Some(hero.ink(t.surface_hover())) } else { .None }, radius: 8.0 })
+    let g = v.open_row_ix(a.rt.nodes[c].key, ui.Box { w: .Fixed(w), min_h: 38.0, align: .Center, pad: sides(8.0, 4.0), style: look })
+    if truthy(a.rt.get(i, "ticks")) { tick(a, "tick", truthy(a.rt.get(c, "ticked")), "Select $id", .Say { act: a.rt.does(c, "@tick"), text: id.clone() }, mut v) }
+    if truthy(a.rt.get(i, "opens")) {
+        let open = truthy(a.rt.get(c, "opened"))
+        let q = v.open_row("arrow", ui.Box { w: .Fixed(26.0), h: .Fixed(24.0), align: .Center, style: v.style(ui.Style { bg: .Some(ui.Color.clear()), hover_bg: .Some(hero.ink(t.default)), radius: 6.0 }) })
+        hero.hero_icon(mut v, "way", if open { .ChevronDown } else { .ChevronRight }, 15.0, t.muted, "")
+        v.end(move q)
+        v.on_click(.Say { act: a.rt.does(c, "@open"), text: id.clone() })
+        v.describe_label("${if open { "Close" } else { "Open" }} $id")
+    }
+    let q = cells(a, c)
+    for j in 0..q.len() {
+        if j >= widths.len() { break }
+        let cell = v.open_row_ix(j, ui.Box { w: .Fixed(widths[j]), gap: 6.0, align: .Center, justify: justify_of(a.looks[q[j]].align), pad: ui.Insets { right: 10.0 } })
+        let room = widths[j] - 10.0
+        for (x, wide) in only(shared(a, n, q[j], room)) { one(a, n, x, wide, false, mut v) }
+        v.end(move cell)
+    }
+    v.end(move g)
+    if !live { return }
+    v.on_click(if select > 0 { .Say { act: select, text: id.clone() } } else { .Say { act: a.rt.does(i, "@go"), text: href } })
+    v.describe_click_label("Open ${words(a, c)}")
+}
+
+// ---- the board ----
+
+/// Which lanes show: all that fit, and arrows for the others.
+priv fn board(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let key = a.rt.nodes[i].key
+    let lanes: Vec<u64> = cells(a, i)
+    if lanes.len() == 0 { return }
+    let shown = std.num.min(lanes.len(), std.num.max(1, std.f32.floor((w + LANE_GAP) / (176.0 + LANE_GAP)).to_u64()))
+    let from = std.num.min(a.first_lane.lookup(key).unwrap_or(0), lanes.len() - shown)
+    let each = (w - LANE_GAP * (shown - 1).to_f32()) / shown.to_f32()
+    let high = card_height(a.rt, i)
+    let g = v.open_col_ix(key, ui.Box { w: .Fixed(w), gap: 18.0 })
+    if shown < lanes.len() {
+        v.row("more", ui.Box { w: .Fixed(w), gap: 8.0, align: .Center }) { mut v =>
+            hero.button(mut v, "prev", "Columns before", t, hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(.ChevronLeft), icon_only: true, disabled: from == 0 }, .Lanes { key, by: -1 })
+            hero.text(mut v, "of", "Columns ${from + 1} to ${from + shown} of ${lanes.len()}", t, hero.Text { size: 12.5, muted: true, width: .Fill })
+            hero.button(mut v, "next", "Columns after", t, hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(.ChevronRight), icon_only: true, disabled: from + shown >= lanes.len() }, .Lanes { key, by: 1 })
+        }
+    }
+    let r = v.open_row("lanes", ui.Box { w: .Fixed(w), gap: LANE_GAP })
+    for l in from..from + shown {
+        let over = if a.held is .Some(h) { h.lane == l } else { false }
+        let look = v.style(ui.Style { bg: .Some(hero.ink(if over { t.soft(.Accent, false) } else { t.background_secondary() })), border: .Some(if over { hero.ink(t.accent) } else { ui.Color.clear() }), border_w: 1.0, radius: 16.0 })
+        let q = v.open_col_ix(l, ui.Box { w: .Fixed(each), gap: CARD_GAP, pad: ui.Insets.all(LANE_PAD), min_h: if a.looks[i].min_h > 0.0 { a.looks[i].min_h } else { 160.0 }, style: look })
+        let c = a.rt.nodes[lanes[l]].first
+        let place: u64 = 0
+        while c > 0 {
+            if a.rt.p.syms.names[a.rt.nodes[c].name] != "card" { one(a, n, c, each - LANE_PAD * 2.0, false, mut v) } else {
+                let gone = if a.held is .Some(h) { h.key == a.rt.nodes[c].key } else { false }
+                card(a, n, c, each - LANE_PAD * 2.0, high, if gone { 0.35 } else { 1.0 }, mut v)
+                // What the card does itself, or else what the board does with a card that is picked.
+                let own = a.rt.does(a.rt.nodes[c].first, "@click")
+                let tap = if own > 0 { own } else { a.rt.does(i, "@select") }
+                let (at, k) = (place, a.rt.nodes[c].key)
+                let act = a.rt.does(i, "@move")
+                v.on_drag { event => .Some(.Drag { board: key, lane: l, place: at, key: k, act, tap, event }) }
+                // What can be dragged gets no click of its own; this makes it a button for who cannot see it.
+                let sid = a.rt.get(c, "sid")
+                if tap > 0 { v.on_click(.Put { act: tap, v: sid }); v.on_key(.Enter, ui.Mods {}, .Put { act: tap, v: sid }) }
+                v.on_key(.Left, ui.Mods { opt: true }, .Shift { board: key, key: k, act, to: l.to_i64() - 1 })
+                v.on_key(.Right, ui.Mods { opt: true }, .Shift { board: key, key: k, act, to: l.to_i64() + 1 })
+                v.describe_click_label(words(a, c))
+                place += 1
+            }
+            c = a.rt.nodes[c].next
+        }
+        v.end(move q)
+    }
+    v.end(move r)
+    v.end(move g)
+}
+
+priv fn card(a: App, n: Vec<f32>, c: u64, w: f32, high: f32, seen: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let q = a.rt.nodes[c].first
+    let rim: Option<hero.core.RgbaColor> = if q > 0 { a.looks[q].border } else { .None }
+    let g = v.open_col_ix(a.rt.nodes[c].key, ui.Box { w: .Fixed(w), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(rim ?? t.border)), hover_border: .Some(hero.ink(t.accent)), border_w: 1.0, radius: 12.0, opacity: seen, group_opacity: true, clip_children: true }) })
+    if q > 0 { let k = a.looks[q]; k.border = .None; if k.left == 0.0 && k.top == 0.0 { k.left = 12.0; k.right = 12.0; k.top = 10.0; k.bottom = 10.0 }; let b = box_of(k, w, true, t, mut v); let x = v.open_col("in", b); if a.rt.nodes[q].el == .Row { row(a, n, q, w - k.left - k.right, true, mut v) } else { stacked(a, n, q, w - k.left - k.right, true, mut v) }; v.end(move x) }
+    v.end(move g)
+}
+
+/// The card under the pointer. It takes no input, so that the pointer stays with the card in its lane.
+priv fn carried(a: App, n: Vec<f32>, h: Held, mut v: ui.View<Msg>) {
+    for i in 1..a.rt.nodes.len() {
+        if a.rt.nodes[i].key != h.key || a.rt.p.syms.names[a.rt.nodes[i].name] != "card" { continue }
+        let high: f32 = card_height(a.rt, a.rt.nodes[a.rt.nodes[i].up].up)
+        let g = v.open_col("carried", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false }), pad: ui.Insets { left: std.f32.max(0.0, h.x), top: std.f32.max(0.0, h.y) } })
+        card(a, n, i, h.w, high, 0.95, mut v)
+        v.end(move g)
+        return
+    }
+}
+
+// ---- over the page ----
+
+priv fn over(a: App, n: Vec<f32>, o: u64, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let node = a.rt.nodes[o]
+    let key = "o${node.key}"
+    let title = a.rt.text(o, "pos")
+    if title == "" { title = a.rt.text(o, "title") }
+    let shut: Msg = .Do { act: a.rt.does(o, "@close") }
+    let wide = a.looks[o].w
+    match node.el {
+        .Drawer => {
+            let w = std.f32.min(if wide > 0.0 { wide } else { 430.0 }, v.width() - 32.0)
+            let left = a.rt.text(o, "side") == "left"
+            hero.drawer(mut v, key, title, if left { .Left } else { .Right }, t, hero.Panel { width: w, close_button: a.rt.does(o, "@close") > 0 }, shut) { mut v => panel(a, n, o, w - 48.0, v.height() - 150.0, true, mut v) }
+        }
+        .Modal => {
+            let w = std.f32.min(if wide > 0.0 { wide } else { 480.0 }, v.width() - 32.0)
+            hero.modal(mut v, key, title, t, hero.Panel { width: w, close_button: a.rt.does(o, "@close") > 0, dismiss_outside: !(a.rt.get(o, "dismiss") is .Bool(false)) }, shut) { mut v => panel(a, n, o, w - 48.0, v.height() - 190.0, false, mut v) }
+        }
+        .Palette => for x in a.picks {
+            if x.key != node.key { continue }
+            let run = a.rt.does(o, "@run")
+            let shut = a.rt.does(o, "@open")
+            hero.command_palette(mut v, key, x.state, t, hero.Picker { width: 520.0, rows: 8 }) { move event => if event is .Close { .Put { act: shut, v: .Bool(false) } } else if event is .Dismiss { .Put { act: shut, v: .Bool(false) } } else { .Pick { key: node.key, act: run, event: move event } } }
+        }
+        .Menu => {
+            let (w, h): (f32, f32) = (210.0, 14.0)
+            for c in cells(a, o) { w = std.f32.max(w, n[c] + 14.0); h += if a.rt.nodes[c].el == .Divider { 10.0 } else { guess(a, c) } }
+            let w = std.f32.min(w, 420.0)
+            hero.popover(mut v, key, t, hero.Popover { anchor: a.menu_at, width: w, height: std.f32.min(h, v.height() - 40.0), padding: 6.0 }, .Shut { key: node.key }) { mut v => v.col("items", ui.Box { gap: 1.0 }) { mut v => stacked(a, n, o, w - 12.0, false, mut v) } }
+        }
+        _ => {}
+    }
+}
+
+/// About how high a node of a menu is.
+priv fn guess(a: App, c: u64) -> f32 {
+    match a.rt.nodes[c].el {
+        .Column => { let h: f32 = 0.0; for x in cells(a, c) { h += guess(a, x) + a.looks[c].gap }; h }
+        .TextInput | .Select | .Button => 38.0
+        .Text => 22.0
+        _ => 36.0
+    }
+}
+
+/// The body of a drawer or dialog, which scrolls when it is long, and its foot.
+priv fn panel(a: App, n: Vec<f32>, o: u64, w: f32, tall: f32, full: bool, mut v: ui.View<Msg>) {
+    let foot: u64 = 0
+    for c in cells(a, o) { if a.rt.p.syms.names[a.rt.nodes[c].name] == "foot" { foot = c } }
+    let gap = if a.looks[o].gap > 0.0 { a.looks[o].gap } else { 14.0 }
+    let room = std.f32.max(160.0, tall)
+    let b = ui.Box { h: if full { .Fixed(room) } else { .Hug }, max_h: room, gap, pad: ui.Insets { left: 2.0, right: 8.0, top: 4.0, bottom: 12.0 } }
+    for c in a.rt.commands { if c.over == o { shortcut(c, mut v) } }
+    let g = v.open_scroll("form", b)
+    for c in cells(a, o) { if c != foot && !a.looks[c].hidden { one(a, n, c, if hugs(a.rt.nodes[c].el) { std.f32.min(n[c], w - 10.0) } else { set_width(a.looks[c], w - 10.0) }, false, mut v) } }
+    v.end(move g)
+    if foot > 0 {
+        let kids = cells(a, foot)
+        let q = v.open_row("foot", ui.Box { w: .Fixed(w), gap: 8.0, align: .Center, justify: .End })
+        for (c, x) in only(shared(a, n, foot, w)) { one(a, n, c, x, false, mut v) }
+        v.end(move q)
+        let _ = kids
+    }
+}
+
+// ---- texts ----
+
+/// A program's output or a file, in a fixed width. A `CodeEditor` that only shows has the numbers of its lines.
+priv fn listing(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let k = a.looks[i]
+    let numbers = a.rt.nodes[i].el == .TextArea
+    let text = plain_text(a.rt.text(i, if numbers { "value" } else { "pos" }))
+    let high = if k.h > 0.0 { k.h } else if k.max_h > 0.0 { k.max_h } else { 420.0 }
+    let lines = text.split("\n")
+    let from = if lines.len() > 1500 { lines.len() - 1500 } else { 0 }
+    let look = v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 10.0 })
+    let lang = a.rt.text(i, "lang")
+    let own = lines.len().to_f32() * 18.0 + 20.0
+    let g = v.open_scroll("c${a.rt.nodes[i].key}", ui.Box { w: .Fixed(w), h: if own > high { .Fixed(high) } else { .Hug }, pad: sides(12.0, 10.0), style: look })
+    if lang != "" && !numbers { hero.text(mut v, "lang", lang, t, hero.Text { size: 11.0, muted: true, line_height: 18.0 }) }
+    for l in from..lines.len() {
+        let s = if lines[l] == "" { " " } else { lines[l].clone() }
+        if !numbers { hero.text(mut v, "l$l", s, t, hero.Text { size: 12.0, face: ui.FACE_MONO, line_height: 18.0, width: .Fixed(w - 24.0) }); continue }
+        v.row_ix(l, ui.Box { w: .Fixed(w - 24.0), gap: 12.0 }) { mut v =>
+            hero.text(mut v, "n", "${l + 1}", t, hero.Text { size: 11.5, face: ui.FACE_MONO, line_height: 18.0, color: .Some(hero.core.soft_mix(t.muted, 0.7)), width: .Fixed(28.0), align: .Right })
+            hero.text(mut v, "t", s, t, hero.Text { size: 12.0, face: ui.FACE_MONO, line_height: 18.0, width: .Fixed(w - 64.0) })
+        }
+    }
+    v.end(move g)
+}
+
+/// Without the colour codes of a terminal.
+pub fn plain_text(s: str) -> str {
+    if !s.contains("\u{1b}") && !s.contains("\r") && !s.contains("\u{8}") { return s.clone() }
+    let out: Vec<u8> = []
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b == 27u8 {
+            i += 1
+            if i < s.len() && s.byte(i) == 91u8 { i += 1; while i < s.len() && !(s.byte(i) >= 64u8 && s.byte(i) <= 126u8) { i += 1 } }
+            i += 1
+            continue
+        }
+        if b == 8u8 { if out.len() > 0 && out[out.len() - 1] < 128u8 && out[out.len() - 1] != 10u8 { let _ = try out.pop() } }
+        else if b != 13u8 { out.push(b) }
+        i += 1
+    }
+    std.text.from_utf8_lossy(out)
+}
+
+/// Headings, lists, code and paragraphs.
+priv fn markdown(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let text = a.rt.text(i, "pos")
+    if text == "" { text = a.rt.text(i, "text") }
+    let g = v.open_col_ix(a.rt.nodes[i].key, ui.Box { w: .Fixed(w), gap: 6.0 })
+    let j: u64 = 0
+    for b in blocks(text) {
+        j += 1
+        match b {
+            .Head { deep, text: s } => hero.text(mut v, "h$j", s, t, hero.Text { size: if deep == 1 { 20.0 } else if deep == 2 { 17.0 } else { 15.0 }, face: ui.FACE_MEDIUM, width: .Fixed(w) })
+            .Text { text: s } => hero.text(mut v, "p$j", s, t, hero.Text { size: 14.0, line_height: 21.0, width: .Fixed(w) })
+            .Point { deep, mark, text: s } => {
+                let left = std.f32.min(deep.to_f32() * 16.0, 64.0)
+                let wide = if mark.len() < 2 || mark == "•" { 14.0 } else { 22.0 }
+                v.row("b$j", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets { left } }) { mut v =>
+                    hero.text(mut v, "dot", mark, t, hero.Text { size: 14.0, line_height: 21.0, muted: true, width: .Fixed(wide) })
+                    hero.text(mut v, "t", s, t, hero.Text { size: 14.0, line_height: 21.0, width: .Fixed(std.f32.max(40.0, w - left - wide - 8.0)) })
+                }
+            }
+            .Quote { text: s } => v.col("q$j", ui.Box { w: .Fixed(w), pad: sides(12.0, 8.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface)), radius: 8.0 }) }) { mut v => hero.text(mut v, "t", s, t, hero.Text { size: 14.0, line_height: 21.0, muted: true, width: .Fixed(w - 24.0) }) }
+            .Code { text: s } => v.col("c$j", ui.Box { w: .Fixed(w), pad: sides(12.0, 10.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 10.0 }) }) { mut v => hero.text(mut v, "t", s, t, hero.Text { size: 12.0, face: ui.FACE_MONO, line_height: 18.0, width: .Fixed(w - 24.0) }) }
+            .Line => v.rect("l$j", ui.Box { w: .Fixed(w), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.separator)) }) })
+            .Table { rows } => marks_table(rows, j, w, t, mut v)
+        }
+    }
+    v.end(move g)
+}
+
+/// The columns get their room by the longest text in them, but none is without.
+priv fn marks_table(rows: Vec<Vec<str>>, j: u64, w: f32, t: hero.theme.Theme, mut v: ui.View<Msg>) {
+    let many = rows[0].len()
+    if many == 0 { return }
+    let like: Vec<f32> = Vec.filled<f32>(many, 30.0)
+    for r in rows { for c in 0..std.num.min(many, r.len()) { like[c] = std.f32.max(like[c], std.f32.min(300.0, wide_of(mut v, r[c], ui.Font { size_pt: 13.0, face: ui.FACE_MEDIUM, explicit_face: true }) + 14.0)) } }
+    let sum: f32 = 0.0
+    for x in like { sum += x }
+    let part = (w - 20.0) / sum
+    if part > 1.4 { part = 1.4 }
+    let line = v.style(ui.Style { bg: .Some(hero.ink(t.separator)) })
+    v.col("t$j", ui.Box { w: .Fixed(w) }) { mut v =>
+        for i in 0..rows.len() {
+            if i > 0 { v.rect("l$i", ui.Box { w: .Fixed(w), h: .Fixed(1.0), style: line }) }
+            v.row("r$i", ui.Box { w: .Fixed(w), pad: sides(10.0, 6.0), align: .Start, style: v.style(ui.Style { bg: if i == 0 { .Some(hero.ink(t.surface_secondary)) } else { .None }, radius: if i == 0 { 8.0 } else { 0.0 } }) }) { mut v =>
+                for c in 0..std.num.min(many, rows[i].len()) {
+                    v.row("c$c", ui.Box { w: .Fixed(like[c] * part), pad: ui.Insets { right: 10.0 } }) { mut v => if rows[i][c] != "" { hero.text(mut v, "t", rows[i][c].clone(), t, hero.Text { size: 13.0, face: if i == 0 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, line_height: 18.0, width: .Fixed(like[c] * part - 10.0) }) } }
+                }
+            }
+        }
+    }
+}
+
+// ---- trees and graphs ----
+
+/// Flat records `{id, label, parent}`. What is above the chosen one is open.
+priv fn tree(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let list = a.rt.get(i, "pos")
+    let g = v.open_col_ix(a.rt.nodes[i].key, ui.Box { w: .Fixed(w), gap: 1.0 })
+    branch(a, i, list, "", 0, w, mut v)
+    v.end(move g)
+}
+
+priv fn branch(a: App, i: u64, list: Val, parent: str, deep: u64, w: f32, mut v: ui.View<Msg>) {
+    if deep > 8 { return }
+    let t = a.theme
+    let on = a.rt.text(i, "selected")
+    let all = a.rt.get(i, "open") is .Bool(true)
+    for j in 0..a.rt.h.span(list).n {
+        let x = a.rt.h.at(list, j)
+        if of(a, x, "parent") != parent { continue }
+        let id = of(a, x, "id")
+        let label = of(a, x, "label")
+        let here = id == on
+        let look = v.style(ui.Style { bg: .Some(if here { hero.ink(t.soft(.Accent, false)) } else { ui.Color.clear() }), hover_bg: .Some(hero.ink(t.surface_hover())), radius: 8.0 })
+        let left = 8.0 + deep.to_f32() * 14.0
+        let kids = false
+        for q in 0..a.rt.h.span(list).n { if of(a, a.rt.h.at(list, q), "parent") == id { kids = true; break } }
+        let open = kids && (all || on.starts_with(id))
+        v.row("t$id", ui.Box { w: .Fixed(w), min_h: 28.0, align: .Center, pad: ui.Insets { left, right: 8.0, top: 3.0, bottom: 3.0 }, gap: 4.0, style: look }) { mut v =>
+            if kids { hero.hero_icon(mut v, "way", if open { .ChevronDown } else { .ChevronRight }, 13.0, t.muted, "") } else if deep == 0 { v.spacer("way", .Fixed(13.0), .Hug) }
+            hero.text(mut v, "l", label, t, hero.Text { size: 13.0, face: if here { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, width: .Fixed(w - left - 8.0 - (if kids || deep == 0 { 17.0 } else { 0.0 })) })
+        }
+        v.on_click(.Say { act: a.rt.does(i, "@select"), text: id.clone() })
+        v.describe_click_label(label)
+        if all || on.starts_with(id) { branch(a, i, list, id, deep + 1, w, mut v) }
+    }
+}
+
+priv fn spot(ids: Vec<str>, id: str) -> Option<u64> { for i in 0..ids.len() { if ids[i] == id { return .Some(i) } }; .None }
+
+/// The first line: what does not wrap has one.
+priv fn only(lines: Vec<Vec<(u64, f32)>>) -> Vec<(u64, f32)> { if lines.len() == 0 { [] } else { lines[0].clone() } }
+
+/// A field of a record as text.
+priv fn of(a: App, x: Val, name: str) -> str { a.rt.show(a.rt.h.field(x, a.rt.p.syms.find_id(name))) }

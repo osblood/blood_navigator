@@ -1,0 +1,133 @@
+/// Cron expressions: what is wrong with one, what it says in words, and when it comes next (UTC).
+/// Five fields as in a crontab (0 and 7 are Sunday); six with the seconds first, where 1 is Sunday.
+namespace happ
+
+/// The minutes, hours, days, months and weekdays on which it fires; a bit for each.
+@derive(Copy)
+priv struct Cron { sec: u64 = 1, min: u64 = 0, hour: u64 = 0, day: u64 = 0, month: u64 = 0, week: u64 = 0, any_day: bool = false, any_week: bool = false }
+
+priv const DAY_NAMES: [str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"]
+priv const PARTS: [str; 6] = ["second", "minute", "hour", "day of the month", "month", "weekday"]
+
+priv fn spelled(s: str) -> str {
+    match std.text.lower(s.trim()) {
+        "@hourly" => "0 * * * *", "@daily" | "@midnight" => "0 0 * * *", "@weekly" => "0 0 * * 0", "@monthly" => "0 0 1 * *", "@yearly" | "@annually" => "0 0 1 1 *"
+        x => x.clone()
+    }
+}
+
+priv fn number(s: str, part: u64, crate_days: bool) -> Option<u64> {
+    if part == 4 { for i in 0..12 { if std.text.lower(MONTHS[i]) == s { return .Some(i + 1) } } }
+    if part == 5 { for i in 0..7 { let d = std.text.lower(DAY_NAMES[i]); if d[0..3] == s { return .Some(i) } } }
+    let n: Option<u64> = try std.text.parse_u64(s)
+    if part == 5 && crate_days { if n is .Some(x) { return if x >= 1 && x <= 7 { .Some(x - 1) } else { .None } } }
+    n
+}
+
+/// The numbers of one field as bits.
+priv fn field(text: str, part: u64, crate_days: bool) -> Option<u64> {
+    let lows: [u64; 6] = [0, 0, 0, 1, 1, 0]
+    let tops: [u64; 6] = [59, 59, 23, 31, 12, 7]
+    let (low, top) = (lows[part], tops[part])
+    let bits: u64 = 0
+    for piece in text.split(",") {
+        let halves = piece.split("/")
+        if halves.len() > 2 { return .None }
+        let step: u64 = 1
+        if halves.len() == 2 { let n: Option<u64> = try std.text.parse_u64(halves[1]); let .Some(x) = n else { return .None }; if x == 0 { return .None }; step = x }
+        let (a, b) = (low, if part == 5 { 6 } else { top })
+        if halves[0] != "*" && halves[0] != "?" {
+            let ends = halves[0].split("-")
+            if ends.len() > 2 { return .None }
+            let .Some(x) = number(ends[0], part, crate_days) else { return .None }
+            a = x
+            b = x
+            if ends.len() == 2 { let .Some(y) = number(ends[1], part, crate_days) else { return .None }; b = y } else if halves.len() == 2 { b = if part == 5 { 6 } else { top } }
+        }
+        if a < low || a > top || b < a || b > top { return .None }
+        let n = a
+        while n <= b { bits = bits | (1u64 << (if part == 5 { n % 7 } else { n })); n += step }
+    }
+    if bits == 0 { .None } else { .Some(bits) }
+}
+
+priv fn words_in_line(s: str) -> Vec<str> { let out: Vec<str> = []; for w in s.split(" ") { if w != "" { out.push(w.clone()) } }; out }
+
+priv fn read_cron(s: str) -> std.Result<Cron, str> {
+    let w = words_in_line(spelled(s))
+    if w.len() < 5 || w.len() > 7 { return .Err("It has ${w.len()} ${if w.len() == 1 { "field" } else { "fields" }}; it needs 5: minute, hour, day, month, weekday") }
+    let long = w.len() > 5
+    let got: [u64; 6] = [1, 0, 0, 0, 0, 0]
+    let start: u64 = if long { 0 } else { 1 }
+    for part in start..6 {
+        let text = w[if long { part } else { part - 1 }].clone()
+        let .Some(b) = field(text, part, long) else { return .Err("“$text” is not a ${PARTS[part]}") }
+        got[part] = b
+    }
+    let (d, k) = (w[if long { 3 } else { 2 }].clone(), w[if long { 5 } else { 4 }].clone())
+    .Ok(Cron { sec: got[0], min: got[1], hour: got[2], day: got[3], month: got[4], week: got[5], any_day: d == "*" || d == "?", any_week: k == "*" || k == "?" })
+}
+
+pub fn cron_error(s: str) -> str { match read_cron(s) { .Ok(_) => "", .Err(e) => e.clone() } }
+
+priv fn has(bits: u64, n: u64) -> bool { (bits >> n) & 1 == 1 }
+priv fn listed(bits: u64) -> Vec<u64> { let out: Vec<u64> = []; for i in 0..64 { if has(bits, i) { out.push(i) } }; out }
+
+priv fn Cron.on_day(c: Cron, day: i64) -> bool {
+    let (_, m, d) = date_of(day)
+    if !has(c.month, m.to_u64()) { return false }
+    // hero_proc wants both when both are given; a crontab would take either.
+    has(c.week, ((day % 7 + 11) % 7).to_u64()) && has(c.day, d.to_u64())
+}
+
+/// The next `n` moments after `from`, in seconds since 1970. It looks five years ahead.
+pub fn cron_next(s: str, from: i64, n: u64) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let .Ok(c) = read_cron(s) else { return out }
+    let first = from / 86400
+    let (hours, mins, secs) = (listed(c.hour), listed(c.min), listed(c.sec))
+    for day in first..first + 1830 {
+        if !c.on_day(day) { continue }
+        for h in hours { for m in mins { for q in secs {
+            let t = day * 86400 + (h * 3600 + m * 60 + q).to_i64()
+            if t > from { out.push(t); if out.len() >= n { return out } }
+        } } }
+    }
+    out
+}
+
+/// The step of evenly spread numbers that start at 0 and fill the whole.
+priv fn every_of(l: Vec<u64>, whole: u64) -> u64 {
+    if l.len() < 2 || l[0] != 0 { return 0 }
+    let step = l[1]
+    for i in 0..l.len() { if l[i] != i * step { return 0 } }
+    if l.len() == (whole + step - 1) / step { step } else { 0 }
+}
+
+priv fn joined(l: Vec<str>) -> str { let out = ""; for i in 0..l.len() { if i > 0 { out.push(if i + 1 == l.len() { " and " } else { ", " }) }; out.push(l[i]) }; out }
+
+pub fn cron_words(s: str) -> str {
+    let .Ok(c) = read_cron(s) else { return s.clone() }
+    let (h, m) = (listed(c.hour), listed(c.min))
+    let (eh, em) = (every_of(h, 24), every_of(m, 60))
+    let out = if m.len() == 60 { if h.len() == 24 { "Every minute" } else { "Every minute of hour ${joined(shown(h))}" } }
+        else if em > 0 { if h.len() == 24 { "Every $em minutes" } else { "Every $em minutes in hour ${joined(shown(h))}" } }
+        else if h.len() == 24 { if m.len() == 1 && m[0] == 0 { "Every hour" } else { "Every hour at minute ${joined(shown(m))}" } }
+        else if eh > 0 && m.len() == 1 { "Every $eh hours${if m[0] == 0 { "" } else { " at minute ${m[0]}" }}" }
+        else {
+            let times: Vec<str> = []
+            for x in h { for y in m { if times.len() < 6 { times.push("${two(x.to_i64())}:${two(y.to_i64())}") } } }
+            if h.len() * m.len() > 6 { "At ${h.len() * m.len()} times a day" } else { "At ${joined(times)}" }
+        }
+    let days = listed(c.week)
+    if !c.any_week {
+        let names: Vec<str> = []
+        for d in days { names.push(DAY_NAMES[d].clone()) }
+        out.push(if c.week == 62 { ", Monday to Friday" } else if c.week == 65 { ", at the weekend" } else { ", on ${joined(names)}" })
+    }
+    if !c.any_day { out.push("${if c.any_week { ", on" } else { " and on" }} day ${joined(shown(listed(c.day)))} of the month") }
+    if c.month != 8190 { let names: Vec<str> = []; for x in listed(c.month) { names.push(MONTHS[x - 1].clone()) }; out.push(", in ${joined(names)}") }
+    out
+}
+
+priv fn shown(l: Vec<u64>) -> Vec<str> { let out: Vec<str> = []; for x in l { out.push(std.text.show(x)) }; out }

@@ -1,0 +1,260 @@
+/// How a node looks: its properties and its small bit of CSS, read once after each change.
+namespace happ
+
+/// 0 or absent: as the element has it. A width or height of -1 is all there is.
+@derive(Copy)
+pub struct Look {
+    pub w: f32 = 0.0, pub h: f32 = 0.0, pub min_w: f32 = 0.0, pub max_w: f32 = 0.0, pub min_h: f32 = 0.0, pub max_h: f32 = 0.0
+    pub share: f32 = 0.0
+    pub gap: f32 = 0.0, pub left: f32 = 0.0, pub top: f32 = 0.0, pub right: f32 = 0.0, pub bottom: f32 = 0.0
+    pub grow: bool = false, pub fill: bool = false, pub wrap: bool = false, pub hidden: bool = false, pub nowrap: bool = false, pub airy: bool = false, pub scroll: bool = false
+    pub mono: bool = false, pub upper: bool = false, pub strike: bool = false, pub disabled: bool = false, pub pending: bool = false, pub center: bool = false
+    pub sideways: bool = false
+    /// An entry of a navigation: its words take the room, so that a count stands at the end.
+    pub entry: bool = false
+    pub hands: bool = false
+    /// Lies on the page as a card of the native controls does.
+    pub card: bool = false
+    pub align: u8 = 0u8, pub justify: u8 = 0u8
+    pub bg: Option<hero.core.RgbaColor> = .None, pub hover: Option<hero.core.RgbaColor> = .None, pub rim: Option<hero.core.RgbaColor> = .None, pub border: Option<hero.core.RgbaColor> = .None, pub color: Option<hero.core.RgbaColor> = .None
+    pub radius: f32 = 0.0, pub size: f32 = 0.0, pub line: f32 = 0.0, pub face: u8 = ui.FACE_REGULAR
+    pub tone: hero.core.Color = .Default
+    pub act: u64 = 0
+}
+
+pub fn color_of(tone: str) -> hero.core.Color {
+    match tone {
+        "ok" | "success" | "green" => .Success
+        "danger" | "error" | "red" => .Danger
+        "warning" | "warn" | "orange" => .Warning
+        "accent" | "primary" | "info" | "hero" | "iris" => .Accent
+        _ => .Default
+    }
+}
+
+/// The ink of a text with this tone.
+pub fn ink_of(tone: str, t: hero.theme.Theme) -> Option<hero.core.RgbaColor> {
+    match tone {
+        "" | "text" => .None
+        "mut" | "neutral" | "default" | "quiet" => .Some(t.muted)
+        "faint" => .Some(hero.core.soft_mix(t.muted, 0.8))
+        _ => if tone.starts_with("solid_") { .Some(t.role(color_of(tone[6..tone.len()].clone())).color) } else { .Some(t.soft_foreground(color_of(tone))) }
+    }
+}
+
+pub fn ground_of(name: str, t: hero.theme.Theme) -> Option<hero.core.RgbaColor> {
+    match name {
+        "" | "clear" | "none" => .None
+        "surface" | "card" => .Some(t.surface)
+        "raised" => .Some(t.surface_secondary)
+        "quiet" => .Some(t.background_secondary())
+        "sunken" | "page" | "base" => .Some(t.background)
+        "default" => .Some(t.default)
+        "hover" => .Some(t.surface_hover())
+        "soft" => .Some(t.soft(.Accent, false))
+        "border" => .Some(t.border)
+        "solid_neutral" | "solid_" => .Some(t.muted)
+        _ => if name.starts_with("solid_") { .Some(t.role(color_of(name[6..name.len()].clone())).color) }
+            // Under a line of text, where the full tint would shout.
+            else if name.starts_with("tint_") { .Some(hero.core.soft_mix(t.soft(color_of(name[5..name.len()].clone()), false), 0.6)) } else { .Some(t.soft(color_of(name), false)) }
+    }
+}
+
+/// `90px`, `25%`, `12`: points, or a part of what there is.
+priv fn size_of(s: str) -> (f32, f32) {
+    let x = s.trim()
+    if x == "fill" || x == "100%" || x == "100vh" { return (-1.0, 0.0) }
+    let digits = x.replace("px", "")
+    if digits.ends_with("%") { let p: str = digits[0..digits.len() - 1].clone(); return (0.0, (std.num.parse_f64(p) ?? 0.0).to_f32() / 100.0) }
+    ((std.num.parse_f64(digits.trim()) ?? 0.0).to_f32(), 0.0)
+}
+
+priv fn side(name: str) -> u8 { match name { "start" | "left" | "flex-start" | "top" => 1u8, "center" => 2u8, "end" | "right" | "flex-end" => 3u8, "between" | "space-between" => 4u8, "baseline" => 5u8, "around" | "space-around" => 6u8, "stretch" => 7u8, _ => 0u8 } }
+
+/// Reads every node. Done once after each `expand`.
+pub fn looks(mut rt: Rt, t: hero.theme.Theme) -> Vec<Look> {
+    let out: Vec<Look> = [Look {}]
+    let busy = false
+    for d in rt.doings { if d.running { busy = true } }
+    // Whether a node lies on a card: a card on a card has another ground, or it could not be seen.
+    let carded = Vec.filled<bool>(rt.nodes.len(), false)
+    let named = Vec.filled<bool>(rt.nodes.len(), false)
+    for i in 1..rt.nodes.len() {
+        let k = rt.look(i, t, busy)
+        let on = carded[rt.nodes[i].up]
+        if k.bg is .Some(c) { if c == t.surface { if on { k.bg = .Some(t.surface_secondary); k.card = false; k.radius = std.f32.min(k.radius, 14.0) }; on = true } }
+        carded[i] = on
+        let up = rt.nodes[i].up
+        if up > 0 && out[up].entry && !named[up] && rt.nodes[i].el == .Box && rt.text(i, "pos") != "" { named[up] = true; k.fill = true; k.nowrap = true; k.size = out[up].size; if k.color is .None { k.color = out[up].color }; k.face = out[up].face }
+        if up > 0 && out[up].airy { k.airy = true }
+        // As in a page, letters are as large and as heavy as those of the box around them.
+        if up > 0 && out[up].hands && (rt.nodes[i].el == .Text || rt.nodes[i].el == .Box) {
+            if k.size == 0.0 { k.size = out[up].size }
+            if k.face == ui.FACE_REGULAR { k.face = out[up].face }
+            if k.color is .None { k.color = out[up].color }
+            if out[up].nowrap { k.nowrap = true }
+            k.hands = rt.nodes[i].el == .Box
+        }
+        out.push(k)
+    }
+    out
+}
+
+priv fn Rt.look(mut rt: Rt, i: u64, t: hero.theme.Theme, busy: bool) -> Look {
+    let k = Look {}
+    let n = rt.nodes[i]
+    let texts = n.el == .Text || n.el == .Icon
+    let style = ""
+    let class = ""
+    for j in n.props.at..n.props.at + n.props.n {
+        let v = rt.props[j].val
+        let name = rt.p.syms.names[rt.props[j].key].clone()
+        if is_nil(v) { continue }
+        match name {
+            "gap" => k.gap = num(v).to_f32() * 4.0
+            "padding" | "pad" => { let p = num(v).to_f32() * 4.0; k.left = p; k.right = p; k.top = p; k.bottom = p }
+            "pad_x" => { let p = num(v).to_f32() * 4.0; k.left = p; k.right = p }
+            "pad_y" => { let p = num(v).to_f32() * 4.0; k.top = p; k.bottom = p }
+            "pad_top" => k.top = num(v).to_f32() * 4.0
+            "pad_bottom" => k.bottom = num(v).to_f32() * 4.0
+            "width" | "w" => { let (a, b) = size_of(rt.show(v)); k.w = a; k.share = b }
+            "height" | "h" => { let (a, _) = size_of(rt.show(v)); k.h = a }
+            "min_w" => k.min_w = num(v).to_f32()
+            "max_w" => k.max_w = num(v).to_f32()
+            "min_h" => k.min_h = num(v).to_f32()
+            "max_h" | "max_height" => { let (a, _) = size_of(rt.show(v)); k.max_h = a }
+            "grow" => k.grow = truthy(v) || num(v) > 0.0
+            "fill" => k.fill = truthy(v) || num(v) > 0.0
+            "wrap" => k.wrap = truthy(v)
+            "hidden" => k.hidden = truthy(v)
+            "nowrap" => k.nowrap = truthy(v)
+            // The lines of all texts within stand as far apart as those of a page.
+            "lines" => k.airy = rt.show(v) == "open"
+            "scroll" => k.scroll = truthy(v)
+            "mono" => k.mono = truthy(v)
+            "strike" => k.strike = truthy(v)
+            "center" => k.center = truthy(v)
+            "align" => k.align = side(rt.show(v))
+            "justify" => k.justify = side(rt.show(v))
+            "bg" | "surface" => { let s = rt.show(v); k.bg = ground_of(s, t); if name == "surface" { k.card = s == "card"; k.radius = if k.card { t.capped(t.radius * 3.0) } else { 12.0 } } }
+            "hover_bg" => { let s = rt.show(v); k.hover = if s == "soft" { .Some(t.soft(.Accent, true)) } else { ground_of(s, t) } }
+            "hover_border" => k.rim = .Some(t.role(color_of(rt.show(v))).color)
+            "border" => { let s = rt.show(v); k.border = if s == "true" { .Some(t.border) } else if s == "false" || s == "" { .None } else { .Some(t.role(color_of(s)).color) } }
+            "radius" => k.radius = num(v).to_f32()
+            "line" => k.line = num(v).to_f32()
+            "color" => k.color = ink_of(rt.show(v), t)
+            "tone" => { let s = rt.show(v); k.tone = color_of(s); if texts || n.el == .Box { k.color = ink_of(s, t) } }
+            "size" => if v is .Str(_) { let s = rt.show(v); k.size = match s { "sm" => 12.5, "xs" => 11.5, "lg" => 16.0, _ => 14.0 } } else { k.size = num(v).to_f32() }
+            "weight" => { let s = rt.show(v); k.face = if s == "bold" || int(v) >= 700 { ui.FACE_BOLD } else if s == "medium" || int(v) >= 500 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR } }
+            "bold" => if truthy(v) { k.face = ui.FACE_BOLD }
+            "disabled" => k.disabled = if v is .Str(_) { rt.show(v) != "" } else { truthy(v) }
+            "busy" => k.pending = truthy(v)
+            "style" => style = rt.show(v)
+            "class" => class = rt.show(v)
+            "tag" => match rt.show(v) { "b" => k.face = ui.FACE_MEDIUM, "small" => { k.size = 12.5; if k.color is .None { k.color = .Some(t.muted) } }, "code" => k.mono = true, "span" => { k.sideways = true; k.hands = true }, "h1" => { k.size = 22.0; k.face = ui.FACE_BOLD }, "h2" => { k.size = 17.0; k.face = ui.FACE_MEDIUM }, "h3" => { k.size = 15.0; k.face = ui.FACE_MEDIUM }, _ => {} }
+            "@click" => if v is .Action(a) { k.act = a; if busy && rt.is_busy(a) { k.pending = true } }
+            _ => {}
+        }
+    }
+    for c in class.split(" ") { k.class(c, t) }
+    for part in style.split(";") {
+        let colon = part.find(":") ?? { continue }
+        let name: str = part[0..colon].trim().clone()
+        let value: str = part[colon + 1..part.len()].trim().clone()
+        k.css(name, value, t)
+    }
+    k
+}
+
+/// The classes of the Navigator's own style that happs use.
+priv fn Look.class(mut k: Look, c: str, t: hero.theme.Theme) {
+    match c {
+        "mut" => k.color = .Some(t.muted)
+        "card" => { k.bg = .Some(t.surface); k.radius = 14.0; if k.left == 0.0 { k.left = 14.0; k.right = 14.0; k.top = 12.0; k.bottom = 12.0 } }
+        "btn" | "sm" => { k.bg = .Some(t.default); k.hover = .Some(t.surface_hover()); k.radius = 14.0; k.left = 12.0; k.right = 12.0; k.top = 6.0; k.bottom = 6.0; k.align = 2u8; k.sideways = true; if k.gap == 0.0 { k.gap = 6.0 } }
+        "ni" => { k.hover = .Some(t.surface_hover()); k.radius = 9.0; k.left = 10.0; k.right = 10.0; k.top = 8.0; k.bottom = 8.0; k.gap = 10.0; k.sideways = true; k.align = 2u8; k.size = 13.5; k.w = -1.0; k.entry = true }
+        "hcu-tabs" => { k.sideways = true; k.gap = 4.0; k.wrap = true; k.align = 2u8 }
+        "hcu-tab" | "chip" | "pill" => { k.bg = .Some(t.default); k.hover = .Some(t.surface_hover()); k.radius = 14.0; k.left = 11.0; k.right = 11.0; k.top = 5.0; k.bottom = 5.0; k.sideways = true; k.align = 2u8; k.gap = 6.0; k.size = 13.0 }
+        "on" => { k.bg = .Some(t.soft(.Accent, false)); k.hover = .Some(t.soft(.Accent, true)); k.color = .Some(t.soft_foreground(.Accent)); k.face = ui.FACE_MEDIUM }
+        "cnt" => { k.color = .Some(t.muted); k.size = 12.0 }
+        "ib" | "hcu-x" => { k.hover = .Some(t.surface_hover()); k.radius = 8.0; k.left = 5.0; k.right = 5.0; k.top = 3.0; k.bottom = 3.0; k.color = .Some(t.muted) }
+        "hcu-tree" => { k.hover = .Some(t.surface_hover()); k.radius = 6.0; k.sideways = true; k.align = 2u8; k.w = -1.0; if k.gap == 0.0 { k.gap = 2.0 } }
+        "hcu-mi" => { k.sideways = true; k.align = 2u8; k.gap = 10.0 }
+        "ch" => { k.hover = .Some(t.surface_hover()); k.radius = 8.0; k.left = 12.0; k.right = 12.0; k.top = 10.0; k.bottom = 10.0; k.gap = 12.0; k.sideways = true; k.align = 2u8; k.w = -1.0; k.entry = true }
+        "hcu-link" => { k.color = .Some(t.soft_foreground(.Accent)) }
+        "hcu-back" => { k.color = .Some(t.soft_foreground(.Accent)); k.sideways = true; k.align = 2u8; k.gap = 2.0 }
+        "gsec" => { k.sideways = true; k.align = 5u8; k.gap = 8.0; k.size = 15.0; k.face = ui.FACE_BOLD }
+        "hcu-tick" => { k.border = .Some(t.border); k.radius = 5.0; k.w = 18.0; k.h = 18.0; k.align = 2u8 }
+        "hbtn" | "htk-btn" => { k.hover = .Some(t.surface_hover()); k.radius = 8.0; k.left = 8.0; k.right = 8.0; k.top = 5.0; k.bottom = 5.0; k.sideways = true; k.align = 2u8; k.gap = 6.0 }
+        "h" => { k.size = 16.0; k.face = ui.FACE_MEDIUM }
+        _ => {}
+    }
+}
+
+priv fn css_color(v: str, t: hero.theme.Theme) -> Option<hero.core.RgbaColor> {
+    if v.contains("danger-bg") { return .Some(hero.core.soft_mix(t.soft(.Danger, false), 0.6)) }
+    if v.contains("warn-bg") { return .Some(hero.core.soft_mix(t.soft(.Warning, false), 0.6)) }
+    if v.contains("danger") { return .Some(t.soft_foreground(.Danger)) }
+    if v.contains("warn") { return .Some(t.soft_foreground(.Warning)) }
+    if v.contains("sel") { return .Some(t.soft(.Accent, false)) }
+    if v.contains("iris") || v.contains("info") || v.contains("accent") { return .Some(t.soft_foreground(.Accent)) }
+    if v.contains("ok") { return .Some(t.soft_foreground(.Success)) }
+    if v.contains("mut") || v.contains("faint") { return .Some(t.muted) }
+    .None
+}
+
+priv fn Look.css(mut k: Look, name: str, v: str, t: hero.theme.Theme) {
+    let (px, part) = size_of(v)
+    match name {
+        "text-align" => match v { "right" | "end" => k.align = 3u8, "center" => { k.align = 2u8; k.center = true }, _ => {} }
+        "display" => { if v == "none" { k.hidden = true }; if v.contains("flex") && k.sideways == false { k.sideways = true } }
+        "flex-direction" => if v == "column" { k.sideways = false }
+        "flex" => { if v.starts_with("1") { k.fill = true; k.grow = true }; let w = v.split(" "); if w.len() == 3 { let (b, _) = size_of(w[2]); k.w = b } }
+        "gap" => k.gap = px
+        "width" => { k.w = px; k.share = part }
+        "height" => k.h = px
+        "max-width" => k.max_w = px
+        "max-height" => { k.max_h = px; k.scroll = true }
+        "padding" => {
+            let w = v.split(" ")
+            let (a, _) = size_of(w[0])
+            let (b, _) = size_of(if w.len() > 1 { w[1] } else { w[0] })
+            let (c, _) = size_of(if w.len() > 2 { w[2] } else { w[0] })
+            k.top = a; k.right = b; k.left = b; k.bottom = c
+        }
+        "font-size" => { k.size = px; k.hands = true }
+        "font-weight" => k.face = if px >= 700.0 { ui.FACE_BOLD } else { ui.FACE_MEDIUM }
+        "font-family" => if v.contains("mono") { k.mono = true }
+        "color" => { let c = css_color(v, t); if c is .Some(_) { k.color = c } }
+        "background" => { k.bg = css_color(v, t) }
+        "border-color" => k.border = css_color(v, t)
+        "border-radius" => k.radius = px
+        "text-transform" => if v == "uppercase" { k.upper = true }
+        "text-overflow" => k.nowrap = true
+        "white-space" => k.nowrap = v == "nowrap"
+        "align-items" => k.align = side(v)
+        "justify-content" => k.justify = side(v)
+        "flex-wrap" => k.wrap = true
+        "opacity" => k.disabled = true
+        _ => {}
+    }
+}
+
+/// Whether the action that a press starts is under way, with the same arguments.
+priv fn Rt.is_busy(mut rt: Rt, act: u64) -> bool {
+    let .Some(.Block { block, env, .. }) = rt.acts.lookup(act) else { return false }
+    for i in block.at..block.at + block.n {
+        let s = rt.p.sts[rt.p.st_ids[i]]
+        if s.kind != .Call { continue }
+        let at = rt.find(env, s.name)
+        if at == 0 || !(rt.read_slot(at) is .Action(_)) { continue }
+        if rt.read_slot(at) is .Action(d) {
+            if !rt.doings[d].running { continue }
+            let args = rt.fit(s.args, rt.p.decls[rt.doings[d].decl].params, env)
+            let same = true
+            for j in 0..args.len() { if j < rt.doings[d].args.len() && !rt.h.same(args[j], rt.doings[d].args[j]) { same = false } }
+            if same { return true }
+        }
+    }
+    false
+}

@@ -1,0 +1,381 @@
+/// `Table rows as r key=r.id`: finds, sorts, pages and ticks by itself, and draws only the page that shows.
+namespace happ
+
+priv struct Column { nd: Nd, head: str, width: Val, by: u64, sort: bool, filter: bool, align: str, field: str = "", options: Vec<str> = [] }
+
+/// What a bound `sort` calls it: its field, or else its head.
+priv fn Column.called(c: Column) -> str { if c.field == "" { c.head.clone() } else { c.field.clone() } }
+
+pub fn Rt.table(mut rt: Rt, n: Nd, env: u64, inst: u64, up: u64, key: u64) {
+    let props = rt.props_without(n, env, inst, key)
+    let m = rt.memory(key)
+    let rows = value_of(props, rt.p.syms.id("pos"))
+    let key_ex: u64 = 0
+    for j in n.props.at..n.props.at + n.props.n { if rt.p.props[j].name == rt.names.key { key_ex = rt.p.props[j].ex } }
+    let cols: Vec<Column> = []
+    for j in n.kids.at..n.kids.at + n.kids.n {
+        // Columns may stand in an `if`.
+        rt.columns(rt.p.kids[j], env, mut cols)
+    }
+    let total = if rows is .List(_) { rt.h.span(rows).n } else { 0 }
+    let find = if is_nil(value_of(props, rt.p.syms.id("find"))) { rt.mems[m].find.clone() } else { rt.show(value_of(props, rt.p.syms.id("find"))) }
+    let server = truthy(value_of(props, rt.p.syms.id("server")))
+    let word = std.text.lower(find.trim())
+    let fields: Vec<str> = []
+    for c in 0..cols.len() { if server && cols[c].field == "" { cols[c].sort = false }; fields.push(cols[c].called()) }
+    rt.mems[m].fields = move fields
+    // What is bound says it by the names of the columns: `sort="-size"`, `filters={state: "failed"}`.
+    let order = value_of(props, rt.p.syms.id("sort"))
+    if !is_nil(order) {
+        let word = rt.show(order)
+        let down = word.starts_with("-")
+        let name = if down { word[1..word.len()].clone() } else { word }
+        rt.mems[m].sort = 0
+        rt.mems[m].down = down
+        for c in 0..cols.len() { if name != "" && cols[c].called() == name { rt.mems[m].sort = c + 1 } }
+    }
+    let narrowed = value_of(props, rt.p.syms.id("filters"))
+    if narrowed is .Rec(_) {
+        let kept: Vec<(u64, str)> = []
+        for c in 0..cols.len() { if cols[c].field != "" { let f = rt.p.syms.id(cols[c].field); let v = rt.h.field(narrowed, f); if !is_nil(v) { kept.push((c, rt.show(v))) } } }
+        rt.mems[m].filters = move kept
+    }
+    let shown: Vec<u64> = []
+    // One place for the row, whose value changes: what a cell needs is made for the rows that show only.
+    let var = rt.bind(env, n.var, .V { v: .Nil })
+    for i in 0..total {
+        rt.env[var].slot = .V { v: rt.h.at(rows, i) }
+        let ok = true
+        if !server { for (c, want) in rt.mems[m].filters.clone() { if c < cols.len() && want != "" && rt.ev_text(cols[c].by, var) != want { ok = false } } }
+        if ok && word != "" && !server { ok = std.text.lower(rt.row_text(cols, var)).contains(word) }
+        if ok { shown.push(i) }
+    }
+    let by = rt.mems[m].sort
+    if !server && by > 0 && by <= cols.len() && cols[by - 1].by > 0 {
+        let keys: Vec<Val> = []
+        for i in shown { rt.env[var].slot = .V { v: rt.h.at(rows, i) }; keys.push(rt.ev(cols[by - 1].by, var)) }
+        let ix: Vec<u64> = Vec.from_fn(shown.len()) { i => i }
+        let down = rt.mems[m].down
+        let h = std.mem.replace(mut rt.h, Heap {})
+        ix.sort_by { a, b => { let c = if down { h.order(keys[b], keys[a]) } else { h.order(keys[a], keys[b]) }; if c == .Equal { a.cmp(b) } else { c } } }
+        rt.h = move h
+        let out: Vec<u64> = []
+        for i in ix { out.push(shown[i]) }
+        shown = move out
+    }
+    let size_v = value_of(props, rt.p.syms.id("page_size"))
+    let size = if is_nil(size_v) { 50 } else if int(size_v) <= 0 { 500 } else { int(size_v).to_u64() }
+    let bound = value_of(props, rt.p.syms.id("page"))
+    let page = if is_nil(bound) { rt.mems[m].page } else { std.num.max(0i64, int(bound)).to_u64() }
+    // A server that does not count gives one row more than fits when there is another page.
+    let count = int(value_of(props, rt.p.syms.id("total")))
+    let many = if !server { shown.len() } else if count > 0 { std.num.max(count.to_u64(), shown.len()) } else { page * size + shown.len() }
+    let pages = std.num.max(1, (many + size - 1) / size)
+    if page >= pages { page = pages - 1 }
+    let from = if server { 0 } else { page * size }
+    let to = std.num.min(shown.len(), from + size)
+    let searches = value_of(props, rt.p.syms.id("search"))
+    let search = if is_nil(searches) { total > 8 || word != "" } else { truthy(searches) }
+    let ticks = rt.arms_of(n, "BulkAction").len() > 0 || truthy(value_of(props, rt.p.syms.id("multi")))
+    let detail = rt.arm(n, "detail")
+    let picked = rt.show(value_of(props, rt.p.syms.id("selected")))
+    let href_ex: u64 = 0
+    for j in n.props.at..n.props.at + n.props.n { if rt.p.syms.names[rt.p.props[j].name] == "href" { href_ex = rt.p.props[j].ex } }
+    let chosen = rt.words(value_of(props, rt.p.syms.id("selection")), rt.mems[m].ticked)
+    let opened = rt.words(value_of(props, rt.p.syms.id("expanded")), rt.mems[m].opened)
+
+        let base: Vec<Pair> = props.clone()
+    base.push(rt.pair("search", .Bool(search)))
+    let f = rt.str(find)
+    base.push(rt.pair("find", f))
+    let a = rt.act(mix(key, 31), .Own { what: .Find, key, arg: 0, next: act_of(props, rt.p.syms.id("@find")) })
+    base.push(rt.pair("@find", .Action(a)))
+    base.push(rt.pair("page", .Int(page.to_i64())))
+    base.push(rt.pair("pages", .Int(pages.to_i64())))
+    base.push(rt.pair("many", .Int(many.to_i64())))
+    base.push(rt.pair("whole", .Int((if server { many } else { total }).to_i64())))
+    let prev = rt.act(mix(key, 32), .Own { what: .Page, key, arg: if page > 0 { page - 1 } else { 0 }, next: 0 })
+    base.push(rt.pair("@prev", .Action(prev)))
+    let next = rt.act(mix(key, 33), .Own { what: .Page, key, arg: page + 1, next: 0 })
+    base.push(rt.pair("@next", .Action(next)))
+    let to_page = rt.act(mix(key, 34), .Own { what: .Href, key, arg: 0, next: 0 })
+    base.push(rt.pair("@go", .Action(to_page)))
+    base.push(rt.pair("ticks", .Bool(ticks)))
+    base.push(rt.pair("opens", .Bool(detail is .Some(_))))
+    base.push(rt.pair("chosen", .Int(chosen.len().to_i64())))
+    let t = rt.add(up, .Table, n.name, key, base)
+
+    if rt.arm(n, "tools") is .Some(x) { let k = mix(key, 41); let bar = rt.add(t, .Row, rt.p.syms.id("tools"), k, []); rt.kids(x.kids, env, inst, bar, k, false) }
+
+    // A column with `filter=true`: a button for each of its values.
+    for c in 0..cols.len() {
+        if !cols[c].filter { continue }
+        let values = cols[c].options.clone()
+        if values.len() == 0 && cols[c].by > 0 {
+            for i in 0..total { rt.env[var].slot = .V { v: rt.h.at(rows, i) }; let w = rt.ev_text(cols[c].by, var); if w != "" && !values.contains(w) { values.push(w) } }
+            values.sort_by { a, b => std.text.cmp(a, b) }
+        }
+        if values.len() < 2 || values.len() > 12 { continue }
+        let (keys, words): (Vec<Val>, Vec<Val>) = ([rt.str("")], [rt.str("All")])
+        for w in values { keys.push(rt.str(w)); words.push(rt.str(w)) }
+        let now = ""
+        for (x, want) in rt.mems[m].filters { if x == c { now = want.clone() } }
+        let (options, labels) = (rt.h.list(keys), rt.h.list(words))
+        let on = rt.str(now)
+        let fk = mix(key, 400 + c)
+        let a = rt.act(fk, .Own { what: .Filter, key, arg: c, next: 0 })
+        let bar = rt.add(t, .Row, rt.p.syms.id("filter"), mix(fk, 1), [])
+        let _ = rt.add(bar, .Segmented, rt.p.syms.id("filter"), fk, [rt.pair("options", options), rt.pair("labels", labels), rt.pair("value", on), rt.pair("@value", .Action(a))])
+    }
+
+    // What can be done with the ticked rows.
+    if chosen.len() > 0 {
+        let bar = rt.add(t, .Row, rt.p.syms.id("bulk"), mix(key, 42), [])
+        if rt.arm(n, "bulk") is .Some(x) { let ks: Vec<Val> = []; for w in chosen { ks.push(rt.str(w)) }; let e = rt.bind(env, rt.names.keys, .V { v: rt.h.list(ks) }); let k = mix(key, 48); let some = rt.add(bar, .Row, rt.p.syms.id("own"), k, []); rt.kids(x.kids, e, inst, some, k, false) }
+        for b in rt.arms_of(n, "BulkAction") {
+            let bk = mix(key, 100 + b)
+            let act = rt.act(bk, .Own { what: .Bulk, key, arg: b, next: 0 })
+            let x = rt.p.nodes[b]
+            let ps = rt.props_of(x, env, inst, mix(bk, 1))
+            ps.push(rt.pair("@click", .Action(act)))
+            let _ = rt.add(bar, .Button, x.name, bk, ps)
+        }
+        let c = rt.act(mix(key, 43), .Own { what: .TickAll, key, arg: 1, next: 0 })
+        let label = rt.str("Clear")
+        let small = rt.str("sm")
+        let _ = rt.add(bar, .Button, rt.p.syms.id("clear"), mix(key, 43), [rt.pair("pos", label), rt.pair("size", small), rt.pair("@click", .Action(c))])
+    }
+
+    let head = rt.add(t, .Row, rt.p.syms.id("head"), mix(key, 44), [])
+    for c in 0..cols.len() {
+        let k = mix(key, 200 + c)
+        let label = rt.str(cols[c].head)
+        let al = rt.str(cols[c].align)
+        let ps: Vec<Pair> = [rt.pair("pos", label), rt.pair("width", cols[c].width), rt.pair("align", al)]
+        if cols[c].sort && cols[c].by > 0 && cols[c].head != "" { let a = rt.act(k, .Own { what: .Sort, key, arg: c + 1, next: 0 }); ps.push(rt.pair("@click", .Action(a))) }
+        if by == c + 1 { ps.push(rt.pair("down", .Bool(rt.mems[m].down))) }
+        let _ = rt.add(head, .Text, rt.p.syms.id("head"), k, ps)
+    }
+    if ticks { let a = rt.act(mix(key, 45), .Own { what: .TickAll, key, arg: 0, next: 0 }); rt.props_add(head, "@all", .Action(a)) }
+
+    let all: Vec<str> = []
+    let keys_seen: Map<u64, bool> = Map.new()
+    for i in from..to {
+        let r = rt.h.at(rows, shown[i])
+        let e = rt.bind(env, n.var, .V { v: r })
+        let id = if key_ex > 0 { rt.ev_text(key_ex, e) } else { std.text.show(shown[i]) }
+        all.push(id.clone())
+        let k = mix_text(key, id)
+        // Two rows with the same key are still two on the screen.
+        if keys_seen.contains(k) { k = mix(k, i + 1) }
+        keys_seen.insert(k, true)
+        let idv = rt.str(id)
+        let ps: Vec<Pair> = [rt.pair("id", idv), rt.pair("on", .Bool(picked != "" && picked == id)), rt.pair("ticked", .Bool(chosen.contains(id))), rt.pair("opened", .Bool(opened.contains(id)))]
+        let pick = act_of(props, rt.p.syms.id("@select"))
+        if pick > 0 { ps.push(rt.pair("@select", .Action(pick))) }
+        if href_ex > 0 { let h = rt.ev(href_ex, e); ps.push(rt.pair("href", h)) }
+        let tick = rt.act(mix(k, 1), .Own { what: .Tick, key, arg: 0, next: 0 })
+        ps.push(rt.pair("@tick", .Action(tick)))
+        let open = rt.act(mix(k, 2), .Own { what: .Expand, key, arg: 0, next: 0 })
+        ps.push(rt.pair("@open", .Action(open)))
+        let row = rt.add(t, .Row, rt.p.syms.id("row"), k, ps)
+        for c in 0..cols.len() {
+            let ck = mix(k, 300 + c)
+            let al = rt.str(cols[c].align)
+            let cell = rt.add(row, .Row, rt.p.syms.id("cell"), ck, [rt.pair("width", cols[c].width), rt.pair("align", al)])
+            if cols[c].nd.kids.n > 0 { rt.kids(cols[c].nd.kids, e, inst, cell, ck, false) }
+            else if cols[c].by > 0 { let v = rt.ev_text(cols[c].by, e); let tv = rt.str(v); let _ = rt.add(cell, .Text, 0, mix(ck, 1), [rt.pair("pos", tv)]) }
+        }
+        if detail is .Some(x) && opened.contains(id) {
+            let e2 = if x.var > 0 { rt.bind(e, x.var, .V { v: r }) } else { e }
+            let under = rt.add(t, .Column, rt.p.syms.id("detail"), mix(k, 3), [])
+            rt.kids(x.kids, e2, inst, under, mix(k, 3), false)
+        }
+    }
+    rt.table_keys.insert(key, all)
+    if shown.len() == 0 {
+        let nothing = rt.add(t, .Column, rt.p.syms.id("empty"), mix(key, 46), [])
+        // Nothing is said of what is not there while it is still being read.
+        if truthy(value_of(props, rt.names.loading)) { let r = rt.pair("rows", .Int(4)); let _ = rt.add(nothing, .Skeleton, rt.p.syms.id("Skeleton"), mix(key, 49), [r]) }
+        else if rt.arm(n, "empty") is .Some(x) && word == "" { rt.kids(x.kids, env, inst, nothing, mix(key, 46), false) }
+        else { let s = rt.str(if word == "" { "Nothing here yet" } else { "Nothing matches “$find”" }); let _ = rt.add(nothing, .Text, 0, mix(key, 47), [rt.pair("pos", s), rt.pair("tone", rt.str("mut"))]) }
+    }
+}
+
+pub fn act_of(v: Vec<Pair>, key: u64) -> u64 { if value_of(v, key) is .Action(a) { a } else { 0 } }
+
+/// `key` and `href` name the row, which is not there yet.
+priv fn Rt.props_without(mut rt: Rt, n: Nd, env: u64, inst: u64, key: u64) -> Vec<Pair> {
+    let keep: Vec<Prop> = []
+    for j in n.props.at..n.props.at + n.props.n { let w = rt.p.syms.names[rt.p.props[j].name].clone(); if w != "key" && w != "href" { keep.push(rt.p.props[j]) } }
+    let at = rt.p.props.len()
+    for x in keep { rt.p.props.push(x) }
+    let q = n
+    q.props = Span { at, n: keep.len() }
+    let out = rt.props_of(q, env, inst, key)
+    while rt.p.props.len() > at { let _ = rt.p.props.pop() ?? Prop { name: 0, ex: 0 } }
+    out
+}
+
+pub fn Rt.props_add(mut rt: Rt, node: u64, name: str, v: Val) {
+    // The properties of the node that was added last grow in place.
+    let p = rt.pair(name, v)
+    let s = rt.nodes[node].props
+    if s.at + s.n == rt.props.len() { rt.props.push(p); rt.nodes[node].props.n += 1; return }
+    let at = rt.props.len()
+    for i in s.at..s.at + s.n { rt.props.push(rt.props[i]) }
+    rt.props.push(p)
+    rt.nodes[node].props = Span { at, n: s.n + 1 }
+}
+
+priv fn Rt.columns(mut rt: Rt, nd: u64, env: u64, mut out: Vec<Column>) {
+    let c = rt.p.nodes[nd]
+    if c.kind == .If {
+        if c.key == 1 || truthy(rt.ev(c.pos, env)) { for j in c.kids.at..c.kids.at + c.kids.n { rt.columns(rt.p.kids[j], env, mut out) } }
+        else if c.other > 0 { rt.columns(c.other - 1, env, mut out) }
+        return
+    }
+    if c.kind != .El || rt.p.syms.names[c.name] != "Col" { return }
+    let x = Column { nd: c, head: if c.pos > 0 { rt.ev_text(c.pos, env) } else { "" }, width: .Nil, by: 0, sort: true, filter: false, align: "" }
+    for j in c.props.at..c.props.at + c.props.n {
+        let q = rt.p.props[j]
+        match rt.p.syms.names[q.name] {
+            "width" => x.width = rt.ev(q.ex, env)
+            "by" => x.by = q.ex
+            "sort" => x.sort = truthy(rt.ev(q.ex, env))
+            "filter" => x.filter = truthy(rt.ev(q.ex, env))
+            "field" => x.field = rt.ev_text(q.ex, env)
+            "options" => { let v = rt.ev(q.ex, env); x.options = rt.words(v, []) }
+            "align" => { let a = rt.prop(q.name, q.ex, env); x.align = rt.show(a) }
+            _ => {}
+        }
+    }
+    // A cell that is one text sorts by it.
+    if x.by == 0 && x.sort && c.kids.n == 1 { let k = rt.p.nodes[rt.p.kids[c.kids.at]]; if k.kind == .El && k.pos > 0 { x.by = k.pos } }
+    out.push(move x)
+}
+
+priv fn Rt.row_text(mut rt: Rt, cols: Vec<Column>, env: u64) -> str {
+    let out = ""
+    for c in cols { if c.by > 0 { out.push(rt.ev_text(c.by, env)); out.push(" ") } }
+    out
+}
+
+/// The elements with this name among the children, `if` or not.
+priv fn Rt.arms_of(rt: Rt, n: Nd, name: str) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for j in n.kids.at..n.kids.at + n.kids.n { let k = rt.p.kids[j]; if rt.p.nodes[k].kind == .El && rt.p.syms.names[rt.p.nodes[k].name] == name { out.push(k) } }
+    out
+}
+
+/// A bound list of texts, or what the table itself remembers.
+priv fn Rt.words(rt: Rt, v: Val, own: Vec<str>) -> Vec<str> {
+    if !(v is .List(_)) { return own.clone() }
+    let out: Vec<str> = []
+    for i in 0..rt.h.span(v).n { out.push(rt.show(rt.h.at(v, i))) }
+    out
+}
+
+/// Tells the bound state of a table what is ticked, opened or shown.
+priv fn Rt.tell(mut rt: Rt, key: u64, name: str, v: Val) {
+    let m = rt.p.syms.id("@$name")
+    let k = mix(key, m)
+    if rt.acts.contains(k) { rt.fire(k, [(rt.names.value, v), (rt.names.key, v), (rt.names.keys, v)]) }
+}
+
+pub fn Rt.table_does(mut rt: Rt, what: Own, key: u64, arg: u64, v: Val) {
+    let m = rt.memory(key)
+    match what {
+        .Find => { rt.mems[m].find = rt.show(v); rt.mems[m].page = 0; rt.tell(key, "page", .Int(0)) }
+        .Page => { rt.mems[m].page = arg; rt.tell(key, "page", .Int(arg.to_i64())) }
+        .Sort => {
+            // Up, down, then as it came.
+            if rt.mems[m].sort != arg { rt.mems[m].sort = arg; rt.mems[m].down = false }
+            else if !rt.mems[m].down { rt.mems[m].down = true } else { rt.mems[m].sort = 0; rt.mems[m].down = false }
+            let by = rt.mems[m].sort
+            let name = if by > 0 && by <= rt.mems[m].fields.len() { "${if rt.mems[m].down { "-" } else { "" }}${rt.mems[m].fields[by - 1]}" } else { "" }
+            let s = rt.str(name)
+            rt.tell(key, "sort", s)
+            rt.tell(key, "page", .Int(0))
+        }
+        .Filter => {
+            let want = rt.show(v)
+            rt.mems[m].filters.retain { x => x.0 != arg }
+            if want != "" { rt.mems[m].filters.push((arg, want)) }
+            rt.mems[m].page = 0
+            let all: Vec<Pair> = []
+            for (c, w) in rt.mems[m].filters.clone() { if c < rt.mems[m].fields.len() && rt.mems[m].fields[c] != "" { let name = rt.mems[m].fields[c].clone(); let s = rt.str(w); all.push(rt.pair(name, s)) } }
+            let rec = rt.h.rec(all)
+            rt.tell(key, "filters", rec)
+            rt.tell(key, "page", .Int(0))
+        }
+        .Tick | .Expand => {
+            let id = rt.show(v)
+            let name = if what == .Tick { "selection" } else { "expanded" }
+            let now = rt.bound_words(key, name, if what == .Tick { rt.mems[m].ticked.clone() } else { rt.mems[m].opened.clone() })
+            let out: Vec<str> = []
+            let had = false
+            for x in now { if x == id { had = true } else { out.push(x.clone()) } }
+            if !had { out.push(id) }
+            rt.keep_words(m, key, what == .Tick, name, out)
+        }
+        .TickAll => {
+            let all = if arg == 1 { [] } else { rt.table_keys.lookup(key).unwrap_or([]) }
+            let now = rt.bound_words(key, "selection", rt.mems[m].ticked.clone())
+            rt.keep_words(m, key, true, "selection", if now.len() >= all.len() { [] } else { all })
+        }
+        .Bulk => {
+            let b = rt.p.nodes[arg]
+            let keys = rt.bound_words(key, "selection", rt.mems[m].ticked.clone())
+            let run = rt.p.syms.id("run")
+            for j in b.ons.at..b.ons.at + b.ons.n {
+                if rt.p.ons[j].name != run { continue }
+                let act = mix(mix(mix(key, 100 + arg), 1), rt.mark(run))
+                let row = rt.node_with(mix(key, 100 + arg))
+                let ask = rt.get(row, "confirm")
+                let once = truthy(rt.get(row, "once"))
+                if is_nil(ask) { rt.bulk(act, keys, once) } else { let ask = rt.counted(ask, keys.len()); rt.question = .Some(Question { doing: 0, args: [], ask, bulk: act, keys: keys.clone(), once }) }
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Runs a bulk action: once for each ticked row.
+pub fn Rt.bulk(mut rt: Rt, act: u64, keys: Vec<str>, once: bool) {
+    let all: Vec<Val> = []
+    for k in keys { all.push(rt.str(k)) }
+    let list = rt.h.list(all)
+    if once { rt.fire(act, [(rt.names.keys, list)]); return }
+    for k in all { rt.fire(act, [(rt.names.key, k), (rt.names.keys, list)]) }
+}
+
+priv fn Rt.bound_words(mut rt: Rt, key: u64, name: str, own: Vec<str>) -> Vec<str> {
+    let m = rt.p.syms.id("@$name")
+    if rt.acts.lookup(mix(key, m)) is .Some(.Write { lens, .. }) && lens > 0 { return rt.words(rt.through(lens), own) }
+    own.clone()
+}
+
+priv fn Rt.keep_words(mut rt: Rt, m: u64, key: u64, ticks: bool, name: str, out: Vec<str>) {
+    let all: Vec<Val> = []
+    for x in out { all.push(rt.str(x)) }
+    let list = rt.h.list(all)
+    if ticks { rt.mems[m].ticked = out.clone() } else { rt.mems[m].opened = out.clone() }
+    rt.tell(key, name, list)
+}
+
+priv fn Rt.node_with(rt: Rt, key: u64) -> u64 { for i in 1..rt.nodes.len() { if rt.nodes[i].key == key { return i } }; 0 }
+
+/// `{n}` in a question is the number of rows.
+priv fn Rt.counted(mut rt: Rt, ask: Val, n: u64) -> Val {
+    let out = ask
+    let p = rt.h.span(ask)
+    if !(ask is .Rec(_)) { return ask }
+    for i in p.at..p.at + p.n {
+        let q = rt.h.pairs[i]
+        if !(q.val is .Str(_)) { continue }
+        let s = rt.show(q.val)
+        if s.contains("{n}") { let t = rt.str(s.replace("{n}", std.text.show(n))); out = rt.h.with(out, q.key, t) }
+    }
+    out
+}

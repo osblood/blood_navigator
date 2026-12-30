@@ -1,0 +1,898 @@
+/// More pieces, with the names, properties and events that Hero Navigator gives them, so that a screen fits both.
+namespace happ
+
+pub const KIT_MORE: str = r##"
+# ---- small marks ----
+
+component Badge(text: string, tone: string = "neutral")
+    Pill text tone=(tone == "neutral" ? "" : tone)
+
+component Kbd(text: string)
+    Row pad_x=1.5 pad_y=0.5 radius=6 bg="default" border=true
+        Text text size=12 mono=true
+
+component Ago(at: int)
+    Time at
+
+component Elapsed(since: any, until: any = 0)
+    clock 1s
+    fn ms(t: any) -> int = string(t).contains("T") ? int(timestamp(string(t))) * 1000 : int(t)
+    let end = ms(until) > 0 ? ms(until) : int(ui.ms)
+    Text (ms(since) <= 0 ? "" : span(math.greatest(0, (end - ms(since)) / 1000))) nowrap=true size=12.5 tone=mut
+
+component Av(initials: string, color: string = "", size: int = 0)
+    Avatar initials size=(size > 0 ? size : 34)
+
+component IconButton(icon: string, label: string = "")
+    event click()
+    Button label icon=icon icon_only=true size=sm tone=quiet
+        on click: emit click()
+
+component ProgressBar(percent: int, label: string = "")
+    Column gap=1 width="fill"
+        if label != ""
+            Text label size=12.5 tone=mut
+        Progress percent max=100 label=(label != "" ? label : "Done") width="fill"
+
+component StorageMeter(percent: int = 0, text: string = "", capacity: int = 1)
+    Column gap=1.5 pad_x=2 pad_top=3 width="fill"
+        Text text size=12 tone=mut
+        if capacity > 0
+            Progress percent max=100 label="Room in use" width="fill"
+
+component DayLabel(text: string)
+    Row justify=center width="fill"
+        Text text size=12 tone=mut center=true fill=true
+
+component Breadcrumbs(items: [string])
+    event navigate(index: int, label: string)
+    Row gap=1.5 align=center wrap=true
+        for i, l in items key i max 50
+            if i + 1 == size(items)
+                Text l weight=medium size=13.5
+            else
+                Link l
+                    on click: emit navigate(index=i, label=l)
+                Text "/" tone=faint
+
+component Steps(steps: [string], current: int)
+    event select(index: int)
+    Row gap=4 align=center wrap=true
+        for i, l in steps key i max 50
+            Row gap=2 align=center hover_bg="hover" radius=10 pad_x=1.5 pad_y=1 label=l
+                on click: emit select(index=i)
+                Row width=22 height=22 radius=11 justify=center align=center bg=(i == current ? "accent" : i < current ? "tint_success" : "default")
+                    if i < current
+                        Icon "check" size=12
+                    else
+                        Text string(i + 1) size=12 weight=medium
+                Text l size=13 tone=(i == current ? "" : "mut") weight=(i == current ? "medium" : "regular")
+
+# ---- the frame ----
+
+component NavItem(label: string, icon: string = "", count: int = 0, on: bool = false, color: string = "", check: bool = false, highlight: bool = false, hide_zero: bool = false, fold: bool = false)
+    event click()
+    event change(value: bool)
+    Row gap=2.5 pad_x=2.5 pad_y=2 radius=9 width="fill" align=center bg=(on && !check ? "accent" : "") hover_bg="hover" label=label
+        on click
+            emit click()
+            if check: emit change(value=!on)
+        if check
+            Icon (on ? "square_check" : "square") size=15 tone=(on ? "accent" : "mut")
+        elif icon != ""
+            Icon icon size=16 tone=(on ? "accent" : "mut")
+        Text label size=13.5 fill=true nowrap=true color=(on && !check ? "accent" : "") weight=(on || highlight ? "medium" : "regular") title=label
+        if count > 0 || (count < 0 && !hide_zero)
+            Text string(count < 0 ? 0 : count) size=12 tone=mut
+
+component Bar
+    Row gap=2 pad_x=5 pad_y=2.5 align=center width="fill" wrap=true
+        Row gap=2 align=center fill=true
+            slot
+        slot keep
+        slot end
+
+component Actions(justify: string = "end")
+    Row gap=2 align=center width="fill" wrap=true
+        if justify == "end"
+            Spacer
+        slot keep
+        slot
+        if justify != "end"
+            Spacer
+        slot danger
+
+component Aside(width: number = 260, gap: number = 2.5, full: bool = false, back: string = "", resize: bool = true, max: number = 0, keep: number = 0)
+    event back()
+    Column gap=gap padding=4 width=(full ? "fill" : string(int(max > width ? math.least(max, math.greatest(width, ui.width - 224 - keep)) : width)) + "px") height="fill" bg="surface" scroll=true
+        if back != ""
+            if full
+                Button ("Back to " + back) icon="chevron_left" tone=quiet size=sm
+                    on click: emit back()
+            else
+                Row justify=end width="fill"
+                    Spacer
+                    Button "Close" icon="x" icon_only=true size=sm tone=quiet
+                        on click: emit back()
+        slot
+
+component ListColumn(placeholder: string = "Search", add: bool = false, title: string = "", sub: string = "")
+    bind search: string = ""
+    event add()
+    Column gap=2 pad_x=2.5 pad_y=3 width="310px" height="fill" bg="sunken"
+        if title != ""
+            Column gap=0.5 pad_x=1.5
+                Text title size=17 weight=bold
+                if sub != ""
+                    Text sub size=12.5 tone=mut
+        Row gap=1.5 align=center width="fill"
+            TextInput value<=>search placeholder=placeholder icon="search" fill=true
+            if add
+                Button "New" icon="plus" icon_only=true tone=quiet
+                    on click: emit add()
+        Column gap=0.5 width="fill" scroll=true grow=true
+            slot
+
+component MasterDetail(items: [{}], key: string = "id", placeholder: string = "Search", title: string = "", sub: string = "", empty: string = "Nothing is picked", empty_icon: string = "", failed: bool = false, add: bool = false)
+    bind selected: string = ""
+    bind search: string = ""
+    event select(key: string)
+    event add()
+    let one = items.filter(x, string(x[key]) == selected)
+    Row gap=0 width="fill" grow=true align=start
+        slot side
+        ListColumn search<=>search placeholder=placeholder title=title sub=sub add=add
+            on add: emit add()
+            for x in items key string(x[key]) max 500
+                ContextMenu key=string(x[key])
+                    Row gap=2.5 pad_x=2.5 pad_y=2 radius=10 width="fill" align=center bg=(string(x[key]) == selected ? "accent" : "") hover_bg="hover"
+                        on click
+                            set selected = string(x[key])
+                            emit select(key=string(x[key]))
+                        slot item (x)
+                    menu
+                        slot menu (x)
+            empty
+                slot empty
+        Column gap=3 fill=true height="fill" scroll=true padding=5
+            for x in one key string(x[key]) max 1
+                slot detail (x)
+            empty
+                if !failed
+                    EmptyState empty icon=empty_icon
+
+component Layer(open: bool = false)
+    event close()
+    Modal "" open=open width=1100
+        on close: emit close()
+        slot
+
+component Split(height: string = "")
+    Row gap=3 width="fill" align=stretch height=(height == "" ? "" : height.endsWith("vh") ? string(ui.height * int(height.replace("vh", "")) / 100) + "px" : height)
+        slot
+
+component Panel(title: string = "", width: int = 0, min: int = 0, closable: bool = true, key: string = "", fill: bool = false, scroll_link: string = "")
+    Column gap=2.5 padding=3 surface=card width=(width > 0 && width < 1000 ? string(width) + "px" : "") fill=(width == 0 || width >= 1000) min_w=min height="fill" scroll=true
+        if title != ""
+            Text title weight=medium size=14
+        slot
+
+component Accordion
+    Column gap=0 surface=card width="fill"
+        slot
+
+component AccordionItem(title: string, open: bool = false, key: string = "")
+    state shown: bool = open
+    Column gap=0 width="fill"
+        Row gap=2 pad_x=3.5 pad_y=2.5 align=center width="fill" hover_bg="hover" radius=10 label=title
+            on click: set shown = !shown
+            Text title weight=medium size=13.5 fill=true
+            Icon (shown ? "chevron_down" : "chevron_right") size=15 tone=mut
+        if shown
+            Column gap=2.5 pad_x=3.5 pad_bottom=3 width="fill"
+                slot
+
+component Disclosure(label: string = "Details", text: string = "", key: string = "")
+    bind open: bool = false
+    event toggle(open: bool)
+    Column gap=2 width="fill"
+        Row gap=1.5 align=center hover_bg="hover" radius=8 pad_x=1.5 pad_y=1 label=label
+            on click
+                emit toggle(open=!open)
+                set open = !open
+            Icon (open ? "chevron_down" : "chevron_right") size=14 tone=mut
+            Text label size=13 weight=medium
+        if open
+            if text != ""
+                Code text
+            slot
+
+# ---- rows and cards ----
+
+component ItemRow(title: string, sub: string = "", trail: string = "", icon: string = "", initials: string = "", chip: string = "", chip_tone: string = "neutral", on: bool = false, done: bool = false, tick: bool = false)
+    event click()
+    event tick()
+    Row gap=2.5 pad_x=2.5 pad_y=2 radius=10 width="fill" align=center bg=(on ? "accent" : "") hover_bg="hover" label=title
+        on click: emit click()
+        if tick
+            Checkbox "" value=done label=((done ? "Open again: " : "Done: ") + title)
+                on change: emit tick()
+        if initials != ""
+            Avatar initials size=32
+        elif icon != ""
+            Icon icon size=17 tone=mut
+        Column gap=0.25 fill=true
+            Text title size=13.5 weight=medium nowrap=true strike=done tone=(done ? "mut" : "")
+            if sub != ""
+                Text sub size=12.5 tone=mut nowrap=true
+        if chip != ""
+            Badge chip tone=chip_tone
+        if trail != ""
+            Text trail size=12 tone=mut nowrap=true
+
+component ListRow(on: bool = false)
+    event click()
+    Row gap=2.5 pad_x=2.5 pad_y=2 radius=10 width="fill" align=center bg=(on ? "accent" : "") hover_bg="hover"
+        on click: emit click()
+        slot
+
+component NoteItem(title: string, meta: string = "", on: bool = false, time: string = "", icon: string = "", pinned: bool = false)
+    event click()
+    Row gap=2.5 pad_x=2.5 pad_y=2 radius=10 width="fill" align=center bg=(on ? "accent" : "") hover_bg="hover" label=title
+        on click: emit click()
+        if icon != ""
+            Icon icon size=16 tone=mut
+        Column gap=0.25 fill=true
+            Text title size=13.5 weight=medium nowrap=true
+            if meta != ""
+                Text meta size=12.5 tone=mut nowrap=true
+        if time != ""
+            Text time size=12 tone=mut nowrap=true
+        if pinned
+            Icon "pin" size=13 tone=mut
+
+component ChatItem(name: string, preview: string = "", time: string = "", initials: string = "", color: string = "", unread: int = 0, on: bool = false, pinned: bool = false, muted: bool = false, starred: bool = false, online: bool = false, net: string = "")
+    event click()
+    Row gap=2.5 pad_x=2.5 pad_y=2 radius=10 width="fill" align=center bg=(on ? "accent" : "") hover_bg="hover" label=name
+        on click: emit click()
+        Avatar (initials != "" ? initials : name.substring(0, 1).upperAscii()) size=34
+        Column gap=0.25 fill=true
+            Text name size=13.5 weight=(unread > 0 ? "bold" : "medium") nowrap=true
+            Text (muted ? "Muted · " + preview : preview) size=12.5 tone=mut nowrap=true
+        Row gap=1 align=center
+            if online
+                StatusDot true
+            if time != ""
+                Text time size=12 tone=mut nowrap=true
+            if pinned
+                Icon "pin" size=13 tone=mut
+            if starred
+                Icon "star" size=13 tone=warning
+            if unread > 0
+                Pill string(unread) tone=(muted ? "" : "accent")
+
+component ChatHeader(name: string, initials: string = "", color: string = "", status: string = "", online: bool = false, tip: string = "")
+    event details()
+    Row gap=3 pad_x=5 pad_y=2.5 align=center width="fill"
+        Avatar (initials != "" ? initials : name.substring(0, 1).upperAscii()) size=36
+        Column gap=0.25 fill=true tip=tip label=name
+            on click: emit details()
+            Text name weight=medium nowrap=true
+            if status != ""
+                Text status size=12.5 tone=(online ? "success" : "mut") nowrap=true
+        slot keep
+        slot
+        MenuButton "…" title=("Actions for " + name)
+            menu
+                slot menu
+
+component SettingsGroup(title: string, description: string = "")
+    Column gap=3 padding=4 surface=card width="fill"
+        Column gap=0.5
+            Text title weight=medium size=15
+            if description != ""
+                Text description size=12.5 tone=mut
+        slot
+
+component SettingRow(label: string, hint: string = "")
+    Row gap=4 align=center width="fill" wrap=true
+        Column gap=0.5 fill=true min_w=200
+            Text label size=13.5
+            if hint != ""
+                Text hint size=12.5 tone=mut
+        slot
+
+component ReportCard(title: string, meta: string = "", progress: int = 5, status: string = "")
+    event click()
+    let word = status == "running" ? "Running" : status == "pending" || status == "queued" ? "Queued" : status == "failed" || status == "error" ? "Failed" : status in ["", "done", "completed", "ready"] ? "Ready" : status
+    Row gap=3 padding=3.5 surface=card hover_bg="hover" width="fill" align=center label=title
+        on click: emit click()
+        Column gap=1 fill=true
+            Text title weight=medium nowrap=true
+            Text meta size=12.5 tone=mut nowrap=true
+            if status == "running"
+                Progress progress max=100 label="How far it is" width="fill"
+        Pill word tone=(word == "Running" ? "accent" : word == "Failed" ? "danger" : word == "Ready" ? "success" : "")
+        slot actions
+
+component CardGrid(min: int = 220, roomy: bool = false)
+    Grid min=(roomy ? 190 : min) gap=(roomy ? 5 : 3.5) width="fill"
+        slot
+
+component ThumbCard(title: string, meta: string = "", image: string = "", icon: string = "doc", initials: string = "", tall: bool = false, on: bool = false, bare: bool = false, kind: string = "", date: string = "", size: string = "", more: bool = false, dim: bool = false)
+    event click()
+    event pick(mods: string)
+    event open()
+    let line = meta != "" ? meta : [date, size].filter(x, x != "").join(" · ")
+    Column gap=1.5 padding=2.5 radius=14 width="fill" bg=(on ? "accent" : bare ? "" : "surface") hover_bg="hover" label=title
+        # A press opens it; pressing a picked one again opens it where a view only picks.
+        on click
+            emit click()
+            if on: emit open()
+            if !on: emit pick(mods="")
+        Row height=(tall ? 180 : 96) radius=10 bg="default" align=center justify=center width="fill"
+            Spacer
+            if initials != ""
+                Text initials size=24 weight=bold
+            else
+                Icon (kind == "folder" ? "folder" : icon) size=34 tone=(kind == "folder" ? "accent" : "mut")
+            Spacer
+        Row gap=1 align=center width="fill"
+            Column gap=0.25 fill=true
+                Text text.middle(title, 26) size=13.5 weight=medium nowrap=true title=title tone=(dim ? "faint" : "")
+                if line != ""
+                    Text line size=12 tone=mut nowrap=true
+            if more
+                MenuButton "…" title=("Actions for " + title)
+                    menu
+                        slot menu
+
+component DeckGrid
+    Grid min=220 gap=3.5 width="fill"
+        slot
+
+component DeckCard(title: string, meta: string = "")
+    event click()
+    Column gap=1.5 padding=2.5 surface=card hover_bg="hover" width="fill" label=title
+        on click: emit click()
+        slot
+        Text title weight=medium size=13.5 nowrap=true
+        Text meta size=12 tone=mut nowrap=true
+
+component SlideStage(hint: string = "")
+    Column gap=2 padding=4 radius=12 bg="default" width="fill" align=center
+        slot
+        if hint != ""
+            Note hint
+
+component ViewModeItem(grid: bool = true)
+    event toggle()
+    MenuItem (grid ? "Show as a list" : "Show as a grid") icon=(grid ? "list" : "grid")
+        on click: emit toggle()
+
+component FileTable(check: bool = false, kind_col: bool = true, pad: int = 18)
+    Column gap=0.25 width="fill"
+        Row gap=3 pad_x=2.5 pad_y=1.5 width="fill" align=center
+            if check
+                Box width=22
+            Text "Name" size=12.5 tone=mut fill=true
+            Text "Modified" size=12.5 tone=mut width="130px"
+            Text "Size" size=12.5 tone=mut width="80px"
+            if kind_col
+                Text "Kind" size=12.5 tone=mut width="100px"
+        Divider
+        slot
+
+component FileRow(name: string, badge: string = "DOC", modified: string = "", size: string = "", kind: string = "", tag: string = "", starred: bool = false, on: bool = false, check: bool = false, kind_col: bool = true, dim: bool = false)
+    event click()
+    event dblclick()
+    event pick(mods: string)
+    event open()
+    event tick()
+    Row gap=3 pad_x=2.5 pad_y=1.5 radius=9 width="fill" align=center bg=(on ? "accent" : "") hover_bg="hover" label=name
+        # No double click here: the first press picks, one on what is picked opens.
+        on click
+            emit click()
+            if on || !check: emit dblclick()
+            if on || !check: emit open()
+            if !on: emit pick(mods="")
+        if check
+            Checkbox "" value=on label=("Select " + name)
+                on change: emit tick()
+        Row gap=2 align=center fill=true
+            Icon (badge == "DIR" ? "folder" : badge == "IMG" ? "image" : badge == "XLS" ? "grid" : badge == "PPT" ? "slides" : "file_text") size=16 tone=(badge == "DIR" ? "accent" : "mut")
+            Text name size=13.5 nowrap=true title=name tone=(dim ? "faint" : "")
+            if tag != ""
+                Pill tag tone=accent
+            if starred
+                Icon "star" size=13 tone=warning
+        Text modified size=12.5 tone=mut width="130px" nowrap=true
+        Text size size=12.5 tone=mut width="80px" nowrap=true
+        if kind_col
+            Text kind size=12.5 tone=mut width="100px" nowrap=true
+
+# ---- fields ----
+
+component RadioGroup(options: [string], labels: [string] = [], row: bool = false)
+    bind value: string = ""
+    event change(value: string)
+    Grid columns=(row ? size(options) : 1) gap=1 width="fill"
+        for i, o in options key o max 60
+            Row gap=2 pad_x=2 pad_y=1.5 radius=9 hover_bg="hover" align=center label=labels[?i].orValue(o)
+                on click
+                    set value = o
+                    emit change(value=o)
+                Row width=16 height=16 radius=8 border=(o == value ? "accent" : "default") align=center justify=center
+                    if o == value
+                        Box width=8 height=8 radius=4 bg="solid_accent"
+                Text labels[?i].orValue(o) size=13.5 nowrap=true
+
+component RangeInput(min: number = 0, max: number = 1, step: number = 0.01, label: string = "", suffix: string = "", width: string = "160px")
+    bind value: number = 0
+    event change(value: number)
+    fn near(x: number) -> number = math.round(math.greatest(min, math.least(max, x)) * 1000) / 1000.0
+    Row gap=1 align=center
+        Button "Less" icon="minus" icon_only=true size=sm tone=quiet disabled=(value <= min)
+            on click
+                emit change(value=near(value - step))
+                set value = near(value - step)
+        Progress ((value - min) * 100.0 / (max - min)) max=100 label=(label != "" ? label : "Value") width=width
+        Button "More" icon="plus" icon_only=true size=sm tone=quiet disabled=(value >= max)
+            on click
+                emit change(value=near(value + step))
+                set value = near(value + step)
+        Text (suffix == "%" ? string(int(math.round(value * 100))) + "%" : string(near(value)) + suffix) size=12.5 mono=true
+
+component ColorInput(colors: [string] = [])
+    bind value: string = ""
+    event change(value: string)
+    let offered = size(colors) > 0 ? colors : ["#7461ee", "#4cc38a", "#9cc0ff", "#ffb48e", "#f1cf7a", "#ff8a80", "#eef0f3", "#717378"]
+    Row gap=1.5 align=center wrap=true
+        for c in offered key c max 40
+            Box width=24 height=24 radius=12 bg=c border=(c == value ? "accent" : "default") label=c tip=c
+                on click
+                    set value = c
+                    emit change(value=c)
+
+component EditableText(placeholder: string = "", size: number = 14, weight: string = "")
+    bind value: string = ""
+    event change(value: string)
+    state open: bool = false
+    state typed: string = ""
+    if open
+        Row gap=1 align=center width="fill"
+            TextInput value<=>typed placeholder=placeholder label="New text" fill=true
+                on enter
+                    set value = typed
+                    emit change(value=typed)
+                    set open = false
+            Button "Keep it" icon="check" icon_only=true size=sm tone=quiet
+                on click
+                    set value = typed
+                    emit change(value=typed)
+                    set open = false
+            Button "Leave it" icon="x" icon_only=true size=sm tone=quiet
+                on click: set open = false
+    else
+        Row hover_bg="hover" radius=8 pad_x=1 pad_y=0.5 label=("Change " + value) width="fill"
+            on click
+                set typed = value
+                set open = true
+            Text (value != "" ? value : placeholder) size=size weight=(weight == "" ? "regular" : weight) tone=(value != "" ? "" : "faint") fill=true
+
+component DatabaseSelector(options: [{key: string, label?: string, sub?: string, state?: string, tone?: string, locked?: bool}], prefix: string = "", placeholder: string = "Select database…", creatable: bool = false, create_label: string = "New database…", width: string = "")
+    bind value: string = ""
+    event change(value: string)
+    event create()
+    Row gap=1.5 align=center
+        Icon (options.exists(o, o.key == value && o.?locked.orValue(false)) ? "lock" : "database") size=16 tone=mut
+        if prefix != ""
+            Text prefix size=12.5 tone=mut nowrap=true
+        Select (options.map(o, {key=o.key, label=(o.?label.orValue("") == "" ? o.key : o.label), sub=o.?sub.orValue("")})) value<=>value placeholder=placeholder find=true width=(width != "" ? width : "200px")
+            on change: emit change(value=value)
+        if creatable
+            Button create_label icon="plus" icon_only=true size=sm tone=quiet
+                on click: emit create()
+
+component PersonPick(people: [{key: string, label: string, sub?: string}], free: bool = true, multi: bool = false, placeholder: string = "Search your contacts", empty: string = "No contact by that name", height: string = "240px")
+    bind value: string = ""
+    bind picked: [string] = []
+    state search: string = ""
+    let low = search.trim().lowerAscii()
+    let rows = people.filter(p, low == "" || p.label.lowerAscii().contains(low) || p.key.lowerAscii().contains(low))
+    let chosen = multi ? picked : [value].filter(v, v != "")
+    let typed = free && low != "" && !people.exists(p, p.key == search.trim()) ? [{key=search.trim(), label="Use “" + search.trim() + "”", sub="Someone else, by Hero ID"}] : []
+    Column gap=2 width="fill"
+        if multi && size(picked) > 0
+            Row gap=1 wrap=true
+                for k in picked key k max 200
+                    Row gap=1 pad_x=2.25 pad_y=0.75 radius=12 bg="default" align=center
+                        Text (people.filter(p, p.key == k).map(p, p.label).first().orValue(k)) size=12.5
+                        Box label=("Remove " + k) hover_bg="hover" radius=8
+                            on click: set picked = picked.filter(x, x != k)
+                            Icon "x" size=13 tone=mut
+        TextInput value<=>search placeholder=placeholder icon="search" width="fill"
+        Column gap=0.25 max_height=height scroll=true width="fill"
+            for p in rows + typed key p.key max 200
+                Row gap=2.5 pad_x=2 pad_y=1.5 radius=9 width="fill" align=center bg=(p.key in chosen ? "accent" : "") hover_bg="hover" label=p.label
+                    on click
+                        if multi: set picked = p.key in picked ? picked.filter(x, x != p.key) : picked + [p.key]
+                        if !multi: set value = p.key
+                    Avatar (p.label.split(" ").filter(w, w != "").slice(0, 2).map(w, w.substring(0, 1)).join("").upperAscii()) size=30
+                    Column gap=0.25 fill=true
+                        Text p.label size=13.5 weight=medium nowrap=true
+                        if p.?sub.orValue("") != ""
+                            Text p.sub size=12 tone=mut nowrap=true
+                    if p.key in chosen
+                        Icon "check" size=15 tone=accent
+            empty
+                Text (low == "" ? "Nobody in your contacts yet" : empty) size=12.5 tone=mut
+
+component VoiceInput(text: string = "Dictate", stop: string = "Stop", append: bool = true, max_s: int = 45)
+    bind value: string = ""
+    event heard(text: string)
+    MicButton text
+
+component Composer(placeholder: string = "Message", style: string = "", busy: bool = false, scope: string = "", listening: bool = false, auto_approve: bool = false)
+    bind value: string = ""
+    event send(text: string)
+    event stop()
+    event heard(audio: {data: string, mime: string, ms: int, level: int})
+    event talk()
+    event toggle_mode()
+    Row gap=2 align=center width="fill" pad_x=(style == "hero" ? 3 : 0) pad_y=(style == "hero" ? 2.5 : 0) radius=20 bg=(style == "hero" ? "surface" : "")
+        TextInput value<=>value placeholder=placeholder label="Message" fill=true
+            on enter
+                if value.trim() != "" && !busy: emit send(text=value)
+        if style == "hero"
+            Button (auto_approve ? "Full auto" : "Ask first") size=sm tone=quiet
+                on click: emit toggle_mode()
+        if busy
+            Button "Stop" icon="square" size=sm
+                on click: emit stop()
+        else
+            Button "Send" icon="send" tone=primary disabled=(value.trim() == "")
+                on click: emit send(text=value)
+
+component Upload(text: string = "Choose files", accept: string = "", max: int = 20000000, text_only: bool = false, hint: string = "")
+    event file(file: {name: string, mime: string, size: int, data: string, text: string})
+    Column gap=1.5 width="fill"
+        FilePicker text accept=accept
+            on files
+                if files[0].size > max: toast danger (files[0].name + " is larger than " + bytes(max))
+                if files[0].size <= max: emit file(file={name=files[0].name, mime=files[0].mime, size=files[0].size, data=files[0].data, text=base64.text(files[0].data)})
+        if hint != ""
+            Note hint
+
+component DropZone(text: string)
+    event files(files: [{name: string, mime: string, size: int, data: string}])
+    Column gap=1.5 padding=3 radius=12 bg="sunken" width="fill"
+        Text text size=12.5 tone=mut
+        FilePicker "Add"
+            on files: emit files(files=files)
+
+# The fields of a type, as the service itself tells them. Choices are lists, dates are days.
+component AutoForm(type: string = "", fields: [{name: string, label?: string, kind?: string, options?: [string], required?: bool, hint?: string}] = [], mode: string = "create", omit: [string] = [], require: [string] = [], error: string = "", submit_label: string = "Save", disabled: bool = false)
+    bind value: {} = {}
+    event submit()
+    event cancel()
+    state tried: bool = false
+    let own = ["sid", "created_at", "updated_at"]
+    let where = type.split("|").first().orValue("").split(";").filter(w, w != "")
+    let named = type.split("|").last().orValue("")
+    query specs = each where -> rpc(service=item.split("/")[0], domain=item.split("/")[1], method="rpc.discover")
+    let known = specs.?value.orValue([]).filter(s, s != null && s.?components.?schemas[?named].hasValue()).map(s, s.components.schemas).first().orValue({})
+    let props = known[?named].?properties.orValue({})
+    let needed = require + known[?named].?required.orValue([])
+    fn words(n: string) -> string = n.substring(0, 1).upperAscii() + n.substring(1, size(n)).replace("_", " ")
+    fn choices(p: any, all: any) -> any = p.?enum.orValue(all[?(p[?"$ref"].orValue("").split("/").last().orValue(""))].?enum.orValue([]))
+    # What is no text, number, choice or list of texts has no field here; what the value holds of it stays.
+    fn kind(p: any, all: any) -> string = size(choices(p, all)) > 0 ? "choice" : p.?format.orValue("") == "otime" ? "" : p.?type.orValue("") == "boolean" ? "bool" : p.?type.orValue("") == "integer" ? "number" : p.?type.orValue("") == "number" ? "decimal" : p.?type.orValue("") == "array" ? (p.?items.?type.orValue("") == "string" ? "list" : "") : p.?type.orValue("") == "string" ? "text" : ""
+    let read = props.keys().filter(k, !(k in own) && !(k in omit)).map(k, {name=k, label=words(k), kind=kind(props[k], known), options=choices(props[k], known), required=(k in needed), hint=(props[k].?description.orValue("").startsWith("\"") || props[k].?description.orValue("").contains("?=") ? "" : props[k].?description.orValue(""))}).filter(f, f.kind != "")
+    let all = type != "" ? read : fields
+    let open = all.filter(f, f.?required.orValue(false) && string(value[?f.name].orValue("")) == "" && f.?kind != "bool")
+    Column gap=3 width="fill"
+        if type != "" && size(all) == 0
+            if specs.loading
+                Skeleton rows=4
+            else
+                LoadError (specs.?error.?message.orValue("The service does not say what is in " + named))
+        for f in all key f.name max 100
+            Field (f.?label.orValue(f.name) + (f.?required.orValue(false) ? " *" : "")) hint=f.?hint.orValue("") error=(tried && open.exists(o, o.name == f.name) ? "This is needed" : "")
+                if f.?kind == "bool"
+                    Switch "" value<=>value[f.name]
+                elif f.?kind == "number"
+                    NumberInput value<=>value[f.name]
+                elif f.?kind == "decimal"
+                    TextInput value=string(value[?f.name].orValue("")) width="fill"
+                        on input
+                            if value.matches("^-?[0-9]+([.][0-9]+)?$"): set value[f.name] = double(value)
+                elif f.?kind == "choice"
+                    Select f.?options.orValue([]) value<=>value[f.name]
+                elif f.?kind == "date"
+                    DateInput value<=>value[f.name] width="180px"
+                elif f.?kind == "list"
+                    TagInput value<=>value[f.name]
+                elif f.?kind == "area" || f.name in ["notes", "description", "body"]
+                    TextArea value<=>value[f.name] rows=4
+                else
+                    TextInput value<=>value[f.name] width="fill"
+        LoadError error
+        Row gap=2 justify=end width="fill"
+            slot actions
+            Button submit_label tone=primary disabled=disabled
+                on click
+                    set tried = true
+                    if size(open) == 0: emit submit()
+
+# ---- texts ----
+
+component Html(source: string, links: bool = false)
+    event mailto(to: string, subject: string, body: string)
+    let ways = links ? html.links(source) : []
+    Column gap=3 width="fill"
+        Markdown html.text(source)
+        if size(ways) > 0
+            Column gap=1
+                Text "Links" size=12.5 tone=mut
+                for w in ways key w.href + w.label max 30
+                    Link text.middle(w.label, 90)
+                        on click
+                            if w.href.startsWith("mailto:"): emit mailto(to=w.href.substring(7, size(w.href)).split("?").first().orValue(""), subject="", body="")
+                            if !w.href.startsWith("mailto:"): browse w.href
+
+component Svg(source: string)
+    Row gap=2 padding=3 radius=10 bg="default" align=center width="fill"
+        Icon "image" size=18 tone=mut
+        Text "A drawing (SVG): this window cannot show it yet" size=12.5 tone=mut fill=true
+        CopyButton source label="Copy the source"
+
+component FileText(path: string, text: string, loading: bool = false)
+    if path == ""
+        EmptyState "Pick a file to read it here"
+    elif loading
+        Skeleton rows=6
+    elif path.endsWith(".md") || path.endsWith(".markdown")
+        Markdown text
+    else
+        Code text
+
+component JsonView(value: any, open: int = 1, mode: string = "fields", height: string = "420px")
+    let v = value.matches("^[ \n]*[\\[{]") ? json.decode(value) : value
+    Code (json.encode(v)) max_height=(height.endsWith("vh") ? string(ui.height * int(height.replace("vh", "")) / 100) + "px" : height)
+
+# A unified diff, or two texts of which the lines that are only in one are marked.
+component DiffView(before: string = "", after: string = "", diff: string = "", mode: string = "unified", context: int = 3, lang: string = "", height: string = "")
+    let was = before.split("\n")
+    let now = after.split("\n")
+    let lines = diff != "" ? diff.split("\n").map(l, {t=l, k=(l.startsWith("+++") || l.startsWith("---") || l.startsWith("diff ") || l.startsWith("index ") ? "head" : l.startsWith("@@") ? "at" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "")}) : before == after ? [] : was.filter(l, !(l in now)).map(l, {t="-" + l, k="del"}) + now.map(l, {t=(l in was ? " " : "+") + l, k=(l in was ? "" : "add")})
+    Column gap=0 radius=10 bg="sunken" pad_x=2 pad_y=2 width="fill" max_height=(height == "" ? "560px" : height) scroll=true
+        for i, l in lines key i max 1500
+            Row pad_x=2 pad_y=0.25 width="fill" bg=(l.k == "add" ? "tint_success" : l.k == "del" ? "tint_danger" : "")
+                Text (l.t == "" ? " " : l.t) mono=true size=12 fill=true tone=(l.k == "head" || l.k == "at" ? "mut" : "")
+        if size(lines) == 0
+            Text "Nothing changed" tone=mut size=12.5
+
+component TextEditor(lang: string = "plain", title: string = "", readonly: bool = false, preview: bool = false, base: string = "", link: string = "editor")
+    bind text: string = ""
+    bind mode: string = "edit"
+    bind full: bool = false
+    bind goto: int = -1
+    event input(value: string)
+    event pause(value: string)
+    let shown = preview || lang == "markdown" ? mode : "edit"
+    Column gap=2 width="fill" grow=true
+        Row gap=2 align=center width="fill" wrap=true
+            if title != ""
+                Text title weight=medium size=13
+            slot tools
+            Spacer
+            if preview || lang == "markdown"
+                Segmented ["edit", "split", "preview"] labels=["Editor", "Split", "Preview"] value<=>mode
+        Row gap=3 align=start width="fill"
+            if shown != "preview"
+                Column fill=true
+                    CodeEditor value<=>text lang=lang readonly=readonly height=string(math.greatest(240, ui.height - 300))
+                        on input: emit input(value=value)
+            if shown != "edit"
+                Column fill=true padding=3 surface=card max_height=string(math.greatest(240, ui.height - 300)) scroll=true
+                    if lang == "markdown"
+                        Markdown text
+                    else
+                        slot preview
+
+# ---- flows and runs ----
+
+component FlowGraph(steps: [{}], edges: [{}] = [], direction: string = "right", height: string = "320px", empty: string = "No steps yet")
+    bind selected: string = ""
+    event select(id: string)
+    event open(id: string)
+    let nodes = steps.map(s, {id=s.id, label=(s.?label.orValue("") != "" ? s.label : s.id), sub=(s.?duration_ms.orValue(0) > 0 ? string(s.duration_ms) + " ms" : s.?call.orValue(s.?kind.orValue(""))), state=s.?state.orValue("")})
+    Column gap=1 width="fill"
+        DagGraph nodes edges=edges selected=selected height=height
+            on select
+                emit select(id=value)
+                if steps.exists(s, s.id == value && s.?subflow.orValue("") != ""): emit open(id=value)
+                set selected = value
+            empty
+                Text empty tone=mut
+
+component Graph3D(nodes: [{}], links: [{}] = [], height: int = 480, theme: string = "auto", labels: string = "auto")
+    bind selected: string = ""
+    event select(key: string)
+    event open(key: string)
+    DagGraph (nodes.map(n, {id=n.id, label=(n.?label.orValue("") != "" ? n.label : n.id), sub=n.?sub.orValue(""), tone=(n.?kind.orValue("") == "hub" ? "accent" : "")})) edges=links selected=selected height=string(height)
+        on select
+            emit select(key=value)
+            if selected == value: emit open(key=value)
+            set selected = value
+
+component RunProgress(run: string, title: string = "")
+    query live = hero_reflex.run.run_inspect(run_sid=run)
+        when run != ""
+        refresh every 1s
+    let status = string(live.?value.?run.?status.orValue(""))
+    fn tone(s: string) -> string = s in ["succeeded", "ok", "done"] ? "success" : s in ["failed", "error", "cancelled", "timeout"] ? "danger" : s in ["running", "cancelling"] ? "accent" : ""
+    if run != ""
+        Column gap=2 padding=3.5 surface=card width="fill"
+            Row gap=2 align=center width="fill"
+                Text (title != "" ? title : "Progress") weight=medium fill=true
+                if status in ["queued", "running", "cancelling"]
+                    Spinner ""
+                if status != ""
+                    Pill status tone=tone(status)
+            LoadError of=live title="The run cannot be followed"
+            for n in live.?value.?nodes.orValue([]) key n.step_id max 200
+                Row gap=2 align=center width="fill"
+                    Text (n.?label.orValue("") != "" ? n.label : n.step_id) size=13 fill=true nowrap=true
+                    if n.?duration_ms.orValue(0) > 0
+                        Duration n.duration_ms unit="ms"
+                    Pill string(n.state) tone=tone(string(n.state))
+            if live.?value.?run.?error.?message.orValue("") != ""
+                Text live.value.run.error.message size=12.5 tone=danger
+
+component StepInspector(step: any, title: string = "", empty: string = "Pick a step to see what went in and what came out")
+    let id = step.?id.orValue("")
+    if id == ""
+        Text empty size=12.5 tone=mut
+    else
+        Column gap=2.5 width="fill"
+            Row gap=2 align=center width="fill"
+                Text (title != "" ? title : id) weight=medium fill=true
+                if step.?duration_ms.orValue(0) > 0
+                    Duration step.duration_ms unit="ms"
+                if step.?state.orValue("") != ""
+                    Pill string(step.state) tone=(step.state in ["succeeded", "ok", "done"] ? "success" : step.state in ["failed", "error"] ? "danger" : "")
+            if step.?call.orValue("") != ""
+                Text step.call mono=true size=12.5 tone=mut
+            if step.?error.orValue("") != ""
+                Alert step.error tone="danger"
+            if step.?input.hasValue()
+                Field "What went in"
+                    JsonView step.input height="220px"
+            if step.?output.hasValue()
+                Field "What came out"
+                    JsonView step.output height="220px"
+
+component TraceView(events: [{}], height: string = "320px", empty: string = "Nothing happened yet", max: int = 500)
+    let first = events.first().?at_ms.orValue(0)
+    Column gap=0.5 radius=10 bg="sunken" padding=2.5 width="fill" max_height=height scroll=true
+        for i, e in events key i max 500
+            Row gap=2 align=start width="fill"
+                Text (e.?at_ms.orValue(0) > 0 ? "+" + string(e.at_ms - first) + " ms" : "") mono=true size=12 tone=mut width="80px"
+                Pill e.?kind.orValue("event") tone=(e.?level.orValue("") == "error" ? "danger" : e.?level.orValue("") == "warn" ? "warning" : "")
+                Text e.?message.orValue("") mono=true size=12 fill=true
+        empty
+            Text empty size=12.5 tone=mut
+
+# ---- Hero chat ----
+
+component HeroThread(end: int = 0)
+    Column gap=3 width="fill" padding=4 scroll=true grow=true
+        slot
+
+component HeroWorking(text: string = "", since: int = 0, busy: bool = true)
+    Column gap=2 width="fill" pad_x=3.5 pad_y=2.5
+        Row gap=2 align=center
+            if busy
+                Spinner ""
+            Text (text != "" ? text : "Working on it") size=13.5
+            if since > 0 && busy
+                Elapsed since
+        slot
+
+component HeroEmpty(title: string = "", text: string = "", listening: bool = false, level: int = 0, busy: bool = false, speaking: bool = false, logo: bool = false)
+    event click()
+    event heard(audio: {data: string, mime: string, ms: int, level: int})
+    Column gap=2 pad_y=10 width="fill" align=center
+        Icon "sparkles" size=34 tone=accent
+        Text title size=20 weight=bold center=true
+        if text != ""
+            Text text tone=mut center=true
+        Row gap=2 wrap=true justify=center align=center
+            slot
+
+# ---- days ----
+
+component MiniMonth(month: string, today: string = "", picked: string = "", marked: [string] = [])
+    event pick(day: string)
+    event prev()
+    event next()
+    fn plus(d: string, n: int) -> string = string(timestamp(d + "T00:00:00Z") + duration(string(n * 24) + "h")).substring(0, 10)
+    let first = month.substring(0, 8) + "01"
+    let start = plus(first, -((timestamp(first + "T00:00:00Z").getDayOfWeek() + 6) % 7))
+    let names = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"]
+    Column gap=1 width="fill"
+        Row gap=1 align=center width="fill"
+            Text (names[?(int(month.substring(5, 7)) - 1)].orValue("") + " " + month.substring(0, 4)) weight=medium size=13 fill=true
+            Button "The month before" icon="chevron_left" icon_only=true size=sm tone=quiet
+                on click: emit prev()
+            Button "The month after" icon="chevron_right" icon_only=true size=sm tone=quiet
+                on click: emit next()
+        for w in lists.range(6) key w
+            Row gap=0 width="fill"
+                for i in lists.range(7) key i
+                    Row height=24 width="14.28%" radius=8 align=center justify=center hover_bg="hover" bg=(plus(start, w * 7 + i) == picked ? "accent" : plus(start, w * 7 + i) == today ? "default" : "") label=plus(start, w * 7 + i)
+                        on click: emit pick(day=plus(start, w * 7 + i))
+                        Text string(int(plus(start, w * 7 + i).substring(8, 10))) size=12 center=true fill=true weight=(plus(start, w * 7 + i) in marked ? "bold" : "regular") tone=(plus(start, w * 7 + i).substring(0, 7) == month.substring(0, 7) ? "" : "faint")
+
+# Days beside each other, or a month. Every event shows with its hour, in the order of the day.
+component Calendar(events: [{}], key: string = "id", week: string = "", days: int = 7, month: bool = false, from_hour: int = 8, to_hour: int = 19, today: string = "", selected: string = "", colors: {} = {}, width: number = 0)
+    event select(id: string)
+    event slot(day: string, hour: int)
+    event move(id: string, day: string, hour: int, minute: int, start: string, end: string)
+    event resize(id: string, start: string, end: string)
+    fn plus(d: string, n: int) -> string = string(timestamp(d + "T00:00:00Z") + duration(string(n * 24) + "h")).substring(0, 10)
+    let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
+    let anchor = month ? week.substring(0, 8) + "01" : week
+    let start = month ? plus(anchor, -((timestamp(anchor + "T00:00:00Z").getDayOfWeek() + 6) % 7)) : anchor
+    let across = month ? 7 : days
+    fn on_day(es: any, d: string) -> any = es.filter(e, e.?allday.orValue(false) ? string(e.start).substring(0, 10) <= d && (string(e.end).substring(0, 10) > d || string(e.start).substring(0, 10) == d) : string(e.start).substring(0, 10) == d).sortBy(e, string(e.start))
+    Column gap=1.5 width="fill"
+        for w in lists.range(month ? 6 : 1) key w
+            Row gap=1.5 width="fill" align=stretch
+                for i in lists.range(across) key i
+                    CalendarDay plus(start, w * 7 + i) events=on_day(events, plus(start, w * 7 + i)) key=key across=across month=month today=today selected=selected in_month=(!month || plus(start, w * 7 + i).substring(0, 7) == anchor.substring(0, 7)) name=names[timestamp(plus(start, w * 7 + i) + "T00:00:00Z").getDayOfWeek()]
+                        on select: emit select(id=id)
+                        on slot: emit slot(day=plus(start, w * 7 + i), hour=from_hour)
+                        menu ev
+                            slot menu (ev)
+
+component CalendarDay(day: string, events: [{}], key: string = "id", across: int = 7, month: bool = false, today: string = "", selected: string = "", in_month: bool = true, name: string = "")
+    event select(id: string)
+    event slot()
+    Column gap=1 pad_x=1.5 pad_y=1.5 radius=10 bg=(day == today ? "raised" : "surface") hover_bg="hover" width=(string(100.0 / across - 0.6) + "%") min_h=(month ? 92 : 420) label=("New on " + day)
+        on click: emit slot()
+        Row gap=1 align=center width="fill"
+            Text (month ? string(int(day.substring(8, 10))) : name + " " + string(int(day.substring(8, 10)))) size=12.5 weight=(day == today ? "bold" : "medium") tone=(!in_month ? "faint" : day == today ? "accent" : "") fill=true
+        for e in events key string(e[key]) max (month ? 4 : 60)
+            ContextMenu key=string(e[key])
+                Column gap=0 pad_x=1.5 pad_y=1 radius=7 width="fill" bg=(string(e[key]) == selected ? "accent" : "default") hover_bg="hover" label=e.title
+                    on click: emit select(id=string(e[key]))
+                    Text e.title size=12.5 weight=medium nowrap=true
+                    if !month && !e.?allday.orValue(false)
+                        Text (string(e.start).substring(11, 16) + " – " + string(e.end).substring(11, 16)) size=11.5 tone=mut nowrap=true
+                menu
+                    slot menu (e)
+        if month && size(events) > 4
+            Text ("and " + string(size(events) - 4) + " more") size=11.5 tone=mut
+
+component Gantt(items: [{}], from: string, to: string, today: string = "")
+    event select(key: string)
+    fn at(d: string) -> int = int(timestamp(d.substring(0, 10) + "T00:00:00Z")) / 86400
+    let all = math.greatest(1, at(to) - at(from) + 1)
+    fn part(n: int) -> string = string(math.greatest(0.0, math.least(100.0, n * 100.0 / all))) + "%"
+    Column gap=1 width="fill"
+        Row width="fill"
+            Text "" width="180px"
+            Text from size=12 tone=mut fill=true
+            Text to size=12 tone=mut
+        for x in items key string(x.id) max 300
+            Row gap=2 align=center width="fill" hover_bg="hover" radius=8 pad_y=1 label=x.title
+                on click: emit select(key=string(x.id))
+                Text x.title size=13 nowrap=true width="172px"
+                Row gap=0 fill=true height=14 align=center
+                    if at(x.start) > at(from)
+                        Box height=14 width=part(at(x.start) - at(from))
+                    Box height=14 radius=7 bg=("solid_" + x.?tone.orValue("accent")) width=part(math.greatest(1, at(x.end) - math.greatest(at(x.start), at(from)) + 1)) tip=(x.start + " to " + x.end)
+"##

@@ -145,7 +145,7 @@ priv fn offer_card(s: Model, o: Offer, mut v: ui.View<Msg>) {
     let t = s.theme
     hero.card(mut v, "happ_${o.happ.name}", t, hero.Card { padding: 14.0, gap: 10.0 }) { mut v =>
         v.row("top", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
-            hero.hero_icon(mut v, "icon", happ_draw.icon_of(o.happ.icon) ?? .LayoutGrid, 20.0, t.accent, "")
+            hero.hero_icon(mut v, "icon", happ.icon_of(o.happ.icon) ?? .LayoutGrid, 20.0, t.accent, "")
             v.col("title", ui.Box { w: .Fill }) { mut v => hero.card_title(mut v, o.happ.title, t) }
             if o.happ.stage != "" && o.happ.stage != "production" { hero.chip(mut v, "stage", o.happ.stage, t, hero.Chip { size: .Sm }) }
         }

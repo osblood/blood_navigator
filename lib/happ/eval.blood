@@ -1,0 +1,624 @@
+/// Expressions: CEL, as hflow and hview write it. What is missing is `Nil`, and `Nil` in every sum is nothing:
+/// a screen shows what there is while the rest is still on its way.
+namespace happ
+
+pub fn Rt.bind(mut rt: Rt, up: u64, name: u64, slot: Slot) -> u64 {
+    rt.env.push(Env { up, name, slot })
+    rt.env.len() - 1
+}
+
+/// The place where a name is bound, seen from `env`; 0 when it is not.
+pub fn Rt.find(rt: Rt, env: u64, name: u64) -> u64 {
+    let i = env
+    while i > 0 {
+        let e = rt.env[i]
+        if e.name == name {
+            // `let x = x.trim()` means the `x` above.
+            if e.slot is .Let { memo, .. } { if rt.memos[memo].busy { i = e.up; continue } }
+            return i
+        }
+        i = e.up
+    }
+    0
+}
+
+pub fn Rt.read_slot(mut rt: Rt, at: u64) -> Val {
+    match rt.env[at].slot {
+        .V { v } => v
+        .State { inst, ix } => rt.insts[inst].cells[ix]
+        .Lens { lens } => rt.through(lens)
+        .Let { ex, env, memo } => {
+            if rt.memos[memo].epoch == rt.epoch { return rt.memos[memo].v }
+            rt.memos[memo].busy = true
+            let v = rt.ev(ex, env)
+            rt.memos[memo] = Memo { epoch: rt.epoch, v }
+            v
+        }
+        _ => .Nil
+    }
+}
+
+pub fn Rt.through(rt: Rt, lens: u64) -> Val {
+    let v = rt.insts[rt.lenses[lens].inst].cells[rt.lenses[lens].ix]
+    for i in 0..rt.lenses[lens].path.len() {
+        let s = rt.lenses[lens].path[i]
+        v = if s.ix >= 0 { rt.h.at(v, s.ix.to_u64()) } else { rt.h.field(v, s.name) }
+    }
+    v
+}
+
+pub fn Rt.str(mut rt: Rt, s: str) -> Val { rt.h.str(s) }
+
+pub fn Rt.show(rt: Rt, v: Val) -> str { rt.h.show(rt.p.syms, v) }
+
+/// The value of an expression as text.
+pub fn Rt.ev_text(mut rt: Rt, e: u64, env: u64) -> str { let v = rt.ev(e, env); rt.show(v) }
+
+pub fn Rt.field(mut rt: Rt, v: Val, name: u64) -> Val {
+    let nm = rt.names
+    match v {
+        .Rec(_) => rt.h.field(v, name)
+        .Query(q) => if name == nm.value { rt.queries[q].value } else if name == nm.error { rt.queries[q].error } else if name == nm.loading { .Bool(rt.queries[q].loading) } else { .Nil }
+        .Action(a) => if name == nm.running { .Bool(rt.doings[a].running) } else if name == nm.result { rt.doings[a].result } else if name == nm.error { rt.doings[a].error } else if name == nm.started { .Int(rt.doings[a].started) } else if name == nm.run { let s = rt.doings[a].run.clone(); rt.str(s) } else { .Nil }
+        .Stream(s) => if name == nm.items { rt.follows[s].list } else if name == nm.open { .Bool(rt.follows[s].open) } else if name == nm.done { .Bool(rt.follows[s].done) } else if name == nm.received { .Int(rt.follows[s].received) } else if name == nm.error { rt.follows[s].error } else { .Nil }
+        _ => .Nil
+    }
+}
+
+pub fn Rt.ev(mut rt: Rt, e: u64, env: u64) -> Val {
+    match rt.p.exs[e] {
+        .Lit { v } => v
+        .Name { name } => {
+            let at = rt.find(env, name)
+            if at == 0 {
+                let line = rt.p.ex_line[e].to_u64()
+                let text = "`${rt.p.syms.names[name]}` is not known here"
+                rt.p.trouble(rt.file_of(e), line, text)
+                return .Nil
+            }
+            rt.read_slot(at)
+        }
+        .Field { of, name } => { let v = rt.ev(of, env); rt.field(v, name) }
+        .At { of, ix } => {
+            let v = rt.ev(of, env)
+            let i = rt.ev(ix, env)
+            match i {
+                .Str(_) => { let k = rt.show(i); let s = rt.p.syms.id(k); rt.h.field(v, s) }
+                _ => { let n = int(i); if n < 0 { .Nil } else { rt.h.at(v, n.to_u64()) } }
+            }
+        }
+        .Not { of } => .Bool(!truthy(rt.ev(of, env)))
+        .Neg { of } => match rt.ev(of, env) { .Int(i) => .Int(0 - i), .Num(x) => .Num(0.0 - x), _ => .Nil }
+        .If { c, a, b } => if truthy(rt.ev(c, env)) { rt.ev(a, env) } else { rt.ev(b, env) }
+        .Bin { op, a, b } => rt.binary(op, a, b, env)
+        .List { args } => {
+            let out: Vec<Val> = Vec.with_capacity(args.n)
+            for i in args.at..args.at + args.n { out.push(rt.ev(rt.p.args[i].ex, env)) }
+            rt.h.list(out)
+        }
+        .Rec { args } => {
+            let out: Vec<Pair> = Vec.with_capacity(args.n)
+            let i = args.at
+            while i < args.at + args.n {
+                let a = rt.p.args[i]
+                let key = a.name
+                if a.name == COMPUTED { let k = rt.ev_text(a.ex, env); key = rt.p.syms.id(k); i += 1 }
+                let val = rt.ev(rt.p.args[i].ex, env)
+                out.push(Pair { key, val })
+                i += 1
+            }
+            rt.h.rec(out)
+        }
+        .Join { args } => {
+            let s = ""
+            for i in args.at..args.at + args.n { s.push(rt.ev_text(rt.p.args[i].ex, env)) }
+            rt.h.str(s)
+        }
+        .Fun { decl, args } => {
+            let d = rt.p.decls[decl]
+            let inner = env
+            for i in 0..d.params.n {
+                let q = rt.p.params[d.params.at + i]
+                let v = if i < args.n { rt.ev(rt.p.args[args.at + i].ex, env) } else if q.ex > 0 { rt.ev(q.ex, env) } else { Val.Nil }
+                inner = rt.bind(inner, q.name, .V { v })
+            }
+            rt.ev(d.ex, inner)
+        }
+        .Call { f, args, .. } => rt.call(f, args, env)
+        .Method { of, f, args, .. } => { let v = rt.ev(of, env); rt.method(v, f, args, env) }
+    }
+}
+
+pub fn Rt.file_of(rt: Rt, e: u64) -> u64 {
+    for i in 0..rt.p.files.len() { let s = rt.p.files[i].exs; if e >= s.at && e < s.at + s.n { return i } }
+    0
+}
+
+priv fn Rt.binary(mut rt: Rt, op: Op, a: u64, b: u64, env: u64) -> Val {
+    let x = rt.ev(a, env)
+    if op == .And { return if truthy(x) { .Bool(truthy(rt.ev(b, env))) } else { .Bool(false) } }
+    if op == .Or { return if truthy(x) { .Bool(true) } else { .Bool(truthy(rt.ev(b, env))) } }
+    let y = rt.ev(b, env)
+    // A time and a duration give a time.
+    if op == .Add || op == .Sub {
+        if x is .Str(_) && y is .Rec(_) {
+            let k = rt.p.syms.id("seconds")
+            if rt.h.has(y, k) { let n = int(rt.h.field(y, k)); let t = moment(rt.show(x)); return rt.str(stamp(if op == .Add { t + n } else { t - n })) }
+        }
+    }
+    match op {
+        .Eq => .Bool(rt.h.same(x, y))
+        .Ne => .Bool(!rt.h.same(x, y))
+        .In => {
+            if y is .Rec(_) { let k = rt.show(x); let s = rt.p.syms.id(k); return .Bool(rt.h.has(y, s)) }
+            for i in 0..rt.h.span(y).n { if rt.h.same(rt.h.at(y, i), x) { return .Bool(true) } }
+            .Bool(false)
+        }
+        .Lt => .Bool(!is_nil(x) && !is_nil(y) && rt.h.order(x, y) == .Less)
+        .Gt => .Bool(!is_nil(x) && !is_nil(y) && rt.h.order(x, y) == .Greater)
+        .Le => .Bool(!is_nil(x) && !is_nil(y) && rt.h.order(x, y) != .Greater)
+        .Ge => .Bool(!is_nil(x) && !is_nil(y) && rt.h.order(x, y) != .Less)
+        .Add => {
+            if (x is .Str(_)) || (y is .Str(_)) {
+                let s = rt.show(x)
+                s.push(rt.show(y))
+                return rt.h.str(s)
+            }
+            if (x is .List(_)) || (y is .List(_)) {
+                let out: Vec<Val> = []
+                for v in [x, y] { for i in 0..(if v is .List(_) { rt.h.span(v).n } else { 0 }) { out.push(rt.h.at(v, i)) } }
+                return rt.h.list(out)
+            }
+            sum(op, x, y)
+        }
+        _ => sum(op, x, y)
+    }
+}
+
+priv fn sum(op: Op, x: Val, y: Val) -> Val {
+    if x is .Int(i) && y is .Int(j) {
+        return .Int(match op { .Add => i.wrapping_add(j), .Sub => i.wrapping_sub(j), .Mul => i.wrapping_mul(j), .Div => if j == 0 { 0 } else { i / j }, _ => if j == 0 { 0 } else { i % j } })
+    }
+    if is_nil(x) && is_nil(y) { return .Nil }
+    let a = num(x)
+    let b = num(y)
+    .Num(match op { .Add => a + b, .Sub => a - b, .Mul => a * b, .Div => if b == 0.0 { 0.0 } else { a / b }, _ => 0.0 })
+}
+
+pub fn Heap.has(h: Heap, v: Val, key: u64) -> bool {
+    let p = h.span(v)
+    if v is .Rec(_) { for i in p.at..p.at + p.n { if h.pairs[i].key == key { return true } } }
+    false
+}
+
+/// The elements of a list; of a record its names.
+priv fn Rt.each(mut rt: Rt, v: Val) -> Vec<Val> {
+    let p = rt.h.span(v)
+    let out: Vec<Val> = Vec.with_capacity(p.n)
+    if v is .List(_) { for i in p.at..p.at + p.n { out.push(rt.h.items[i]) } }
+    if v is .Rec(_) { for i in p.at..p.at + p.n { let k = rt.p.syms.names[rt.h.pairs[i].key].clone(); out.push(rt.h.str(k)) } }
+    out
+}
+
+priv fn Rt.var_name(mut rt: Rt, args: Span, i: u64) -> u64 {
+    if i < args.n && rt.p.exs[rt.p.args[args.at + i].ex] is .Name { name } { name } else { 0 }
+}
+
+priv fn Rt.arg(mut rt: Rt, args: Span, i: u64, env: u64) -> Val { if i < args.n { rt.ev(rt.p.args[args.at + i].ex, env) } else { .Nil } }
+
+priv fn Rt.arg_text(mut rt: Rt, args: Span, i: u64, env: u64) -> str { let v = rt.arg(args, i, env); rt.show(v) }
+
+/// The place in bytes of sign number `n`.
+priv fn place(s: str, n: i64) -> u64 {
+    if n <= 0 { return 0 }
+    let k: i64 = 0
+    let i: u64 = 0
+    while i < s.len() && k < n { i += 1; while i < s.len() && !s.is_char_boundary(i) { i += 1 }; k += 1 }
+    i
+}
+
+priv fn signs(s: str, upto: u64) -> i64 { let n: i64 = 0; for i in 0..upto { if s.is_char_boundary(i) { n += 1 } }; n }
+
+priv fn Rt.method(mut rt: Rt, v: Val, f: F, args: Span, env: u64) -> Val {
+    if f == .Millis { return .Int(rt.now % 1000) }
+    match f {
+        .OrValue => return if is_nil(v) { rt.arg(args, 0, env) } else { v }
+        .HasValue => return .Bool(!is_nil(v))
+        .Value => return v
+        .Size => return .Int(rt.h.len(v).to_i64())
+        .Map | .Filter | .All | .Exists | .ExistsOne | .SortBy | .CountBy | .TransformList | .TransformEntry | .Reduce => return rt.comprehend(v, f, args, env)
+        _ => {}
+    }
+    if v is .List(_) { return rt.list_method(v, f, args, env) }
+    if v is .Rec(_) {
+        return match f {
+            .Merge => { let o = rt.arg(args, 0, env); let p = rt.h.span(o); let out = v; if o is .Rec(_) { for i in p.at..p.at + p.n { let q = rt.h.pairs[i]; out = rt.h.with(out, q.key, q.val) } }; out }
+            .Keys => { let k = rt.each(v); rt.h.list(k) }
+            _ => .Nil
+        }
+    }
+    if f == .Merge { return rt.arg(args, 0, env) }
+    let s = rt.show(v)
+    match f {
+        .Trim => rt.h.str(s.trim())
+        // 0 is Sunday; day 0 was a Thursday.
+        .Weekday => .Int((moment(s) / 86400 + 4) % 7)
+        .Lower => rt.h.str(std.text.lower(s))
+        .Upper => rt.h.str(std.text.upper(s))
+        .Contains => .Bool(s.contains(rt.arg_text(args, 0, env)))
+        .StartsWith => .Bool(s.starts_with(rt.arg_text(args, 0, env)))
+        .EndsWith => .Bool(s.ends_with(rt.arg_text(args, 0, env)))
+        .Substring | .Slice => {
+            let from = place(s, int(rt.arg(args, 0, env)))
+            let to = if args.n > 1 { place(s, int(rt.arg(args, 1, env))) } else { s.len() }
+            if to <= from { rt.h.str("") } else { rt.h.str(s[from..to]) }
+        }
+        .CharAt => {
+            let n = int(rt.arg(args, 0, env))
+            rt.h.str(s[place(s, n)..place(s, n + 1)])
+        }
+        .IndexOf => {
+            let from = if args.n > 1 { place(s, int(rt.arg(args, 1, env))) } else { 0 }
+            let t = rt.arg_text(args, 0, env)
+            .Int(match (try s.find_from(t, from)) { .Ok(i) => signs(s, i), _ => -1 })
+        }
+        .Count => { let t = rt.arg_text(args, 0, env); if t == "" { .Int(0) } else { .Int(s.split(t).len().to_i64() - 1) } }
+        .LastIndexOf => { let t = rt.arg_text(args, 0, env); .Int(match (try std.text.rfind(s, t)) { .Ok(i) => signs(s, i), _ => -1 }) }
+        .Replace => { let a = rt.arg_text(args, 0, env); let b = rt.arg_text(args, 1, env); if a == "" { v } else { rt.h.str(s.replace(a, b)) } }
+        .Split => {
+            let by = rt.arg_text(args, 0, env)
+            let out: Vec<Val> = []
+            if by == "" { for c in s.chars() { out.push(rt.h.str(std.text.from_scalar(c))) } } else { for x in s.split(by) { out.push(rt.h.str(x)) } }
+            rt.h.list(out)
+        }
+        .Lines => { let out: Vec<Val> = []; for x in s.lines() { out.push(rt.h.str(x)) }; rt.h.list(out) }
+        .Matches => { let t = rt.arg_text(args, 0, env); .Bool(rt.matches(s, t)) }
+        .Format => { let a = rt.arg(args, 0, env); rt.format(s, a) }
+        .Reverse => { let out = ""; for c in s.chars() { let t = std.text.from_scalar(c); t.push(out); out = t }; rt.h.str(out) }
+        .First => if s == "" { .Nil } else { v }
+        .Join => v
+        _ => .Nil
+    }
+}
+
+priv fn Rt.matches(mut rt: Rt, s: str, pattern: str) -> bool {
+    if !rt.rx.contains_str(pattern) {
+        let m = try { regex.Matcher.compile(pattern, regex.CompileOptions {})? } catch { regex.Refused { .. } => return false }
+        rt.rx.insert(pattern.clone(), m)
+    }
+    if rt.rx.get_view_str(pattern) is .Some(m) { regex.is_match(m, s) } else { false }
+}
+
+/// `%s %d %.2f`
+priv fn Rt.format(mut rt: Rt, s: str, a: Val) -> Val {
+    let out = ""
+    let i: u64 = 0
+    let k: u64 = 0
+    while i < s.len() {
+        let next = s.find_from("%", i) ?? s.len()
+        out.push(s[i..next])
+        i = next
+        if i + 1 >= s.len() { break }
+        i += 1
+        if s.byte(i) == 37u8 { out.push("%"); i += 1; continue }
+        let places: Option<u64> = .None
+        if s.byte(i) == 46u8 {
+            let from = i + 1
+            i += 1
+            while i < s.len() && std.text.is_ascii_digit(s.byte(i)) { i += 1 }
+            places = try std.text.parse_u64(s[from..i])
+        }
+        if i >= s.len() { break }
+        let c = s.byte(i)
+        let v = rt.h.at(a, k)
+        k += 1
+        i += 1
+        if c == 102u8 || c == 101u8 { out.push(std.text.fmt_f64_fixed(num(v), std.num.min(places.unwrap_or(6), 12))) }
+        else if c == 120u8 { out.push(std.text.show(int(v))) }
+        else { out.push(rt.show(v)) }
+    }
+    rt.h.str(out)
+}
+
+priv fn Rt.list_method(mut rt: Rt, v: Val, f: F, args: Span, env: u64) -> Val {
+    let p = rt.h.span(v)
+    match f {
+        .First => if p.n > 0 { rt.h.items[p.at] } else { .Nil }
+        .Last => if p.n > 0 { rt.h.items[p.at + p.n - 1] } else { .Nil }
+        .Contains => { let x = rt.arg(args, 0, env); for i in 0..p.n { if rt.h.same(rt.h.items[p.at + i], x) { return .Bool(true) } }; .Bool(false) }
+        .Join => {
+            let by = rt.arg_text(args, 0, env)
+            let out = ""
+            for i in 0..p.n { if i > 0 { out.push(by) }; out.push(rt.show(rt.h.items[p.at + i])) }
+            rt.h.str(out)
+        }
+        .Slice => {
+            let from = std.num.clamp(int(rt.arg(args, 0, env)), 0, p.n.to_i64()).to_u64()
+            let to = if args.n > 1 { std.num.clamp(int(rt.arg(args, 1, env)), from.to_i64(), p.n.to_i64()).to_u64() } else { p.n }
+            // A part of a list needs no copy.
+            rt.h.lists.push(Span { at: p.at + from, n: to - from })
+            .List(rt.h.lists.len() - 1)
+        }
+        .Flatten => {
+            let out: Vec<Val> = []
+            for i in 0..p.n { let x = rt.h.items[p.at + i]; if x is .List(_) { let q = rt.h.span(x); for k in 0..q.n { out.push(rt.h.items[q.at + k]) } } else if !is_nil(x) { out.push(x) } }
+            rt.h.list(out)
+        }
+        .Distinct => {
+            let out: Vec<Val> = []
+            let seen: Set<str> = Set.new()
+            for i in 0..p.n { let x = rt.h.items[p.at + i]; if seen.insert(rt.h.json(rt.p.syms, x)) { out.push(x) } }
+            rt.h.list(out)
+        }
+        .Sort => { let xs = rt.each(v); rt.sorted(xs.clone(), xs) }
+        .Reverse => { let out: Vec<Val> = Vec.with_capacity(p.n); for i in 0..p.n { out.push(rt.h.items[p.at + p.n - 1 - i]) }; rt.h.list(out) }
+        .IndexOf => { let x = rt.arg(args, 0, env); for i in 0..p.n { if rt.h.same(rt.h.items[p.at + i], x) { return .Int(i.to_i64()) } }; .Int(-1) }
+        .Sum => total(rt.h, v)
+        _ => .Nil
+    }
+}
+
+priv fn total(h: Heap, v: Val) -> Val {
+    let p = h.span(v)
+    let whole: i64 = 0
+    let part: f64 = 0.0
+    let point = false
+    for i in 0..p.n { let x = h.items[p.at + i]; if x is .Int(n) { whole = whole.wrapping_add(n) } else if x is .Num(n) { part += n; point = true } }
+    if point { .Num(part + whole.to_f64()) } else { .Int(whole) }
+}
+
+/// `xs` in the order of `keys`; equals stay as they were.
+priv fn Rt.sorted(mut rt: Rt, xs: Vec<Val>, keys: Vec<Val>) -> Val {
+    let ix: Vec<u64> = Vec.from_fn(xs.len()) { i => i }
+    let h = std.mem.replace(mut rt.h, Heap {})
+    ix.sort_by { a, b => { let c = h.order(keys[a], keys[b]); if c == .Equal { a.cmp(b) } else { c } } }
+    rt.h = move h
+    let out: Vec<Val> = Vec.with_capacity(xs.len())
+    for i in ix { out.push(xs[i]) }
+    rt.h.list(out)
+}
+
+/// `filter`, `map` and the others that name each element: `xs.filter(x, x.done)`.
+priv fn Rt.comprehend(mut rt: Rt, v: Val, f: F, args: Span, env: u64) -> Val {
+    let xs = rt.each(v)
+    let name = rt.var_name(args, 0)
+    let two = f == .TransformList || f == .TransformEntry
+    // The names lie in fixed places and only their values change: no element needs new memory.
+    let a = rt.bind(env, name, .V { v: .Nil })
+    let b = if two || f == .Reduce { let n = rt.var_name(args, 1); rt.bind(a, n, .V { v: .Nil }) } else { a }
+    let last = if args.n > 0 { rt.p.args[args.at + args.n - 1].ex } else { 0 }
+    let only = if f == .Map && args.n > 2 { rt.p.args[args.at + 1].ex } else if two && args.n > 3 { rt.p.args[args.at + 2].ex } else { 0 }
+    let out: Vec<Val> = []
+    let keys: Vec<Val> = []
+    let entries: Vec<Pair> = []
+    let hits: u64 = 0
+    // reduce(acc, x, start, next)
+    let acc = if f == .Reduce { rt.arg(args, 2, env) } else { Val.Nil }
+    let floor = rt.env.len()
+    for i in 0..xs.len() {
+        let x = xs[i]
+        if f == .Reduce { rt.env[a].slot = .V { v: acc }; rt.env[b].slot = .V { v: x } }
+        else if two {
+            rt.env[a].slot = .V { v: if v is .Rec(_) { x } else { .Int(i.to_i64()) } }
+            rt.env[b].slot = .V { v: if v is .Rec(_) { rt.h.pairs[rt.h.span(v).at + i].val } else { x } }
+        }
+        else { rt.env[a].slot = .V { v: x } }
+        if only > 0 && !truthy(rt.ev(only, b)) { continue }
+        let r = rt.ev(last, b)
+        match f {
+            .Map | .TransformList => out.push(r)
+            .Filter => if truthy(r) { out.push(x) }
+            .Exists => if truthy(r) { return .Bool(true) }
+            .All => if !truthy(r) { return .Bool(false) }
+            .ExistsOne => if truthy(r) { hits += 1 }
+            .Reduce => acc = r
+            .TransformEntry => { let p = rt.h.span(r); if r is .Rec(_) { for k in p.at..p.at + p.n { let q = rt.h.pairs[k]; if !has_key(entries, q.key) { entries.push(q) } } } }
+            _ => keys.push(r)
+        }
+        // What an element needed is free for the next one.
+        while rt.env.len() > floor { let _ = rt.env.pop() ?? Env { up: 0, name: 0, slot: .V { v: .Nil } } }
+    }
+    match f {
+        .Exists => .Bool(false)
+        .All => .Bool(true)
+        .ExistsOne => .Bool(hits == 1)
+        .Reduce => acc
+        .TransformEntry => rt.h.rec(entries)
+        .SortBy => rt.sorted(xs, keys)
+        .CountBy => {
+            let at: Map<str, u64> = Map.new()
+            let n: Vec<i64> = []
+            let of: Vec<Val> = []
+            for k in keys { let t = rt.h.json(rt.p.syms, k); if at.lookup(t) is .Some(i) { n[i] += 1 } else { at.insert(t, n.len()); n.push(1); of.push(k) } }
+            let rows: Vec<Val> = []
+            let by: Vec<Val> = []
+            for i in 0..n.len() { let r = rt.h.rec([Pair { key: rt.names.key, val: of[i] }, Pair { key: rt.names.n, val: .Int(n[i]) }]); rows.push(r); by.push(.Int(0 - n[i])) }
+            rt.sorted(rows, by)
+        }
+        _ => rt.h.list(out)
+    }
+}
+
+priv fn has_key(v: Vec<Pair>, key: u64) -> bool { for p in v { if p.key == key { return true } }; false }
+
+priv fn Rt.call(mut rt: Rt, f: F, args: Span, env: u64) -> Val {
+    if f == .Bind {
+        let v = rt.arg(args, 1, env)
+        let name = rt.var_name(args, 0)
+        let inner = rt.bind(env, name, .V { v })
+        return rt.arg(args, 2, inner)
+    }
+    let a = rt.arg(args, 0, env)
+    match f {
+        .Str => if a is .Str(_) { a } else { let s = rt.show(a); rt.h.str(s) }
+        .Size => .Int(rt.h.len(a).to_i64())
+        .Moment => { let t = if a is .Str(_) { moment(rt.show(a)) } else { int(a) }; let s = stamp(t); rt.h.str(s) }
+        .Millis => .Int(rt.now % 1000)
+        // Added to a time or taken from it.
+        .Duration => { let n = seconds_of(rt.show(a)); rt.h.rec([rt.pair("seconds", .Int(n))]) }
+        .HtmlText => { let s = rt.show(a); rt.h.str(html_text(s)) }
+        .HtmlLinks => {
+            let out: Vec<Val> = []
+            for (href, label) in html_links(rt.show(a)) { let h = rt.str(href); let l = rt.str(label); out.push(rt.h.rec([rt.pair("href", h), rt.pair("label", l)])) }
+            rt.h.list(out)
+        }
+        .Int => if a is .Str(_) { let s = rt.show(a); if s.len() > 15 && s.contains("T") { return .Int(moment(s)) }; let i: Option<i64> = try std.text.parse_i64(s.trim()); if i is .Some(n) { .Int(n) } else { .Int(whole(std.num.parse_f64(s.trim()) ?? 0.0)) } } else { .Int(int(a)) }
+        .Double => if a is .Str(_) { let s = rt.show(a); .Num(std.num.parse_f64(s.trim()) ?? 0.0) } else { .Num(num(a)) }
+        .Bool => .Bool(truthy(a) || rt.h.s(a) == "true")
+        .Has => .Bool(!is_nil(a))
+        .Sum => total(rt.h, a)
+        .Greatest | .Least => {
+            let xs: Vec<Val> = if a is .List(_) { rt.each(a) } else { [a] }
+            for i in 1..std.num.max(args.n, 1) { xs.push(rt.arg(args, i, env)) }
+            let best: Val = .Nil
+            for x in xs { if is_nil(best) || (f == .Greatest && num(x) > num(best)) || (f == .Least && num(x) < num(best)) { best = x } }
+            best
+        }
+        .Round => .Num(std.f64.floor(num(a) + 0.5))
+        .Floor => .Num(std.f64.floor(num(a)))
+        .Ceil => .Num(std.f64.ceil(num(a)))
+        .Abs => match a { .Int(i) => .Int(if i < 0 { 0 - i } else { i }), _ => .Num(std.f64.abs(num(a))) }
+        .Range => {
+            let b = int(rt.arg(args, 1, env))
+            let from: i64 = if args.n > 1 { int(a) } else { 0 }
+            let to = if args.n > 1 { b } else { int(a) }
+            let out: Vec<Val> = []
+            for i in from..std.num.max(from, std.num.min(to, from + 100000)) { out.push(.Int(i)) }
+            rt.h.list(out)
+        }
+        .Decode => {
+            // A long text is read once, not at each drawing.
+            let s = rt.show(a)
+            let id = mix_text(s.len(), s)
+            if rt.decoded.lookup(id) is .Some(v) { return v }
+            let v = rt.h.parse(mut rt.p.syms, s).unwrap_or(.Nil)
+            if s.len() > 200 { if rt.decoded.len() > 40 { rt.decoded.clear() }; rt.decoded.insert(id, v) }
+            v
+        }
+        .Encode => { let s = rt.h.json(rt.p.syms, a); rt.h.str(std.json.format_pretty(s) ?? s) }
+        .B64Text => { let s = rt.show(a); let b = std.enc.base64_decode_vec(std.bytes.of_str(s), .Standard) ?? []; rt.h.str(std.text.from_utf8_lossy(b)) }
+        .B64Of => { let s = rt.show(a); rt.h.str(std.enc.base64_str(std.bytes.of_str(s), .Standard)) }
+        .CronError => { let s = rt.show(a); rt.h.str(cron_error(s)) }
+        .CronWords => { let s = rt.show(a); rt.h.str(cron_words(s)) }
+        .CronNext => {
+            let s = rt.show(a)
+            let from = int(rt.arg(args, 1, env))
+            let out: Vec<Val> = []
+            for t in cron_next(s, from, std.num.max(1, int(rt.arg(args, 2, env))).to_u64()) { out.push(.Int(t)) }
+            rt.h.list(out)
+        }
+        .Middle => { let s = rt.show(a); let n = int(rt.arg(args, 1, env)); rt.h.str(middle(s, n)) }
+        .End => { let s = rt.show(a); let n = int(rt.arg(args, 1, env)); rt.h.str(cut(s, n)) }
+        .Date => { let s = rt.show(a); rt.h.str(nice_date(s)) }
+        .Days => { let s = rt.show(a); if day_number(s) is .Some(d) { .Int(d - rt.today()) } else { .Nil } }
+        .Money => rt.h.str("${grouped(whole(std.f64.floor(num(a) + 0.5)))} EUR")
+        .Compact => rt.h.str(grouped(whole(std.f64.floor(num(a) + 0.5))))
+        .Ago => { let s = ago(int(a), rt.now / 1000); rt.h.str(s) }
+        .Bytes => rt.h.str(size_text(num(a)))
+        .Span => rt.h.str(span_text(num(a)))
+        _ => .Nil
+    }
+}
+
+pub fn Rt.today(rt: Rt) -> i64 { rt.now / 86400000 }
+
+// ---- how people read numbers and moments ----
+
+pub fn middle(s: str, n: i64) -> str {
+    let len = signs(s, s.len())
+    if n < 2 || len <= n { return s.clone() }
+    let head = (n * 6 / 10)
+    "${s[0..place(s, head)]}…${s[place(s, len - (n - 1 - head))..s.len()]}"
+}
+
+pub fn cut(s: str, n: i64) -> str { if signs(s, s.len()) <= n { s.clone() } else { "${std.text.trim_end(s[0..place(s, n - 1)])}…" } }
+
+pub fn grouped(n: i64) -> str {
+    let digits = std.text.show(if n < 0 { 0 - n } else { n })
+    let out = if n < 0 { "-" } else { "" }
+    for i in 0..digits.len() {
+        if i > 0 && (digits.len() - i) % 3 == 0 { out.push(",") }
+        out.push(digits[i..i + 1])
+    }
+    out
+}
+
+/// Days since 1970 of `2027-01-05`.
+pub fn day_number(s: str) -> Option<i64> {
+    if s.len() < 10 || s.byte(4) != 45u8 || s.byte(7) != 45u8 { return .None }
+    let y: Option<i64> = try std.text.parse_i64(s[0..4])
+    let m: Option<i64> = try std.text.parse_i64(s[5..7])
+    let d: Option<i64> = try std.text.parse_i64(s[8..10])
+    let y = y?
+    let m = m?
+    let d = d?
+    let yy = if m <= 2 { y - 1 } else { y }
+    let era = yy / 400
+    let yoe = yy - era * 400
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1
+    .Some(era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468)
+}
+
+/// Year, month and day of a day number.
+pub fn date_of(days: i64) -> (i64, i64, i64) {
+    let z = days + 719468
+    let era = z / 146097
+    let doe = z - era * 146097
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100)
+    let mp = (5 * doy + 2) / 153
+    let m = if mp < 10 { mp + 3 } else { mp - 9 }
+    (yoe + era * 400 + (if m <= 2 { 1 } else { 0 }), m, doy - (153 * mp + 2) / 5 + 1)
+}
+
+pub const MONTHS: [str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
+
+pub fn nice_date(s: str) -> str {
+    let .Some(n) = day_number(s) else { return s.clone() }
+    let (y, m, d) = date_of(n)
+    "$d ${MONTHS[(m - 1).to_u64()]} $y"
+}
+
+pub fn iso(days: i64) -> str { let (y, m, d) = date_of(days); "$y-${two(m)}-${two(d)}" }
+
+pub fn two(n: i64) -> str { if n < 10 { "0$n" } else { std.text.show(n) } }
+
+pub fn ago(at: i64, now: i64) -> str {
+    if at <= 0 { return "never" }
+    let d = now - at
+    let a = if d < 0 { 0 - d } else { d }
+    if a < 10 { return "just now" }
+    if a >= 30 * 86400 { return nice_date(iso(at / 86400)) }
+    let t = if a < 60 { "$a s" } else if a < 3600 { "${a / 60} min" } else if a < 86400 { "${a / 3600} h" } else if a < 172800 { "1 day" } else { "${a / 86400} days" }
+    if d < 0 { "in $t" } else { "$t ago" }
+}
+
+pub fn size_text(x: f64) -> str {
+    let units: [str; 5] = ["B", "KB", "MB", "GB", "TB"]
+    let v = x
+    let i: u64 = 0
+    while v >= 1024.0 && i < 4 { v = v / 1024.0; i += 1 }
+    if i == 0 || v >= 100.0 { "${whole(v + 0.5)} ${units[i]}" } else { "${std.text.fmt_f64_fixed(v, 1)} ${units[i]}" }
+}
+
+/// A length of time in seconds.
+pub fn span_text(x: f64) -> str {
+    if x < 1.0 { return "${whole(x * 1000.0 + 0.5)} ms" }
+    if x < 10.0 && x != std.f64.trunc(x) { return "${std.text.fmt_f64_fixed(x, 1)} s" }
+    let s = whole(x)
+    if s < 60 { "$s s" } else if s < 3600 { if s % 60 == 0 { "${s / 60} min" } else { "${s / 60} min ${s % 60} s" } }
+    else if s < 86400 { if s / 60 % 60 == 0 { "${s / 3600} h" } else { "${s / 3600} h ${s / 60 % 60} min" } }
+    else { if s / 3600 % 24 == 0 { "${s / 86400} d" } else { "${s / 86400} d ${s / 3600 % 24} h" } }
+}
+
+/// `2027-01-05T10:30:00Z` as seconds since 1970, 0 when it is no moment.
+pub fn moment(s: str) -> i64 {
+    let .Some(day) = day_number(s) else { return 0 }
+    if s.len() < 16 { return day * 86400 }
+    let h: Option<i64> = try std.text.parse_i64(s[11..13])
+    let m: Option<i64> = try std.text.parse_i64(s[14..16])
+    let c: Option<i64> = if s.len() >= 19 { try std.text.parse_i64(s[17..19]) } else { .Some(0) }
+    day * 86400 + h.unwrap_or(0) * 3600 + m.unwrap_or(0) * 60 + c.unwrap_or(0)
+}
+
+pub fn stamp(t: i64) -> str { let s = if t < 0 { 0 } else { t }; "${iso(s / 86400)}T${two(s / 3600 % 24)}:${two(s / 60 % 60)}:${two(s % 60)}Z" }

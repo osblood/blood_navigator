@@ -82,7 +82,7 @@ pub fn run_happ(dir: str, root: str, address: str, dark: bool, accent: hero.core
     let title = folder.about.title.clone()
     let home = std.sys.Env.var("HOME") ?? "."
     let theme = resolve_theme(dark, is_blood_red_color(accent), accent)
-    let app = happ_draw.App.new_themed(move folder, address, millis(), dark, theme)
+    let app = happ.App.new_themed(move folder, address, millis(), dark, theme)
     app.rt.offset = ahead_of_utc()
     app.rt.service = if root == "" { carrier(dir) } else { "" }
     let at = places()
@@ -98,7 +98,7 @@ pub fn run_happ(dir: str, root: str, address: str, dark: bool, accent: hero.core
         for _ in 0..CALLERS { tasks.push_linear(fork { work(socket, root, going, jobs, news) }) }
         for _ in 0..FOLLOWERS { tasks.push_linear(fork { listen(socket, follows, news, left) }) }
         code = ui_debug.run_with(
-            title, 1240.0, 820.0, if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, watch, mut app, { a, mut v => happ_draw.draw(a, mut v) },
+            title, 1240.0, 820.0, if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, watch, mut app, { a, mut v => happ.draw(a, mut v) },
             { mut a, move msg, move cmds => { a.on(move msg, mut cmds); cmds } },
             { mut a =>
                 let heard = false
@@ -147,7 +147,7 @@ pub fn zone(text: str) -> i64 {
 
 priv fn millis() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }
 
-priv fn take(mut a: happ_draw.App, c: Came) {
+priv fn take(mut a: happ.App, c: Came) {
     match c {
         .Reply { id, body } => a.reply(id, body)
         .Open { id } => a.stream_open(id)
@@ -168,7 +168,7 @@ priv fn send(w: happ.Want, jobs: std.sync.Channel<Job>, follows: std.sync.Channe
 }
 
 /// The clipboard, files and other programs.
-priv fn machine(w: happ.Want, home: str, mut a: happ_draw.App) needs { std.sys.Fs, std.sys.Process } {
+priv fn machine(w: happ.Want, home: str, mut a: happ.App) needs { std.sys.Fs, std.sys.Process } {
     match w {
         .Copy { text } => if !shell("if command -v pbcopy >/dev/null; then printf %s \"$$1\" | pbcopy; else printf %s \"$$1\" | wl-copy; fi", text) { a.rt.notify("Cannot copy: this computer has no clipboard program", "danger") }
         .Paste { key } => {

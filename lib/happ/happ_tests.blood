@@ -1,0 +1,712 @@
+namespace happ
+
+priv fn started(view: str) -> Rt {
+    let p = Prog.new()
+    p.read("kit", "component Confirm(title: string, open: bool = false, effect: string = \"\", verb: string = \"Yes\")\n    event confirm()\n    event cancel()\n    Modal title open=open\n        Button verb\n            on click: emit confirm()\n")
+    p.read("views/main", view)
+    let rt = Rt.new(move p, "main", 1798761600000)
+    rt.expand()
+    rt
+}
+
+/// The value of one expression, as text.
+priv fn value(e: str) -> str {
+    let rt = started("view main \"T\"\nlet x = $e\nText string(x)\n")
+    if rt.p.problems.len() > 0 { return "problem: ${rt.p.problems[0].text}" }
+    rt.shown()
+}
+
+priv fn Rt.troubles(rt: Rt) -> str { let out = ""; for x in rt.p.problems { out.push("${x.file}:${x.line} ${x.text}; ") }; out }
+
+/// Every text of the tree, one after the other.
+priv fn Rt.shown(rt: Rt) -> str {
+    let out = ""
+    for i in 1..rt.nodes.len() { let s = rt.text(i, "pos"); if s != "" { if out != "" { out.push("|") }; out.push(s) } }
+    out
+}
+
+priv fn Rt.key_of(rt: Rt, hint: str) -> u64 {
+    for i in 1..rt.nodes.len() { if rt.text(i, "placeholder") == hint { return rt.nodes[i].key } }
+    0
+}
+
+priv fn Rt.press(mut rt: Rt, label: str) -> bool {
+    for i in 1..rt.nodes.len() {
+        if rt.text(i, "pos") == label && rt.does(i, "@click") > 0 { let a = rt.does(i, "@click"); rt.fire(a, []); rt.expand(); return true }
+    }
+    false
+}
+
+priv fn Rt.asked(rt: Rt) -> str {
+    let out = ""
+    for w in rt.want { if w is .Call { service, method, params, .. } { out.push("$service.$method$params ") } }
+    out
+}
+
+priv fn Rt.answer(mut rt: Rt, method: str, body: str) -> bool {
+    for i in 0..rt.want.len() {
+        if rt.want[i] is .Call { id, method: m, .. } && m == method { let _ = try rt.want.remove(i); rt.reply(id, .Ok(body.clone())); rt.expand(); return true }
+    }
+    false
+}
+
+test "expressions" {
+    for (e, want) in [
+        ("1 + 2 * 3", "7"), ("(1 + 2) * 3", "9"), ("7 / 2", "3"), ("7.0 / 2", "3.5"), ("-2 + 5", "3"), ("'a' + \"b\"", "ab")
+        ("[3, 1, 2].sort().map(x, x * 2)", "[2,4,6]"), ("[1, 2, 3, 4].filter(x, x % 2 == 0).size()", "2")
+        ("[{a=1, b='x'}, {a=2, b='y'}].filter(r, r.a > 1).map(r, r.b).first().orValue('-')", "y")
+        ("{a=1}.?b.orValue('none')", "none"), ("{a={b=2}}.?a.?b.hasValue()", "true"), ("[].first().orValue('empty')", "empty")
+        ("1 > 2 ? 'a' : 3 == 3 && !false ? 'b' : 'c'", "b"), ("'x' in ['x', 'y'] and not (2 in [1])", "true")
+        ("'Hello World'.lowerAscii().split(' ').join('-')", "hello-world"), ("'abcdef'.substring(2, 4)", "cd"), ("'héllo'.size()", "5"), ("'héllo'.substring(1, 3)", "él")
+        ("['b', 'a', 'b'].countBy(x, x).map(k, k.key + string(k.n)).join(',')", "b2,a1"), ("[1, 2, 3].reduce(a, x, 10, a + x)", "16")
+        ("[{n='z'}, {n='a'}].sortBy(x, x.n).map(x, x.n).join('')", "az"), ("{a=1}.merge({b=2}).b", "2"), ("[[1], [2, 3]].flatten().size()", "3")
+        ("'abc123'.matches('^[a-z]+[0-9]{3}$$')", "true"), ("'%s is %d, %.2f'.format(['x', 3, 1.5])", "x is 3, 1.50"), ("math.greatest(3, 9, 4)", "9")
+        ("''.split('+').transformMapEntry(i, l, l.contains('='), {l: 1}).size()", "0"), ("['a', 'b'].transformList(i, x, i > 0, x + string(i))", "[\"b1\"]")
+        ("['a=1', 'b=2'].transformMapEntry(i, l, {l.substring(0, 1): l.substring(2)}).b", "2"), ("date.nice('2027-01-05')", "5 Jan 2027"), ("date.days('2027-01-05')", "4"), ("money(1234567.4)", "1,234,567 EUR")
+        ("cel.bind(n, 4, n * n)", "16"), ("json.decode('{\"a\":[1,2]}').a.size()", "2"), ("lists.range(3)", "[0,1,2]"), ("text.middle('0123456789abcdef', 9)", "01234…def"), ("span(3700)", "1 h 1 min"), ("bytes(1536)", "1.5 KB")
+    ] {
+        let got = value(e)
+        assert "$e: $got" == "$e: $want"
+    }
+}
+
+test "states, actions, components and slots" {
+    let rt = started("""
+    view main "Counter"
+    state n: int = 1
+    state who: {name: string} = {name="Ann"}
+    let double = n * 2
+    fn plus(a: int, b: int) -> int = a + b
+    action add(by: int) = local
+        do
+            set n = n + by
+            if n > 5
+                set who.name = "Bob"
+            elif n > 3
+                set who.name = "Cid"
+            else
+                toast ok "small"
+    component Box2(title: string, on: bool = false)
+        event hit(times: int)
+        state open: bool = false
+        Column
+            Text (title + (on ? "!" : "."))
+            Button "hit"
+                on click: emit hit(times=3)
+            slot
+    Column gap=2
+        Text "{{n}} {{double}} {{plus(1, n)}} {{who.name}}"
+        Box2 "head" on=(n > 3)
+            on hit: add(by=times)
+            Text "inner"
+        for i, x in [10, 20] key x max 5
+            Text "{{i}}:{{x}}"
+        if n > 100
+            Text "never"
+        else
+            Text "else"
+        for x in [] key x
+            Text "no"
+        empty
+            Text "nothing"
+    """)
+    assert rt.troubles() == ""
+    assert rt.shown() == "1 2 2 Ann|head.|hit|inner|0:10|1:20|else|nothing"
+    assert rt.press("hit")
+    assert rt.shown().starts_with("4 8 5 Cid|head!|")
+    assert rt.press("hit")
+    assert rt.shown().starts_with("7 14 8 Bob|")
+    assert rt.notices.len() == 0
+}
+
+test "what stands in a component keeps its key when more is loaded" {
+    let rt = started("""
+    view main "T"
+    state n: int = 0
+    let many = lists.range(n)
+    component Frame(title: string)
+        let a = title
+        slot
+    if n > 0
+        for x in many key x
+            Text string(x)
+    Button "more"
+        on click: set n = n + 9
+    Frame "f"
+        TextInput placeholder="here"
+    """)
+    assert rt.troubles() == ""
+    let key: u64 = rt.key_of("here")
+    assert key != 0
+    assert rt.press("more")
+    assert rt.key_of("here") == key
+}
+
+test "a panel that is a component keeps its own shortcuts" {
+    let rt = started("""
+    view main "T"
+    state on: bool = true
+    command new "New" keys="mod+n": set on = false
+    component Panel2(title: string)
+        command store "Save" keys="mod+s": toast ok "saved"
+        Drawer title open=true
+            Text "in"
+    if on
+        Panel2 "p"
+    """)
+    assert rt.troubles() == ""
+    assert rt.overs.len() == 1
+    let over = rt.overs[0]
+    for c in rt.commands { assert (c.over == over) == (c.keys == "mod+s") }
+    assert rt.commands.len() == 2
+}
+
+test "queries, each, reload and failures" {
+    let rt = started("""
+    view main "Q"
+    state find: string = "a"
+    query items = shop.stock.item_list(q=find)
+        refresh every 5s
+    query details = each items.?value.orValue([]) -> shop.stock.item_get(sid=item.sid)
+        when items.?value.hasValue()
+    action remove(sid: string) = call shop.stock.item_remove(sid=sid)
+        confirm {title="Remove " + sid + "?", verb="Remove"}
+        on ok
+            toast ok ("Removed " + sid)
+            reload items
+        on err: toast danger err.message
+    Column
+        if items.loading && !items.?value.hasValue()
+            Text "loading"
+        for x in details.?value.orValue([]) key x.name
+            Text x.name
+            Button "Remove"
+                on click: remove(sid=x.name)
+        if items.?error.hasValue()
+            Text items.?error.?message.orValue("")
+    """)
+    assert rt.troubles() == ""
+    assert rt.shown() == "loading"
+    assert rt.asked() == "shop.item_list{\"q\":\"a\"} "
+    assert rt.answer("item_list", "{\"result\":[{\"sid\":\"1\"},{\"sid\":\"2\"}]}")
+    assert rt.asked() == "shop.item_get{\"sid\":\"1\"} shop.item_get{\"sid\":\"2\"} "
+    assert rt.answer("item_get", "{\"result\":{\"name\":\"one\"}}")
+    assert rt.answer("item_get", "{\"result\":{\"name\":\"two\"}}")
+    assert rt.shown() == "one|Remove|two|Remove"
+    // The action asks first.
+    assert rt.press("Remove")
+    assert rt.asked() == "" && rt.shown().contains("Remove one?")
+    let yes: u64 = 0
+    for i in 1..rt.nodes.len() { if rt.text(i, "pos") == "Remove" { yes = rt.does(i, "@click") } }
+    rt.fire(yes, [])
+    rt.expand()
+    assert rt.asked() == "shop.item_remove{\"sid\":\"one\"} "
+    assert rt.answer("item_remove", "{\"result\":true}")
+    assert rt.notices.len() == 1 && rt.notices[0].text == "Removed one"
+    assert rt.asked() == "shop.item_list{\"q\":\"a\"} "
+    assert rt.answer("item_list", "{\"error\":{\"code\":-1,\"message\":\"broken\"}}")
+    assert rt.shown() == "one|Remove|two|Remove|broken"
+    // The clock asks again.
+    let _ = rt.tick(rt.now + 6000)
+    assert rt.asked().starts_with("shop.item_list")
+}
+
+test "views, addresses and back" {
+    let p = Prog.new()
+    p.read("views/main", "view main \"M\"\nstate n: int = 1\nButton \"go\"\n    on click\n        set n = 2\n        go item(sid=\"x\")\nText \"main {{n}}\"\n")
+    p.read("views/item", "view item \"I\"\nstate sid: string = \"\" route\nstate page: int = 0 route\nText \"item {{sid}} {{page + 1}}\"\nButton \"back\"\n    on click: go back\n")
+    let rt = Rt.new(move p, "main", 0)
+    rt.expand()
+    assert rt.press("go")
+    assert rt.shown() == "item x 1|back"
+    assert rt.press("back")
+    assert rt.shown() == "go|main 2"
+    rt.browse("item?sid=a%20b&page=4")
+    rt.expand()
+    assert rt.shown() == "item a b 5|back"
+}
+
+test "bindings reach through components, and tables page, sort and tick" {
+    let rt = started("""
+    view main "T"
+    state form: {name: string} = {name="a"}
+    state sel: [string] = []
+    let rows = lists.range(30).map(i, {id="r" + string(i), n=30 - i})
+    component Inner(label: string)
+        bind value: string = ""
+        Button label
+            on click: set value = value + "x"
+    Column
+        Inner "in" value<=>form.name
+        Text form.name
+        Table rows as r key=r.id page_size=2 multi=true selection<=>sel
+            Col "Name"
+                Text r.id
+            Col "N" by=r.n
+                Text string(r.n)
+        Text sel.join(",")
+    """)
+    assert rt.troubles() == ""
+    assert rt.press("in")
+    assert rt.shown().contains("|ax|") && rt.shown().contains("|r0|30|r1|29")
+    assert rt.press("N")
+    assert rt.shown().contains("|r29|1|r28|2")
+    let tick: u64 = 0
+    for i in 1..rt.nodes.len() { if rt.text(i, "id") == "r28" { tick = rt.does(i, "@tick") } }
+    let id = rt.str("r28")
+    rt.fire_value(tick, id)
+    rt.expand()
+    assert rt.shown().ends_with("|r28")
+}
+
+test "packing keeps what is used" {
+    let rt = started("view main \"T\"\nstate xs: [string] = []\nButton \"add\"\n    on click: set xs = xs + [\"item\" + string(xs.size())]\nText xs.join(\",\")\n")
+    for _ in 0..200 { assert rt.press("add") }
+    let before = rt.h.size()
+    rt.pack()
+    rt.expand()
+    assert rt.h.size() < before / 4
+    assert rt.shown().starts_with("add|item0,item1,") && rt.shown().ends_with(",item199")
+}
+
+/// Every happ for this Navigator is understood to the last line. They are in the repos of their services, beside this one.
+priv fn read_all(dir: str) -> str needs { std.sys.Fs } {
+    let f = open_folder(dir) catch { std.sys.IoError { path, .. } => return "cannot read $path", std.Malformed { .. } => return "not text" }
+    let out = ""
+    for i in 0..std.num.min(f.prog.problems.len(), 90) { let x = f.prog.problems[i]; out.push("\n${x.file}:${x.line} ${x.text}") }
+    if f.prog.problems.len() > 40 { out.push("\nand ${f.prog.problems.len()} in all") }
+    out
+}
+
+/// After 2026-12-29 05:54 UTC, a Tuesday.
+priv fn next(s: str, n: u64) -> str { let out = ""; for t in cron_next(s, 1798523640, n) { out.push("${stamp(t)[0..16]} ") }; out }
+
+test "cron expressions" {
+    assert cron_words("*/15 * * * *") == "Every 15 minutes" && cron_words("0 3 * * 1-5") == "At 03:00, Monday to Friday"
+    assert cron_words("0 9,17 * * 0") == "At 09:00 and 17:00, on Sunday" && cron_words("@hourly") == "Every hour"
+    assert cron_error("0 25 * * *") == "“25” is not a hour" && cron_error("1 2").starts_with("It has 2 fields")
+    assert next("0 3 * * *", 2) == "2026-12-30T03:00 2026-12-31T03:00 "
+    assert next("0 0 * * mon", 1) == "2027-01-04T00:00 "
+    // Seconds first: there 1 is Sunday. Day and weekday must both fit.
+    assert next("0 0 0 * * 1", 1) == "2027-01-03T00:00 "
+    assert next("0 0 1 * 1", 1) == "2027-02-01T00:00 "
+}
+
+test "the proc happ reads" { provide { std.sys.SystemFs } { assert read_all("../hero_proc/services/hero_proc/happs2/proc") == "" } }
+test "the terminal happ reads" { provide { std.sys.SystemFs } { assert read_all("../hero_proc/services/hero_proc/happs2/terminal") == "" } }
+test "the router happ reads" { provide { std.sys.SystemFs } { assert read_all("../hero_router/services/hero_router/happs2/router") == "" } }
+test "the planner happ reads" { provide { std.sys.SystemFs } { assert read_all("../blood_planner/services/hero_planner/happs2/planner") == "" } }
+test "the vaults happ reads" { provide { std.sys.SystemFs } { assert read_all("../hero_router/services/hero_router/happs2/vaults") == "" } }
+
+priv fn typed(cols: u64, rows: u64, s: str) -> Vt { let t = Vt.new(cols, rows); t.feed(std.bytes.of_str(s)); move t }
+
+test "a terminal screen" {
+    assert typed(10, 3, "one\r\ntwo").text() == "one\ntwo"
+    // Too long goes on the next row, and what leaves the screen is kept.
+    let t = typed(4, 2, "abcdef\r\ngh\r\nij")
+    assert t.text() == "gh\nij"
+    assert t.past.len() == 2
+    assert t.shown(2, false)[0][0].text == "abcd"
+    // The cursor goes where it is sent; parts are wiped, put in and taken out.
+    assert typed(10, 3, "hello\u{1b}[1;2HE\u{1b}[K").text() == "hE"
+    assert typed(10, 3, "abcd\u{1b}[2D\u{1b}[P").text() == "abd"
+    assert typed(10, 3, "abcd\u{1b}[3D\u{1b}[2@").text() == "a  bcd"
+    assert typed(10, 3, "a\r\nb\r\nc\u{1b}[1;1H\u{1b}[L").text() == "\na\nb"
+    assert typed(10, 3, "a\r\nb\r\nc\u{1b}[1;1H\u{1b}[M").text() == "b\nc"
+    // A region that rolls by itself.
+    assert typed(10, 4, "a\r\nb\r\nc\r\nd\u{1b}[2;3r\u{1b}[3;1H\nx").text() == "a\nc\nx\nd"
+    // A full-screen program leaves the screen as it was.
+    assert typed(10, 3, "mine\u{1b}[?1049h\u{1b}[Hother\u{1b}[?1049l").text() == "mine"
+    // Colours, the title, and a letter that comes in two parts.
+    let t = typed(20, 2, "\u{1b}]0;my title\u{7}\u{1b}[1;31mred\u{1b}[0m ok")
+    assert t.title == "my title"
+    let row = t.shown(0, false)[0].clone()
+    assert row.len() == 2 && row[0].text == "red" && row[0].look == (BOLD | 2u32) && row[1].look == 0u32
+    let t = Vt.new(10, 2)
+    let b: Vec<u8> = std.bytes.of_str("é!")
+    t.feed([b[0]])
+    t.feed([b[1], b[2]])
+    assert t.text() == "é!"
+    let t = typed(6, 3, "abcdef\r\nx")
+    t.resize(3, 2)
+    assert t.text() == "abc\nx"
+}
+
+test "a terminal screen takes any bytes" (seed: u64) {
+    let rnd = seed | 1
+    let t = Vt.new(7, 4)
+    for i in 0..4000 {
+        rnd = mix(rnd, i)
+        let all = std.bytes.of_str("\u{1b}[;0123456789?ABCDHJKLMPXrmhlsu78cM\r\n\t\u{8}é中xyz")
+        t.feed([all[rnd % all.len()]])
+        if i % 97 == 0 { t.resize(1 + rnd % 9, 1 + (rnd >> 8) % 6) }
+        assert t.row < t.rows && t.col < t.cols
+    }
+    assert t.shown(3, true).len() == t.rows
+}
+
+test "keys of a terminal and of shortcuts" {
+    let none = ui.Mods {}
+    assert key_bytes(.Enter, none, false) == [13u8]
+    assert key_bytes(.Up, none, false) == std.bytes.of_str("\u{1b}[A")
+    assert key_bytes(.Up, none, true) == std.bytes.of_str("\u{1b}OA")
+    assert key_bytes(.Char { ch: 99u32 }, ui.Mods { ctrl: true }, false) == [3u8]
+    assert key_bytes(.Tab, ui.Mods { ctrl: true }, false).len() == 0
+    assert paste_bytes(std.bytes.of_str("a\nb"), false) == std.bytes.of_str("a\rb")
+    assert paste_bytes(std.bytes.of_str("a\u{1b}[201~b"), true) == std.bytes.of_str("\u{1b}[200~a[201~b\u{1b}[201~")
+    assert chord("Mod++") is .Some((.Char { ch: 43u32 }, _, true, false))
+    assert chord("Ctrl+Shift+ArrowRight") is .Some((.Right, ui.Mods { shift: true, .. }, false, true))
+    assert chord("Ctrl+Tab") is .Some((.Tab, _, false, true))
+    assert chord("nothing") is .None
+}
+
+test "menus open with what stands in them, under either name" {
+    for word in ["menu", "slot menu"] {
+        let rt = started("""
+        view main "T"
+        state on: bool = true
+        ContextMenu key="a"
+            Text "row"
+            $word
+                if on
+                    Button "Open"
+                        on click: set on = false
+        """)
+        assert rt.troubles() == ""
+        let key: u64 = 0
+        for i in 1..rt.nodes.len() { if rt.nodes[i].el == .Menu { key = rt.nodes[i].key } }
+        let m = rt.memory(key)
+        rt.mems[m].open = true
+        rt.expand()
+        assert rt.shown().contains("Open")
+        assert rt.press("Open")
+    }
+}
+
+test "a bound sort names a column by its head when it has no field" {
+    let rt = started("""
+    view main "T"
+    state order: string = ""
+    let rows = [{id="b", n=1}, {id="a", n=2}, {id="c", n=0}]
+    Text ("order:" + order)
+    Table rows as r key=r.id search=false sort<=>order
+        Col "Name" by=r.id
+            Text r.id
+        Col "Size" by=r.n field="n"
+            Text r.id
+    """)
+    assert rt.troubles() == ""
+    assert rt.shown().contains("b|b|a|a|c|c")
+    assert rt.press("Name")
+    assert rt.shown().contains("order:Name") && rt.shown().contains("a|a|b|b|c|c")
+    assert rt.press("Name")
+    assert rt.shown().contains("order:-Name") && rt.shown().contains("c|c|b|b|a|a")
+    assert rt.press("Size")
+    assert rt.shown().contains("order:n") && rt.shown().contains("c|c|b|b|a|a")
+}
+
+test "a total that is not known yet does not stop a table" {
+    let rt = started("view main \"T\"\nTable [{id=\"a\"}] as r key=r.id server=true total=-1 page_size=10\n    Col \"Name\"\n        Text r.id\n")
+    assert rt.troubles() == "" && rt.shown().contains("a")
+}
+
+test "every escape of JSON is read, and a log shows no backspace" {
+    let rt = started("view main \"T\"\nText \"a\"\n")
+    let v = rt.h.parse(mut rt.p.syms, "{\"t\": \"e\\becho\\f\\u00e9\"}") ?? Val.Nil
+    let t = rt.p.syms.id("t")
+    assert rt.show(rt.h.field(v, t)) == "e\u{8}echo\u{c}é"
+    assert plain_text("e\u{8}echo") == "echo"
+}
+
+test "the buttons at the foot of a panel come once, under either name" {
+    for word in ["actions", "slot actions"] {
+        let rt = started("""
+        view main "T"
+        Drawer "D" open=true
+            Text "in"
+            $word
+                Button "Save"
+        """)
+        assert rt.troubles() == ""
+        let n: u64 = 0
+        for i in 1..rt.nodes.len() { if rt.text(i, "pos") == "Save" { n += 1 } }
+        assert n == 1
+    }
+}
+
+test "a handler writes its own state, also when what came in has that name" {
+    let rt = started("""
+    view main "T"
+    state n: int = 100
+    component Number()
+        bind value: int = 0
+        TextInput value=string(value) placeholder="n"
+            on input
+                if value.matches("^[0-9]+$"): set value = int(value)
+    Column
+        Number value<=>n
+        Text string(n)
+    """)
+    let v = rt.str("10")
+    for i in 1..rt.nodes.len() { if rt.text(i, "placeholder") == "n" { let a = rt.does(i, "@input"); rt.fire_value(a, v); break } }
+    rt.expand()
+    assert rt.troubles() == "" && rt.shown() == "10"
+}
+
+test "a handler reads the time of now" {
+    let rt = started("view main \"T\"\nstate at: int = 0\nlet t = int(ui.now) * 1000 + ui.now.getMilliseconds()\nButton \"go\"\n    on click: set at = t\nText string(at)\n")
+    let later = rt.now + 1234
+    let _ = rt.tick(later)
+    assert rt.troubles() == ""
+    assert rt.press("go")
+    let got = rt.shown()
+    assert got.starts_with("go|1798761601")
+    assert got == "go|$later"
+}
+
+test "the lines of a log" {
+    assert level_word("warning") == "WARN" && level_word("err") == "ERROR" && level_in("thread panicked at x") == "ERROR" && level_in("all is well") == ""
+    assert local_hour(1798761600, 1798761700, 0) == "00:00:00" && local_hour(1798761600, 1798761700, 3600) == "01:00:00"
+    assert local_hour(1798761600 - 86400, 1798761700, 0) == "12-31 00:00:00"
+    // From the newest: up, down again to the end, and not above the first.
+    assert rolled(-1, -3, 100) == 97 && rolled(97, 3, 100) == -1 && rolled(2, -5, 100) == 0
+    let two: Vec<LogLine> = [LogLine { n: 1, text: "a" }, LogLine { n: 2, at: 1798761600, level: "INFO", source: "s", text: "b" }]
+    assert log_text(two) == "a\n2027-01-01 00:00:00 INFO s b"
+}
+
+test "a graph runs from left to right, and what stands alone lies under it" {
+    let p = placed(5, [(0, 1), (1, 2), (0, 3)], 900.0)
+    assert p.at[0].0 < p.at[1].0 && p.at[1].0 < p.at[2].0 && p.at[3].0 == p.at[1].0 && p.at[3].1 != p.at[1].1
+    assert p.at[4].1 > p.at[1].1 && p.at[4].1 > p.at[3].1 && p.at[4].1 + DAG_H <= p.h
+    // A circle ends too.
+    assert placed(2, [(0, 1), (1, 0)], 900.0).at.len() == 2
+}
+
+test "lines and arrows of an editor" {
+    assert rows_of("", 10) == 1 && rows_of("one two three", 8) == 2 && rows_of("abcdefghijkl", 5) == 3
+    let s = "one\ntwo2\nx"
+    assert moved_to(s, 2, .Down) == 6 && moved_to(s, 7, .Down) == 10 && moved_to(s, 6, .Up) == 2 && moved_to(s, 6, .Home) == 4 && moved_to(s, 4, .End) == 8
+}
+
+test "what a form sends holds what was picked in it" {
+    let rt = started("""
+    view main "T"
+    state jobs: [{name: string, after: [string]}] = [{name="one", after=[]}, {name="two", after=["one"]}]
+    fn kind(s: string) -> string = s == "requires" ? "requires" : "after"
+    action create = call a.b.send(spec={jobs=jobs.map(j, {name=j.name, depends_on=j.after.map(a, {job=a, dep_type=kind("after")})})})
+    Button "go"
+        on click: create()
+    """)
+    assert rt.press("go")
+    let sent = rt.asked()
+    assert sent.contains("\"depends_on\":[{\"dep_type\":\"after\",\"job\":\"one\"}]") || sent.contains("\"depends_on\":[{\"job\":\"one\",\"dep_type\":\"after\"}]")
+}
+
+test "a choice from many is a list, also when only one is picked" {
+    let p = Prog.new()
+    p.read("kit", KIT)
+    p.read("views/main", """
+    view main "T"
+    state after: [string] = []
+    state one: [string] = []
+    state typed: string = ""
+    Column
+        SearchSelect [{key="a", label="Anna"}, {key="b"}] value<=>after text<=>typed placeholder="many"
+        SearchSelect [{key="a", label="Anna"}, {key="b"}] value<=>one multi=false placeholder="one"
+        Text ("after=" + after.join(",") + " one=" + one.join(",") + " typed=" + typed)
+    """)
+    let rt = Rt.new(move p, "main", 1798761600000)
+    rt.expand()
+    assert rt.troubles() == ""
+    for (field, name) in [("many", "a"), ("many", "b"), ("one", "a"), ("one", "b")] {
+        for i in 1..rt.nodes.len() { if rt.text(i, "placeholder") == field { let v = rt.str(name); let a = rt.does(i, "@change"); assert a > 0; rt.fire_value(a, v); break } }
+        rt.expand()
+    }
+    assert rt.shown().ends_with("|after=a,b one=b typed=") && rt.shown().starts_with("Anna|")
+    // Typing looks for an option and picks none.
+    for i in 1..rt.nodes.len() { if rt.text(i, "placeholder") == "many" { let v = rt.str("x"); let t = rt.does(i, "@text"); assert t > 0; rt.fire_value(t, v); break } }
+    rt.expand()
+    assert rt.shown().ends_with("|after=a,b one=b typed=x")
+    for i in 1..rt.nodes.len() { if rt.text(i, "label") == "Remove a" { let a = rt.does(i, "@click"); rt.fire(a, []); break } }
+    rt.expand()
+    assert rt.shown().ends_with("|after=b one=b typed=x")
+}
+
+test "ticked rows are written, told and can be used" {
+    let rt = started("""
+    view main "T"
+    state sel: [string] = []
+    state told: int = 0
+    state rows: [{id: string}] = [{id="a"}, {id="b"}, {id="c"}]
+    Column
+        Table rows as r key=r.id multi=true selection<=>sel
+            on selection
+                set told = told + size(keys)
+            Col "Id" by=r.id
+            bulk
+                Text ("bulk " + sel.join("+"))
+        Text ("sel=" + sel.join(",") + " told=" + string(told))
+    """)
+    assert rt.troubles() == ""
+    for id in ["a", "c"] {
+        for i in 1..rt.nodes.len() { if rt.text(i, "id") == id && rt.does(i, "@tick") > 0 { let v = rt.str(id); let a = rt.does(i, "@tick"); rt.fire_value(a, v); break } }
+        rt.expand()
+    }
+    assert rt.shown().ends_with("|sel=a,c told=3")
+    assert rt.shown().contains("bulk a+c")
+}
+
+test "times and durations" {
+    for (e, want) in [
+        ("timestamp('2026-12-29T10:00:00Z') + duration('24h')", "2026-12-30T10:00:00Z"), ("timestamp('2027-01-01T00:30:00Z') - duration('1h')", "2026-12-31T23:30:00Z")
+        ("timestamp('2026-12-29T00:00:00Z').getDayOfWeek()", "2"), ("timestamp('1970-01-04T00:00:00Z').getDayOfWeek()", "0"), ("[].first().orValue(7u) + 1", "8")
+    ] {
+        let got = value(e)
+        assert "$e: $got" == "$e: $want"
+    }
+    assert seconds_of("1h30m") == 5400 && seconds_of("-24h") == -86400 && seconds_of("2500ms") == 2
+}
+
+test "HTML as text" {
+    assert html_text("<html><head><title>no</title></head><body><h1>Hello &amp; you</h1><p>one<br>two</p><script>if (a < b) {}</script><ul><li>x</li><li>y</li></ul></body>") == "# Hello & you\n\none\ntwo\n\n- x\n- y"
+    assert html_text("5 < 6 &#8217;s <b>bold") == "5 < 6 ’s bold"
+    assert html_text("<script>never closed") == ""
+    let l = html_links("<a href='https://a.b/?x=1&amp;y=2'>A <b>b</b></a><a href=\"javascript:x()\">no</a><a href=mailto:a@b.c></a>")
+    assert l == [("https://a.b/?x=1&y=2", "A b"), ("mailto:a@b.c", "mailto:a@b.c")]
+}
+
+test "HTML that is broken in any way ends" (seed: u64) {
+    let rnd = seed | 1
+    for _ in 0..200 {
+        let s = ""
+        for i in 0..40 { rnd = mix(rnd, i); s.push(["<", ">", "</", "a", " href=", "\"", "'", "&", ";", "#x", "é", "<!--", "script", "<a", "</a", "http://", "li"][rnd % 17]) }
+        let _ = html_text(s)
+        for (address, _) in html_links(s) { assert address.starts_with("http://") || address.starts_with("https://") || address.starts_with("mailto:") }
+    }
+}
+
+test "Markdown that is broken in any way ends, and nothing in it is empty" (seed: u64) {
+    let rnd = seed | 1
+    for _ in 0..200 {
+        let s = ""
+        for i in 0..40 { rnd = mix(rnd, i); s.push(["#", " ", "\n", "- ", "|", "|\n", "---", "`", "```\n", "[", "](", ")", "!", "é", "> ", "1. ", "**", "x"][rnd % 18]) }
+        let bad: u64 = 0
+        for b in blocks(s) { if (match b { .Table { rows } => rows.len() == 0 || rows[0].len() == 0, .Head { deep, .. } => deep == 0 || deep > 6, _ => false }) { bad += 1 } }
+        assert bad == 0
+    }
+}
+
+test "a block hands its item over, and one that is missing is no fault" {
+    let rt = started("""
+    component Two(all: [{id?: string}])
+        for x in all key x.id
+            slot item (x)
+        empty
+            slot empty
+    view main "T"
+    Two [{id="a"}, {id="a"}, {id="b"}]
+        item p
+            Text ("got " + p.id)
+        empty
+            Text "none"
+    """)
+    assert rt.troubles() == ""
+    assert rt.shown() == "got a|got a|got b"
+    for i in 1..rt.nodes.len() { for j in 1..i { assert rt.nodes[i].key != rt.nodes[j].key } }
+}
+
+test "a condition with lines under it, other happs and addresses" {
+    let rt = started("""
+    view main "T"
+    state n: int = 0
+    action browse(x: int) = local
+        do
+            set n = x
+    Text string(n)
+    Button "go"
+        on click
+            if n == 0:
+                set n = 5
+                launch "hero.files/?file=a"
+                open_browser "https://a.b"
+                open_browser "hero://settings"
+    Button "call"
+        on click: browse(x=9)
+    """)
+    assert rt.troubles() == ""
+    assert rt.press("go")
+    assert rt.shown().starts_with("5|")
+    assert rt.want.contains(.Launch { address: "hero.files/?file=a" }) && rt.want.contains(.Open { address: "https://a.b" })
+    assert rt.notices.len() == 1
+    assert rt.press("call")
+    assert rt.shown().starts_with("9|")
+}
+
+test "a flow is found, started, followed and read" {
+    let rt = started("""
+    view main "T"
+    state got: string = ""
+    action sum = run add_up(a=1)
+        on ok: set got = string(result.total)
+        on err: set got = err.message
+    Text got
+    Text sum.run
+    Button "go"
+        on click: sum()
+    """)
+    assert rt.troubles() == ""
+    rt.service = "test_service"
+    assert rt.press("go")
+    // Not imported in hero_reflex: the service of the happ carries it.
+    assert rt.answer("flow_find", "{\"result\":[]}")
+    assert rt.asked().contains("test_service/flows/add_up") && rt.asked().contains("\\\"a\\\":1")
+    assert rt.answer("run_flow", "{\"result\":{\"started\":true,\"run_sid\":\"r1\"}}")
+    assert rt.shown().contains("r1")
+    let _ = rt.tick(rt.now + 400)
+    assert rt.answer("run_inspect", "{\"result\":{\"run\":{\"status\":\"running\"}}}")
+    let _ = rt.tick(rt.now + 600)
+    assert rt.answer("run_inspect", "{\"result\":{\"run\":{\"status\":\"succeeded\",\"outputs\":{\"ref\":\"o1\"}}}}")
+    assert rt.answer("run_payload", "{\"result\":{\"data\":\"{\\\"total\\\":42}\",\"eof\":true}}")
+    assert rt.shown().contains("42")
+    assert rt.press("go")
+    assert rt.answer("flow_find", "{\"result\":[\"f1\"]}")
+    assert rt.answer("run_flow", "{\"result\":{\"started\":false,\"errors\":[\"no such input\"]}}")
+    assert rt.shown().contains("no such input")
+}
+
+test "Markdown in blocks" {
+    let b = blocks("# A **b**\none\ntwo [x](http://y) `z`\n\n- p\n  goes on\n  - q\n1. n\n> said\n> more\n\n| a | b |\n|---|:-:|\n| 1 | |\n```sh\nls\n\n-l\n```\n---\n![pic](f.png) #tag\n- [x] done")
+    assert b == [
+        .Head { deep: 1, text: "A b" }, .Text { text: "one two x z" }, .Point { deep: 0, mark: "•", text: "p goes on" }, .Point { deep: 1, mark: "•", text: "q" }, .Point { deep: 0, mark: "1.", text: "n" }
+        .Quote { text: "said more" }, .Table { rows: [["a", "b"], ["1", ""]] }, .Code { text: "ls\n\n-l" }, .Line, .Text { text: "(picture: pic) #tag" }, .Point { deep: 0, mark: "☑", text: "done" }
+    ]
+    assert blocks("```\nnever closed") == [.Code { text: "never closed" }]
+    assert plain_marks("a [b] c [d](e") == "a [b] c [d](e"
+}
+
+test "a block for a slot that a component does not have is said" {
+    let rt = started("component A\n    slot x\nview main \"T\"\nA\n    slot x\n        Text \"1\"\n    slot y\n        Text \"2\"\n")
+    assert rt.troubles().contains("`A` has no `slot y`") && !rt.troubles().contains("`slot x`")
+}
+
+test "ui.now is a timestamp, and a number when asked" {
+    let rt = started("view main \"T\"\nText string(ui.now).substring(0, 10)\nText string(int(ui.now))\nText string(ui.now - duration(\"24h\")).substring(0, 10)\n")
+    let said = [rt.text(i, "pos") for i in 1..rt.nodes.len()]
+    assert said.contains("2027-01-01") && said.contains("1798761600") && said.contains("2026-12-31")
+}
+
+test "a table that is too wide breaks long words before it cuts labels" {
+    let w = settle([300.0, 60.0, 400.0], [false, true, false], [0.0, 60.0, 0.0], [250.0, 60.0, 280.0], 400.0)
+    assert w[1] == 60.0 && std.f32.abs(w[0] + w[1] + w[2] - 400.0) < 1.0 && w[0] >= 110.0 && w[2] >= 110.0
+}
+
+test "a file of a happ that starts with a dot or an underscore is not part of it" {
+    let f = open_texts([
+        Text { path: "happ.otoml", text: "O:\nname = \"a\"\n" },
+        Text { path: "views/main.hview", text: "view main \"M\"\nText \"x\"\n" },
+        Text { path: "views/_old.hview", text: "this is ( broken" },
+        Text { path: "views/.main.hview", text: "this is ( broken" },
+    ])
+    for x in f.prog.problems { assert !x.file.contains("old") && !x.file.contains(".main") }
+    assert open_texts([Text { path: "views/old.hview", text: "this is ( broken" }]).prog.problems.len() > 0
+}

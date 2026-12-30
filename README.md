@@ -17,7 +17,7 @@ A clean-slate native GPU Hero Navigator written in **Blood (`0.0.26`)** and buil
 | Package | Purpose |
 |---|---|
 | `lib/hflow_ui` | Clean-slate hflow UI language parser, reactive runtime, and BloodHeroUI renderer |
-| `lib/happ`, `lib/happ_draw` | Run a happ (a folder with `happ.otoml` and `.hview` screens) natively: language, queries, streams, tables, boards, terminal. From `blood_lib`: change them in `../blood_lib/lib/happ` and `../blood_lib/lib_window/happ_draw` |
+| `lib/happ` | Runs a happ (a folder with `happ.otoml` and `.hview` screens) natively: language, queries, streams, tables, boards, terminal |
 | `lib/browser` | Native Blood multi-tab Browser, HTML/Markdown cleaner, history, and bookmarks |
 | `lib/router_client` | Socket discovery and JSON-RPC client for external Rust `hero_router` & `hero_proc` |
 | `lib/widgets`, `lib/code_color` | Composite widgets; the colors of code |

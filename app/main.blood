@@ -627,7 +627,7 @@ impl ui.App<Msg> for Model {
                     _ => ()
                 }
             }
-            .OpenRouterKeyChanged { value } => s.openrouter_key = happ_draw.unmask(s.openrouter_key, value)
+            .OpenRouterKeyChanged { value } => s.openrouter_key = happ.unmask(s.openrouter_key, value)
             .OpenRouterModelChanged { value } => s.openrouter_model = value.clone()
             .SaveOpenRouter => s.openrouter_save_pending = .Some(true)
             .ClearOpenRouter => s.openrouter_save_pending = .Some(false)
