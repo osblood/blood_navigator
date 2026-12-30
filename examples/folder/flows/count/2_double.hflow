@@ -1,0 +1,9 @@
+# Doubles the number, with a flow out of helpers/.
+flow example_count_double "Double it"
+
+input start: i32 = 1
+input who: string   # for whom it is
+
+double = example_count_twice(n=start)
+
+output text = who + ' ' + string(double.twice)

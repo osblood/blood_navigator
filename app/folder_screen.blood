@@ -1,0 +1,170 @@
+/// The screen that lists what is in a folder, written in hview as every happ. What it asks of `here` is answered in `folder_run.blood`.
+namespace navigator
+
+pub fn folder_screen(root: str) -> happ.Folder {
+    let name = last_part(root)
+    happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "name = \"folder\"\ntitle = \"${name.replace("\"", "")}\"\nicon = \"folder\"\nentry = \"views/main.hview\"\n" }
+        happ.Text { path: "views/main.hview", text: FOLDER_VIEW.clone() }
+    ])
+}
+
+pub const FOLDER_VIEW: str = r##"
+view main "Folder"
+
+state picked: string = "" route
+state find: string = ""
+# What was typed for the inputs, for each flow.
+state typed: [{path: string, name: string, text: string}] = []
+state source: bool = false
+
+query inside = here.folder.list()
+    refresh every 10s
+query going = here.folder.progress()
+    refresh every 1s
+
+let shelves = inside.?value.?shelves.orValue([])
+let all = shelves.map(s, s.items).flatten()
+let item = all.filter(i, i.path == picked).first().orValue({path="", kind="", name="", title="", line="", nr=-1, helper=false})
+let shelf = shelves.filter(s, picked in s.items.map(i, i.path)).first().orValue({path="", title="", items=[]})
+let ordered = shelf.items.filter(i, i.kind == "flow" && i.nr >= 0 && !i.helper)
+let ran = going.?value.?ran.orValue([])
+let series = going.?value.?series.orValue("")
+let mine = ran.filter(r, r.path == picked).first().orValue({path="", run="", state="", why=""})
+let busy = mine.state in ["queued", "running", "cancelling"]
+
+query look = here.folder.look(path=picked)
+    when item.kind == "flow"
+    refresh every 5s
+
+let faults = look.?value.?faults.orValue([])
+let good = look.?value.?good.orValue(false)
+let writes = look.?value.?writes.orValue("")
+let inputs = look.?value.?inputs.orValue([])
+
+query outcome = hero_reflex.run.run_get(sid=mine.run)
+    when mine.run != "" && mine.state == "succeeded"
+let out_ref = outcome.?value.?outputs.?ref.orValue("")
+query result = hero_reflex.run.run_payload(req={run_sid=mine.run, ref=out_ref, offset=0, limit=262144})
+    when mine.run != "" && mine.state == "succeeded" && out_ref != ""
+
+fn tone(s: string) -> string = s == "succeeded" ? "success" : s in ["failed", "refused", "unknown"] ? "danger" : s in ["running", "queued", "cancelling"] ? "accent" : s == "cancelled" ? "warning" : "neutral"
+fn icon(k: string) -> string = k == "happ" ? "layout_grid" : k == "screen" ? "image" : "zap"
+fn count(n: int, one: string) -> string = n == 0 ? "" : n == 1 ? "1 " + one : string(n) + " " + one + "s"
+fn label(i: any) -> string = i.title != "" ? i.title : i.name
+
+action run(path: string) = call here.folder.run(path=path, values=typed.filter(v, v.path == path).map(v, {name=v.name, text=v.text}))
+    on ok
+        if result.run == "": toast danger (result.faults.filter(f, f.severity == "error").map(f, f.text).first().orValue("It cannot start"))
+        reload going
+    on err: toast danger err.message
+
+action run_all(path: string) = call here.folder.run_all(path=path, values=[])
+    confirm {title=("Run " + string(size(ordered)) + " flows in order?"), effect="Each starts when the one before it has succeeded. After a failure only those from 90 on still run, which tidy up. Values come from inputs.toml.", object=ordered.map(i, [string(i.nr), i.name]), verb="Run in order", tone="primary"}
+    on ok
+        if result: toast success "All flows succeeded"
+        if !result: toast danger "Not all flows succeeded"
+        reload going
+    on err: toast danger err.message
+
+action stop(run: string) = call here.folder.stop(run=run)
+    on ok: reload going
+    on err: toast danger err.message
+
+Row gap=0 width="fill" height="fill" align=start
+    Aside width=360
+        Row gap=2 align=center width="fill"
+            Icon "folder" size=18 tone=mut
+            Text text.middle(inside.?value.?root.orValue("").split("/").filter(p, p != "").reverse().first().orValue("")) size=16 weight=medium fill=true nowrap=true
+            Button "Refresh" icon="refresh_cw" icon_only=true size=sm tone=quiet
+                on click
+                    reload inside
+                    reload look
+        TextInput value<=>find placeholder="Find in this folder" label="Find in this folder"
+        LoadError of=inside title="The folder cannot be read" retry=true
+            on retry: reload inside
+        if inside.?value.?cut.orValue(false)
+            Banner "This folder is very large: not all is in the list." tone=warning
+        for s in shelves key s.path max 400
+            Column gap=0.5 width="fill"
+                if size(s.items.filter(i, find == "" || (i.name + " " + i.title + " " + i.path).lowerAscii().contains(find.lowerAscii()))) > 0
+                    Row gap=1 align=center width="fill" pad_x=1 pad_top=2
+                        Text s.title size=12.5 weight=medium tone=mut fill=true nowrap=true tip=s.path
+                        if series != "" && (series == s.path || (series == "." && s.path == ""))
+                            Spinner ""
+                for i in s.items key i.path max 2000
+                    if (find == "" && !i.helper) || (find != "" && (i.name + " " + i.title + " " + i.path).lowerAscii().contains(find.lowerAscii()))
+                        ItemRow label(i) icon=icon(i.kind) trail=(i.nr >= 0 ? string(i.nr) : "") on=(i.path == picked) chip=ran.filter(r, r.path == i.path).map(r, r.state).first().orValue("") chip_tone=tone(ran.filter(r, r.path == i.path).map(r, r.state).first().orValue(""))
+                            on click
+                                set picked = i.path
+                                set source = false
+                if find == "" && size(s.items.filter(i, i.helper)) > 0
+                    Disclosure (string(size(s.items.filter(i, i.helper))) + (size(s.items.filter(i, i.helper)) == 1 ? " helper" : " helpers")) key=("helpers " + s.path)
+                        for i in s.items.filter(i, i.helper) key i.path max 500
+                            ItemRow label(i) icon="corner_down_right" on=(i.path == picked) chip=ran.filter(r, r.path == i.path).map(r, r.state).first().orValue("") chip_tone=tone(ran.filter(r, r.path == i.path).map(r, r.state).first().orValue(""))
+                                on click
+                                    set picked = i.path
+                                    set source = false
+    Column gap=4 padding=5 fill=true grow=true height="fill" scroll=true
+        if item.path == ""
+            EmptyState (inside.loading && size(all) == 0 ? "Reading the folder…" : "Pick something to start") icon="folder" sub=[count(size(all.filter(i, i.kind == "happ")), "happ"), count(size(all.filter(i, i.kind == "flow" && !i.helper)), "flow"), count(size(all.filter(i, i.kind == "screen")), "screen")].filter(x, x != "").join(", ")
+        else
+            Row gap=2 align=center width="fill" wrap=true
+                Text label(item) size=20 weight=medium
+                if mine.state != ""
+                    Badge mine.state tone=tone(mine.state)
+                Spacer
+                if item.kind != "flow"
+                    Button ("Open " + label(item)) icon="arrow_right" tone=primary
+                        on click: launch ("here/" + item.path)
+                else
+                    if busy
+                        Button "Stop" tone=danger disabled=stop.running
+                            on click: stop(run=mine.run)
+                    if size(ordered) > 1 && series == ""
+                        Button ("Run all " + string(size(ordered)) + " in order") icon="list" disabled=run_all.running
+                            on click: run_all(path=shelf.path)
+                    if series != ""
+                        Button "Stop the series" tone=danger disabled=stop.running
+                            on click: stop(run="")
+                    Button "Run" icon="play" tone=primary disabled=(!good || busy || series != "" || run.running)
+                        on click: run(path=item.path)
+            Text item.path mono=true size=12.5 tone=mut
+            if item.line != ""
+                Text item.line
+            if item.kind == "flow"
+                LoadError of=look title="hero_reflex cannot check this flow" retry=true
+                    on retry: reload look
+                if writes != ""
+                    Row gap=2 align=center wrap=true
+                        Badge (good ? "ready" : "not ready") tone=(good ? "success" : "danger")
+                        Badge (writes == "yes" ? "changes data" : writes == "maybe" ? "may change data" : "only reads") tone=(writes == "no" ? "neutral" : "warning")
+                        Text (count(look.?value.?steps.orValue(0), "step") + (size(look.?value.?helpers.orValue([])) > 0 ? ", with " + look.?value.?helpers.orValue([]).map(h, h.split("/").reverse().first().orValue("")).join(", ") : "")) size=12.5 tone=mut
+                if size(faults) > 0
+                    Card title="What the check says"
+                        Column gap=1.5 width="fill"
+                            for n, f in faults key n max 100
+                                Row gap=2 align=start width="fill"
+                                    Badge f.severity tone=(f.severity == "error" ? "danger" : "warning")
+                                    Column gap=0.25 fill=true
+                                        Text f.text size=13
+                                        Text (f.file + (f.line > 0 ? ":" + string(f.line) : "")) mono=true size=12 tone=mut
+                if size(inputs) > 0
+                    Card title="Inputs"
+                        Column gap=3 width="fill"
+                            for i in inputs key (item.path + " " + i.name) max 100
+                                Field (i.name + (i.form != "" ? "  " + i.form : "") + (i.needed ? "  (needed)" : "")) hint=i.line
+                                    TextInput value=typed.filter(v, v.path == item.path && v.name == i.name).map(v, v.text).first().orValue(i.text) placeholder=(i.default != "" ? "default: " + i.default : "") label=i.name fill=true
+                                        on input: set typed = typed.filter(v, !(v.path == item.path && v.name == i.name)) + [{path=item.path, name=i.name, text=value}]
+                if mine.why != ""
+                    Alert mine.why title=("It ended: " + mine.state) tone=(mine.state in ["skipped", "cancelled"] ? "warning" : "danger")
+                if mine.run != ""
+                    RunProgress mine.run title=("Run " + mine.run)
+                if mine.state == "succeeded" && out_ref != ""
+                    Card title="Result"
+                        LoadError of=result title="The result cannot be read"
+                        if result.?value.?data.hasValue()
+                            JsonView result.value.data
+                Disclosure "The text of this flow" open<=>source
+                    Code look.?value.?text.orValue("")
+"##

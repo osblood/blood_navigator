@@ -1,0 +1,16 @@
+O:
+format = "hero.happ/1"
+name   = "hello"
+id     = "example.hello"
+title  = "Hello"
+line   = "The smallest happ."
+stage  = "demo"
+entry  = "views/main.hview"
+icon   = "zap"
+group  = "Examples"
+
+[needs]
+services = []
+rpc      = []
+flows    = []
+mutating = false

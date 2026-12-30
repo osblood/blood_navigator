@@ -1,0 +1,139 @@
+namespace navigator
+
+priv fn put(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(up(path))?
+    std.sys.Fs.write(path, std.bytes.of_str(text))?
+}
+
+/// `folder: things`, a helper in brackets.
+priv fn listed(all: Inside) -> str {
+    let out: Vec<str> = []
+    for s in all.shelves { out.push("${s.path}: ${std.text.join([if i.helper { "(${i.name})" } else { "${i.kind} ${i.name}" } for i in s.items], ", ")}") }
+    std.text.join(out, "\n")
+}
+
+test "a number in front goes by its value, and before names" {
+    let names: Vec<str> = ["b", "10_x", "2_y", "a", "2_a", "90_end", "3x", "4_"]
+    names.sort_by() { a, b => in_order(a, b) }
+    assert std.text.join(names, " ") == "2_a 2_y 10_x 90_end 3x 4_ a b"
+}
+
+test "a repo is listed folder by folder, with helpers apart" {
+    provide { std.sys.MemFs } {
+        put("/r/services/s/happs/one/happ.otoml", "title = \"Old\"")?
+        put("/r/services/s/happs2/one/happ.otoml", "title = \"One\"\nline = \"The first\"")?
+        put("/r/services/s/flows/stop/flow.otoml", "")?
+        put("/r/services/s/flows/stop/stop.hflow", "# Stops it.\nflow stop \"Stop it\"\n")?
+        put("/r/services/s/flows/start/flow.otoml", "")?
+        put("/r/services/s/flows/start/start.hflow", "flow start \"Start it\"\n")?
+        put("/r/flows/setup/README.md", "# The setup\n")?
+        put("/r/flows/setup/10_check.hflow", "flow check \"C\"\n")?
+        put("/r/flows/setup/2_make.hflow", "flow make \"M\"\n")?
+        put("/r/flows/setup/all.hflow", "flow all \"A\"\n")?
+        put("/r/flows/setup/helpers/wait.hflow", "flow wait \"W\"\n")?
+        put("/r/screens/board.hflow", "// A board\nview \"Board\" {\n}\n")?
+        put("/r/_old/x.hflow", "flow x \"X\"\n")?
+        put("/r/target/y.hflow", "flow y \"Y\"\n")?
+        let all = look_inside("/r")
+        assert listed(all) == "flows/setup: flow make, flow check, (all), (wait)\nscreens: screen board\nservices/s/flows: flow start, flow stop\nservices/s/happs2: happ one"
+        assert all.shelves[0].title == "The setup" && all.shelves[2].title == "s · flows" && all.shelves[1].items[0].title == "Board"
+        assert all.shelves[2].items[1].line == "Stops it." && all.shelves[2].items[1].title == "Stop it"
+        assert listed(look_inside("/none")) == ""
+    }
+}
+
+test "in a collection of tests a flow without a number is shared" {
+    provide { std.sys.MemFs } {
+        put("/t/.collection_hflow_tests", "")?
+        put("/t/shared.hflow", "flow shared \"S\"\n")?
+        put("/t/case/1_a.hflow", "flow a \"A\"\nx = shared()\n")?
+        assert listed(look_inside("/t")) == ": (shared)\ncase: flow a"
+        // Opened one deeper, what is shared is still found.
+        let parts = parts_for(look_inside("/t/case"), "1_a.hflow")
+        assert bundle("/t/case/1_a.hflow", "flow a \"A\"\nx = shared()\n", parts).text.contains("flow shared")
+    }
+}
+
+test "what a path on the command line is" {
+    provide { std.sys.MemFs } {
+        put("/r/a/happ.otoml", "")?
+        put("/r/f/go.hflow", "flow go \"G\"\n")?
+        put("/r/s.hflow", "view \"S\" {\n}\n")?
+        put("/book/booklet.toml", "")?
+        put("/book/x.hflow", "flow x \"X\"\n")?
+        put("/empty/readme.txt", "")?
+        assert target_of("/r/a") == .Happ { dir: "/r/a" }
+        assert target_of("/r") == .Folder { root: "/r", picked: "" }
+        assert target_of("/r/f") == .Folder { root: "/r/f", picked: "go.hflow" }
+        assert target_of("/r/f/go.hflow") == .Folder { root: "/r/f", picked: "go.hflow" }
+        for p in ["/r/s.hflow", "/book", "/empty", "/none", "/none.hflow"] { assert target_of(p) == .Other }
+    }
+    assert bare_path(["--light", "--page", "x", "dir"]) == .Some("dir") && bare_path(["--scene", "books", "dir"]) == .None && bare_path([]) == .None
+}
+
+test "a flow takes along what it calls, and a fault is told in the file it is in" {
+    let parts: Vec<Part> = [
+        Part { name: "two", path: "/r/near/two.hflow", text: "# Two.\nflow two \"T\"\nfolder x\nversion 3\ninput a: i32\nfolder = three(b=a)\noutput folder\n" }
+        Part { name: "two", path: "/r/far/two.hflow", text: "flow two \"far\"\n" }
+        Part { name: "three", path: "/r/three.hflow", text: "flow three \"T3\"\ninput b: i32\noutput b\n" }
+        Part { name: "four", path: "/r/four.hflow", text: "flow four \"T4\"\n" }
+    ]
+    let b = bundle("/r/one.hflow", "flow one \"O\"\nfolder x\n# four( is not called\nx = two(a=1)\ny = svc.d.four(a=1)\nz = my_four(1)\n", parts)
+    assert b.parts.len() == 3 && b.parts[0].0 == "/r/one.hflow" && b.parts[1].0 == "/r/near/two.hflow" && b.parts[2].0 == "/r/three.hflow"
+    // Only the first flow may say its folder; a step with that name stays.
+    assert b.text.split("folder x").len() == 2 && !b.text.contains("version 3") && b.text.contains("folder = three(b=a)")
+    let lines = b.text.split("\n")
+    let wanted: Vec<(str, u64, str)> = [("/r/one.hflow", 4, "x = two(a=1)"), ("/r/near/two.hflow", 6, "folder = three(b=a)"), ("/r/three.hflow", 2, "input b: i32")]
+    for (file, n, want) in wanted {
+        let at: u64 = 0
+        for i in 0..lines.len() { if lines[i] == want { at = i + 1 } }
+        let (path, line) = b.place(at)
+        assert path == file && line == n
+    }
+}
+
+test "inputs are read with their type, default and comment" {
+    let ins = inputs_of("flow f \"F\"\n\n# The name.\ninput name: string\ninput n: i32 = 5   # how many\ninput s: string = \"a # b\"\ninput o?: string\nx = 1\n\nflow g \"G\"\ninput other: bool\n")
+    assert std.text.join(["${i.name}${if i.needed { "!" } else { "" }}" for i in ins], " ") == "name! n s o"
+    assert ins[0].line == "The name." && ins[1].line == "how many" && ins[1].default == "5" && ins[1].form == "i32" && ins[2].default == "\"a # b\""
+}
+
+test "what is typed is sent in the type of the input" {
+    for (form, text, want) in [("string", "5", "\"5\""), ("i32", " 5 ", "5"), ("bool", "true", "true"), ("number", "1.5", "1.5"), ("[string]", "[\"a\"]", "[\"a\"]"), ("a/b/Kind", "fast", "\"fast\""), ("", "{\"a\":1}", "{\"a\":1}")] {
+        assert as_json(form, text) == .Ok(want.clone())
+    }
+    for (form, text) in [("i32", "x"), ("i32", "1.5"), ("i32", "007"), ("bool", "yes"), ("[string]", "a, b"), ("number", "")] { assert as_json(form, text) is .Err(_) }
+}
+
+test "inputs.toml fills in, the nearest first, and what is typed goes before it" {
+    provide { std.sys.MemFs } {
+        put("/r/inputs.toml", "name = \"far\"\nn = 7\nother = 1\n")?
+        put("/r/a/inputs.toml", "name = \"5\"\nlist = [\"x\", \"y\"]\n")?
+        let ins: Vec<Input> = [Input { name: "name", form: "string", needed: true }, Input { name: "n", form: "i32" }, Input { name: "list", form: "[string]" }, Input { name: "free", form: "string" }]
+        assert fill_in("/r", "a/1_x.hflow", mut ins).is_empty()
+        let (all, none) = sent_inputs(ins, [], "f")
+        assert all == "{\"name\":\"5\",\"n\":7,\"list\":[\"x\",\"y\"]}" && none.is_empty()
+        let (typed, _) = sent_inputs(ins, [Given { name: "name", text: "me" }, Given { name: "n", text: "" }], "f")
+        assert typed == "{\"name\":\"me\",\"list\":[\"x\",\"y\"]}"
+        let (_, wrong) = sent_inputs(ins, [Given { name: "n", text: "many" }], "f")
+        assert wrong.len() == 1 && wrong[0].text.contains("whole number")
+        let (_, lacks) = sent_inputs([Input { name: "k", needed: true }], [], "f")
+        assert lacks.len() == 1
+        put("/r/a/inputs.toml", "name = \n")?
+        assert has_errors(fill_in("/r", "a/1_x.hflow", mut ins))
+    }
+}
+
+test "after a failure only what tidies up runs" {
+    assert goes_on(3, false) && !goes_on(3, true) && goes_on(90, true) && !goes_on(89, true)
+}
+
+test "the screen asks only for what is in the folder" {
+    assert is_inside("a/b.hflow") && is_inside("") && !is_inside("/etc/passwd") && !is_inside("a/../../b")
+}
+
+test "the screen of a folder has no fault in it" {
+    let f = folder_screen("/r/my \"folder\"")
+    assert std.text.join(["${x.line} ${x.text}" for x in f.prog.problems], "\n") == ""
+    assert f.about.title == "my folder"
+}

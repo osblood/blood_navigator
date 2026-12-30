@@ -1,0 +1,8 @@
+# Fails: a word is not a number.
+flow example_stops_fails "Fails"
+
+input word = 'word'
+
+x = validate word as i32
+
+output x

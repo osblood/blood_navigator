@@ -23,9 +23,9 @@ A clean-slate native GPU Hero Navigator written in **Blood (`0.0.26`)** and buil
 | `lib/widgets`, `lib/code_color` | Composite widgets; the colors of code |
 | `lib/hero_capture` | Screenshots without a screen: BloodHeroUI's own, with our options |
 | `lib/` (the rest) | Shared libraries that `make libs` brings from `blood_lib`; not in Git |
-| `examples` | `planner/`: samples of `.hflow`. `test/`: uses the happs on the live services |
+| `examples` | `folder/`: a folder to start from. `planner/`: samples of `.hflow`. `test/`: uses the happs on the live services |
 | `app` | Main `blood_navigator` desktop shell, UI Studio, System Explorer, Settings, capture & harness tests |
-| `docs/blood_navigator_specs/` | 8-chapter ebook specification (`hdocs check docs/blood_navigator_specs`) |
+| `docs/blood_navigator_specs/` | 9-chapter ebook specification (`hdocs check docs/blood_navigator_specs`) |
 
 ## Quick Start
 
@@ -37,6 +37,19 @@ make run         # Launch Blood Navigator
 make test-live   # Use the happs in the running programs of this Hero
 make docs-check  # Validate ebook specifications
 ```
+
+## Start from a folder
+
+```bash
+hnav .                                   # all that is in this folder: happs, flows and screens
+hnav ~/hero/code/hero_demos/flows        # flows, run on hero_reflex, alone or in order
+hnav flows/setup/2_make.hflow            # one flow, with its helpers and inputs
+hnav --check .                           # only say what is wrong in it, without a window
+```
+
+`hnav` looks at what is in the folder and opens what fits. Nothing has to be registered, imported or built. Try it with
+`hnav examples/folder`. **How to lay out your folders, and in what order things run, is in
+[chapter 9 of the specs](docs/blood_navigator_specs/09_start_from_a_folder.md).**
 
 ## Happs
 

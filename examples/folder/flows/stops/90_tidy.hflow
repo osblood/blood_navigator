@@ -1,0 +1,6 @@
+# Runs all the same.
+flow example_stops_tidy "Tidies up"
+
+x = 90
+
+output x

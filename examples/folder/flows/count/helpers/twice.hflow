@@ -1,0 +1,8 @@
+# Two times a number.
+flow example_count_twice "Twice"
+
+input n: i32
+
+twice = n * 2
+
+output twice

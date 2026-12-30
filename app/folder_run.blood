@@ -1,0 +1,303 @@
+/// The flows of a folder on hero_reflex: checked, run one by one or in their order, and followed.
+/// The screen of the folder asks for these things as `here.folder.<method>`; the window answers them itself.
+namespace navigator
+
+/// How it went with a flow since the window opened.
+@derive(std.Json)
+pub struct Ran { pub path: str, pub run: str = "", pub state: str, pub why: str = "" }
+
+/// What the calls of one window share.
+pub struct Going {
+    pub ran: Vec<Ran> = []
+    /// The folder whose flows run in order now.
+    pub series: str = ""
+    pub stop: bool = false
+}
+
+@derive(std.Json)
+priv struct Given { priv name: str, priv text: str }
+
+@derive(std.Json)
+priv struct Asked { priv path: str = "", priv values: Vec<Given> = [], priv run: str = "" }
+
+@derive(std.Json)
+pub struct Fault { pub file: str, pub line: u64, pub severity: str, pub text: str }
+
+@derive(std.Json)
+priv struct Looked { priv inputs: Vec<Input>, priv faults: Vec<Fault>, priv good: bool, priv writes: str, priv helpers: Vec<str>, priv steps: u64, priv text: str }
+
+@derive(std.Json)
+priv struct Started { priv run: str, priv faults: Vec<Fault> }
+
+@derive(std.Json)
+priv struct Progress { priv series: str, priv ran: Vec<Ran> }
+
+// ---- what hero_reflex says ----
+
+@derive(std.Json)
+priv struct Mistake { priv message: str = "" }
+
+@derive(std.Json)
+priv struct Said { priv code: str = "", priv line: u64 = 0, priv message: str = "", priv severity: str = "", priv step: str = "", priv suggestion: str = "" }
+
+@derive(std.Json)
+priv struct Step { priv kind: str = "", priv mutating: bool = false }
+
+@derive(std.Json)
+priv struct Checked { priv valid: bool = false, priv plan_sid: str = "", priv diagnostics: Vec<Said> = [], priv nodes: Vec<Step> = [] }
+
+@derive(std.Json)
+priv struct CheckedAnswer { priv result: Option<Checked> = .None, priv error: Option<Mistake> = .None }
+
+@derive(std.Json)
+priv struct RunNow { priv sid: str = "", priv status: str = "", priv failed_step: str = "", priv error: Option<Mistake> = .None }
+
+@derive(std.Json)
+priv struct RunAnswer { priv result: Option<RunNow> = .None, priv error: Option<Mistake> = .None }
+
+pub fn is_over(state: str) -> bool { !(state == "queued" || state == "running" || state == "cancelling") }
+
+priv fn ask_run(socket: str, method: str, params: str) -> std.Result<RunNow, str> needs { std.sys.Net } {
+    let body = match router_client.call(socket, "hero_reflex", "run", method, params) { .Ok(b) => b, .Err(why) => return .Err(why) }
+    let got = std.json.decode<RunAnswer>(body) catch { std.json.Bad { .. } => return .Err("hero_reflex gave an answer that cannot be read") }
+    if got.error is .Some(e) { return .Err(e.message.clone()) }
+    if got.result is .Some(r) { .Ok(r.clone()) } else { .Err("hero_reflex gave no answer") }
+}
+
+/// Checks a text on hero_reflex. `keep`: with a plan, that can be started.
+priv fn check_text(socket: str, b: Bundle, root: str, keep: bool) -> std.Result<(Checked, Vec<Fault>), str> needs { std.sys.Net } {
+    let params = "{\"req\":{\"format\":\"hflow\",\"content\":${std.json.encode(b.text)},\"save\":false,\"store\":$keep}}"
+    let body = match router_client.call(socket, "hero_reflex", "check", "check_document", params) { .Ok(x) => x, .Err(why) => return .Err(why) }
+    let got = std.json.decode<CheckedAnswer>(body) catch { std.json.Bad { .. } => return .Err("hero_reflex gave an answer that cannot be read") }
+    if got.error is .Some(e) { return .Err(e.message.clone()) }
+    let .Some(c) = got.result else { return .Err("hero_reflex gave no answer") }
+    let faults: Vec<Fault> = []
+    for d in c.diagnostics {
+        // That a flow of the folder goes before a stored one is what is meant.
+        if d.code == "FLOW_SHADOWED" || d.severity == "info" { continue }
+        let (path, line) = b.place(d.line)
+        let file = if path.starts_with("$root/") { path[root.len() + 1..path.len()].clone() } else { path }
+        faults.push(Fault { file, line, severity: d.severity.clone(), text: "${d.message}${if d.suggestion == "" { "" } else { ". ${d.suggestion}" }}" })
+    }
+    .Ok((c.clone(), faults))
+}
+
+/// Whether a flow changes something: `yes`, `no`, or `maybe` when it calls other flows, of which the check does not tell.
+priv fn writes_of(c: Checked) -> str {
+    let calls = false
+    for n in c.nodes { if n.mutating { return "yes" }; if n.kind == "flow" || n.kind == "foreach" || n.kind == "loop" { calls = true } }
+    if calls { "maybe" } else { "no" }
+}
+
+/// A value of `inputs.toml` as JSON, or `.None` when it is of a kind that no input takes.
+priv fn toml_json(v: toml.Value) -> Option<str> {
+    match v {
+        .Str(s) => .Some(std.json.encode(s))
+        .Int(n) => .Some(std.text.show(n))
+        .Float(x) => .Some(std.json.encode(x))
+        .Bool(b) => .Some(if b { "true" } else { "false" })
+        .Array(xs) => { let out: Vec<str> = []; for x in xs { let .Some(s) = toml_json(x) else { return .None }; out.push(s) }; .Some("[${std.text.join(out, ",")}]") }
+        _ => .None
+    }
+}
+
+/// Fills in what `inputs.toml` says: that of the folder of the flow, then those above it, up to the folder that was opened.
+priv fn fill_in(root: str, path: str, mut ins: Vec<Input>) -> Vec<Fault> needs { std.sys.Fs } {
+    let faults: Vec<Fault> = []
+    let dir = up(path)
+    while true {
+        let file = below(dir, "inputs.toml")
+        if there("$root/$file") {
+            if (try toml.parse(text_at("$root/$file"))) is .Ok(t) {
+                for i in 0..ins.len() {
+                    if ins[i].sent != "" { continue }
+                    let .Some(v) = t.get(ins[i].name) else { continue }
+                    if toml_json(v) is .Some(j) { ins[i].text = if v is .Str(s) { s.clone() } else { j.clone() }; ins[i].sent = j }
+                    else { faults.push(Fault { file: file.clone(), line: 0, severity: "error", text: "${ins[i].name}: a value of this kind cannot be given to a flow" }) }
+                }
+            } else { faults.push(Fault { file: file.clone(), line: 0, severity: "error", text: "it is not valid TOML" }) }
+        }
+        if dir == "" { break }
+        dir = up(dir)
+    }
+    faults
+}
+
+/// The inputs of a run as JSON: what was typed, else what `inputs.toml` says. What has neither gets the default of the flow.
+priv fn sent_inputs(ins: [Input], given: [Given], file: str) -> (str, Vec<Fault>) {
+    let out: Vec<str> = []
+    let faults: Vec<Fault> = []
+    for i in ins {
+        let sent = i.sent.clone()
+        for g in given {
+            if g.name != i.name { continue }
+            // An empty field is the default; for a text without one it is an empty text.
+            if g.text == "" && !(i.needed && i.form == "string") { sent = ""; continue }
+            match as_json(i.form, g.text) { .Ok(j) => sent = j, .Err(what) => faults.push(Fault { file: file.clone(), line: 0, severity: "error", text: "${i.name} has to be $what" }) }
+        }
+        if sent != "" { out.push("${std.json.encode(i.name)}:$sent") }
+        else if i.needed { faults.push(Fault { file: file.clone(), line: 0, severity: "error", text: "${i.name} has no value" }) }
+    }
+    ("{${std.text.join(out, ",")}}", faults)
+}
+
+priv fn has_errors(all: [Fault]) -> bool { for f in all { if f.severity == "error" { return true } }; false }
+
+/// Checks one flow, without a trace of it.
+priv fn look_at_flow(socket: str, root: str, path: str) -> std.Result<Looked, str> needs { std.sys.Fs, std.sys.Net } {
+    let text = text_at("$root/$path")
+    let b = bundle("$root/$path", text, parts_for(look_inside(root), path))
+    let ins = inputs_of(text)
+    let faults = fill_in(root, path, mut ins)
+    let (c, more) = match check_text(socket, b, root, false) { .Ok(x) => x, .Err(why) => return .Err(why) }
+    let good = c.valid && !has_errors(faults)
+    for f in more { faults.push(f.clone()) }
+    let helpers: Vec<str> = []
+    for (p, at) in b.parts { if at > 0 { helpers.push(if p.starts_with("$root/") { p[root.len() + 1..p.len()].clone() } else { p.clone() }) } }
+    .Ok(Looked { inputs: ins, faults, good, writes: writes_of(c), helpers, steps: c.nodes.len(), text })
+}
+
+/// Starts one flow as it is on disk now.
+priv fn start_flow(socket: str, root: str, path: str, given: [Given]) -> std.Result<Started, str> needs { std.sys.Fs, std.sys.Net } {
+    let text = text_at("$root/$path")
+    if text == "" { return .Err("$path cannot be read") }
+    let ins = inputs_of(text)
+    let faults = fill_in(root, path, mut ins)
+    let (inputs, wrong) = sent_inputs(ins, given, path)
+    for w in wrong { faults.push(w.clone()) }
+    if has_errors(faults) { return .Ok(Started { run: "", faults }) }
+    let b = bundle("$root/$path", text, parts_for(look_inside(root), path))
+    let (c, more) = match check_text(socket, b, root, true) { .Ok(x) => x, .Err(why) => return .Err(why) }
+    if !c.valid || c.plan_sid == "" { return .Ok(Started { run: "", faults: more }) }
+    let params = "{\"req\":{\"plan_sid\":${std.json.encode(c.plan_sid)},\"inputs\":${std.json.encode(inputs)},\"label\":${std.json.encode("hnav $path")}}}"
+    match ask_run(socket, "run_start", params) { .Ok(r) => .Ok(Started { run: r.sid.clone(), faults: [] }), .Err(why) => .Err(why) }
+}
+
+pub fn Going.note(mut g: Going, move r: Ran) {
+    for i in 0..g.ran.len() { if g.ran[i].path == r.path { g.ran[i] = move r; return } }
+    g.ran.push(move r)
+}
+
+priv fn first_error(faults: [Fault]) -> str { for f in faults { if f.severity == "error" { return f.text.clone() } }; "it cannot start" }
+
+/// Whether the flow with this number runs now: after a failure or a stop only those that tidy up do.
+pub fn goes_on(nr: i64, broken: bool) -> bool { !broken || nr >= TIDY_FROM }
+
+/// Runs the numbered flows of one folder, each after the one before. It comes back when all is done.
+priv fn run_series(socket: str, root: str, shelf: str, given: [Given], going: std.sync.Mutex<Going>) -> std.Result<bool, str> needs { std.sys.Fs, std.sys.Net } {
+    let mine: Vec<Item> = []
+    for s in look_inside(root).shelves { if s.path == shelf { mine = [i.clone() for i in s.items if i.kind == "flow" && !i.helper && i.nr >= 0] } }
+    if mine.is_empty() { return .Err("There are no numbered flows in $shelf") }
+    let free = going.with { mut g =>
+        if g.series != "" { false } else {
+            g.series = if shelf == "" { "." } else { shelf.clone() }
+            g.stop = false
+            for i in mine { g.note(Ran { path: i.path.clone(), state: "waiting" }) }
+            true
+        }
+    }
+    if !free { return .Err("Flows of this folder run in order already") }
+    let broken = false
+    let failed = false
+    for i in mine {
+        let stopped = going.with { mut g => g.stop }
+        if !goes_on(i.nr, broken || stopped) { going.with { mut g => g.note(Ran { path: i.path.clone(), state: "skipped", why: if stopped { "stopped" } else { "a flow before it failed" } }) }; continue }
+        let r = match start_flow(socket, root, i.path, given) {
+            .Ok(s) => if s.run == "" { Ran { path: i.path.clone(), state: "refused", why: first_error(s.faults) } } else { Ran { path: i.path.clone(), run: s.run.clone(), state: "running" } }
+            .Err(why) => Ran { path: i.path.clone(), state: "refused", why }
+        }
+        going.with { mut g => g.note(r.clone()) }
+        let lost: u64 = 0
+        while !is_over(r.state) {
+            // Short, so that a window that shuts does not wait for a long flow.
+            match ask_run(socket, "run_wait", "{\"req\":{\"run_sid\":${std.json.encode(r.run)},\"timeout_ms\":1500}}") {
+                .Ok(now) => { lost = 0; r.state = now.status.clone(); r.why = why_of(now) }
+                .Err(why) => { lost += 1; if lost > 5 { r.state = "unknown"; r.why = why } }
+            }
+            going.with { mut g => g.note(r.clone()) }
+            // The window shuts.
+            let shut = going.with { mut g => g.series == "" }
+            if shut { return .Ok(false) }
+        }
+        if r.state != "succeeded" { broken = true; failed = true }
+    }
+    going.with { mut g => g.series = "" }
+    .Ok(!failed)
+}
+
+priv fn why_of(r: RunNow) -> str {
+    let said = if r.error is .Some(e) { e.message.clone() } else { "" }
+    if r.failed_step != "" && said != "" { "${r.failed_step}: $said" } else { said }
+}
+
+/// How all runs of this window are now.
+priv fn progress(socket: str, going: std.sync.Mutex<Going>) -> Progress needs { std.sys.Net } {
+    let (series, ran) = going.with { mut g => (g.series.clone(), g.ran.clone()) }
+    for r in ran {
+        if r.run == "" || is_over(r.state) { continue }
+        if ask_run(socket, "run_get", "{\"sid\":${std.json.encode(r.run)}}") is .Ok(now) {
+            going.with { mut g => for i in 0..g.ran.len() { if g.ran[i].run == r.run && !is_over(g.ran[i].state) { g.ran[i].state = now.status.clone(); g.ran[i].why = why_of(now) } } }
+        }
+    }
+    going.with { mut g => Progress { series: series.clone(), ran: g.ran.clone() } }
+}
+
+/// Only what lies in the folder: no way up, and nothing from the root of the disk.
+pub fn is_inside(path: str) -> bool { !path.starts_with("/") && !path.split("/").contains("..") }
+
+/// Answers a call of the screen, in the form of a service.
+pub fn folder_answer(socket: str, root: str, method: str, params: str, going: std.sync.Mutex<Going>) -> std.Result<str, str> needs { std.sys.Fs, std.sys.Net } {
+    let a = std.json.decode<Asked>(params) catch { std.json.Bad { .. } => return .Err("the question cannot be read") }
+    if !is_inside(a.path) { return .Err("${a.path} is not in this folder") }
+    let told: std.Result<str, str> = match method {
+        "list" => .Ok(std.json.encode(look_inside(root)))
+        "look" => match look_at_flow(socket, root, a.path) { .Ok(x) => .Ok(std.json.encode(x)), .Err(why) => .Err(why) }
+        "progress" => .Ok(std.json.encode(progress(socket, going)))
+        "run" => match start_flow(socket, root, a.path, a.values) {
+            .Ok(s) => {
+                going.with { mut g => g.note(if s.run == "" { Ran { path: a.path.clone(), state: "refused", why: first_error(s.faults) } } else { Ran { path: a.path.clone(), run: s.run.clone(), state: "running" } }) }
+                .Ok(std.json.encode(s))
+            }
+            .Err(why) => .Err(why)
+        }
+        "run_all" => match run_series(socket, root, a.path, a.values, going) { .Ok(good) => .Ok(if good { "true" } else { "false" }), .Err(why) => .Err(why) }
+        "stop" => {
+            // Of a series nothing new starts, but what tidies up.
+            let on = going.with { mut g =>
+                if a.run == "" { g.stop = true }
+                [r.run.clone() for r in g.ran if r.run != "" && !is_over(r.state) && (a.run == "" || r.run == a.run)]
+            }
+            let trouble = ""
+            for run in on { if ask_run(socket, "run_cancel", "{\"run_sid\":${std.json.encode(run)}}") is .Err(why) { trouble = why.clone() } }
+            if trouble == "" { .Ok("true") } else { .Err(trouble) }
+        }
+        _ => .Err("there is no $method")
+    }
+    match told { .Ok(x) => .Ok("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":$x}"), .Err(why) => .Err(why) }
+}
+
+// ---- without a window ----
+
+/// `hnav --check FOLDER` for a folder with more than one happ: every happ, flow and screen in it. Gives how many are wrong.
+pub fn check_folder(socket: str, root: str) -> u64 needs { std.sys.Fs, std.sys.Net, std.sys.Stdio } {
+    let all = look_inside(root)
+    let bad: u64 = 0
+    if all.count() == 0 { say_line("$root: no happ, flow or screen in it"); return 1 }
+    for s in all.shelves { for i in s.items {
+        let at = "$root/${i.path}"
+        if i.kind == "happ" { bad += check_happ(at); continue }
+        if i.kind == "screen" {
+            match hflow_ui.parse(text_at(at)) { .Ok(_) => say_line("ok: $at"), .Err(e) => { say_line("$at:${e.line} ${e.message}"); bad += 1 } }
+            continue
+        }
+        match look_at_flow(socket, root, i.path) {
+            .Ok(x) => {
+                for f in x.faults { say_line("${if f.file.starts_with("/") { "" } else { "$root/" }}${f.file}:${f.line} ${f.severity}: ${f.text}") }
+                if x.good { say_line("ok: $at") } else { bad += 1 }
+            }
+            .Err(why) => { say_line("$at: $why"); bad += 1 }
+        }
+    } }
+    if all.cut { say_line("$root: only the first ${all.count()} were read") }
+    bad
+}

@@ -1,0 +1,15 @@
+// A screen in the language of the UI Studio.
+view "Counter" {
+    state count = 0
+
+    action more {
+        set count = count + 1
+    }
+
+    page {
+        col(gap: 12) {
+            typography(text: "Counted: {{count}}", role: "title")
+            button(label: "One more", key: "more", on_press: "more")
+        }
+    }
+}

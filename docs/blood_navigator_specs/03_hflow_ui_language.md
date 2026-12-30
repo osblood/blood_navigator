@@ -2,6 +2,8 @@
 
 The `hflow_ui` package defines a **brand-new declarative UI and flow language** built from the ground up for BloodHeroUI (`hero.*`). There is **no backwards compatibility** with the legacy Rust `hview`/El HTML/CSS syntax.
 
+**Two languages have the ending `.hflow`.** This one starts with `view "..." {` and is a screen. A file that starts with `flow name "..."` is a flow of hero_reflex, which does work and has no screen of its own. `hnav` tells them apart by that first word ([chapter 9](09_start_from_a_folder.md)).
+
 This is the language of the UI Studio. Screens that are happs are written in hview, and are run by the package `happ` (see the README).
 
 ## Design Philosophy
