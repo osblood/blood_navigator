@@ -6,7 +6,7 @@ ui/test/window_test.py, on the happ, on the real planner of this Hero, in a wind
 
 It makes a project and a to-do whose names start with test_, and takes them away again.
 """
-import importlib.util, os, sys, time
+import importlib.util, os, re, sys, time
 from tour_test import app
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -16,6 +16,22 @@ spec = importlib.util.spec_from_file_location("native", f"{NATIVE}/ui/test/windo
 native = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(native)
 NAME = "test_planner_happ"
+
+
+class Slow:
+    """The happ asks the service where a dragged card goes, and it lies there when the answer is in: a drag waits for that.
+    A card that stays where it was is still found by the test: this waits 4 seconds at most."""
+
+    def __init__(self, ui): self.ui, self.picture = ui, ui.picture
+
+    def places(self): return re.findall(r'button "(.*?)".*?  at (-?\d+),(-?\d+) ', self.ui("ui_elements"))
+
+    def __call__(self, tool, **how):
+        before = self.places() if tool == "ui_drag" else None
+        got = self.ui(tool, **how)
+        end = time.time() + 4
+        while before is not None and self.places() == before and time.time() < end: time.sleep(0.05)
+        return got
 
 
 class Window(native.Window):
@@ -39,7 +55,7 @@ if __name__ == "__main__":
     command = [hnav, "--app", app("planner"), "--debug", NAME]
     with native.Ui() as ui:
         ui("ui_start", window=NAME, command=command)
-        w = Window(ui, sys.argv[2] if len(sys.argv) > 2 else "")
+        w = Window(Slow(ui), sys.argv[2] if len(sys.argv) > 2 else "")
         try:
             # Also when there is no project yet.
             w.sees("New project")
