@@ -281,8 +281,8 @@ def plan(s):
 ALL = {
     "logs": ("proc", "logs", logs), "scope": ("proc", "logs", scope), "deps": ("proc", "deps", deps), "services": ("proc", "services", services), "rows": ("proc", "jobs", rows), "find": ("proc", "main", find),
     "form": ("proc", "job_new", form), "run": ("proc", "run_new", run), "stats": ("proc", "stats", stats), "plan": ("proc", "schedules", plan),
-    "playground": ("router", "service_playground?name=blood_planner", playground), "connect": ("router", "service_connect?name=blood_planner", connect), "docs": ("router", "service_docs?name=blood_planner", docs),
-    "speed": ("router", "service_performance?name=blood_planner", speed), "secrets": ("router", "secrets", secrets), "usage": ("router", "usage", usage), "deploy": ("router", "deploy", deploy), "activity": ("router", "ai_activity", activity),
+    "playground": ("router", "service_playground?name=hero_planner", playground), "connect": ("router", "service_connect?name=hero_planner", connect), "docs": ("router", "service_docs?name=hero_planner", docs),
+    "speed": ("router", "service_performance?name=hero_planner", speed), "secrets": ("router", "secrets", secrets), "usage": ("router", "usage", usage), "deploy": ("router", "deploy", deploy), "activity": ("router", "ai_activity", activity),
 }
 
 

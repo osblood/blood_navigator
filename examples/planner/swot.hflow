@@ -5,7 +5,7 @@ view "Blood Planner · Plan & SWOT" {
     action add_milestone {
         set milestones = milestones + 1
         toast "Milestone scheduled"
-        rpc "blood_planner.milestone.create"
+        rpc "hero_planner.milestone.create"
     }
 
     page {

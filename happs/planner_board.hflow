@@ -9,12 +9,12 @@ view "Blood Planner · Projects & SWOT" {
     action complete_milestone {
         set milestones_done = milestones_done + 1
         toast "Milestone marked complete"
-        rpc "blood_planner.project.milestone_done"
+        rpc "hero_planner.project.milestone_done"
     }
 
     action export_plan {
         toast "Exported project roadmap to Books"
-        rpc "blood_planner.project.export"
+        rpc "hero_planner.project.export"
     }
 
     page {

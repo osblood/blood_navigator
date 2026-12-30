@@ -123,7 +123,7 @@ priv fn fallback_hflow_for_happ(service: str, happ_name: str) -> Option<str> {
     if service == "blood_business" || happ_name == "business" {
         return .Some(sample_business_hflow())
     }
-    if service == "blood_planner" || happ_name == "planner" {
+    if service == "hero_planner" || happ_name == "planner" {
         return .Some(sample_planner_hflow())
     }
     .None

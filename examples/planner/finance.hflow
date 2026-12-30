@@ -4,7 +4,7 @@ view "Blood Planner · People & Money" {
 
     action export_csv {
         toast "Exported budget report"
-        rpc "blood_planner.money.export"
+        rpc "hero_planner.money.export"
     }
 
     page {

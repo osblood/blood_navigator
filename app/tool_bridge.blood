@@ -201,8 +201,8 @@ pub fn resolve_navigator_app_spec(raw_app: str, raw_page: str) -> Option<Navigat
     match low {
         "business" | "blood business" | "blood_business" | "hero.business" | "hbiz" | "crm" =>
             .Some(NavigatorAppSpec { canonical: "business", kind: "happ", target: "blood_business/business", title: "Blood Business", page })
-        "planner" | "blood planner" | "blood_planner" | "hero.planner" | "hplanner" | "projects" | "tasks" | "todo" =>
-            .Some(NavigatorAppSpec { canonical: "planner", kind: "happ", target: "blood_planner/planner", title: "Blood Planner", page })
+        "planner" | "blood planner" | "blood_planner" | "hero_planner" | "hero.planner" | "hplanner" | "projects" | "tasks" | "todo" =>
+            .Some(NavigatorAppSpec { canonical: "planner", kind: "happ", target: "hero_planner/planner", title: "Blood Planner", page })
         "foundry" | "blood foundry" | "blood_foundry" | "hero.foundry" | "hfoundry" | "repos" | "repositories" =>
             .Some(NavigatorAppSpec { canonical: "foundry", kind: "happ", target: "blood_foundry/foundry", title: "Blood Foundry", page })
         "processes" | "process" | "proc" | "hero_proc" | "hero.proc" =>
@@ -323,7 +323,7 @@ priv fn validate_todo_priority(raw: str) -> str {
 priv fn service_friendly_name(service: str) -> str {
     match service {
         "blood_business" => "Blood Business"
-        "blood_planner" => "Blood Planner"
+        "hero_planner" => "Blood Planner"
         "blood_foundry" => "Blood Foundry"
         "blood_communicator" => "Blood Communicator"
         _ => service.clone()
@@ -634,13 +634,13 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
             }
         }
         "planner_project_list" => {
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_planner", domain: "project", method: "project_list_full", params_json: "{}" }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "hero_planner", domain: "project", method: "project_list_full", params_json: "{}" }) {
                 .Ok(res) => summarize_array_items(res, "projects", "name")
                 .Err(out) => out
             }
         }
         "planner_task_list" => {
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_planner", domain: "todo", method: "todo_list_full", params_json: "{}" }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "hero_planner", domain: "todo", method: "todo_list_full", params_json: "{}" }) {
                 .Ok(res) => summarize_array_items(res, "tasks", "title")
                 .Err(out) => out
             }
@@ -662,7 +662,7 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
             pw.field_str("priority", prio)
             pw.end_object()
             pw.end_object()
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_planner", domain: "todo", method: "todo_set", params_json: pw.finish() }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "hero_planner", domain: "todo", method: "todo_set", params_json: pw.finish() }) {
                 .Ok(res) => {
                     let sid = res.as_str() ?? ""
                     created_outcome("task", title, sid)
@@ -679,7 +679,7 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
             pw.begin_object()
             pw.field_str("sid", sid)
             pw.end_object()
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_planner", domain: "todo", method: "todo_delete", params_json: pw.finish() }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "hero_planner", domain: "todo", method: "todo_delete", params_json: pw.finish() }) {
                 .Ok(res) => deleted_outcome("task", sid, res.as_bool() ?? false)
                 .Err(out) => out
             }
