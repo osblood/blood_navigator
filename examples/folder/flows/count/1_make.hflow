@@ -1,0 +1,9 @@
+# Makes the number to start with.
+flow example_count_make "Make a number"
+
+# Where to start.
+input start: i32 = 1
+
+made = start + 1
+
+output made

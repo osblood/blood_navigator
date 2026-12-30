@@ -150,6 +150,19 @@ pub fn launch_happ(from: str, at: Places, dark: bool, page: str) -> str needs { 
     spawn_window(name, mut cmd, at.child_env)
 }
 
+/// A happ or a screen of a folder, in a window of its own.
+pub fn launch_path(root: str, path: str, at: Places, dark: bool) -> str needs { std.sys.Process } {
+    if !is_inside(path) { return "$path is not in this folder" }
+    let full = if path == "" { root.clone() } else { "$root/$path" }
+    let name = last_part(full)
+    let cmd = std.sys.command(at.own)
+    cmd.args.push("--app")
+    cmd.args.push(full)
+    if !dark { cmd.args.push("--light") }
+    if at.hidden != "" { cmd.args.push("--debug"); cmd.args.push("${at.hidden}_${name.replace(".hflow", "")}") }
+    spawn_window(name, mut cmd, at.child_env)
+}
+
 priv fn spawn_window(app_name: str, mut cmd: std.sys.Command, child_env: Option<Vec<str>>) -> str needs { std.sys.Process } {
     if child_env is .Some(env_pairs) {
         cmd.env = .Some(env_pairs.clone())

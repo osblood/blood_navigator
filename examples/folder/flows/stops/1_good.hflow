@@ -1,0 +1,6 @@
+# Goes well.
+flow example_stops_good "Goes well"
+
+x = 1
+
+output x

@@ -1,0 +1,6 @@
+# Runs also when a flow before it failed.
+flow example_count_tidy "Tidy up"
+
+done = true
+
+output done

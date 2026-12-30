@@ -1,0 +1,338 @@
+/// A folder that is started as it is: `hnav FOLDER` finds the happs, flows and screens in it, in a fixed order.
+/// Flows run on hero_reflex, with the flows they call taken from the folder too; nothing is stored there.
+/// How folders are laid out is in chapter 9 of the specs.
+namespace navigator
+
+/// One thing that can be started. `path` is from the folder that was opened.
+@derive(std.Json)
+pub struct Item {
+    pub path: str
+    /// `happ`, `flow` or `screen`.
+    pub kind: str
+    pub name: str
+    pub title: str = ""
+    pub line: str = ""
+    /// The number that its name starts with; -1 when there is none.
+    pub nr: i64 = -1
+    /// Other flows call it: it is not one of those that run in order.
+    pub helper: bool = false
+}
+
+/// The things of one folder.
+@derive(std.Json)
+pub struct Shelf { pub path: str, pub title: str, pub items: Vec<Item> = [] }
+
+@derive(std.Json)
+pub struct Inside { pub root: str, pub shelves: Vec<Shelf> = [], pub cut: bool = false }
+
+/// From this number on a flow tidies up: it runs in a series also after a failure. The same as in `lab test --hflow`.
+pub const TIDY_FROM: i64 = 90
+priv const DEEP: u64 = 7
+priv const MOST: u64 = 2000
+priv const TESTS: str = ".collection_hflow_tests"
+
+/// The number of `02_check.hflow` is 2; -1 when a name has none.
+pub fn number_of(name: str) -> i64 {
+    let n: u64 = 0
+    while n < name.len() && name.byte(n) >= '0' && name.byte(n) <= '9' { n += 1 }
+    if n == 0 || n > 9 || n + 1 >= name.len() || name.byte(n) != '_' { return -1 }
+    let got: Option<i64> = try std.text.parse_i64(name[0..n])
+    got ?? -1
+}
+
+/// Numbers first, by their value; then by name.
+pub fn in_order(a: str, b: str) -> std.Ordering {
+    let (x, y) = (number_of(a), number_of(b))
+    if x != y { return if y < 0 || (x >= 0 && x < y) { .Less } else { .Greater } }
+    std.text.cmp(a, b)
+}
+
+priv fn passed_over(name: str) -> bool { name.starts_with(".") || name.starts_with("_") || name == "target" || name == "node_modules" }
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } { std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false } }
+
+/// A file that cannot be read is as an empty one: the check then says that there is no flow in it.
+priv fn text_at(path: str) -> str needs { std.sys.Fs } { let got: Option<str> = try std.sys.Fs.read_text(path); got ?? "" }
+
+priv fn last_part(path: str) -> str { let p = path.split("/"); p[p.len() - 1].clone() }
+
+priv fn up(path: str) -> str { let p: Option<str> = try std.path.parent(path); if p is .Some(x) && x != "." { x.clone() } else { "" } }
+
+priv fn below(dir: str, name: str) -> str { if dir == "" { name.clone() } else { "$dir/$name" } }
+
+/// `view "..." {` is a screen of the UI Studio; all other `.hflow` are flows of hero_reflex.
+pub fn is_screen(text: str) -> bool {
+    for l in text.split("\n") {
+        let s = l.trim()
+        if s == "" || s.starts_with("#") || s.starts_with("//") { continue }
+        return s.starts_with("view ")
+    }
+    false
+}
+
+/// The name, the title and the comment of the first flow in a text.
+pub fn flow_head(text: str) -> (str, str, str) {
+    let said = ""
+    for l in text.split("\n") {
+        let s = l.trim()
+        if s.starts_with("#") { let w = s[1..s.len()].trim(); if said != "" { said.push(" ") }; said.push(w); continue }
+        if s.starts_with("flow ") || s.starts_with("dag ") {
+            let rest = s[(s.find(" ") ?? 0)..s.len()].trim()
+            let end = rest.find(" ") ?? rest.len()
+            let title = ""
+            if (try rest.find("\"")) is .Ok(q) { let r: str = rest[q + 1..rest.len()].clone(); title = r[0..(r.find("\"") ?? r.len())].clone() }
+            return (rest[0..end].clone(), title, said)
+        }
+        said = ""
+    }
+    ("", "", "")
+}
+
+/// `# Title` of a README, or the name of the folder. `flows` alone says little: it gets the name of the service or repo it is of.
+priv fn title_of(root: str, shelf: str) -> str needs { std.sys.Fs } {
+    let dir = if shelf == "" { root.clone() } else { "$root/$shelf" }
+    for l in text_at("$dir/README.md").split("\n") { if l.starts_with("# ") { return l[2..l.len()].trim().clone() } }
+    let name = last_part(dir)
+    let over = up(shelf)
+    match name { "flows" | "happs" | "happs2" | "screens" | "helpers" => if over == "" { name } else { "${last_part(over)} · $name" }, _ => name }
+}
+
+/// All that can be started in `root`, folder by folder.
+pub fn look_inside(root: str) -> Inside needs { std.sys.Fs } {
+    let all = Inside { root: root.clone() }
+    walk(root, "", 0, "", false, mut all)
+    for i in 0..all.shelves.len() { all.shelves[i].items.sort_by() { a, b => if a.helper != b.helper { if b.helper { std.Ordering.Less } else { std.Ordering.Greater } } else { in_order(last_part(a.path), last_part(b.path)) } } }
+    all
+}
+
+pub fn Inside.count(all: Inside) -> u64 { let n: u64 = 0; for s in all.shelves { n += s.items.len() }; n }
+
+priv fn Inside.put(mut all: Inside, shelf: str, move it: Item) needs { std.sys.Fs } {
+    if all.count() >= MOST { all.cut = true; return }
+    for i in 0..all.shelves.len() { if all.shelves[i].path == shelf { all.shelves[i].items.push(move it); return } }
+    let title = title_of(all.root, shelf)
+    all.shelves.push(Shelf { path: shelf.clone(), title, items: [move it] })
+}
+
+/// `shelf`: where the helpers of a folder with numbered flows go; they are all that lies deeper.
+priv fn walk(root: str, dir: str, deep: u64, shelf: str, helpers: bool, mut all: Inside) needs { std.sys.Fs } {
+    let here = if dir == "" { root.clone() } else { "$root/$dir" }
+    let (files, dirs): (Vec<str>, Vec<str>) = ([], [])
+    for e in std.sys.Fs.list(here) ?? [] {
+        if passed_over(e.name) { continue }
+        if e.kind is .Dir { dirs.push(e.name.clone()) } else { files.push(e.name.clone()) }
+    }
+    if files.contains("happ.otoml") {
+        let about = happ.About.read(text_at("$here/happ.otoml"))
+        all.put(up(dir), Item { path: dir.clone(), kind: "happ", name: last_part(here), title: about.title.clone(), line: about.line.clone() })
+        return
+    }
+    let flows = [f.clone() for f in files if f.ends_with(".hflow")]
+    let counted = false
+    for f in flows { if number_of(f) >= 0 { counted = true } }
+    // `<flow>/<flow>.hflow` with its `flow.otoml` stands among the flows beside it.
+    let alone = files.contains("flow.otoml")
+    let onto = if helpers { shelf.clone() } else if alone { up(dir) } else { dir.clone() }
+    let shared = there("$here/$TESTS")
+    for f in flows {
+        let text = text_at("$here/$f")
+        let path = below(dir, f)
+        if is_screen(text) { all.put(onto, Item { path, kind: "screen", name: f[0..f.len() - 6].clone(), title: title_of_screen(text), nr: -1, helper: false }); continue }
+        let (name, title, line) = flow_head(text)
+        let nr = if helpers { -1 } else { number_of(f) }
+        let main = !alone || f == "${last_part(here)}.hflow"
+        all.put(onto, Item { path, kind: "flow", name: if name == "" { f[0..f.len() - 6].clone() } else { name }, title, line, nr, helper: helpers || !main || ((counted || shared) && nr < 0) })
+    }
+    if deep >= DEEP { return }
+    dirs.sort_by() { a, b => in_order(a, b) }
+    for d in dirs {
+        // Those in `happs` are for the other Navigator when there are some for this one.
+        if d == "happs" && dirs.contains("happs2") { continue }
+        walk(root, below(dir, d), deep + 1, onto, helpers || counted || alone || d == "helpers", mut all)
+    }
+}
+
+priv fn title_of_screen(text: str) -> str {
+    for l in text.split("\n") { let s = l.trim(); if s.starts_with("view ") { let p = s.split("\""); return if p.len() > 1 { p[1].clone() } else { "" } } }
+    ""
+}
+
+// ---- the text that runs ----
+
+/// A flow of the folder that others can call. `path` is as on disk.
+pub struct Part { pub name: str, pub path: str, pub text: str }
+
+/// A text for hero_reflex, and which file each piece of it is from.
+pub struct Bundle { pub text: str, pub parts: Vec<(str, u64)> }
+
+priv fn is_letter(b: u8) -> bool { b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') }
+
+/// Whether `text` calls the flow `name`: `x = name(` or `each xs -> name(`. A method, `a.b.name(`, is something else.
+pub fn calls(text: str, name: str) -> bool {
+    if name == "" { return false }
+    for l in text.split("\n") {
+        if l.trim().starts_with("#") { continue }
+        let at: u64 = 0
+        while (try l.find_from("$name(", at)) is .Ok(i) {
+            if i == 0 || !(is_letter(l.byte(i - 1)) || l.byte(i - 1) == '.') { return true }
+            at = i + 1
+        }
+    }
+    false
+}
+
+priv fn starts_header(s: str) -> bool { for w in ["node ", "on_failure ", "inflight ", "limits "] { if s.starts_with(w) { return true } }; false }
+
+/// A flow as a part of another: `folder`, `tags` and `version` are only for the first. Their lines stay, empty, so that all others keep their number.
+pub fn as_part(text: str) -> str {
+    let out: Vec<str> = []
+    let head = false
+    for l in text.split("\n") {
+        if l.starts_with("flow ") || l.starts_with("dag ") { head = true; out.push(l.clone()); continue }
+        let own = l.starts_with("folder ") || l.starts_with("tags ") || l.starts_with("version ")
+        if head && own && !l[(l.find(" ") ?? 0)..l.len()].trim().starts_with("=") { out.push(""); continue }
+        if l.trim() != "" && !l.starts_with("#") && !starts_header(l) { head = false }
+        out.push(l.clone())
+    }
+    std.text.join(out, "\n")
+}
+
+/// The flow with all that it calls, also by way of others. Of two with the same name the first in `parts` is taken.
+pub fn bundle(path: str, text: str, parts: [Part]) -> Bundle {
+    let out = Bundle { text: text.clone(), parts: [(path.clone(), 0)] }
+    let names: Vec<str> = []
+    for l in text.split("\n") { if l.starts_with("flow ") { let (n, _, _) = flow_head(l); names.push(n) } }
+    let more = true
+    while more {
+        more = false
+        for p in parts {
+            if p.path == path || names.contains(p.name) || !calls(out.text, p.name) { continue }
+            if !out.text.ends_with("\n") { out.text.push("\n") }
+            out.text.push("\n")
+            out.parts.push((p.path.clone(), out.text.split("\n").len() - 1))
+            out.text.push(as_part(p.text))
+            names.push(p.name.clone())
+            for l in p.text.split("\n") { if l.starts_with("flow ") { let (n, _, _) = flow_head(l); if !names.contains(n) { names.push(n) } } }
+            more = true
+        }
+    }
+    out
+}
+
+/// The file and the line in it of a line of the whole.
+pub fn Bundle.place(b: Bundle, line: u64) -> (str, u64) {
+    let (path, from) = b.parts[0].clone()
+    for (p, at) in b.parts { if line > at { path = p.clone(); from = at } }
+    (path, line - std.num.min(line, from))
+}
+
+priv fn same_start(a: str, b: str) -> u64 {
+    let (x, y) = (a.split("/"), b.split("/"))
+    let n: u64 = 0
+    while n < x.len() && n < y.len() && x[n] == y[n] { n += 1 }
+    n
+}
+
+priv fn add_part(path: str, mut out: Vec<Part>) needs { std.sys.Fs } {
+    let text = text_at(path)
+    let (name, _, _) = flow_head(text)
+    if name != "" && !is_screen(text) { out.push(Part { name, path: path.clone(), text }) }
+}
+
+/// The flows that the one at `path` can call, the nearest first. Those just outside of the folder are seen too:
+/// the shared ones of a collection, and the other flows of a service.
+priv fn parts_for(all: Inside, path: str) -> Vec<Part> needs { std.sys.Fs } {
+    let out: Vec<Part> = []
+    for s in all.shelves { for i in s.items { if i.kind == "flow" { add_part("${all.root}/${i.path}", mut out) } } }
+    let over = up(all.root)
+    if over != "" && over != "/" {
+        if there("$over/$TESTS") { for e in std.sys.Fs.list(over) ?? [] { if e.name.ends_with(".hflow") { add_part("$over/${e.name}", mut out) } } }
+        if there("${all.root}/flow.otoml") { for e in std.sys.Fs.list(over) ?? [] { if e.kind is .Dir && "$over/${e.name}" != all.root { add_part("$over/${e.name}/${e.name}.hflow", mut out) } } }
+    }
+    let full = "${all.root}/$path"
+    out.sort_by() { a, b =>
+        let (x, y) = (same_start(a.path, full), same_start(b.path, full))
+        if x > y { std.Ordering.Less } else if x < y { std.Ordering.Greater } else { std.text.cmp(a.path, b.path) }
+    }
+    out
+}
+
+// ---- what goes in ----
+
+/// `input name: type = default`, with the comment above or behind it.
+@derive(std.Json)
+pub struct Input {
+    pub name: str
+    pub form: str = ""
+    pub default: str = ""
+    pub line: str = ""
+    pub needed: bool = false
+    /// From `inputs.toml`: as text, and as it is sent.
+    pub text: str = ""
+    pub sent: str = ""
+}
+
+/// Where the comment of a line starts, outside of texts.
+priv fn comment_at(l: str) -> u64 {
+    let quote: u8 = 0
+    let i: u64 = 0
+    while i < l.len() {
+        let b = l.byte(i)
+        if quote != 0u8 { if b == '\\' { i += 1 } else if b == quote { quote = 0 } }
+        else if b == '"' || b == '\'' { quote = b }
+        else if b == '#' { return i }
+        i += 1
+    }
+    l.len()
+}
+
+/// The inputs of the first flow in a text.
+pub fn inputs_of(text: str) -> Vec<Input> {
+    let out: Vec<Input> = []
+    let said = ""
+    let seen = false
+    for l in text.split("\n") {
+        if l.starts_with("flow ") || l.starts_with("dag ") { if seen { break }; seen = true; said = ""; continue }
+        if l.starts_with("#") { if said != "" { said.push(" ") }; said.push(l[1..l.len()].trim()); continue }
+        if l.starts_with("input ") {
+            let end = comment_at(l)
+            let body: str = l[6..end].trim().clone()
+            let cut = body.find("=") ?? body.len()
+            let front = body[0..cut].trim()
+            let colon = front.find(":") ?? front.len()
+            let name: str = front[0..colon].trim().clone()
+            let form: str = if colon < front.len() { front[colon + 1..front.len()].trim().clone() } else { "" }
+            let free = name.ends_with("?") || form.ends_with("?")
+            if name.ends_with("?") { name = name[0..name.len() - 1].clone() }
+            if form.ends_with("?") { form = form[0..form.len() - 1].clone() }
+            let default: str = if cut < body.len() { body[cut + 1..body.len()].trim().clone() } else { "" }
+            let line: str = if end < l.len() { l[end + 1..l.len()].trim().clone() } else { said.clone() }
+            out.push(Input { name, form, default, line, needed: !free && cut >= body.len() })
+        }
+        said = ""
+    }
+    out
+}
+
+priv fn is_whole(form: str) -> bool { match form { "int" | "uint" | "i8" | "i16" | "i32" | "i64" | "u8" | "u16" | "u32" | "u64" => true, _ => false } }
+
+priv fn is_part(form: str) -> bool { match form { "number" | "double" | "float" | "f32" | "f64" => true, _ => false } }
+
+priv fn is_json(s: str) -> bool { (try std.json.format_pretty(s)) is .Ok(_) }
+
+/// A typed text as JSON, by the type of the input. `.Err`: it is not of that type.
+pub fn as_json(form: str, text: str) -> std.Result<str, str> {
+    let s = text.trim()
+    if form == "string" { return .Ok(std.json.encode(text)) }
+    if form == "bool" { return if s == "true" || s == "false" { .Ok(s.clone()) } else { .Err("true or false") } }
+    if is_whole(form) || is_part(form) {
+        let whole = is_whole(form)
+        let a: Option<i64> = try std.num.parse_i64(s)
+        let b: Option<f64> = try std.num.parse_f64(s)
+        // `007` and `+7` are numbers here, but not in JSON.
+        let good = is_json(s) && if whole { a.is_some() } else { b.is_some() }
+        return if good { .Ok(s.clone()) } else { .Err(if whole { "a whole number" } else { "a number" }) }
+    }
+    if form.starts_with("[") || form.starts_with("{") { return if is_json(s) { .Ok(s.clone()) } else { .Err("JSON, as $form") } }
+    .Ok(if is_json(s) { s.clone() } else { std.json.encode(text) })
+}

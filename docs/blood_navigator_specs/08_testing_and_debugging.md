@@ -41,9 +41,10 @@ The tests in `examples/test/` open the happs out of sight and use them on the ru
 - `terminal_test.py` works in a real shell: typing, colours, a full-screen program, Ctrl+C.
 - `planner_test.py` does with the planner happ what the test of the native planner does.
 - `desktop_test.py` opens a happ from the desktop of `hnav`.
+- `folder_test.py` opens `examples/folder`, runs its flows alone and in order, and opens its happ and its screen. It needs only hero_router and hero_reflex.
 
 What a test makes is called `test_...`, and is gone after it.
 
-`hnav --check FOLDER...` reads happs without a window or a service, and says what is wrong in them as `file:line what`: an unknown component, property, event or slot, or an `empty` in the wrong place. Run it first; it takes a second for every happ there is.
+`hnav --check FOLDER...` reads happs without a window or a service, and says what is wrong in them as `file:line what`: an unknown component, property, event or slot, or an `empty` in the wrong place. Run it first; it takes a second for every happ there is. A folder with flows in it can be given too: those are checked by hero_reflex, which then has to run ([chapter 9](09_start_from_a_folder.md)).
 
 A test needs the services of its happs to run.

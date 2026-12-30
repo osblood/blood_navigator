@@ -1,0 +1,7 @@
+view main "Hello"
+
+state name: string = "world"
+
+Column gap=3 padding=5
+    Heading ("Hello " + name)
+    TextInput value<=>name label="Name" placeholder="Name"

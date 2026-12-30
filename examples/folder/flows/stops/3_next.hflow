@@ -1,0 +1,6 @@
+# Is not reached.
+flow example_stops_next "Is not reached"
+
+x = 3
+
+output x

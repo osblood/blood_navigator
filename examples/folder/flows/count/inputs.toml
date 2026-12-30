@@ -1,0 +1,3 @@
+# Each flow gets only what it has as an input.
+start = 20
+who = "folder"
