@@ -49,6 +49,7 @@ HAPPS = {
     "books": ("blood_doc_generator", "blood_doc_generator/services/blood_doc_generator"),
     "office": ("blood_office", "blood_office/services/blood_office"),
     "publisher": ("blood_publisher", "blood_publisher/services/blood_publisher"),
+    "lab": ("blood_lab", "blood_lab/services/blood_lab"),
     # Of the services in Rust.
     "db": ("hero_db", "hero_db/services/hero_db"),
     "memory": ("hero_db", "hero_db/services/hero_db"),
