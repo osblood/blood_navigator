@@ -385,6 +385,7 @@ pub fn draw_ask_ai_bubble<M: std.Clone + std.Storable>(
         pressed_bg: .Some(hero.ink(down_bg))
         border: .Some(hero.ink(hero.core.soft_mix(white, 0.18)))
         border_w: 1.0
+        pad: ui.Insets.all(0.0)
         corners: .Circle
         shadow_blur: 14.0
         shadow_dy: 4.0
@@ -404,7 +405,8 @@ pub fn draw_ask_ai_bubble<M: std.Clone + std.Storable>(
         },
     ) { mut v =>
         v.stack("ask_bubble_btn", ui.Box { w: .Fixed(48.0), h: .Fixed(48.0) }) { mut v =>
-            v.button_box("action", "Ask AI (Ctrl+/)", .Fixed(48.0), .Fixed(48.0), v.style(orb_style), move on_open)
+            v.button_box("action", "", .Fixed(48.0), .Fixed(48.0), v.style(orb_style), move on_open)
+            v.describe(0u8, "Ask AI (Ctrl+/)")
             hero.hover_target(mut v, st.orb_hovered) { e => wrap(.OrbHover { event: e }) }
             v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
                 v.decorative()
