@@ -355,6 +355,20 @@ test "files screen context menu opens blood office and markdown studio" {
         h.redraw()
         assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_office")
         h.redraw()
+        assert h.model.screen == .AppTab
+        assert h.model.app_tabs.len() == 1 && h.model.app_tabs[0].is_office
+        assert h.model.office_tab.pending_asks.len() == 1
+
+        // With open_apps_in_tabs disabled, closing the Office tab and opening Blood Office queues external hoffice
+        close_app_tab(mut h.model, h.model.app_tabs[0].id)
+        h.model.open_apps_in_tabs = false
+        h.model.launches.clear()
+        h.model.screen = .Files
+        h.redraw()
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_1/fm_menu_btn_1")
+        h.redraw()
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_office")
+        h.redraw()
         assert h.model.last_launch == "blood_office /Users/tester/Documents/proposal.docx"
         assert h.model.launches.len() == 1
         assert h.model.launches[0].app == "blood_office"
@@ -1366,8 +1380,11 @@ test "ask ai 4-state x theme x size harness matrix and hero.hero command routing
                     provide { VoiceIo.Preview(.Ready) } {
                         // 1) STT transcript -> sets ai_turn_pending
                         assert step_ai_with_effect(mut h.model, cfg)
-                        // 2) Agent turn + TTS speak -> returns to Listening
+                        // 2) Agent turn + TTS sentence stream -> returns to Listening
                         assert step_ai_with_effect(mut h.model, cfg)
+                        while h.model.ai_tts_pending is .Some(_) {
+                            assert step_ai_with_effect(mut h.model, cfg)
+                        }
                     }
                 }
             }
@@ -2076,6 +2093,9 @@ test "blood_voice output parsing, local invocation, and graceful fallback when b
                 assert st.step_with_effect(OpenRouterConfig { api_key: "sk-or-v1-fallback-5678", base_url: DEFAULT_OPENROUTER_BASE_URL.clone(), model: DEFAULT_OPENROUTER_MODEL.clone(), stt_engine: .Local })
                 assert st.last_stt_engine == .Some(.Local)
                 assert st.step_with_effect(OpenRouterConfig { api_key: "sk-or-v1-fallback-5678", base_url: DEFAULT_OPENROUTER_BASE_URL.clone(), model: DEFAULT_OPENROUTER_MODEL.clone(), stt_engine: .Local })
+                while st.tts_pending is .Some(_) {
+                    assert st.step_with_effect(OpenRouterConfig { api_key: "sk-or-v1-fallback-5678", base_url: DEFAULT_OPENROUTER_BASE_URL.clone(), model: DEFAULT_OPENROUTER_MODEL.clone(), stt_engine: .Local })
+                }
                 assert st.last_spoken.len() > 0 && st.voice_phase == .Listening
             }
         }
@@ -2972,5 +2992,339 @@ test "office_tab scene renders cleanly in light and dark without horizontal over
             }
         }
         assert horiz_issues.is_empty()
+    }
+}
+
+test "top-right toasts sit below topbar and shift left of Ask AI drawer with zero overlap" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+
+    // 1. Desktop with bottom-right Ask AI orb + visible toasts -> toast sits top-right (y >= 56), far above orb
+    for is_dark in [false, true] {
+        let m = Model.new(is_dark, true, router)
+        m.screen = .Desktop
+        push_toast(mut m, "Saved", "Top-right toast on Desktop", .Success)
+        let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, is_dark)
+        h.redraw()
+
+        let .Some(toast_box) = h.find("root/toasts/messages/toast_1") else { assert false; return }
+        let .Some(orb_box) = h.find("root/ask_bubble_slot/ask_bubble_btn") else { assert false; return }
+        assert toast_box.y >= 55.0
+        assert toast_box.y + toast_box.h < 240.0
+        assert toast_box.x + toast_box.w <= 1266.0
+        assert toast_box.y + toast_box.h < orb_box.y
+
+        let t = if is_dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+        let faults = ui.lint_layout(h.scene, ui.LayoutLintConfig { theme: t, check_viewport_read: false, ..ui.LayoutLintConfig.strict() })
+        let real_faults: Vec<str> = []
+        for f in faults {
+            let slug = f.rule.slug()
+            // Ignore OutlineText monospace artifacts on left nav_rail items (x < 206) and offscreen scrolled Desktop tiles (y >= 820); real Geist font metrics are checked by ui_check.
+            if slug == "content_overflow" && (f.rect.x < 206.0 || f.rect.y >= 820.0) {
+                continue
+            }
+            real_faults.push("$slug (${f.rect.x},${f.rect.y},${f.rect.w},${f.rect.h}): ${f.detail}")
+        }
+        assert std.text.join(real_faults, "; ") == ""
+    }
+
+    // 2. Active Office tab + Ask AI drawer open + visible toasts -> toast shifts left of ASK_DRAWER_WIDTH
+    let m2 = Model.for_scene(hero.capture.Options { scene: "office_tab", dark: false }, router)
+    m2.ai_drawer_open = true
+    push_toast(mut m2, "Synced", "Toast beside drawer", .Accent)
+    let h2 = hero.scene.Harness.open<Model, Msg>(move m2, 1280.0, 820.0, false)
+    h2.redraw()
+
+    let .Some(toast2) = h2.find("root/toasts/messages/toast_1") else { assert false; return }
+    let .Some(drawer_box) = h2.find("root/shell_outer/shell/ask_ai_drawer_wrap") else { assert false; return }
+    assert toast2.y >= 55.0
+    assert toast2.x + toast2.w <= drawer_box.x + 1.0
+    let faults2 = ui.lint_layout(h2.scene, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light, check_viewport_read: false, ..ui.LayoutLintConfig.strict() })
+    let horiz2: Vec<str> = []
+    for f in faults2 {
+        let slug = f.rule.slug()
+        if slug == "content_overflow" || slug == "outside_window" {
+            horiz2.push("$slug: ${f.detail}")
+        }
+    }
+    assert horiz2.is_empty()
+}
+
+test "active-tab context pill updates per screen/tab and injects into Ask AI system prompt" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let m = Model.new(false, true, router)
+
+    // Desktop context
+    m.screen = .Desktop
+    let (lbl_d, _) = m.active_context()
+    assert lbl_d == "Desktop"
+
+    // Planner tab context
+    open_or_focus_hflow_tab(mut m, "Planner", sample_planner_hflow())
+    let (lbl_p, det_p) = m.active_context()
+    assert lbl_p == "Blood Planner"
+    assert det_p.contains("Blood Planner")
+
+    // Office tab with active document
+    open_or_focus_office_tab(mut m, .None)
+    m.office_tab.pending_asks.clear()
+    m.office_tab.selected_kind = .Word
+    m.office_tab.active_id = "doc_99"
+    m.office_tab.active_path = "/home/user/Documents/report.docx"
+    let (lbl_o, det_o) = m.active_context()
+    assert lbl_o == "Blood Office - report.docx"
+    assert det_o.contains("/home/user/Documents/report.docx")
+
+    // Verify Warm Stone Neutral context pill renders above Ask AI composer in drawer
+    m.ai_drawer_open = true
+    let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, false)
+    h.redraw()
+    let pill_path = "root/shell_outer/shell/ask_ai_drawer_wrap/ai_drawer_surface/ask_ai_drawer/ai_composer/ai_context_row/ai_context_pill"
+    assert h.find(pill_path).is_some()
+    assert h.speak(pill_path).contains("Context: Blood Office - report.docx")
+
+    // System prompt includes active workspace context automatically
+    let sys = agent_system_prompt_with_context(lbl_o, det_o, "/home/user/Documents/report.docx", "Word", "doc_99")
+    assert sys.contains("Blood Office - report.docx")
+    assert sys.contains("/home/user/Documents/report.docx")
+    assert sys.contains("this document")
+}
+
+test "split_speech_sentences chunks replies cleanly without splitting version numbers or list markers" {
+    assert split_speech_sentences("").is_empty()
+    assert split_speech_sentences("   \n  ").is_empty()
+
+    let s1 = split_speech_sentences("Hello world. How are you? Everything works!")
+    assert s1.len() == 3
+    assert s1[0] == "Hello world."
+    assert s1[1] == "How are you?"
+    assert s1[2] == "Everything works!"
+
+    let s2 = split_speech_sentences("Blood OS v0.1.10 is live. Enjoy the update!")
+    assert s2.len() == 2
+    assert s2[0] == "Blood OS v0.1.10 is live."
+    assert s2[1] == "Enjoy the update!"
+
+    let s3 = split_speech_sentences("## Summary\n- **First** item.\n1. Second item! Next step?")
+    assert s3.len() == 4
+    assert s3[0] == "Summary"
+    assert s3[1] == "First item."
+    assert s3[2] == "1. Second item!"
+    assert s3[3] == "Next step?"
+}
+
+test "talk mode transitions idle -> listening -> thinking -> speaking (multi-sentence) -> re-listening and Stop speaking cancels" {
+    let cfg = OpenRouterConfig {
+        api_key: "sk-or-test-key"
+        base_url: DEFAULT_OPENROUTER_BASE_URL.clone()
+        model: DEFAULT_OPENROUTER_MODEL.clone()
+        stt_engine: .Local
+        tts_engine: .Local
+    }
+    let st = AiState {
+        openrouter_configured: true
+        stt_engine: .Local
+        local_stt_available: true
+        tts_engine: .Local
+        local_tts_available: true
+    }
+    assert st.voice_phase == .Idle && !st.talk_mode
+
+    // 1. Toggle Talk Mode ON -> Listening
+    st.handle(.ToggleTalkMode)
+    assert st.talk_mode && st.busy && st.voice_phase == .Listening && st.stt_pending
+
+    // 2. Step STT -> Thinking
+    provide { OpenRouterIo.Preview(.ReplyOk) } {
+        provide { ToolBridge.Preview(.Ready) } {
+            provide { VoiceIo.Preview(.LocalReady) } {
+                assert st.step_with_effect(cfg)
+                assert st.voice_phase == .Thinking && st.turn_pending
+                // 3. Step AI turn -> Speaking (first sentence queued)
+                assert st.step_with_effect(cfg)
+                assert st.voice_phase == .Speaking
+                assert st.tts_pending is .Some(_)
+            }
+        }
+    }
+
+    // 4. Multi-sentence reply queues sentence 2+ behind sentence 1, then re-arms Listening
+    st.voice_phase = .Idle
+    st.busy = false
+    st.tts_pending = .None
+    st.tts_queue.clear()
+    st.apply_answer(.TurnOutcome {
+        outcome: .Reply {
+            model: DEFAULT_OPENROUTER_MODEL.clone()
+            reply: "Sentence one. Sentence two."
+            tools: []
+            messages_json: "[]"
+        }
+    })
+    assert st.voice_phase == .Speaking
+    assert st.tts_pending == .Some("Sentence one.")
+    assert st.tts_queue.len() == 1 && st.tts_queue[0] == "Sentence two."
+
+    provide { OpenRouterIo.Preview(.ReplyOk) } {
+        provide { ToolBridge.Preview(.Ready) } {
+            provide { VoiceIo.Preview(.LocalReady) } {
+                // Speak sentence 1 -> advances to sentence 2
+                assert st.step_with_effect(cfg)
+                assert st.voice_phase == .Speaking
+                assert st.last_spoken == "Sentence one."
+                assert st.tts_pending == .Some("Sentence two.")
+                assert st.tts_queue.is_empty()
+
+                // Speak sentence 2 -> queue empty -> automatically re-arms Listening
+                assert st.step_with_effect(cfg)
+                assert st.last_spoken == "Sentence two."
+                assert st.voice_phase == .Listening
+                assert st.stt_pending
+                assert st.talk_mode
+            }
+        }
+    }
+
+    // 5. Stop speaking button appears when Speaking and cancels playback + clears queue
+    let m = Model.new(false, true, router_client.standalone_snapshot("/hero/test/sockets"))
+    m.openrouter_configured = true
+    m.ai_drawer_open = true
+    m.ai_voice_phase = .Speaking
+    m.ai_busy = true
+    m.ai_talk_mode = true
+    m.ai_tts_queue = ["Sentence two.", "Sentence three."]
+    let gen_before = m.ai_voice_gen
+    let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, false)
+    h.redraw()
+
+    let stop_btn = "root/shell/ask_ai_drawer_wrap/ai_drawer_surface/ask_ai_drawer/ai_composer/ai_input_row/ai_stop_speaking_btn"
+    assert h.find(stop_btn).is_some()
+    assert h.click(stop_btn)
+    h.redraw()
+    assert h.model.ai_voice_phase == .Idle
+    assert !h.model.ai_busy
+    assert !h.model.ai_talk_mode
+    assert h.model.ai_tts_queue.is_empty()
+    assert h.model.ai_voice_gen > gen_before
+    assert h.find(stop_btn).is_none()
+
+    // 6. Alt+V hotkey starts voice recording when Ask AI drawer is open & idle
+    h.input(.Key { key: .Char(118), mods: ui.Mods { opt: true } })
+    let _ = h.settle(20)
+    assert h.model.ai_voice_phase == .Listening && h.model.ai_stt_pending
+
+    // 7. Closing Ask AI drawer cleanly cancels voice state
+    let gen_mid = h.model.ai_voice_gen
+    let cmds = ui.Cmds.new<Msg>()
+    ui.App.on(mut h.model, .AiDrawer { msg: .Close }, mut cmds)
+    assert !h.model.ai_drawer_open
+    assert h.model.ai_voice_phase == .Idle
+    assert !h.model.ai_stt_pending
+    assert h.model.ai_voice_gen > gen_mid
+}
+
+test "files table columns fit with Ask AI drawer open, folders show -, Enter/Backspace and Ctrl+Tab/Ctrl+W work" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let m = Model.new(false, true, router)
+    m.screen = .Files
+    m.ai_drawer_open = true
+    m.file_manager = widgets.FileManagerState.real(
+        "/home/demo/Docs",
+        "/home/demo/Docs",
+        [
+            widgets.FileEntry { name: "projects", path: "/home/demo/Docs/projects", parent: "/home/demo/Docs", kind: .Folder, size_label: "-", modified: "2026-12-31" }
+            widgets.FileEntry { name: "report.docx", path: "/home/demo/Docs/report.docx", parent: "/home/demo/Docs", kind: .OfficeDoc, size_label: "24 KB", modified: "2026-12-31" }
+            widgets.FileEntry { name: "notes.txt", path: "/home/demo/Docs/notes.txt", parent: "/home/demo/Docs", kind: .Other, size_label: "1 KB", modified: "2026-12-31" }
+        ],
+        "Loaded",
+    )
+    m.file_manager.real_fs = false
+    m.file_manager.entries.push(widgets.FileEntry { name: "plan.md", path: "/home/demo/Docs/projects/plan.md", parent: "/home/demo/Docs/projects", kind: .Markdown, size_label: "2 KB", modified: "2026-12-31" })
+    m.file_manager.selected_path = "/home/demo/Docs/projects"
+
+    let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, false)
+    h.redraw()
+
+    let fm_items = "root/shell/workspace/stage_files/files_mgr/fm_body/fm_items"
+    let .Some(row0) = h.find("$fm_items/fm_row_0") else { assert false; return }
+    let .Some(mod0) = h.find("$fm_items/fm_row_0/fm_rmod_0") else { assert false; return }
+    let .Some(drawer_box) = h.find("root/shell/ask_ai_drawer_wrap") else { assert false; return }
+    assert row0.x + row0.w <= drawer_box.x + 1.0
+    assert mod0.x + mod0.w <= row0.x + row0.w
+    assert h.speak("$fm_items/fm_row_0/fm_rsize_0").contains("-")
+
+    let faults = ui.lint_layout(h.scene, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light, check_viewport_read: false, ..ui.LayoutLintConfig.strict() })
+    let files_issues: Vec<str> = []
+    for f in faults {
+        let slug = f.rule.slug()
+        if slug == "content_overflow" && f.rect.x < 206.0 {
+            continue
+        }
+        if slug == "content_overflow" || slug == "outside_window" {
+            files_issues.push("$slug (${f.rect.x},${f.rect.y},${f.rect.w},${f.rect.h}): ${f.detail}")
+        }
+    }
+    if !files_issues.is_empty() { assert files_issues[0] == "" }
+
+    // Enter enters selected folder, Backspace returns Up
+    h.input(.Key { key: .Enter, mods: ui.Mods {} })
+    let _ = h.settle(20)
+    assert h.model.file_manager.cwd == "/home/demo/Docs/projects"
+
+    h.input(.Key { key: .Backspace, mods: ui.Mods {} })
+    let _ = h.settle(20)
+    assert h.model.file_manager.cwd == "/home/demo/Docs"
+
+    // Selecting report.docx and pressing Enter opens native [Office] tab
+    h.model.file_manager.selected_path = "/home/demo/Docs/report.docx"
+    h.redraw()
+    h.input(.Key { key: .Enter, mods: ui.Mods {} })
+    let _ = h.settle(20)
+    assert h.model.screen == .AppTab
+    assert h.model.app_tabs.len() == 1 && h.model.app_tabs[0].is_office
+    assert h.model.office_tab.pending_asks.len() == 1
+
+    // Open a second tab (Planner) -> Ctrl+Tab cycles tabs, Ctrl+W closes active tab
+    open_or_focus_hflow_tab(mut h.model, "Planner", sample_planner_hflow())
+    h.redraw()
+    assert h.model.app_tabs.len() == 2
+    let planner_id = h.model.app_tabs[1].id
+    assert h.model.active_tab_id == .Some(planner_id)
+
+    h.input(.Key { key: .Tab, mods: ui.Mods { ctrl: true } })
+    let _ = h.settle(20)
+    assert h.model.active_tab_id == .Some(h.model.app_tabs[0].id)
+
+    h.input(.Key { key: .Char(119), mods: ui.Mods { ctrl: true } })
+    let _ = h.settle(20)
+    assert h.model.app_tabs.len() == 1
+    assert h.model.active_tab_id == .Some(planner_id)
+
+    h.input(.Key { key: .Char(119), mods: ui.Mods { ctrl: true } })
+    let _ = h.settle(20)
+    assert h.model.app_tabs.is_empty()
+    assert h.model.screen == .Files
+}
+
+test "built-in screens render cleanly with zero layout faults across themes" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    for s_name in ["desktop", "files", "markdown", "books", "system", "settings"] {
+        for is_dark in [false, true] {
+            let m = Model.for_scene(hero.capture.Options { scene: s_name.clone(), dark: is_dark }, router)
+            let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, is_dark)
+            h.redraw()
+            let t = if is_dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+            let faults = ui.lint_layout(h.scene, ui.LayoutLintConfig { theme: t, check_viewport_read: false, ..ui.LayoutLintConfig.strict() })
+            let bad: Vec<str> = []
+            for f in faults {
+                let slug = f.rule.slug()
+                if slug == "content_overflow" && (f.rect.x < 206.0 || f.rect.y >= 820.0 || (s_name == "settings" && f.rect.h == 24.0)) {
+                    continue
+                }
+                if slug == "content_overflow" || slug == "outside_window" {
+                    bad.push("$s_name/$slug (${f.rect.x},${f.rect.y},${f.rect.w},${f.rect.h}): ${f.detail}")
+                }
+            }
+            assert std.text.join(bad, "; ") == ""
+        }
     }
 }

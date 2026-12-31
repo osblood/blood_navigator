@@ -110,7 +110,7 @@ pub fn draw_heroes(s: Model, mut v: ui.View<Msg>) {
     let (t, h) = (s.theme.clone(), s.heroes.clone())
     v.col("heroes", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
         v.row("head", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
-            v.col("titles", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            v.col("titles", ui.Box { w: .Fill, min_w: 0.0, gap: 4.0 }) { mut v =>
                 hero.heading(mut v, "title", "Heroes", t, .H2)
                 hero.description(mut v, "line", "The Marketplace shows and opens the happs of the Hero that you choose here.", t)
             }

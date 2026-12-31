@@ -11,7 +11,7 @@ pub fn draw_system(s: Model, mut v: ui.View<Msg>) {
         // Status banner
         hero.card(mut v, "sys_status_card", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
             v.row("sys_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
-                v.col("sys_titles", ui.Box { gap: 4.0 }) { mut v =>
+                v.col("sys_titles", ui.Box { w: .Fill, min_w: 0.0, gap: 4.0 }) { mut v =>
                     hero.heading(mut v, "sys_h", "External hero_router & hero_proc Explorer", t, .H2)
                     hero.description(mut v, "sys_note", s.router.last_note, t)
                 }

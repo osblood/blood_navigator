@@ -248,6 +248,68 @@ pub fn open_or_focus_happ_tab(
     s.active_app_name = title.clone()
 }
 
+pub fn canonical_app_context_name(title: str, service: str, happ_name: str) -> str {
+    let al = service_aliases_for(service)
+    let low_h = std.text.trim(happ_name).lower()
+    let low_t = std.text.trim(title).lower()
+    if al.primary == "blood_planner" || low_h == "planner" || low_t == "planner" || low_t == "blood planner" {
+        return "Blood Planner"
+    }
+    if al.primary == "blood_business" || low_h == "business" || low_t == "business" || low_t == "blood business" {
+        return "Blood Business"
+    }
+    if al.primary == "blood_foundry" || low_h == "foundry" || low_t == "foundry" || low_t == "blood foundry" {
+        return "Blood Foundry"
+    }
+    if al.primary == "blood_communicator" || low_h == "communicator" || low_t == "communicator" || low_t == "blood communicator" {
+        return "Blood Communicator"
+    }
+    if al.primary == "blood_office" || low_h == "office" || low_t == "office" || low_t == "blood office" {
+        return "Blood Office"
+    }
+    if al.primary == "blood_lab" || low_h == "lab" || low_t == "lab" || low_t == "blood lab" {
+        return "Blood Lab"
+    }
+    if al.primary == "blood_proc" || low_h == "proc" || low_t == "proc" || low_t == "processes" {
+        return "Processes"
+    }
+    if !std.text.trim(title).is_empty() {
+        return std.text.trim(title)
+    }
+    std.text.trim(happ_name)
+}
+
+pub fn cycle_app_tab(mut s: Model, reverse: bool) {
+    let n = s.app_tabs.len()
+    if n == 0u64 {
+        return
+    }
+    if s.screen != .AppTab {
+        s.last_nav_screen = s.screen
+        let pick = if reverse { n - 1u64 } else { 0u64 }
+        s.active_tab_id = .Some(s.app_tabs[pick].id)
+        s.screen = .AppTab
+        s.active_app_name = s.app_tabs[pick].title.clone()
+        return
+    }
+    let cur_idx: u64 = 0u64
+    if s.active_tab_id is .Some(aid) {
+        for i in 0..n {
+            if s.app_tabs[i].id == aid {
+                cur_idx = i
+                break
+            }
+        }
+    }
+    let next_idx = if reverse {
+        if cur_idx == 0u64 { n - 1u64 } else { cur_idx - 1u64 }
+    } else {
+        (cur_idx + 1u64) % n
+    }
+    s.active_tab_id = .Some(s.app_tabs[next_idx].id)
+    s.active_app_name = s.app_tabs[next_idx].title.clone()
+}
+
 pub fn close_app_tab(mut s: Model, id: u64) {
     let idx_opt: Option<u64> = .None
     for i in 0..s.app_tabs.len() {

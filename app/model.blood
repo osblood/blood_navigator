@@ -137,6 +137,7 @@ pub enum Msg {
     ChooseAiRole { role: str }
     SelectDesktopTab
     SelectAppTab { id: u64 }
+    CycleAppTab { reverse: bool }
     CloseAppTab { id: u64 }
     PopOutAppTab { id: u64 }
     ActiveTabHapp { id: u64, msg: happ.Msg }
@@ -179,6 +180,8 @@ pub enum Msg {
     AiRecordVoice
     AiToggleAutoSpeak
     AiToggleTalkMode
+    AiStopSpeaking
+    AiAltVHotkey
     AiClearChat
 
     // Extended widgets (Dev & Reflex, Blocks & Viz, Rich & Media, HTML/CSS, Identity)
@@ -394,6 +397,8 @@ pub struct Model {
     pub ai_confirm_pending: Option<bool>
     pub ai_stt_pending: bool
     pub ai_tts_pending: Option<str>
+    pub ai_tts_queue: Vec<str> = []
+    pub ai_voice_gen: u64 = 1u64
     pub ai_stt_duration_secs: u64
     pub ai_last_spoken: str
     pub ai_scroll_to_bottom: bool = false
@@ -408,6 +413,78 @@ pub struct Model {
 /// Whether this Navigator has the screen. A page of a browser cannot do all that a program can.
 pub fn Model.has(s: Model, screen: Screen) -> bool {
     !s.in_browser || match screen { .Files | .Markdown | .Browser => false, _ => true }
+}
+
+priv fn context_path_basename(path: str) -> str {
+    let clean = std.text.trim(path)
+    if clean.is_empty() || clean == "/" {
+        return clean
+    }
+    let no_slash = if clean.ends_with("/") { clean[0..clean.len() - 1].clone() } else { clean }
+    let split: Option<std.text.Pair> = try std.text.rsplit_once(no_slash, "/")
+    match split {
+        .Some(pair) => if pair.after.is_empty() { no_slash } else { pair.after }
+        .None => no_slash
+    }
+}
+
+/// Returns `(pill_label, prompt_detail)` describing the active workspace tab or screen.
+pub fn Model.active_context(s: Model) -> (str, str) {
+    if s.screen == .AppTab {
+        if s.active_tab_id is .Some(tid) {
+            for tab in s.app_tabs {
+                if tab.id != tid {
+                    continue
+                }
+                if tab.is_office {
+                    let fpath = std.text.trim(s.office_tab.active_path)
+                    if !fpath.is_empty() {
+                        let fname = context_path_basename(fpath)
+                        let kind = if s.office_tab.selected_kind != .None { s.office_tab.selected_kind.label() } else { "Office" }
+                        return ("Blood Office - $fname", "Open Blood Office $kind file: path='$fpath', id='${s.office_tab.active_id}'")
+                    }
+                    return ("Blood Office", "Active Blood Office tab (folder='${s.office_tab.folder}')")
+                }
+                let display = canonical_app_context_name(tab.title, tab.service, tab.happ_name)
+                if tab.is_happ {
+                    return (display.clone(), "Active happ tab: $display (service='${tab.service}', happ='${tab.happ_name}')")
+                }
+                return (display.clone(), "Active app tab: $display")
+            }
+        }
+        return ("App", "Active app tab")
+    }
+    match s.screen {
+        .Files => {
+            let dir_name = context_path_basename(s.file_manager.cwd)
+            let label = if dir_name.is_empty() { "Files" } else { "Files - $dir_name" }
+            let sel = if !s.file_manager.selected_path.is_empty() { "; selected='${s.file_manager.selected_path}'" } else { "" }
+            (label, "Active Files browser: cwd='${s.file_manager.cwd}'$sel")
+        }
+        .Markdown => {
+            let doc_title = std.text.trim(s.markdown_editor.title)
+            let label = if doc_title.is_empty() { "Markdown Studio" } else { "Markdown - $doc_title" }
+            (label.clone(), "Active Markdown Studio document: '$doc_title'")
+        }
+        .Books => {
+            if s.docs.book is .Some(b) {
+                let btitle = std.text.trim(b.title)
+                let label = if btitle.is_empty() { "Books" } else { "Books - $btitle" }
+                (label, "Active Books reader: '${b.path}'")
+            } else {
+                ("Books", "Active Books reader screen")
+            }
+        }
+        .Happ => {
+            let name = if s.active_app_name.is_empty() { "App" } else { s.active_app_name.clone() }
+            (name.clone(), "Active fullscreen app: $name")
+        }
+        .AskAi => ("Desktop", "Full Ask AI screen")
+        _ => {
+            let title = screen_title(s.screen)
+            (title.clone(), "Active Navigator screen: $title")
+        }
+    }
 }
 
 /// Goes to a screen. The books are a happ in a browser.
