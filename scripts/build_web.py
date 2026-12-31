@@ -82,8 +82,10 @@ function linesOf(ink, text, font, w) {
 }
 
 function paintLines(ink, r, lines) {
-  // The room was measured with other widths: with a line too many they go closer together, so that none is lost.
-  const step = Math.min(r.pitch || r.size * 1.21, r.h / lines.length)
+  // The room was measured with other widths: with a line too many they go closer together, so that none is lost. A text that
+  // is much higher than its room, as in a field that scrolls, keeps its lines and is cut off.
+  const pitch = r.pitch || r.size * 1.21, over = pitch * lines.length - r.h
+  const step = over > 0 && over <= Math.max(pitch * 1.5, r.h * 0.12) ? r.h / lines.length : pitch
   const tx = r.x + (r.align & 3) * r.w / 2
   lines.forEach((line, i) => ink.fillText(line, tx, r.y + step * (i + 0.5)))
 }
@@ -100,7 +102,7 @@ def adapted(name, text):
     if name == "window.js":
         # The room around the text of a field: see `room_of_fields`.
         text = swap(text, "        overlay: !!(flags & CTRL_OVERLAY),\n        posInSet", "        overlay: !!(flags & CTRL_OVERLAY),\n        room: d.getUint16(A11Y.reserved, true) & 1 ? d.getUint32(A11Y.pad, true) : null,\n        posInSet", name)
-        # The page calls the exports `happ_*` itself.
+        # The page calls the exports `page_*` itself.
         return swap(text, "    get dead() { return dead },", "    exports: e, handle,\n    get dead() { return dead },", name)
     if name == "host.js":
         text = swap(text, "load('surface.wasm')", "load(new URL('surface.wasm', import.meta.url))", name)
@@ -108,6 +110,10 @@ def adapted(name, text):
           const room = c.room === null ? '' : [0, 8, 16, 24].map(at => `${(c.room >>> at) & 255}px`).join(' ')
           if (b.dataset.room !== room) { b.dataset.room = room; b.style.padding = room }
 """, name)
+        # A button with only an icon has its name in what `View.describe` says.
+        text = swap(text, "        if (b.ariaLabel !== c.name) b.ariaLabel = c.name\n", "        const spoken = c.name || (input ? '' : c.value ?? '')\n        if (b.ariaLabel !== spoken) b.ariaLabel = spoken\n", name)
+        # boot.js starts it.
+        text = swap(text, "if (typeof document !== 'undefined' && document.getElementById('surface')) {\n  start().catch(fail)\n}", "", name)
         return swap(text, "  runtimeReady = true\n", "  runtimeReady = true\n  opts?.onOpen?.(ui, send)\n", name)
     if name == "render.js":
         if "px system-ui" not in text: sys.exit("render.js of ui.web names its fonts in another way now")

@@ -1,0 +1,11 @@
+/// The program hnav. All of the Navigator is in `navigator` (app/), which the page for a browser (web/) uses too: what
+/// others depend on cannot be the root of a program.
+Package {
+    name: "hnav"
+    entry: "hnav.main"
+    deps: [
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "docgen_assets", allow_ffi: true }
+        Dep { name: "navigator", source: .Path { path: "../app" }, allow_ffi: true, caps: [.Env, .Fs, .Net, .Process, .Stdio, .Clock] }
+    ]
+}

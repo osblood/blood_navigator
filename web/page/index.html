@@ -3,13 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Hero Navigator</title>
+<title>Navigator</title>
 <link rel="modulepreload" href="%ASSETS%/boot.js">
 <link rel="preload" href="%ASSETS%/surface.wasm" as="fetch" type="application/wasm" crossorigin>
 <link rel="stylesheet" href="%ASSETS%/page.css">
 </head>
 <body>
-<main id="list" hidden></main>
+<div id="surface" data-capture-scroll="true"><canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div></div>
+<p id="wait" role="status" hidden></p>
 <p id="error" role="alert" hidden></p>
 <script type="module" src="%ASSETS%/boot.js"></script>
 </body>

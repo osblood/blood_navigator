@@ -1,25 +1,31 @@
-// One happ in a page: `?app=hero_proc/proc`, with `&page=ADDRESS`, `&hero=NAME` and `&theme=dark`. Without `app`: the list.
-// The happ runs in surface.wasm and has no network. What it wants comes out as JSON, and is done here.
+// The Navigator in a page. `?app=hero_proc/proc` shows only that app, with `&page=ADDRESS` and `&hero=NAME`. `&theme=dark` or
+// `light` goes before what was chosen last. All runs in surface.wasm, which has no network: what it wants comes out as JSON,
+// and is done here.
 import { start } from './host.js'
 import { EV } from './abi.js'
 
 const query = new URLSearchParams(location.search)
 const app = query.get('app') ?? ''
-const hero = query.get('hero') ?? 'local'
-const dark = query.get('theme') === 'dark'
-document.documentElement.dataset.theme = dark ? 'dark' : 'light'
+const said = { light: 1, dark: 2 }[query.get('theme')] ?? 0
+const root = document.documentElement
+
+// What hnav keeps in files, for this browser.
+const KEPT = 'blood_navigator.'
+const kept = name => { try { return localStorage.getItem(KEPT + name) ?? '' } catch { return '' } }
+const keep = (name, text) => { try { localStorage.setItem(KEPT + name, text) } catch { /* a private window keeps nothing */ } }
+root.dataset.theme = said === 2 || !said && kept('theme').includes('THEME_DARK=true') ? 'dark' : 'light'
 
 const encoder = new TextEncoder(), decoder = new TextDecoder()
 const NAME = /^[A-Za-z0-9_-][A-Za-z0-9_.-]*$/
 const good = x => NAME.test(x)
 
-/** A page of another happ, or of this one. */
-function addressOf(name, page = '') {
+/** The page of one app. */
+function addressOf(name, page, hero) {
   const q = new URLSearchParams({ app: name })
   if (page) q.set('page', page)
   if (hero !== 'local') q.set('hero', hero)
-  if (dark) q.set('theme', 'dark')
-  return `?${q}`
+  if (said) q.set('theme', root.dataset.theme)
+  return `${location.pathname}?${q}`
 }
 
 function fail(err) {
@@ -30,8 +36,8 @@ function fail(err) {
 }
 
 /** One call through the router: the body of its answer. Throws a text that a person can read. */
-async function call(service, domain, method, params) {
-  if (!good(service) || !good(domain)) throw Error(`${service}/${domain} is not a service`)
+async function call({ hero, service, domain, method, text: params }) {
+  if (!good(hero) || !good(service) || !good(domain)) throw Error(`${service}/${domain} is not a service`)
   const at = `/${hero}/${service}/api/${domain}`
   // No service answers this one itself: the router has the description of every domain.
   const known = method === 'rpc.discover'
@@ -49,8 +55,8 @@ async function call(service, domain, method, params) {
 }
 
 /** Reads server-sent events until they end. */
-async function follow(service, domain, args, signal, opened, event) {
-  if (!good(service) || !good(domain)) throw Error(`${service}/${domain} is not a service`)
+async function follow({ hero, service, domain, text: args }, signal, opened, event) {
+  if (!good(hero) || !good(service) || !good(domain)) throw Error(`${service}/${domain} is not a service`)
   const r = await fetch(`/${hero}/${service}/api/${domain}/events${args ? `?${args}` : ''}`, { headers: { accept: 'text/event-stream' }, signal })
   if (!r.ok) throw Error(`${domain} answered ${r.status}: ${await r.text()}`)
   opened()
@@ -72,41 +78,7 @@ async function follow(service, domain, args, signal, opened, event) {
   }
 }
 
-let offers = null
-/** The happs that the running programs of this Hero carry. */
-function happs() {
-  offers ??= call('hero_router', 'services', 'happ_list', '{"req":{"hero":"","kind":"happs2"}}').then(body => {
-    const got = JSON.parse(body)
-    if (got.error) throw Error(got.error.message)
-    return got.result
-  })
-  offers.catch(() => { offers = null })
-  return offers
-}
-
-async function list() {
-  const all = await happs()
-  const main = document.getElementById('list')
-  const make = (tag, text, up) => { const x = document.createElement(tag); x.textContent = text; up.append(x); return x }
-  make('h1', 'Hero Navigator', main)
-  make('p', `${all.length} happs in the programs that run on ${hero === 'local' ? 'this Hero' : hero}.`, main)
-  const other = new URL(location.href)
-  if (dark) other.searchParams.delete('theme'); else other.searchParams.set('theme', 'dark')
-  const turn = make('a', dark ? 'Light theme' : 'Dark theme', main)
-  turn.className = 'theme'
-  turn.href = other.pathname + other.search
-  const ul = make('ul', '', main)
-  for (const o of [...all].sort((a, b) => `${a.service}/${a.happ.title}`.localeCompare(`${b.service}/${b.happ.title}`))) {
-    const a = make('a', '', make('li', '', ul))
-    a.href = location.pathname + addressOf(`${o.service}/${o.happ.name}`)
-    make('strong', o.happ.title || o.happ.name, a)
-    make('br', '', a)
-    make('small', `${o.service} · ${o.happ.line ?? ''}`, a)
-  }
-  main.hidden = false
-}
-
-/** The exports `happ_*`, with their texts as JavaScript has them. */
+/** The exports `page_*`, with their texts as JavaScript has them. */
 function bridge({ exports: e, handle }) {
   // Every text is put in the memory of the module for the time of one call.
   const lend = (texts, use) => {
@@ -125,20 +97,23 @@ function bridge({ exports: e, handle }) {
   const taken = n => {
     const p = e.blood_alloc(n, 16) >>> 0
     if (!p) throw Error('the page has no memory left')
-    try { e.happ_take(handle, p, n); return decoder.decode(new Uint8Array(e.memory.buffer, p, n)) } finally { e.blood_free(p, n) }
+    try { e.page_take(handle, p, n); return decoder.decode(new Uint8Array(e.memory.buffer, p, n)) } finally { e.blood_free(p, n) }
   }
   return {
-    open: (ahead, service, name, page, body) => lend([service, name, page, body], (...t) => e.happ_open(handle, BigInt(Date.now()), BigInt(ahead), dark ? 1 : 0, ...t)),
-    note: (text, bad = false) => lend([text], (...t) => e.happ_note(handle, bad ? 1 : 0, ...t)),
-    tick: () => !!e.happ_tick(handle, BigInt(Date.now())),
-    wants: () => { const n = e.happ_wants(handle) >>> 0; return n ? JSON.parse(taken(n)) : [] },
-    reply: (id, ok, body) => lend([body], (...t) => e.happ_reply(handle, BigInt(id), ok ? 1 : 0, ...t)),
-    streamOpen: id => e.happ_stream_open(handle, BigInt(id)),
-    streamEvent: (id, name, data) => lend([name, data], (...t) => e.happ_stream_event(handle, BigInt(id), ...t)),
-    streamEnd: (id, why) => lend([why], (...t) => e.happ_stream_end(handle, BigInt(id), ...t)),
-    edits: () => !!e.happ_edits(handle),
-    binds: (key, mods) => !!e.happ_binds(handle, key, mods),
-    pasted: (key, text) => lend([text], (...t) => e.happ_pasted(handle, BigInt(key), ...t)),
+    start: () => lend([JSON.stringify({ theme: kept('theme'), prefs: kept('prefs'), hero: kept('hero') }), app, query.get('page') ?? '', query.get('hero') ?? ''],
+      (...t) => e.page_start(handle, BigInt(-60 * new Date().getTimezoneOffset()), said, ...t)),
+    note: (tab, text, bad = false) => lend([text], (...t) => e.page_note(handle, BigInt(tab), bad ? 1 : 0, ...t)),
+    tick: () => !!e.page_tick(handle, BigInt(Date.now())),
+    wants: () => { const n = e.page_wants(handle) >>> 0; return n ? JSON.parse(taken(n)) : [] },
+    title: () => { const n = e.page_title(handle) >>> 0; return n ? taken(n) : '' },
+    waits: () => !!e.page_waits(handle),
+    reply: (w, ok, body) => lend([body], (...t) => e.page_reply(handle, BigInt(w.tab), BigInt(w.id), BigInt(Date.now()), ok ? 1 : 0, ...t)),
+    streamOpen: w => e.page_stream_open(handle, BigInt(w.tab), BigInt(w.id)),
+    streamEvent: (w, name, data) => lend([name, data], (...t) => e.page_stream_event(handle, BigInt(w.tab), BigInt(w.id), ...t)),
+    streamEnd: (w, why) => lend([why], (...t) => e.page_stream_end(handle, BigInt(w.tab), BigInt(w.id), ...t)),
+    edits: () => !!e.page_edits(handle),
+    binds: (key, mods) => !!e.page_binds(handle, key, mods),
+    pasted: (w, text) => lend([text], (...t) => e.page_pasted(handle, BigInt(w.tab), BigInt(w.id), ...t)),
   }
 }
 
@@ -149,8 +124,8 @@ const KEYS = {
 }
 for (let i = 1; i <= 12; i++) KEYS[`F${i}`] = 0xF703 + i
 
-/** Gives the keys to the happ that host.js of `ui.web` leaves to the browser. */
-function keys(happ, send, surface) {
+/** Gives the keys to the Navigator that host.js of `ui.web` leaves to the browser. */
+function keys(nav, send, surface) {
   addEventListener('keydown', e => {
     if (e.isComposing || e.defaultPrevented) return
     const at = document.activeElement
@@ -165,11 +140,11 @@ function keys(happ, send, surface) {
     const typing = at?.tagName === 'INPUT'
     // AltGr makes letters with Ctrl and Alt.
     const text = letter && (!main && !e.altKey || e.getModifierState('AltGraph'))
-    let take = terminal || happ.binds(key, mods)
+    let take = terminal || nav.binds(key, mods)
     if (!take && typing) take = e.key === 'ArrowUp' || e.key === 'ArrowDown'
     // A field of more lines has no <input>: Blood edits it itself. A button takes Enter and Space from the browser.
-    else if (!take) take = !main && e.key !== 'Tab' && !(at?.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ') && !happ.edits())
-    if (!take && !typing && main && happ.edits() && 'acxzy'.includes(e.key.toLowerCase())) take = true
+    else if (!take) take = !main && e.key !== 'Tab' && !(at?.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ') && !nav.edits())
+    if (!take && !typing && main && nav.edits() && 'acxzy'.includes(e.key.toLowerCase())) take = true
     if (!take) return
     e.preventDefault()
     e.stopImmediatePropagation()
@@ -180,32 +155,32 @@ function keys(happ, send, surface) {
   }, { capture: true })
 }
 
-async function run(service, name) {
-  const surface = document.createElement('div')
-  surface.id = 'surface'
-  surface.dataset.captureScroll = 'true'
-  surface.innerHTML = '<canvas id="back"></canvas><canvas id="labels"></canvas><div id="access"></div>'
-  document.body.append(surface)
+async function run() {
+  const surface = document.getElementById('surface'), wait = document.getElementById('wait')
   await document.fonts.load('14px BloodInter')
 
-  let ui, send, happ, busy = false, over = false
+  let ui, send, nav, busy = false, over = false
+  // The streams that are open, by tab and number.
   const streams = new Map()
   const draw = () => { if (!over) send() }
+  const say = (w, text, bad) => { nav.note(w.tab, text, bad); draw() }
+  const show = (w, name, page) => { if (!window.open(addressOf(name, page, w.hero), '_blank')) say(w, 'This browser does not let the page open another one', true) }
 
   const does = {
-    call: w => call(w.service, w.domain, w.method, w.text).then(b => happ.reply(w.id, true, b), err => happ.reply(w.id, false, err.message)).then(draw),
+    call: w => call(w).then(b => nav.reply(w, true, b), err => nav.reply(w, false, err.message)).then(draw).catch(fail),
     follow: w => {
-      const stop = new AbortController()
-      streams.set(w.id, stop)
-      follow(w.service, w.domain, w.text, stop.signal,
-        () => { happ.streamOpen(w.id); draw() }, (n, d) => { if (!stop.signal.aborted) { happ.streamEvent(w.id, n, d); draw() } })
+      const key = `${w.tab}/${w.id}`, stop = new AbortController()
+      streams.set(key, stop)
+      const live = f => (...x) => { if (!stop.signal.aborted) { f(...x); draw() } }
+      follow(w, stop.signal, live(() => nav.streamOpen(w)), live((n, d) => nav.streamEvent(w, n, d)))
         .then(() => '', err => `the stream of ${w.domain} broke: ${err.message}`)
-        .then(why => { streams.delete(w.id); if (!stop.signal.aborted) { happ.streamEnd(w.id, why); draw() } })
+        .then(why => { streams.delete(key); live(() => nav.streamEnd(w, why))() })
         .catch(fail)
     },
-    leave: w => { streams.get(w.id)?.abort(); streams.delete(w.id) },
-    copy: w => navigator.clipboard.writeText(w.text).catch(() => say('This browser does not let the page copy', true)),
-    paste: w => navigator.clipboard.readText().then(t => { happ.pasted(w.id, t); draw() }, () => say('This browser does not let the page paste', true)),
+    leave: w => { const key = `${w.tab}/${w.id}`; streams.get(key)?.abort(); streams.delete(key) },
+    closed: w => { for (const [key, stop] of streams) if (key.startsWith(`${w.tab}/`)) { stop.abort(); streams.delete(key) } },
+    copy: w => navigator.clipboard.writeText(w.text).catch(() => say(w, 'This browser does not let the page copy', true)),
+    paste: w => navigator.clipboard.readText().then(t => { nav.pasted(w, t); draw() }, () => say(w, 'This browser does not let the page paste', true)),
     save: w => {
       const bytes = w.base64 ? Uint8Array.from(atob(w.text), c => c.charCodeAt(0)) : w.text
       const a = document.createElement('a')
@@ -217,27 +192,35 @@ async function run(service, name) {
     open: w => {
       const to = new URL(w.text, location.href)
       if (['http:', 'https:', 'mailto:'].includes(to.protocol)) window.open(to, '_blank', 'noopener')
-      else say(`${w.text} cannot be opened from a browser`, true)
+      else say(w, `${w.text} cannot be opened from a browser`, true)
     },
+    app: w => show(w, w.name, w.text),
+    // A page of one app: which program has the other one, only the router knows.
     launch: async w => {
-      const [id, page] = [w.text.split(/[/?]/)[0], w.text.slice(w.text.split(/[/?]/)[0].length).replace(/^\//, '')]
+      const id = w.text.split(/[/?]/)[0], page = w.text.slice(id.length).replace(/^\//, '')
       try {
-        const o = (await happs()).find(o => o.happ.id === id || o.happ.name === id)
-        if (o) window.open(location.pathname + addressOf(`${o.service}/${o.happ.name}`, page.startsWith('?') ? `main${page}` : page), '_blank')
-        else say(`No running program carries ${id} for this Navigator`, true)
-      } catch (err) { say(err.message, true) }
+        const got = JSON.parse(await call({ hero: w.hero, service: 'hero_router', domain: 'services', method: 'happ_list', text: '{"req":{"hero":"","kind":"happs2"}}' }))
+        if (got.error) throw Error(got.error.message)
+        const o = got.result.find(o => o.happ.id === id || o.happ.name === id)
+        if (o) show(w, `${o.service}/${o.happ.name}`, page.startsWith('?') ? `main${page}` : page)
+        else say(w, `No running program carries ${id} for this Navigator`, true)
+      } catch (err) { say(w, err.message, true) }
     },
-    read: () => say('A page in a browser cannot read files of this computer by their name', true),
+    read: w => say(w, 'A page in a browser cannot read files of this computer by their name', true),
+    keep: w => keep(w.name, w.text),
+    theme: w => { root.dataset.theme = w.text },
   }
-  const say = (text, bad) => { happ.note(text, bad); draw() }
 
-  // After each frame, answer and moment: what the time does to the happ, and what it wants now.
+  // After each frame, answer and moment: what the time does, and what is wanted now.
   function turn() {
-    if (busy || over || !happ) return
+    if (busy || over || !nav) return
     busy = true
     try {
-      const changed = happ.tick()
-      for (const w of happ.wants()) does[w.kind]?.(w)
+      const changed = nav.tick()
+      for (const w of nav.wants()) does[w.kind]?.(w)
+      const title = nav.title()
+      wait.hidden = !nav.waits()
+      if (wait.hidden) document.title = `${title} · Navigator`; else wait.textContent = title
       if (changed) queueMicrotask(draw)
     } catch (err) { over = true; fail(err) } finally { busy = false }
   }
@@ -245,24 +228,18 @@ async function run(service, name) {
   const stop = await start({
     onOpen(u, s) {
       ui = u; send = s
+      nav = bridge(ui)
+      nav.start()
       const step = ui.step
       ui.step = (...a) => { const f = step(...a); queueMicrotask(turn); return f }
     },
   })
-  happ = bridge(ui)
   addEventListener('pagehide', () => { over = true; for (const s of streams.values()) s.abort() })
-
-  const body = await call('hero_router', 'services', 'metadata_pack', JSON.stringify({ req: { hero: '', service } }))
-  if (!happ.open(-60 * new Date().getTimezoneOffset(), service, name, query.get('page') ?? '', body)) { draw(); return }
-  keys(happ, send, surface)
-  document.title = `${name} · ${service}`
+  keys(nav, send, surface)
   draw()
   setInterval(turn, 100)
   // For tests, and for a look from the console.
-  window.happ = { ui, send, stop }
+  window.nav = { ui, send, stop }
 }
 
-const [service, name] = app.split('/')
-if (!app) list().catch(fail)
-else if (!good(service) || !good(name ?? '') || !good(hero)) fail(Error(`${app} is not <service>/<happ>`))
-else run(service, name).catch(fail)
+run().catch(fail)

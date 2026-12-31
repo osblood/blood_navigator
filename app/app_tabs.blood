@@ -377,7 +377,7 @@ pub fn open_navigator_app(mut s: Model, raw_app: str, page: str) {
     }
     match spec.kind {
         "screen" => {
-            s.screen = match spec.target {
+            let to: Screen = match spec.target {
                 "ask_ai" => .AskAi
                 "studio" => .Studio
                 "files" => .Files
@@ -390,6 +390,8 @@ pub fn open_navigator_app(mut s: Model, raw_app: str, page: str) {
                 "heroes" => .Heroes
                 _ => .Desktop
             }
+            go_to(mut s, to)
+            if !s.has(to) { return }
             if s.screen == .AskAi {
                 s.ai_drawer_open = false
             }

@@ -134,6 +134,7 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
         ]
 
         for i in 0..nav_keys.len() {
+            if !s.has(nav_screens[i]) { continue }
             let active = s.screen == nav_screens[i]
             draw_rail_item(mut v, nav_keys[i], nav_labels[i], nav_icons[i], active, narrow, "", t, .Navigate { screen: nav_screens[i] })
         }
@@ -339,7 +340,7 @@ priv fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
         .Welcome => draw_welcome_modal(s, mut v)
         .None => ()
     }
-    let bubble_up = s.overlay == .None && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open)
+    let bubble_up = s.overlay == .None && s.has(.AskAi) && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open)
     if bubble_up {
         let lift_st = v.style(ui.Style { overlay: true, blocks_input: false })
         v.col("toasts_lift", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { bottom: 64.0 }, style: lift_st }) { mut v =>
@@ -489,20 +490,22 @@ impl ui.App<Msg> for Model {
                 }
             } else if s.app_tabs.len() > 0 {
                 v.col("shell_outer", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                    draw_app_tab_bar(s, mut v)
-                    hero.separator(mut v, "tab_bar_sep", .Horizontal, s.theme)
+                    if !s.alone {
+                        draw_app_tab_bar(s, mut v)
+                        hero.separator(mut v, "tab_bar_sep", .Horizontal, s.theme)
+                    }
                     draw_shell_row(s, mut v)
                 }
             } else {
                 draw_shell_row(s, mut v)
             }
-            if s.overlay == .None && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) {
+            if s.overlay == .None && s.has(.AskAi) && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) {
                 draw_ask_ai_bubble(s.to_ai_state(), s.theme, mut v, .OpenAskDrawer) { move am => .AiDrawer { msg: move am } }
             }
             draw_overlays(s, mut v)
             if s.overlay == .None {
                 v.key(.F { n: 11u8 }, ui.Mods {}, .ToggleOsFullscreen)
-                if s.screen != .AskAi {
+                if s.screen != .AskAi && s.has(.AskAi) {
                     for i in 0..2 {
                         let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
                         v.key(.Char(47), mods, .ToggleAskDrawer)
@@ -529,7 +532,7 @@ impl ui.App<Msg> for Model {
     fn on(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         match msg {
             .Navigate { screen } => {
-                s.screen = screen
+                go_to(mut s, screen)
                 if screen == .AskAi && s.ai_turns.len() > 0 {
                     s.ai_scroll_to_bottom = true
                 }
@@ -1740,147 +1743,145 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
 }
 
 /// Launch Blood Navigator in interactive desktop mode or headless capture mode.
-pub fn main() -> u8 {
-    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks, assets.Inside } {
-        let args = std.os.args()
-        if maybe_handle_external_launch_cli(args.view_of()) is .Some(code) {
-            return code
-        }
-        if connect_from_args(args.view_of()) is .Some(code) { return code }
-        if check_from_args(args.view_of()) is .Some(code) { return code }
-        if happ_from_args(args.view_of()) is .Some(code) { return code }
-        let cli_app_path = parse_app_cli_arg(args.view_of())
-        let cli_app_rt: Option<hflow_ui.Runtime> = if cli_app_path is .Some(p) {
-            let src = std.sys.Fs.read_text(p) catch {
-                std.sys.IoError { .. } => {
-                    std.sys.Stdio.eprintln("blood_navigator: could not read $p")
-                    ""
-                }
-                std.Malformed { .. } => {
-                    std.sys.Stdio.eprintln("blood_navigator: invalid UTF-8 in $p")
-                    ""
-                }
+pub fn run() -> u8 needs { std.sys.Host, ui.WindowHost, std.tasks.Tasks, assets.Inside } {
+    let args = std.os.args()
+    if maybe_handle_external_launch_cli(args.view_of()) is .Some(code) {
+        return code
+    }
+    if connect_from_args(args.view_of()) is .Some(code) { return code }
+    if check_from_args(args.view_of()) is .Some(code) { return code }
+    if happ_from_args(args.view_of()) is .Some(code) { return code }
+    let cli_app_path = parse_app_cli_arg(args.view_of())
+    let cli_app_rt: Option<hflow_ui.Runtime> = if cli_app_path is .Some(p) {
+        let src = std.sys.Fs.read_text(p) catch {
+            std.sys.IoError { .. } => {
+                std.sys.Stdio.eprintln("blood_navigator: could not read $p")
+                ""
             }
-            if !src.is_empty() {
-                match hflow_ui.Runtime.from_source(src) {
-                    .Ok(rt) => .Some(move rt)
-                    .Err(_) => .None
-                }
-            } else {
-                .None
+            std.Malformed { .. } => {
+                std.sys.Stdio.eprintln("blood_navigator: invalid UTF-8 in $p")
+                ""
+            }
+        }
+        if !src.is_empty() {
+            match hflow_ui.Runtime.from_source(src) {
+                .Ok(rt) => .Some(move rt)
+                .Err(_) => .None
             }
         } else {
             .None
         }
-        let cli_books_path = parse_books_cli_arg(args.view_of())
-        let cli_book: Option<str> = if cli_books_path is .Some(p) { .Some(whole_path(p)) } else { .None }
-        let reading = docs_places(args.view_of())
+    } else {
+        .None
+    }
+    let cli_books_path = parse_books_cli_arg(args.view_of())
+    let cli_book: Option<str> = if cli_books_path is .Some(p) { .Some(whole_path(p)) } else { .None }
+    let reading = docs_places(args.view_of())
 
-        let router = router_client.probe_system()
-        // Without a picture to take it is the window that a person uses, which can start other programs.
-        if !wants_capture(args.view_of()) {
-            let saved_theme = load_theme_settings(theme_env_path())
-            let (dark, accent) = resolve_startup_theme(args.view_of(), saved_theme)
-            let m = Model.new_with_accent(dark, accent, router)
-            init_real_files(mut m)
-            // Which Hero: said on the command line, else the one of last time.
-            m.heroes.chosen = if after(args.view_of(), "--hero") is .Some(h) { h } else { load_chosen(chosen_path()) }
-            if after(args.view_of(), "--hero") is .Some(_) && known_hero(router_client.door_to(m.heroes.chosen)) is .Err(why) { std.sys.Stdio.eprintln("hnav: $why"); return 1 }
-            let link = clicked_link(args.view_of())
-            let has_link = link != ""
-            // A click fills the form in. To join, a person has to press the button.
-            if has_link { let _ = m.heroes.on(.Link { text: link }); m.screen = .Heroes }
-            if cli_app_rt is .Some(rt) { m.hflow_rt = rt.clone(); m.screen = .Happ }
-            else if after(args.view_of(), "--hflow-sample") is .Some(sname) && hflow_sample_by_name(sname) is .Some(src) {
-                m.active_app_name = sname
-                m.hflow_source = src.clone()
-                m.hflow_rt = initial_hflow_runtime(src)
-                m.screen = .Happ
-            }
-            else if cli_book is .Some(p) { m.docs.on(.Open(p.clone())); m.screen = .Books }
-            else if parse_page_cli_arg(args.view_of()) is .Some(page) {
-                match std.text.trim(page).lower() {
-                    "ai" | "ask" | "ask-ai" => {
-                        m.screen = .AskAi
-                    }
-                    "settings" | "openrouter" => {
-                        m.screen = .Settings
-                    }
-                    "desktop" => m.screen = .Desktop
-                    "market" | "marketplace" => m.screen = .Market
-                    "heroes" => m.screen = .Heroes
-                    "studio" => m.screen = .Studio
-                    "files" => m.screen = .Files
-                    "markdown" => m.screen = .Markdown
-                    "books" => m.screen = .Books
-                    "browser" => m.screen = .Browser
-                    "system" => m.screen = .System
-                    _ => ()
+    let router = router_client.probe_system()
+    // Without a picture to take it is the window that a person uses, which can start other programs.
+    if !wants_capture(args.view_of()) {
+        let saved_theme = load_theme_settings(theme_env_path())
+        let (dark, accent) = resolve_startup_theme(args.view_of(), saved_theme)
+        let m = Model.new_with_accent(dark, accent, router)
+        init_real_files(mut m)
+        // Which Hero: said on the command line, else the one of last time.
+        m.heroes.chosen = if after(args.view_of(), "--hero") is .Some(h) { h } else { load_chosen(chosen_path()) }
+        if after(args.view_of(), "--hero") is .Some(_) && known_hero(router_client.door_to(m.heroes.chosen)) is .Err(why) { std.sys.Stdio.eprintln("hnav: $why"); return 1 }
+        let link = clicked_link(args.view_of())
+        let has_link = link != ""
+        // A click fills the form in. To join, a person has to press the button.
+        if has_link { let _ = m.heroes.on(.Link { text: link }); m.screen = .Heroes }
+        if cli_app_rt is .Some(rt) { m.hflow_rt = rt.clone(); m.screen = .Happ }
+        else if after(args.view_of(), "--hflow-sample") is .Some(sname) && hflow_sample_by_name(sname) is .Some(src) {
+            m.active_app_name = sname
+            m.hflow_source = src.clone()
+            m.hflow_rt = initial_hflow_runtime(src)
+            m.screen = .Happ
+        }
+        else if cli_book is .Some(p) { m.docs.on(.Open(p.clone())); m.screen = .Books }
+        else if parse_page_cli_arg(args.view_of()) is .Some(page) {
+            match std.text.trim(page).lower() {
+                "ai" | "ask" | "ask-ai" => {
+                    m.screen = .AskAi
                 }
+                "settings" | "openrouter" => {
+                    m.screen = .Settings
+                }
+                "desktop" => m.screen = .Desktop
+                "market" | "marketplace" => m.screen = .Market
+                "heroes" => m.screen = .Heroes
+                "studio" => m.screen = .Studio
+                "files" => m.screen = .Files
+                "markdown" => m.screen = .Markdown
+                "books" => m.screen = .Books
+                "browser" => m.screen = .Browser
+                "system" => m.screen = .System
+                _ => ()
             }
-            if has_arg(args.view_of(), "--fullscreen") {
-                m.os_fullscreen = true
-            }
-            let welcome_cfg = load_welcome_settings(welcome_env_path())
-            let suppress_welcome = cli_app_rt is .Some(_) || after(args.view_of(), "--hflow-sample") is .Some(_) || cli_book is .Some(_) || parse_page_cli_arg(args.view_of()) is .Some(_) || has_link || has_arg(args.view_of(), "--no-welcome")
-            apply_startup_welcome(mut m, welcome_cfg.show_on_startup, suppress_welcome)
-            return run_window(mut m, reading)
         }
-        let scenes = [
-            "desktop",
-            "welcome",
-            "desktop_drawer",
-            "studio",
-            "dev_reflex",
-            "blocks_viz",
-            "rich_media",
-            "html_css",
-            "identity",
-            "files",
-            "markdown",
-            "books",
-            "browser",
-            "system",
-            "settings",
-            "settings_empty",
-            "settings_loading",
-            "settings_connected",
-            "settings_error",
-            "settings_reply",
-            "settings_custom",
-            "ask_ai_empty",
-            "ask_ai_tool_call",
-            "ask_ai_voice_talk",
-            "ask_ai_error",
-            "ask_ai_markdown",
-            "happ_business",
-            "happ_drawer",
-            "palette",
-            "notifications",
-        ]
-        // A picture is made without a window, so what a window would answer is there before.
-        let shelf = docbook.sources(reading.code, reading.made)
-        let book: Option<docbook.Book> = if cli_book is .Some(p) { provide { docgen_live.Services("hnav") } { try docbook.open(p, docgen.Wishes { code: reading.code.clone(), home: reading.home.clone(), names_must_differ: false }) } } else { .None }
-        hero.capture.command<Model, Msg>(
-            "Blood Navigator",
-            hero.capture.Size { width: 1280, height: 820 },
-            scenes,
-        ) { o =>
-            let m = Model.for_scene(o, router.clone())
-            init_real_files(mut m)
-            if cli_app_rt is .Some(rt) {
-                m.hflow_rt = rt.clone()
-                m.screen = .Happ
-            } else if book is .Some(b) {
-                m.docs.on(.Open(b.path.clone()))
-                m.docs.heard(.Book { path: b.path.clone(), book: b.clone() })
-                if o.scene.is_empty() || o.scene == "desktop" { m.screen = .Books }
-            }
-            m.docs.heard(.Shelf(shelf.clone()))
-            let size = o.size ?? hero.capture.Size { width: 1280, height: 820 }
-            let room = docs_room(m, size.width.to_f32(), size.height.to_f32())
-            let _ = m.docs.arrange(room, .Even)
-            move m
+        if has_arg(args.view_of(), "--fullscreen") {
+            m.os_fullscreen = true
         }
+        let welcome_cfg = load_welcome_settings(welcome_env_path())
+        let suppress_welcome = cli_app_rt is .Some(_) || after(args.view_of(), "--hflow-sample") is .Some(_) || cli_book is .Some(_) || parse_page_cli_arg(args.view_of()) is .Some(_) || has_link || has_arg(args.view_of(), "--no-welcome")
+        apply_startup_welcome(mut m, welcome_cfg.show_on_startup, suppress_welcome)
+        return run_window(mut m, reading)
+    }
+    let scenes = [
+        "desktop",
+        "welcome",
+        "desktop_drawer",
+        "studio",
+        "dev_reflex",
+        "blocks_viz",
+        "rich_media",
+        "html_css",
+        "identity",
+        "files",
+        "markdown",
+        "books",
+        "browser",
+        "system",
+        "settings",
+        "settings_empty",
+        "settings_loading",
+        "settings_connected",
+        "settings_error",
+        "settings_reply",
+        "settings_custom",
+        "ask_ai_empty",
+        "ask_ai_tool_call",
+        "ask_ai_voice_talk",
+        "ask_ai_error",
+        "ask_ai_markdown",
+        "happ_business",
+        "happ_drawer",
+        "palette",
+        "notifications",
+    ]
+    // A picture is made without a window, so what a window would answer is there before.
+    let shelf = docbook.sources(reading.code, reading.made)
+    let book: Option<docbook.Book> = if cli_book is .Some(p) { provide { docgen_live.Services("hnav") } { try docbook.open(p, docgen.Wishes { code: reading.code.clone(), home: reading.home.clone(), names_must_differ: false }) } } else { .None }
+    hero.capture.command<Model, Msg>(
+        "Blood Navigator",
+        hero.capture.Size { width: 1280, height: 820 },
+        scenes,
+    ) { o =>
+        let m = Model.for_scene(o, router.clone())
+        init_real_files(mut m)
+        if cli_app_rt is .Some(rt) {
+            m.hflow_rt = rt.clone()
+            m.screen = .Happ
+        } else if book is .Some(b) {
+            m.docs.on(.Open(b.path.clone()))
+            m.docs.heard(.Book { path: b.path.clone(), book: b.clone() })
+            if o.scene.is_empty() || o.scene == "desktop" { m.screen = .Books }
+        }
+        m.docs.heard(.Shelf(shelf.clone()))
+        let size = o.size ?? hero.capture.Size { width: 1280, height: 820 }
+        let room = docs_room(m, size.width.to_f32(), size.height.to_f32())
+        let _ = m.docs.arrange(room, .Even)
+        move m
     }
 }

@@ -98,7 +98,7 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     hero.description(
                         mut v,
                         "welcome_desc",
-                        "Pure Blood desktop workspace on BloodHeroUI - node '${s.router.node_name}' · ${s.router.services.len()} services · ${docs_count(s)} books.",
+                        "Pure Blood desktop workspace on BloodHeroUI - node '${s.router.node_name}' · ${s.router.services.len()} services · ${if s.in_browser { "${s.market.offers.len()} happs" } else { "${docs_count(s)} books" }}.",
                         t,
                     )
                 }
@@ -128,9 +128,9 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                 mut v,
                 KpiSpec {
                     key: "kpi_books"
-                    title: "Books on this Hero"
-                    value: "${docs_count(s)} Books"
-                    subtitle: "Native"
+                    title: if s.in_browser { "Happs on this Hero" } else { "Books on this Hero" }
+                    value: if s.in_browser { "${s.market.offers.len()} Happs" } else { "${docs_count(s)} Books" }
+                    subtitle: if s.in_browser { "Live" } else { "Native" }
                     chip_tone: .Neutral
                     spark_color: .Accent
                 },
@@ -141,9 +141,9 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                 mut v,
                 KpiSpec {
                     key: "kpi_tabs"
-                    title: "Browser Tabs"
-                    value: "${s.browser.tabs.len()} Open"
-                    subtitle: "Zero-WebView"
+                    title: if s.in_browser { "Apps in Tabs" } else { "Browser Tabs" }
+                    value: "${if s.in_browser { s.app_tabs.len() } else { s.browser.tabs.len() }} Open"
+                    subtitle: if s.in_browser { "WebAssembly" } else { "Zero-WebView" }
                     chip_tone: .Neutral
                     spark_color: .Default
                 },
@@ -156,22 +156,22 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
         hero.card(mut v, "native_apps_card", t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
             v.row("native_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
                 v.col("native_titles", ui.Box { gap: 2.0 }) { mut v =>
-                    hero.card_title(mut v, "Launch Native Blood Apps", t)
-                    hero.card_description(mut v, "Open standalone native Blood desktop applications in one click.", t)
+                    hero.card_title(mut v, if s.in_browser { "Blood Apps" } else { "Launch Native Blood Apps" }, t)
+                    hero.card_description(mut v, if s.in_browser { "The apps in the programs of this Hero, in one click." } else { "Open standalone native Blood desktop applications in one click." }, t)
                 }
                 if !s.last_launch.is_empty() {
                     draw_blood_badge(mut v, "last_launch_chip", s.last_launch, .Gold, .Sm, .None, false, t)
                 }
             }
             v.row("native_btns", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
-                hero.button(
+                if s.has(.Files) { hero.button(
                     mut v,
                     "launch_blood_office",
                     "Open Blood Office (Doc)",
                     t,
                     hero.Button { variant: .Primary, size: .Sm, icon: .Some(.FileText) },
                     .LaunchExternalApp { app: "blood_office", file: s.office_welcome_doc.clone() },
-                )
+                ) }
                 hero.button(
                     mut v,
                     "launch_blood_business",
@@ -292,7 +292,7 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     t,
                     .Navigate { screen: .Books },
                 )
-                draw_app_tile(
+                if s.has(.Browser) { draw_app_tile(
                     mut v,
                     TileSpec {
                         key: "app_browser"
@@ -303,7 +303,7 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     },
                     t,
                     .Navigate { screen: .Browser },
-                )
+                ) }
                 draw_app_tile(
                     mut v,
                     TileSpec {

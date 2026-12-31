@@ -18,7 +18,7 @@ WWW      := $(HOME)/hero/var/www/blood_navigator
 UI_HOME  ?= $(HOME)/.local/blood-ui
 M        ?=
 # What is written here: the app, and the libraries that lib.own names
-OWN      := app web $(addprefix lib/,$(shell cat lib.own))
+OWN      := hnav app web $(addprefix lib/,$(shell cat lib.own))
 
 .PHONY: help build web install-web install check lint test test-hflow test-happ test-live test-browser test-router test-app snap ui-qa run run-fg docs-check push
 
@@ -30,7 +30,7 @@ help: ## Show available targets
 
 ##@ Build
 build: libs ## Build the native Hero Navigator desktop binary (hnav)
-	@$(BLOOD_LIB)/scripts/build_window.py navigator.main $(PROGRAM)
+	@$(BLOOD_LIB)/scripts/build_window.py hnav.main $(PROGRAM)
 
 install: build ## Build and install hnav into ~/hero/bin
 	@mkdir -p $(BIN)
