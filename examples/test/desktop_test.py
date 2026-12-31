@@ -26,7 +26,7 @@ def main(hnav):
     import re
     with Ui() as ui:
         s = Screen(ui, NAME, "")
-        ui("ui_start", window=NAME, command=[hnav, "--debug", NAME])
+        ui("ui_start", window=NAME, command=[hnav, "--no-welcome", "--debug", NAME])
         try:
             s.click(r'^(\w+)\s+button "Marketplace"')
             s.wait(rf'text "{len(ours)} happs in {len({o["service"] for o in ours})} programs')
