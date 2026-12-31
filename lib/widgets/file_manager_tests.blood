@@ -243,4 +243,42 @@ test "file_manager: real_fs mode emits LoadDir and OpenInOffice for real paths a
     assert tb.x + tb.w <= 690.0
     let .Some(row0) = h.find("page/root/fm/fm_body/fm_items/fm_row_0") else { assert false; return }
     assert row0.x + row0.w <= 690.0
+    let .Some(rmod0) = h.find("page/root/fm/fm_body/fm_items/fm_row_0/fm_rmod_0") else { assert false; return }
+    assert rmod0.x + rmod0.w <= row0.x + row0.w
+}
+
+test "file_manager: double-click within 500ms opens folder or .txt/.blood in Markdown Studio" {
+    let entries: Vec<FileEntry> = [
+        FileEntry { name: "docs", path: "/workspace/d/docs", parent: "/workspace/d", kind: .Folder, size_label: "-", modified: "2026-12-31" }
+        FileEntry { name: "notes.txt", path: "/workspace/d/notes.txt", parent: "/workspace/d", kind: .Other, size_label: "1 KB", modified: "2026-12-31" }
+        FileEntry { name: "app.blood", path: "/workspace/d/app.blood", parent: "/workspace/d", kind: .Code, size_label: "2 KB", modified: "2026-12-31" }
+        FileEntry { name: "docs_child.md", path: "/workspace/d/docs/child.md", parent: "/workspace/d/docs", kind: .Markdown, size_label: "1 KB", modified: "2026-12-31" }
+    ]
+    let fm = FileManagerState.real("/workspace/d", "/workspace/d", move entries, "Loaded")
+    fm.real_fs = false
+    fm.selected_path = ""
+
+    // First click selects notes.txt
+    let e1 = fm.apply(.ClickRow { path: "/workspace/d/notes.txt", time_ns: 1_000_000_000u64 })
+    assert e1.is_empty() && fm.selected_path == "/workspace/d/notes.txt"
+
+    // Slow click (> 600ms later) keeps selected without opening
+    let e_slow = fm.apply(.ClickRow { path: "/workspace/d/notes.txt", time_ns: 1_700_000_000u64 })
+    assert e_slow.is_empty()
+
+    // Quick second click within 300ms opens .txt in Markdown Studio
+    let e2 = fm.apply(.ClickRow { path: "/workspace/d/notes.txt", time_ns: 2_000_000_000u64 })
+    assert e2.len() == 1 && e2[0] == .OpenInMarkdown { path: "/workspace/d/notes.txt" }
+
+    // Double-click on .blood opens in Markdown Studio
+    let e_b1 = fm.apply(.ClickRow { path: "/workspace/d/app.blood", time_ns: 3_000_000_000u64 })
+    assert e_b1.is_empty()
+    let e_b2 = fm.apply(.ClickRow { path: "/workspace/d/app.blood", time_ns: 3_250_000_000u64 })
+    assert e_b2.len() == 1 && e_b2[0] == .OpenInMarkdown { path: "/workspace/d/app.blood" }
+
+    // Double-click on folder navigates inside
+    let e_f1 = fm.apply(.ClickRow { path: "/workspace/d/docs", time_ns: 4_000_000_000u64 })
+    assert e_f1.is_empty()
+    let e_f2 = fm.apply(.ClickRow { path: "/workspace/d/docs", time_ns: 4_200_000_000u64 })
+    assert e_f2.is_empty() && fm.cwd == "/workspace/d/docs"
 }

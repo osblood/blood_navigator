@@ -27,6 +27,8 @@ pub enum AiMsg {
     RecordVoice
     ToggleAutoSpeak
     ToggleTalkMode
+    StopSpeaking
+    VoiceHotkey
     ClearChat
     Close
     OpenSettings
@@ -50,6 +52,8 @@ pub struct AiState {
     pub confirm_pending: Option<bool> = .None
     pub stt_pending: bool = false
     pub tts_pending: Option<str> = .None
+    pub tts_queue: Vec<str> = []
+    pub voice_gen: u64 = 1u64
     pub stt_duration_secs: u64 = 5u64
     pub last_spoken: str = ""
     pub scroll_to_bottom: bool = false
@@ -73,6 +77,8 @@ pub struct AiState {
     pub active_office_file: str = ""
     pub active_office_kind: str = ""
     pub active_office_id: str = ""
+    pub active_context_label: str = "Desktop"
+    pub active_context_detail: str = ""
     pub pending_office_refresh: Option<str> = .None
 }
 
@@ -672,8 +678,10 @@ priv fn draw_ai_composer_inner<M: std.Clone + std.Storable>(
     drawer_mode: bool,
     avail: f32,
     prompt_val: str,
+    active_context_label: str,
     has_pending_confirm: bool,
     is_thinking: bool,
+    is_speaking: bool,
     is_voice_active: bool,
     auto_speak: bool,
     talk_mode: bool,
@@ -682,6 +690,7 @@ priv fn draw_ai_composer_inner<M: std.Clone + std.Storable>(
     local_stt_available: bool,
     msg_send: M,
     msg_record: M,
+    msg_stop_speaking: M,
     msg_tts: M,
     msg_talk: M,
     on_prompt: (move str) -> M,
@@ -690,10 +699,27 @@ priv fn draw_ai_composer_inner<M: std.Clone + std.Storable>(
     let stt_badge = stt_badge_label(stt_engine, local_stt_available)
     let stt_is_local = effective_stt_is_local(stt_engine, local_stt_available)
     let compact_send = drawer_mode || avail < 540.0
+    let ctx_clean = if std.text.trim(active_context_label).is_empty() { "Desktop" } else { std.text.trim(active_context_label) }
+    let ctx_pill_text = truncate_text("Context: $ctx_clean", 44)
+    let ctx_clip = v.style(ui.Style { clip_children: true })
+
+    v.row("ai_context_row", ui.Box { w: .Fill, min_w: 0.0, align: .Center, style: ctx_clip }) { mut v =>
+        draw_blood_badge(mut v, "ai_context_pill", ctx_pill_text, .Neutral, .Sm, .Some(.Compass), false, t)
+    }
 
     v.row("ai_input_row", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
         v.col("ai_input_wrap", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
             draw_ai_prompt_input(mut v, prompt_val.clone(), t, busy, drawer_mode, msg_send.clone(), on_prompt)
+        }
+        if voice && is_speaking {
+            icon_only_button(
+                mut v,
+                "ai_stop_speaking_btn",
+                "Stop speaking",
+                t,
+                hero.Button { variant: .Danger, size: .Md, radius: .Md, icon: .Some(.Square), icon_only: true },
+                msg_stop_speaking.clone(),
+            )
         }
         if voice { icon_only_button(
             mut v,
@@ -752,8 +778,10 @@ priv fn draw_ai_composer<M: std.Clone + std.Storable>(
     drawer_mode: bool,
     avail: f32,
     prompt_val: str,
+    active_context_label: str,
     has_pending_confirm: bool,
     is_thinking: bool,
+    is_speaking: bool,
     is_voice_active: bool,
     auto_speak: bool,
     talk_mode: bool,
@@ -762,6 +790,7 @@ priv fn draw_ai_composer<M: std.Clone + std.Storable>(
     local_stt_available: bool,
     msg_send: M,
     msg_record: M,
+    msg_stop_speaking: M,
     msg_tts: M,
     msg_talk: M,
     on_prompt: (move str) -> M,
@@ -771,18 +800,18 @@ priv fn draw_ai_composer<M: std.Clone + std.Storable>(
         let flat_clip = v.style(ui.Style { clip_children: true })
         v.col("ai_composer", ui.Box { w: .Fill, min_w: 0.0, pad: ui.Insets { left: 12.0, right: 12.0, top: 10.0, bottom: 12.0 }, gap: 8.0, style: flat_clip }) { mut v =>
             draw_ai_composer_inner(
-                mut v, t, busy, drawer_mode, avail, prompt_val, has_pending_confirm,
-                is_thinking, is_voice_active, auto_speak, talk_mode, voice, stt_engine, local_stt_available,
-                msg_send.clone(), msg_record.clone(), msg_tts.clone(), msg_talk.clone(), on_prompt,
+                mut v, t, busy, drawer_mode, avail, prompt_val, active_context_label, has_pending_confirm,
+                is_thinking, is_speaking, is_voice_active, auto_speak, talk_mode, voice, stt_engine, local_stt_available,
+                msg_send.clone(), msg_record.clone(), msg_stop_speaking.clone(), msg_tts.clone(), msg_talk.clone(), on_prompt,
             )
         }
         return
     }
     hero.card(mut v, "ai_composer", t, hero.Card { padding: card_pad, gap: 10.0, clip: true }) { mut v =>
         draw_ai_composer_inner(
-            mut v, t, busy, drawer_mode, avail, prompt_val, has_pending_confirm,
-            is_thinking, is_voice_active, auto_speak, talk_mode, voice, stt_engine, local_stt_available,
-            msg_send.clone(), msg_record.clone(), msg_tts.clone(), msg_talk.clone(), on_prompt,
+            mut v, t, busy, drawer_mode, avail, prompt_val, active_context_label, has_pending_confirm,
+            is_thinking, is_speaking, is_voice_active, auto_speak, talk_mode, voice, stt_engine, local_stt_available,
+            msg_send.clone(), msg_record.clone(), msg_stop_speaking.clone(), msg_tts.clone(), msg_talk.clone(), on_prompt,
         )
     }
 }
@@ -963,6 +992,7 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
     let prompt_val = st.prompt.clone()
     let has_pending_confirm = st.pending_confirm is .Some(_)
     let is_thinking = st.voice_phase == .Thinking
+    let is_speaking = st.voice_phase == .Speaking
     let is_voice_active = st.voice_phase == .Listening || st.voice_phase == .Transcribing
     let auto_speak = st.auto_speak
     let talk_mode = st.talk_mode
@@ -983,10 +1013,13 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
     let msg_confirm_no = wrap(.ConfirmDestructive { approved: false })
     let msg_send = wrap(.SendPrompt)
     let msg_record = wrap(.RecordVoice)
+    let msg_stop_speaking = wrap(.StopSpeaking)
+    let msg_voice_hotkey = wrap(.VoiceHotkey)
     let msg_clear = wrap(.ClearChat)
     let msg_tts = wrap(.ToggleAutoSpeak)
     let msg_talk = wrap(.ToggleTalkMode)
     let msg_tooltip_leave = wrap(.ModelChipHover { event: .Leave })
+    let active_ctx_label = st.active_context_label.clone()
     let stt_eng = st.stt_engine
     let local_stt_ok = st.local_stt_available
     let show_model_tip = st.model_chip_hovered && st.model_chip_rect.w > 0.0
@@ -1135,8 +1168,10 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
             drawer_mode,
             avail,
             prompt_val,
+            active_ctx_label,
             has_pending_confirm,
             is_thinking,
+            is_speaking,
             is_voice_active,
             auto_speak,
             talk_mode,
@@ -1145,10 +1180,15 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
             local_stt_ok,
             msg_send,
             msg_record,
+            msg_stop_speaking,
             msg_tts,
             msg_talk,
             on_prompt,
         )
+        if st.voice {
+            v.key(.Char(118), ui.Mods { opt: true }, msg_voice_hotkey.clone())
+            v.key(.Char(86), ui.Mods { opt: true }, msg_voice_hotkey)
+        }
     }
 }
 
@@ -1309,6 +1349,14 @@ pub fn AiState.handle(mut s: AiState, msg: AiMsg) {
         .ToggleTalkMode => {
             if s.talk_mode {
                 s.talk_mode = false
+                s.voice_gen += 1u64
+                s.tts_queue.clear()
+                s.tts_pending = .None
+                s.stt_pending = false
+                if s.voice_phase != .Thinking {
+                    s.busy = false
+                    s.voice_phase = .Idle
+                }
             } else if !s.openrouter_configured {
                 s.error = if s.ai_provider == .Custom {
                     "Configure custom AI Base URL and Model ID in Settings first."
@@ -1326,6 +1374,26 @@ pub fn AiState.handle(mut s: AiState, msg: AiMsg) {
                 }
             }
         }
+        .StopSpeaking => {
+            s.voice_gen += 1u64
+            s.talk_mode = false
+            s.tts_queue.clear()
+            s.tts_pending = .None
+            s.stt_pending = false
+            if s.voice_phase != .Thinking {
+                s.busy = false
+                s.voice_phase = .Idle
+            }
+        }
+        .VoiceHotkey => {
+            if s.voice_phase == .Speaking {
+                s.handle(.StopSpeaking)
+            } else if s.talk_mode {
+                s.handle(.ToggleTalkMode)
+            } else if !s.busy && s.voice_phase == .Idle {
+                s.handle(.RecordVoice)
+            }
+        }
         .ClearChat => {
             s.turns.clear()
             s.messages_json = ""
@@ -1336,6 +1404,8 @@ pub fn AiState.handle(mut s: AiState, msg: AiMsg) {
             s.confirm_pending = .None
             s.stt_pending = false
             s.tts_pending = .None
+            s.tts_queue.clear()
+            s.voice_gen += 1u64
             s.talk_mode = false
             s.busy = false
             s.voice_phase = .Idle
@@ -1436,9 +1506,17 @@ pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
                     s.pending_office_refresh = collect_office_refresh_from_tools(tools, s.pending_office_refresh)
                     update_last_ai_turn(mut s, model, reply.clone(), tools, "")
                     if (s.auto_speak || s.talk_mode) && std.text.trim(reply).len() > 0 {
-                        s.busy = true
-                        s.voice_phase = .Speaking
-                        s.tts_pending = .Some(reply)
+                        let chunks = split_speech_sentences(reply)
+                        if !chunks.is_empty() {
+                            s.busy = true
+                            s.voice_phase = .Speaking
+                            s.tts_pending = .Some(chunks[0].clone())
+                            s.tts_queue = chunks.slice(1, chunks.len())
+                        } else if s.talk_mode {
+                            s.busy = true
+                            s.voice_phase = .Listening
+                            s.stt_pending = true
+                        }
                     } else if s.talk_mode {
                         s.busy = true
                         s.voice_phase = .Listening
@@ -1462,19 +1540,31 @@ pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
             }
         }
         .VoiceStt { result } => {
+            if result.gen != 0u64 && result.gen != s.voice_gen {
+                return
+            }
             s.last_stt_engine = .Some(result.used_engine)
             if !result.ok {
                 s.busy = false
                 s.voice_phase = .Idle
                 s.talk_mode = false
-                s.error = result.error
+                if !result.error.is_empty() {
+                    s.error = result.error
+                }
                 return
             }
             let transcript = std.text.trim(result.transcript)
             if transcript.len() == 0 {
-                s.busy = false
-                s.voice_phase = .Idle
-                s.error = "Heard silence; try speaking again."
+                if s.talk_mode {
+                    s.error = ""
+                    s.busy = true
+                    s.voice_phase = .Listening
+                    s.stt_pending = true
+                } else {
+                    s.busy = false
+                    s.voice_phase = .Idle
+                    s.error = "Heard silence; try speaking again."
+                }
                 return
             }
             s.prompt = transcript.clone()
@@ -1498,15 +1588,37 @@ pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
             s.scroll_to_bottom = true
         }
         .VoiceTts { result } => {
-            s.busy = false
-            s.voice_phase = .Idle
+            if result.gen != 0u64 && result.gen != s.voice_gen {
+                return
+            }
+            if result.cancelled || s.voice_phase != .Speaking {
+                s.tts_queue.clear()
+                if s.voice_phase == .Speaking {
+                    s.busy = false
+                    s.voice_phase = .Idle
+                }
+                return
+            }
             s.last_tts_engine = .Some(result.used_engine)
             if !result.ok {
+                s.tts_queue.clear()
+                s.busy = false
+                s.voice_phase = .Idle
                 s.talk_mode = false
                 s.error = result.error
                 return
             }
             s.last_spoken = result.transcript
+            if !s.tts_queue.is_empty() {
+                let next_chunk = s.tts_queue[0].clone()
+                s.tts_queue = s.tts_queue.slice(1, s.tts_queue.len())
+                s.busy = true
+                s.voice_phase = .Speaking
+                s.tts_pending = .Some(next_chunk)
+                return
+            }
+            s.busy = false
+            s.voice_phase = .Idle
             if s.talk_mode && s.pending_confirm is .None {
                 s.busy = true
                 s.voice_phase = .Listening
@@ -1524,7 +1636,16 @@ pub fn AiState.step_with_effect(mut s: AiState, cfg: OpenRouterConfig) -> bool n
     if std.mem.replace(mut s.turn_pending, false) {
         let prompt = std.text.trim(s.prompt)
         s.prompt = ""
-        let outcome = run_agent_turn_with_office(cfg, s.messages_json, prompt, s.active_office_file, s.active_office_kind, s.active_office_id)
+        let outcome = run_agent_turn_with_context(
+            cfg,
+            s.messages_json,
+            prompt,
+            s.active_context_label,
+            s.active_context_detail,
+            s.active_office_file,
+            s.active_office_kind,
+            s.active_office_id,
+        )
         s.apply_answer(.TurnOutcome { outcome: move outcome })
         handled = true
     }
@@ -1536,16 +1657,33 @@ pub fn AiState.step_with_effect(mut s: AiState, cfg: OpenRouterConfig) -> bool n
         }
     }
     if std.mem.replace(mut s.stt_pending, false) {
+        let gen = s.voice_gen
         let res = VoiceIo.record_and_transcribe(cfg, s.stt_duration_secs)
+        res.gen = gen
         s.apply_answer(.VoiceStt { result: move res })
         handled = true
     }
     if std.mem.replace(mut s.tts_pending, .None) is .Some(text) {
+        let gen = s.voice_gen
         let res = VoiceIo.synthesize_and_play(cfg, text)
+        res.gen = gen
         s.apply_answer(.VoiceTts { result: move res })
         handled = true
     }
     handled
+}
+
+/// Cancel active voice recording/playback and clear queued TTS sentences cleanly.
+pub fn AiState.cancel_voice(mut s: AiState) {
+    s.voice_gen += 1u64
+    s.talk_mode = false
+    s.tts_queue.clear()
+    s.tts_pending = .None
+    s.stt_pending = false
+    if s.voice_phase != .Thinking {
+        s.busy = false
+        s.voice_phase = .Idle
+    }
 }
 
 /// Shared background channel pumper for Ask AI workers (used in both `main.blood` and `happ_window.blood`).
@@ -1575,6 +1713,8 @@ pub fn pump_ai_state(
             active_office_file: s.active_office_file.clone(),
             active_office_kind: s.active_office_kind.clone(),
             active_office_id: s.active_office_id.clone(),
+            active_context_label: s.active_context_label.clone(),
+            active_context_detail: s.active_context_detail.clone(),
         })
         changed = true
     }
@@ -1600,7 +1740,7 @@ pub fn pump_ai_state(
         }
         if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
         cfg.stt_engine = s.stt_engine
-        let _ = ai_asks.send(.VoiceRecord { cfg: cfg, duration_secs: s.stt_duration_secs })
+        let _ = ai_asks.send(.VoiceRecord { cfg: cfg, duration_secs: s.stt_duration_secs, gen: s.voice_gen })
         changed = true
     }
     if std.mem.replace(mut s.tts_pending, .None) is .Some(text) {
@@ -1611,7 +1751,7 @@ pub fn pump_ai_state(
         }
         if s.openrouter_base_url.len() > 0 { cfg.base_url = s.openrouter_base_url.clone() }
         cfg.tts_engine = s.tts_engine
-        let _ = ai_asks.send(.VoiceSpeak { cfg: cfg, text: text })
+        let _ = ai_asks.send(.VoiceSpeak { cfg: cfg, text: text, gen: s.voice_gen })
         changed = true
     }
     while ai_answers.try_recv() is .Ok(ans) {
@@ -1622,6 +1762,7 @@ pub fn pump_ai_state(
 }
 
 pub fn Model.to_ai_state(s: Model) -> AiState {
+    let (ctx_label, ctx_detail) = s.active_context()
     AiState {
         voice: !s.in_browser
         turns: s.ai_turns.clone()
@@ -1637,6 +1778,8 @@ pub fn Model.to_ai_state(s: Model) -> AiState {
         confirm_pending: s.ai_confirm_pending
         stt_pending: s.ai_stt_pending
         tts_pending: s.ai_tts_pending.clone()
+        tts_queue: s.ai_tts_queue.clone()
+        voice_gen: s.ai_voice_gen
         stt_duration_secs: s.ai_stt_duration_secs
         last_spoken: s.ai_last_spoken.clone()
         scroll_to_bottom: s.ai_scroll_to_bottom
@@ -1657,6 +1800,8 @@ pub fn Model.to_ai_state(s: Model) -> AiState {
         active_office_file: s.office_tab.active_path.clone()
         active_office_kind: if s.office_tab.selected_kind != .None { s.office_tab.selected_kind.label() } else { "" }
         active_office_id: s.office_tab.active_id.clone()
+        active_context_label: ctx_label
+        active_context_detail: ctx_detail
         pending_office_refresh: s.ai_pending_office_refresh.clone()
     }
 }
@@ -1675,6 +1820,8 @@ pub fn Model.sync_ai_state(mut s: Model, move st: AiState) {
     s.ai_confirm_pending = st.confirm_pending
     s.ai_stt_pending = st.stt_pending
     s.ai_tts_pending = move st.tts_pending
+    s.ai_tts_queue = move st.tts_queue
+    s.ai_voice_gen = st.voice_gen
     s.ai_stt_duration_secs = st.stt_duration_secs
     s.ai_last_spoken = move st.last_spoken
     s.ai_scroll_to_bottom = st.scroll_to_bottom

@@ -192,10 +192,12 @@ pub enum AiAsk {
         active_office_file: str
         active_office_kind: str
         active_office_id: str
+        active_context_label: str = ""
+        active_context_detail: str = ""
     }
     ConfirmTool { cfg: OpenRouterConfig, pending: PendingConfirm, approved: bool }
-    VoiceRecord { cfg: OpenRouterConfig, duration_secs: u64 }
-    VoiceSpeak { cfg: OpenRouterConfig, text: str }
+    VoiceRecord { cfg: OpenRouterConfig, duration_secs: u64, gen: u64 = 0u64 }
+    VoiceSpeak { cfg: OpenRouterConfig, text: str, gen: u64 = 0u64 }
     VoiceDownload { home: str, own_exe: str, bin_override: str, tts_override: str, models_override: str }
 }
 
@@ -1683,19 +1685,37 @@ priv fn make_tool_result_msg_json(tool_call_id: str, content: str) -> str {
 }
 
 priv fn agent_system_prompt() -> str {
-    "You are Hero, the local Blood OS assistant. Use the provided Blood OS tools to inspect and update Blood Business (companies, campaigns, deals, people), Blood Planner (projects, tasks), Blood Foundry (repositories), Blood Communicator (conversations/groups), Blood Office (`office_doc_list`, `office_doc_read`, `office_doc_create`, `office_doc_edit`, `office_sheet_read`, `office_sheet_edit`, `office_slide_read`, `office_slide_edit`, `office_open`), and `navigator_open_app` to open any Blood OS app or Navigator screen (`business`, `planner`, `office`, `foundry`, `chat`, `mail`, `calendar`, `contacts`, `files`, `books`, `markdown`, `settings`, `marketplace`, `processes`). When an active Office file is listed below, use it automatically when the user refers to 'this document', 'this sheet', or 'this presentation' without asking for the path. Be concise, accurate, and report actual tool outcomes without inventing IDs or records. Never use emoji or pictographs in responses; use plain text and clean Markdown headings and bullets."
+    "You are Hero, the local Blood OS assistant. Use the provided Blood OS tools to inspect and update Blood Business (companies, campaigns, deals, people), Blood Planner (projects, tasks), Blood Foundry (repositories), Blood Communicator (conversations/groups), Blood Office (`office_doc_list`, `office_doc_read`, `office_doc_create`, `office_doc_edit`, `office_sheet_read`, `office_sheet_edit`, `office_slide_read`, `office_slide_edit`, `office_open`), and `navigator_open_app` to open any Blood OS app or Navigator screen (`business`, `planner`, `office`, `foundry`, `chat`, `mail`, `calendar`, `contacts`, `files`, `books`, `markdown`, `settings`, `marketplace`, `processes`). Use the active workspace context listed below automatically when the user refers to 'this document', 'this sheet', 'this presentation', 'this file', 'this tab', or asks to 'create a task for this' without asking them to repeat app names or paths. Be concise, accurate, and report actual tool outcomes without inventing IDs or records. Never use emoji or pictographs in responses; use plain text and clean Markdown headings and bullets."
+}
+
+pub fn agent_system_prompt_with_context(
+    active_context_label: str,
+    active_context_detail: str,
+    active_office_file: str,
+    active_office_kind: str,
+    active_office_id: str,
+) -> str {
+    let base = agent_system_prompt()
+    let ctx_label = std.text.trim(active_context_label)
+    let ctx_detail = std.text.trim(active_context_detail)
+    let clean_file = std.text.trim(active_office_file)
+    let clean_id = std.text.trim(active_office_id)
+    let out = base
+    if !ctx_label.is_empty() || !ctx_detail.is_empty() {
+        let head = if ctx_label.is_empty() { "Workspace" } else { ctx_label }
+        let extra = if ctx_detail.is_empty() { "" } else { " ($ctx_detail)" }
+        out = "$out\n\nActive workspace tab context: $head$extra."
+    }
+    if !clean_file.is_empty() || !clean_id.is_empty() {
+        let kind_label = if std.text.trim(active_office_kind).is_empty() { "Office file" } else { std.text.trim(active_office_kind) }
+        let target = if !clean_file.is_empty() { clean_file } else { clean_id.clone() }
+        out = "$out\nActive [Office] tab context: $kind_label '$target' (id='$clean_id')."
+    }
+    out
 }
 
 pub fn agent_system_prompt_with_office(active_office_file: str, active_office_kind: str, active_office_id: str) -> str {
-    let base = agent_system_prompt()
-    let clean_file = std.text.trim(active_office_file)
-    let clean_id = std.text.trim(active_office_id)
-    if clean_file.is_empty() && clean_id.is_empty() {
-        return base
-    }
-    let kind_label = if std.text.trim(active_office_kind).is_empty() { "Office file" } else { std.text.trim(active_office_kind) }
-    let target = if !clean_file.is_empty() { clean_file } else { clean_id.clone() }
-    "$base\n\nActive [Office] tab context: $kind_label '$target' (id='$clean_id')."
+    agent_system_prompt_with_context("", "", active_office_file, active_office_kind, active_office_id)
 }
 
 priv fn replace_or_prepend_system_msg(messages_json: str, sys_content: str) -> str {
@@ -1742,6 +1762,27 @@ pub fn AgentRun.new(model: str, prior_messages_json: str, prompt: str) -> AgentR
     AgentRun { messages_json: append_json_message(msgs, make_role_msg_json("user", prompt)), model: model.clone() }
 }
 
+pub fn AgentRun.new_with_context(
+    model: str,
+    prior_messages_json: str,
+    prompt: str,
+    active_context_label: str,
+    active_context_detail: str,
+    active_office_file: str,
+    active_office_kind: str,
+    active_office_id: str,
+) -> AgentRun {
+    let sys_prompt = agent_system_prompt_with_context(
+        active_context_label,
+        active_context_detail,
+        active_office_file,
+        active_office_kind,
+        active_office_id,
+    )
+    let msgs = replace_or_prepend_system_msg(prior_messages_json, sys_prompt)
+    AgentRun { messages_json: append_json_message(msgs, make_role_msg_json("user", prompt)), model: model.clone() }
+}
+
 pub fn AgentRun.new_with_office(
     model: str,
     prior_messages_json: str,
@@ -1750,9 +1791,7 @@ pub fn AgentRun.new_with_office(
     active_office_kind: str,
     active_office_id: str,
 ) -> AgentRun {
-    let sys_prompt = agent_system_prompt_with_office(active_office_file, active_office_kind, active_office_id)
-    let msgs = replace_or_prepend_system_msg(prior_messages_json, sys_prompt)
-    AgentRun { messages_json: append_json_message(msgs, make_role_msg_json("user", prompt)), model: model.clone() }
+    AgentRun.new_with_context(model, prior_messages_json, prompt, "", "", active_office_file, active_office_kind, active_office_id)
 }
 
 /// Goes on where a person was asked. The first call that is left is the one they decided about.
@@ -1817,10 +1856,12 @@ priv fn run_agent_loop(cfg: OpenRouterConfig, move run: AgentRun) -> AgentTurnOu
     .Error { error: "The turn did not end.", tools: [], messages_json: run.messages_json.clone() }
 }
 
-pub fn run_agent_turn_with_office(
+pub fn run_agent_turn_with_context(
     cfg: OpenRouterConfig,
     prior_messages_json: str,
     user_prompt: str,
+    active_context_label: str,
+    active_context_detail: str,
     active_office_file: str,
     active_office_kind: str,
     active_office_id: str,
@@ -1829,7 +1870,27 @@ pub fn run_agent_turn_with_office(
     if clean_prompt.len() == 0 {
         return .Error { error: "Enter a prompt first.", tools: [], messages_json: prior_messages_json.clone() }
     }
-    run_agent_loop(cfg, AgentRun.new_with_office(cfg.model, prior_messages_json, clean_prompt, active_office_file, active_office_kind, active_office_id))
+    run_agent_loop(cfg, AgentRun.new_with_context(
+        cfg.model,
+        prior_messages_json,
+        clean_prompt,
+        active_context_label,
+        active_context_detail,
+        active_office_file,
+        active_office_kind,
+        active_office_id,
+    ))
+}
+
+pub fn run_agent_turn_with_office(
+    cfg: OpenRouterConfig,
+    prior_messages_json: str,
+    user_prompt: str,
+    active_office_file: str,
+    active_office_kind: str,
+    active_office_id: str,
+) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
+    run_agent_turn_with_context(cfg, prior_messages_json, user_prompt, "", "", active_office_file, active_office_kind, active_office_id)
 }
 
 pub fn run_agent_turn(cfg: OpenRouterConfig, prior_messages_json: str, user_prompt: str) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
@@ -1862,26 +1923,62 @@ pub fn dispatch_openrouter_ask(move ask: OpenRouterAsk) -> OpenRouterAnswer need
     }
 }
 
-pub fn dispatch_ai_ask(move ask: AiAsk) -> AiAnswer needs { OpenRouterIo, ToolBridge, VoiceIo } {
+pub fn dispatch_ai_ask_checked(move ask: AiAsk, cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>) -> AiAnswer needs { OpenRouterIo, ToolBridge, VoiceIo } {
     match move ask {
         .RunTurn { cfg, prior_messages_json, prompt } => {
             .TurnOutcome { outcome: run_agent_turn(cfg, prior_messages_json, prompt) }
         }
-        .RunTurnWithContext { cfg, prior_messages_json, prompt, active_office_file, active_office_kind, active_office_id } => {
-            .TurnOutcome { outcome: run_agent_turn_with_office(cfg, prior_messages_json, prompt, active_office_file, active_office_kind, active_office_id) }
+        .RunTurnWithContext { cfg, prior_messages_json, prompt, active_office_file, active_office_kind, active_office_id, active_context_label, active_context_detail } => {
+            .TurnOutcome {
+                outcome: run_agent_turn_with_context(
+                    cfg,
+                    prior_messages_json,
+                    prompt,
+                    active_context_label,
+                    active_context_detail,
+                    active_office_file,
+                    active_office_kind,
+                    active_office_id,
+                )
+            }
         }
         .ConfirmTool { cfg, pending, approved } => {
             .TurnOutcome { outcome: resume_agent_turn(cfg, pending, approved) }
         }
-        .VoiceRecord { cfg, duration_secs } => {
-            .VoiceStt { result: VoiceIo.record_and_transcribe(cfg, duration_secs) }
+        .VoiceRecord { cfg, duration_secs, gen } => {
+            let cur_gen = std.sync.Shared.with(cancel_gen) { a => std.sync.Atomic.load(a, .SeqCst) }
+            if gen != 0u64 && cur_gen != gen {
+                return .VoiceStt { result: VoiceSttResult { ok: false, transcript: "", error: "", used_engine: cfg.stt_engine, gen } }
+            }
+            let res = VoiceIo.record_and_transcribe(cfg, duration_secs)
+            res.gen = gen
+            .VoiceStt { result: move res }
         }
-        .VoiceSpeak { cfg, text } => {
-            .VoiceTts { result: VoiceIo.synthesize_and_play(cfg, text) }
+        .VoiceSpeak { cfg, text, gen } => {
+            let cur_gen = std.sync.Shared.with(cancel_gen) { a => std.sync.Atomic.load(a, .SeqCst) }
+            if gen != 0u64 && cur_gen != gen {
+                return .VoiceTts { result: VoiceTtsResult { ok: true, transcript: "", error: "", used_engine: cfg.tts_engine, cancelled: true, gen } }
+            }
+            let res = VoiceIo.synthesize_and_play(cfg, text)
+            res.gen = gen
+            .VoiceTts { result: move res }
         }
         .VoiceDownload { home, own_exe, bin_override, tts_override, models_override } => {
             .VoiceDownloadDone { result: VoiceIo.download_offline_voice(home, own_exe, bin_override, tts_override, models_override) }
         }
+    }
+}
+
+pub fn dispatch_ai_ask(move ask: AiAsk) -> AiAnswer needs { OpenRouterIo, ToolBridge, VoiceIo } {
+    let dummy = std.sync.Shared.new_atomic<u64>(0u64)
+    defer { std.sync.Shared.release_atomic(move dummy) }
+    dispatch_ai_ask_checked(move ask, dummy)
+}
+
+pub fn serve_ai_with_gen(asks: std.sync.Channel<AiAsk>, answers: std.sync.Channel<AiAnswer>, cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>) needs { OpenRouterIo, ToolBridge, VoiceIo } {
+    while (try asks.recv()) is .Ok(ask) {
+        let answer = dispatch_ai_ask_checked(move ask, cancel_gen)
+        let _ = answers.send(move answer)
     }
 }
 

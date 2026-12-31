@@ -192,7 +192,17 @@ priv fn State.think(mut s: State) -> bool {
         let prompt = std.text.trim(s.m.ai_prompt)
         s.m.ai_prompt = ""
         s.tried = 0
-        s.turn = .Some(navigator.AgentRun.new(s.m.openrouter_model, s.m.ai_messages_json, prompt))
+        let (ctx_label, ctx_detail) = s.m.active_context()
+        s.turn = .Some(navigator.AgentRun.new_with_context(
+            s.m.openrouter_model,
+            s.m.ai_messages_json,
+            prompt,
+            ctx_label,
+            ctx_detail,
+            s.m.office_tab.active_path.clone(),
+            if s.m.office_tab.selected_kind != .None { s.m.office_tab.selected_kind.label() } else { "" },
+            s.m.office_tab.active_id.clone(),
+        ))
         s.go_on()
         return true
     }

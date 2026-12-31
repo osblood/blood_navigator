@@ -200,8 +200,12 @@ pub fn happ_win_on(mut s: HappWin, move msg: HappWinMsg, mut cmds: ui.Cmds<HappW
         }
         .ToggleAskDrawer => {
             s.ai_open = !s.ai_open
-            if s.ai_open && s.ai.turns.len() > 0 {
-                s.ai.scroll_to_bottom = true
+            if s.ai_open {
+                if s.ai.turns.len() > 0 {
+                    s.ai.scroll_to_bottom = true
+                }
+            } else {
+                s.ai.cancel_voice()
             }
         }
         .OpenAskDrawer => {
@@ -210,15 +214,24 @@ pub fn happ_win_on(mut s: HappWin, move msg: HappWinMsg, mut cmds: ui.Cmds<HappW
                 s.ai.scroll_to_bottom = true
             }
         }
-        .CloseAskDrawer => s.ai_open = false
+        .CloseAskDrawer => {
+            s.ai_open = false
+            s.ai.cancel_voice()
+        }
         .ToggleOsFullscreen => {
             s.os_fullscreen = !s.os_fullscreen
             cmds.fullscreen()
         }
         .Ai { msg: am } => {
             match am {
-                .Close => s.ai_open = false
-                .OpenSettings => s.open_settings_pending = true
+                .Close => {
+                    s.ai_open = false
+                    s.ai.cancel_voice()
+                }
+                .OpenSettings => {
+                    s.ai.cancel_voice()
+                    s.open_settings_pending = true
+                }
                 other => s.ai.handle(other)
             }
         }
@@ -282,12 +295,15 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
     }
     for x in folder.prog.problems { std.sys.Stdio.eprintln("${x.file}:${x.line}: ${x.text}") }
     let title = folder.about.title.clone()
+    let happ_name = folder.about.name.clone()
     let home = std.sys.Env.var("HOME") ?? "."
     let theme = resolve_theme(dark, is_blood_red_color(accent), accent)
     let app = happ.App.new_themed(move folder, address, millis(), dark, theme)
     app.rt.offset = ahead_of_utc()
     app.rt.service = if root == "" { carrier(resolved_dir) } else { "" }
     let win = HappWin.new(door.hero, move app, start_fullscreen)
+    win.ai.active_context_label = canonical_app_context_name(title, win.app.rt.service, happ_name)
+    win.ai.active_context_detail = "Standalone happ window: ${win.ai.active_context_label}"
     win.load_openrouter()
     let or_path = openrouter_env_path()
     let or_fallback = read_openrouter_env_fallback()
@@ -302,6 +318,7 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
     let news = std.sync.Channel.unbounded<Came>()
     let ai_asks = std.sync.Channel.unbounded<AiAsk>()
     let ai_answers = std.sync.Channel.unbounded<AiAnswer>()
+    let voice_cancel_gen = std.sync.Shared.new_atomic<u64>(win.ai.voice_gen)
     // The streams that nobody looks at any more.
     let left = std.sync.Mutex.new<Vec<u64>>([])
     let going = std.sync.Mutex.new<Going>(Going {})
@@ -311,13 +328,17 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
         for _ in 0..CALLERS { tasks.push_linear(fork { work(door, root, going, jobs, news) }) }
         for _ in 0..FOLLOWERS { tasks.push_linear(fork { listen(door, follows, news, left) }) }
         let ai_task = fork {
+            let voice_cancel_layer = voice_cancel_gen.share()
+            let voice_cancel_serve = voice_cancel_gen.share()
             provide { OpenRouterIo.Live(allow_test_http) } {
                 provide { ToolBridge.Live(socket.clone(), sockets_root.clone(), at, dark, init_accent.clone()) } {
-                    provide { VoiceIo.Live(voice_cache.clone(), at.home.clone(), at.own.clone(), voice_bin_ov.clone(), voice_models_ov.clone(), allow_test_http) } {
-                        serve_ai(ai_asks, ai_answers)
+                    provide { VoiceIo.LiveCancel(voice_cache.clone(), at.home.clone(), at.own.clone(), voice_bin_ov.clone(), voice_models_ov.clone(), allow_test_http, voice_cancel_layer) } {
+                        serve_ai_with_gen(ai_asks, ai_answers, voice_cancel_serve)
                     }
                 }
             }
+            std.sync.Shared.release_atomic(move voice_cancel_layer)
+            std.sync.Shared.release_atomic(move voice_cancel_serve)
         }
         code = run_maximized_with_window(
             if door.is_local() { title } else { "$title - ${door.hero}" }, 1240.0, 820.0, if dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, watch, mut win, { s, mut v => draw_happ_win(s, mut v) },
@@ -341,6 +362,7 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
                     s.app.rt.notify(launch_navigator_settings(at, s.app.rt.dark, accent_hex), "info")
                     changed = true
                 }
+                std.sync.Shared.with(voice_cancel_gen) { a => std.sync.Atomic.store(a, s.ai.voice_gen, .SeqCst) }
                 if pump_ai_state(mut s.ai, or_path, or_fallback.clone(), ai_asks, ai_answers) {
                     let accent_hex = hero.core.PickerColor.from_linear(s.app.theme.accent).to_hex()
                     for (app_req, page_req) in std.mem.take(mut s.ai.pending_open_apps) {
@@ -386,6 +408,7 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
     std.sync.Channel.release(move news)
     std.sync.Channel.release(move ai_asks)
     std.sync.Channel.release(move ai_answers)
+    std.sync.Shared.release_atomic(move voice_cancel_gen)
     let _ = std.sync.Mutex.into_inner(move left)
     let _ = std.sync.Mutex.into_inner(move going)
     code

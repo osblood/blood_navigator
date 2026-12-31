@@ -104,11 +104,11 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
     for o in shown { if !services.contains(o.service) { services.push(o.service.clone()) } }
     v.col("market", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
         v.row("head", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
-            v.col("titles", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+            v.col("titles", ui.Box { w: .Fill, min_w: 0.0, gap: 4.0 }) { mut v =>
                 hero.heading(mut v, "title", "Marketplace", t, .H2)
                 hero.description(mut v, "line", if m.known { "${count(shown.len(), "happ")} in ${count(services.len(), "program")} that run on ${if s.heroes.chosen == "local" { "this Hero" } else { "the Hero ${s.heroes.chosen}" }}. Each comes out of the program itself." } else { "The happs in the programs that run on this Hero." }, t)
             }
-            hero.search_field(mut v, "find", "Find a happ or program", m.find, t, hero.Input { width: .Fixed(260.0) }) { move x => .MarketFind { text: move x } }
+            hero.search_field(mut v, "find", "Find a happ or program", m.find, t, hero.Input { width: .Fixed(220.0) }) { move x => .MarketFind { text: move x } }
             hero.button(mut v, "again", "Refresh", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.RefreshCw), disabled: m.busy }, .MarketAsk)
         }
         if m.trouble != "" { hero.alert(mut v, "trouble", t, hero.Alert { title: if m.known { "The list may be old" } else { "There is no list" }, description: m.trouble.clone(), color: .Warning }, .None) }

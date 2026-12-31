@@ -192,6 +192,7 @@ pub struct VoiceSttResult {
     pub transcript: str
     pub error: str
     pub used_engine: SttEngine = .OpenRouter
+    pub gen: u64 = 0u64
 }
 
 pub struct VoiceTtsResult {
@@ -199,6 +200,8 @@ pub struct VoiceTtsResult {
     pub transcript: str
     pub error: str
     pub used_engine: TtsEngine = .OpenRouter
+    pub cancelled: bool = false
+    pub gen: u64 = 0u64
 }
 
 @derive(Copy, Eq)
@@ -501,7 +504,157 @@ priv fn record_wav_to_file(wav_path: str, duration_secs: u64) -> std.Result<(), 
     .Err("No working microphone recorder available (checked arecord and parecord).")
 }
 
-priv fn play_wav_file(wav_path: str) -> std.Result<(), str> needs { std.sys.Process } {
+priv fn clean_speech_line(raw: str) -> str {
+    let s = std.text.trim(raw)
+    if s.is_empty() || s.starts_with("```") || s.starts_with("~~~") {
+        return ""
+    }
+    while s.starts_with("#") {
+        s = std.text.trim(s[1..s.len()])
+    }
+    if s.starts_with("- ") || s.starts_with("* ") {
+        s = std.text.trim(s[2..s.len()])
+    } else if s.starts_with("> ") {
+        s = std.text.trim(s[2..s.len()])
+    }
+    s = std.text.replace(s, "**", "")
+    s = std.text.replace(s, "__", "")
+    s = std.text.replace(s, "`", "")
+    std.text.trim(s)
+}
+
+priv fn has_alnum_ascii(s: str) -> bool {
+    for b in std.bytes.of_str(s) {
+        if (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 128u8 {
+            return true
+        }
+    }
+    false
+}
+
+priv fn all_ascii_digits(s: str) -> bool {
+    if s.is_empty() { return false }
+    for b in std.bytes.of_str(s) {
+        if b < '0' || b > '9' { return false }
+    }
+    true
+}
+
+/// Split a reply into clean speakable sentences for streaming TTS synthesis & playback.
+pub fn split_speech_sentences(reply: str) -> Vec<str> {
+    let clean = std.text.trim(reply)
+    if clean.is_empty() {
+        return []
+    }
+    let norm = std.text.replace(clean, "\r\n", "\n")
+    let out: Vec<str> = []
+    for raw_line in norm.split("\n") {
+        let line = clean_speech_line(raw_line)
+        if line.is_empty() || !has_alnum_ascii(line) {
+            continue
+        }
+        let bytes = std.bytes.of_str(line)
+        let start: u64 = 0u64
+        let i: u64 = 0u64
+        while i < bytes.len() {
+            let b = bytes[i]
+            if b == '.' || b == '!' || b == '?' {
+                let prev_digit = i > 0u64 && bytes[i - 1u64] >= '0' && bytes[i - 1u64] <= '9'
+                let next_digit = i + 1u64 < bytes.len() && bytes[i + 1u64] >= '0' && bytes[i + 1u64] <= '9'
+                let is_decimal = b == '.' && prev_digit && next_digit
+                let seg_prefix = line[start..i].trim()
+                let is_list_num = b == '.' && all_ascii_digits(seg_prefix)
+                let at_end_or_space = i + 1u64 >= bytes.len()
+                    || bytes[i + 1u64] == ' '
+                    || bytes[i + 1u64] == '\t'
+                    || bytes[i + 1u64] == '"'
+                    || bytes[i + 1u64] == '\''
+                    || bytes[i + 1u64] == ')'
+                if !is_decimal && !is_list_num && at_end_or_space {
+                    let end_pos = i + 1u64
+                    if end_pos < bytes.len() && (bytes[end_pos] == '"' || bytes[end_pos] == '\'' || bytes[end_pos] == ')') {
+                        end_pos += 1u64
+                    }
+                    let chunk = std.text.trim(line[start..end_pos])
+                    if !chunk.is_empty() && has_alnum_ascii(chunk) {
+                        out.push(chunk)
+                    }
+                    start = end_pos
+                    while start < bytes.len() && (bytes[start] == ' ' || bytes[start] == '\t') {
+                        start += 1u64
+                    }
+                    i = start
+                    continue
+                }
+            }
+            i += 1u64
+        }
+        if start < bytes.len() {
+            let tail = std.text.trim(line[start..bytes.len()])
+            if !tail.is_empty() && has_alnum_ascii(tail) {
+                out.push(tail)
+            }
+        }
+    }
+    move out
+}
+
+priv enum PlayOutcome {
+    Played
+    Cancelled
+    DeviceError(str)
+}
+
+priv fn is_voice_cancelled(cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>, expected_gen: u64) -> bool {
+    if expected_gen == 0u64 {
+        return false
+    }
+    std.sync.Shared.with(cancel_gen) { a => std.sync.Atomic.load(a, .SeqCst) } != expected_gen
+}
+
+priv fn run_cancellable_player(
+    cmd: std.sys.Command,
+    cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>,
+    expected_gen: u64,
+) -> PlayOutcome needs { std.sys.Process } {
+    if is_voice_cancelled(cancel_gen, expected_gen) {
+        return .Cancelled
+    }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
+        e => return .DeviceError("Could not start audio player: ${e.kind}")
+    }
+    let ticks: u64 = 0u64
+    while ticks < 1200u64 {
+        if is_voice_cancelled(cancel_gen, expected_gen) {
+            std.sys.IoChild.abort(move child)
+            return .Cancelled
+        }
+        let waited = std.sys.IoChild.wait_within(mut child, 50_000_000u64) catch {
+            e => {
+                std.sys.IoChild.abort(move child)
+                return .DeviceError("Audio playback failed: ${e.kind}")
+            }
+        }
+        if waited is .Some(exit) {
+            let final_exit = std.sys.IoChild.close_exit(move child) catch {
+                std.sys.IoError { .. } => exit
+            }
+            return match final_exit {
+                .Code { code } if code == 0u8 => .Played
+                _ => .DeviceError("Audio player exited with non-zero status.")
+            }
+        }
+        ticks += 1u64
+    }
+    std.sys.IoChild.abort(move child)
+    .DeviceError("Audio playback timed out.")
+}
+
+priv fn play_wav_file_cancellable(
+    wav_path: str,
+    cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>,
+    expected_gen: u64,
+) -> PlayOutcome needs { std.sys.Process } {
     if std.os.target() is .MacOs {
         if command_available("afplay") {
             let cmd = std.sys.Command {
@@ -509,10 +662,9 @@ priv fn play_wav_file(wav_path: str) -> std.Result<(), str> needs { std.sys.Proc
                 timeout_ns: 60_000_000_000
                 ..std.sys.command("afplay")
             }
-            if run_cmd_ok(cmd, false) { return .Ok(()) }
-            return .Err("afplay could not play audio.")
+            return run_cancellable_player(cmd, cancel_gen, expected_gen)
         }
-        return .Err("No audio player available (missing afplay).")
+        return .DeviceError("No audio player available (missing afplay).")
     }
     if command_available("paplay") {
         let cmd = std.sys.Command {
@@ -520,7 +672,11 @@ priv fn play_wav_file(wav_path: str) -> std.Result<(), str> needs { std.sys.Proc
             timeout_ns: 60_000_000_000
             ..std.sys.command("paplay")
         }
-        if run_cmd_ok(cmd, false) { return .Ok(()) }
+        let r = run_cancellable_player(cmd, cancel_gen, expected_gen)
+        match r {
+            .Played | .Cancelled => return r
+            .DeviceError(_) => ()
+        }
     }
     if command_available("aplay") {
         let cmd = std.sys.Command {
@@ -528,9 +684,19 @@ priv fn play_wav_file(wav_path: str) -> std.Result<(), str> needs { std.sys.Proc
             timeout_ns: 60_000_000_000
             ..std.sys.command("aplay")
         }
-        if run_cmd_ok(cmd, false) { return .Ok(()) }
+        return run_cancellable_player(cmd, cancel_gen, expected_gen)
     }
-    .Err("No audio playback device available (checked paplay and aplay).")
+    .DeviceError("No audio playback device available (checked paplay and aplay).")
+}
+
+priv fn play_wav_file(wav_path: str) -> std.Result<(), str> needs { std.sys.Process } {
+    let dummy = std.sync.Shared.new_atomic<u64>(0u64)
+    defer { std.sync.Shared.release_atomic(move dummy) }
+    match play_wav_file_cancellable(wav_path, dummy, 0u64) {
+        .Played => .Ok(())
+        .Cancelled => .Err("Playback stopped.")
+        .DeviceError(why) => .Err(why)
+    }
 }
 
 pub fn synthesize_wav_bytes_with(cfg: OpenRouterConfig, text: str, allow_test_http: bool) -> std.Result<(Vec<u8>, str), str> needs { std.sys.Process } {
@@ -1157,25 +1323,42 @@ pub fn synthesize_wav_file_with_local_tts(
     .Ok(clean_text)
 }
 
+pub fn local_tts_speak_with_cancel(
+    status: LocalVoiceStatus,
+    text: str,
+    cache_dir: str,
+    tag: str,
+    cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>,
+    expected_gen: u64,
+) -> VoiceTtsResult needs { std.sys.Fs, std.sys.Process } {
+    if is_voice_cancelled(cancel_gen, expected_gen) {
+        return VoiceTtsResult { ok: true, transcript: "", error: "", used_engine: .Local, cancelled: true, gen: expected_gen }
+    }
+    let wav_path = match prepare_private_audio_path(cache_dir, "tts", tag) {
+        .Ok(p) => p
+        .Err(why) => return VoiceTtsResult { ok: false, transcript: "", error: why, used_engine: .Local, gen: expected_gen }
+    }
+    defer { let _ = remove_quiet(wav_path) }
+    let spoken = match synthesize_wav_file_with_local_tts(status, text, wav_path) {
+        .Ok(t) => t
+        .Err(why) => return VoiceTtsResult { ok: false, transcript: "", error: why, used_engine: .Local, gen: expected_gen }
+    }
+    match play_wav_file_cancellable(wav_path, cancel_gen, expected_gen) {
+        .Played => VoiceTtsResult { ok: true, transcript: spoken, error: "", used_engine: .Local, gen: expected_gen }
+        .Cancelled => VoiceTtsResult { ok: true, transcript: spoken, error: "", used_engine: .Local, cancelled: true, gen: expected_gen }
+        .DeviceError(why) => VoiceTtsResult { ok: false, transcript: spoken, error: why, used_engine: .Local, gen: expected_gen }
+    }
+}
+
 pub fn local_tts_speak_with(
     status: LocalVoiceStatus,
     text: str,
     cache_dir: str,
     tag: str,
 ) -> VoiceTtsResult needs { std.sys.Fs, std.sys.Process } {
-    let wav_path = match prepare_private_audio_path(cache_dir, "tts", tag) {
-        .Ok(p) => p
-        .Err(why) => return VoiceTtsResult { ok: false, transcript: "", error: why, used_engine: .Local }
-    }
-    defer { let _ = remove_quiet(wav_path) }
-    let spoken = match synthesize_wav_file_with_local_tts(status, text, wav_path) {
-        .Ok(t) => t
-        .Err(why) => return VoiceTtsResult { ok: false, transcript: "", error: why, used_engine: .Local }
-    }
-    match play_wav_file(wav_path) {
-        .Ok(()) => VoiceTtsResult { ok: true, transcript: spoken, error: "", used_engine: .Local }
-        .Err(why) => VoiceTtsResult { ok: false, transcript: spoken, error: why, used_engine: .Local }
-    }
+    let dummy = std.sync.Shared.new_atomic<u64>(0u64)
+    defer { std.sync.Shared.release_atomic(move dummy) }
+    local_tts_speak_with_cancel(status, text, cache_dir, tag, dummy, 0u64)
 }
 
 pub fn local_tts_speak(text: str) -> VoiceTtsResult needs { std.sys.Env, std.sys.Clock, std.sys.Fs, std.sys.Process } {
@@ -1275,22 +1458,77 @@ priv fn live_openrouter_tts_and_play(
     cache_dir: str,
     tag: str,
     allow_test_http: bool,
+    cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>,
+    expected_gen: u64,
 ) -> VoiceTtsResult needs { std.sys.Fs, std.sys.Process } {
+    if is_voice_cancelled(cancel_gen, expected_gen) {
+        return VoiceTtsResult { ok: true, transcript: "", error: "", used_engine: .OpenRouter, cancelled: true, gen: expected_gen }
+    }
     let (wav_bytes, spoken_txt) = match synthesize_wav_bytes_with(cfg, text, allow_test_http) {
         .Ok((w, tr)) => (move w, tr)
-        .Err(why) => return VoiceTtsResult { ok: false, transcript: "", error: why, used_engine: .OpenRouter }
+        .Err(why) => return VoiceTtsResult { ok: false, transcript: "", error: why, used_engine: .OpenRouter, gen: expected_gen }
     }
     let wav_path = match prepare_private_audio_path(cache_dir, "tts", tag) {
         .Ok(p) => p
-        .Err(why) => return VoiceTtsResult { ok: false, transcript: spoken_txt, error: why, used_engine: .OpenRouter }
+        .Err(why) => return VoiceTtsResult { ok: false, transcript: spoken_txt, error: why, used_engine: .OpenRouter, gen: expected_gen }
     }
     defer { let _ = remove_quiet(wav_path) }
     if (write_private_bytes(wav_path, wav_bytes.view_of())) is .Err(why) {
-        return VoiceTtsResult { ok: false, transcript: spoken_txt, error: why, used_engine: .OpenRouter }
+        return VoiceTtsResult { ok: false, transcript: spoken_txt, error: why, used_engine: .OpenRouter, gen: expected_gen }
     }
-    match play_wav_file(wav_path) {
-        .Ok(()) => VoiceTtsResult { ok: true, transcript: spoken_txt, error: "", used_engine: .OpenRouter }
-        .Err(why) => VoiceTtsResult { ok: false, transcript: spoken_txt, error: why, used_engine: .OpenRouter }
+    match play_wav_file_cancellable(wav_path, cancel_gen, expected_gen) {
+        .Played => VoiceTtsResult { ok: true, transcript: spoken_txt, error: "", used_engine: .OpenRouter, gen: expected_gen }
+        .Cancelled => VoiceTtsResult { ok: true, transcript: spoken_txt, error: "", used_engine: .OpenRouter, cancelled: true, gen: expected_gen }
+        .DeviceError(why) => VoiceTtsResult { ok: false, transcript: spoken_txt, error: why, used_engine: .OpenRouter, gen: expected_gen }
+    }
+}
+
+pub fn synthesize_and_play_with_engine_cancel(
+    cfg: OpenRouterConfig,
+    text: str,
+    cache_dir: str,
+    tag: str,
+    status: LocalVoiceStatus,
+    allow_test_http: bool,
+    cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>,
+    expected_gen: u64,
+) -> VoiceTtsResult needs { std.sys.Fs, std.sys.Process } {
+    match cfg.tts_engine {
+        .OpenRouter => live_openrouter_tts_and_play(cfg, text, cache_dir, tag, allow_test_http, cancel_gen, expected_gen)
+        .Local => {
+            if !status.tts_ready() {
+                return VoiceTtsResult {
+                    ok: false
+                    transcript: ""
+                    error: "Local Phonon 31M TTS unavailable in ${status.tts_models_dir}. Download offline voice in Settings or switch Read aloud to Auto/OpenRouter."
+                    used_engine: .Local
+                    gen: expected_gen
+                }
+            }
+            local_tts_speak_with_cancel(status, text, cache_dir, tag, cancel_gen, expected_gen)
+        }
+        .Auto => {
+            if status.tts_ready() {
+                let local_res = local_tts_speak_with_cancel(status, text, cache_dir, tag, cancel_gen, expected_gen)
+                if local_res.ok || local_res.cancelled {
+                    return local_res
+                }
+                if std.text.trim(cfg.api_key).len() > 0 {
+                    return live_openrouter_tts_and_play(cfg, text, cache_dir, tag, allow_test_http, cancel_gen, expected_gen)
+                }
+                return local_res
+            }
+            if std.text.trim(cfg.api_key).len() > 0 {
+                return live_openrouter_tts_and_play(cfg, text, cache_dir, tag, allow_test_http, cancel_gen, expected_gen)
+            }
+            VoiceTtsResult {
+                ok: false
+                transcript: ""
+                error: "Local Phonon 31M TTS unavailable and no OpenRouter API key configured."
+                used_engine: .Auto
+                gen: expected_gen
+            }
+        }
     }
 }
 
@@ -1302,41 +1540,9 @@ pub fn synthesize_and_play_with_engine(
     status: LocalVoiceStatus,
     allow_test_http: bool,
 ) -> VoiceTtsResult needs { std.sys.Fs, std.sys.Process } {
-    match cfg.tts_engine {
-        .OpenRouter => live_openrouter_tts_and_play(cfg, text, cache_dir, tag, allow_test_http)
-        .Local => {
-            if !status.tts_ready() {
-                return VoiceTtsResult {
-                    ok: false
-                    transcript: ""
-                    error: "Local Phonon 31M TTS unavailable in ${status.tts_models_dir}. Download offline voice in Settings or switch Read aloud to Auto/OpenRouter."
-                    used_engine: .Local
-                }
-            }
-            local_tts_speak_with(status, text, cache_dir, tag)
-        }
-        .Auto => {
-            if status.tts_ready() {
-                let local_res = local_tts_speak_with(status, text, cache_dir, tag)
-                if local_res.ok {
-                    return local_res
-                }
-                if std.text.trim(cfg.api_key).len() > 0 {
-                    return live_openrouter_tts_and_play(cfg, text, cache_dir, tag, allow_test_http)
-                }
-                return local_res
-            }
-            if std.text.trim(cfg.api_key).len() > 0 {
-                return live_openrouter_tts_and_play(cfg, text, cache_dir, tag, allow_test_http)
-            }
-            VoiceTtsResult {
-                ok: false
-                transcript: ""
-                error: "Local Phonon 31M TTS unavailable and no OpenRouter API key configured."
-                used_engine: .Auto
-            }
-        }
-    }
+    let dummy = std.sync.Shared.new_atomic<u64>(0u64)
+    defer { std.sync.Shared.release_atomic(move dummy) }
+    synthesize_and_play_with_engine_cancel(cfg, text, cache_dir, tag, status, allow_test_http, dummy, 0u64)
 }
 
 priv fn live_synthesize_and_play(
@@ -1348,10 +1554,12 @@ priv fn live_synthesize_and_play(
     bin_override: str,
     models_override: str,
     allow_test_http: bool,
+    cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>,
+    expected_gen: u64,
 ) -> VoiceTtsResult needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
     let status = detect_local_voice_status_full(home, own_exe, bin_override, "", models_override)
     let tag = "${std.sys.Clock.now()}"
-    synthesize_and_play_with_engine(cfg, text, cache_dir, tag, status, allow_test_http)
+    synthesize_and_play_with_engine_cancel(cfg, text, cache_dir, tag, status, allow_test_http, cancel_gen, expected_gen)
 }
 
 priv fn preview_record_and_transcribe(scenario: VoiceScenario, cfg: OpenRouterConfig) -> VoiceSttResult {
@@ -1554,12 +1762,27 @@ priv fn live_download_offline_voice(
     }
 }
 
+pub layer VoiceIo.LiveCancel(cache_dir: str, home: str, own_exe: str, bin_override: str, models_override: str, allow_test_http: bool, cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>): VoiceIo needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
+    fn record_and_transcribe(cfg: OpenRouterConfig, duration_secs: u64) -> VoiceSttResult {
+        live_record_and_transcribe(cfg, duration_secs, cache_dir, home, own_exe, bin_override, models_override, allow_test_http)
+    }
+    fn synthesize_and_play(cfg: OpenRouterConfig, text: str) -> VoiceTtsResult {
+        let expected = std.sync.Shared.with(cancel_gen) { a => std.sync.Atomic.load(a, .SeqCst) }
+        live_synthesize_and_play(cfg, text, cache_dir, home, own_exe, bin_override, models_override, allow_test_http, cancel_gen, expected)
+    }
+    fn download_offline_voice(dl_home: str, dl_own: str, dl_bin: str, dl_tts: str, dl_models: str) -> VoiceDownloadResult {
+        live_download_offline_voice(dl_home, dl_own, dl_bin, dl_tts, dl_models, allow_test_http)
+    }
+}
+
 pub layer VoiceIo.Live(cache_dir: str, home: str, own_exe: str, bin_override: str, models_override: str, allow_test_http: bool): VoiceIo needs { std.sys.Clock, std.sys.Fs, std.sys.Process } {
     fn record_and_transcribe(cfg: OpenRouterConfig, duration_secs: u64) -> VoiceSttResult {
         live_record_and_transcribe(cfg, duration_secs, cache_dir, home, own_exe, bin_override, models_override, allow_test_http)
     }
     fn synthesize_and_play(cfg: OpenRouterConfig, text: str) -> VoiceTtsResult {
-        live_synthesize_and_play(cfg, text, cache_dir, home, own_exe, bin_override, models_override, allow_test_http)
+        let dummy = std.sync.Shared.new_atomic<u64>(0u64)
+        defer { std.sync.Shared.release_atomic(move dummy) }
+        live_synthesize_and_play(cfg, text, cache_dir, home, own_exe, bin_override, models_override, allow_test_http, dummy, 0u64)
     }
     fn download_offline_voice(dl_home: str, dl_own: str, dl_bin: str, dl_tts: str, dl_models: str) -> VoiceDownloadResult {
         live_download_offline_voice(dl_home, dl_own, dl_bin, dl_tts, dl_models, allow_test_http)

@@ -1,7 +1,7 @@
 namespace widgets
 
 // ============================================================================
-// File Manager — Data Model & Pure State Machine
+// File Manager - Data Model & Pure State Machine
 // ============================================================================
 
 @derive(Copy, Eq, Show)
@@ -46,11 +46,14 @@ pub struct FileManagerState {
     pub renaming_path: Option<str>
     pub rename_draft: str
     pub status_note: str
+    pub last_click_path: str = ""
+    pub last_click_ns: u64 = 0u64
 }
 
 @derive(Eq, Show)
 pub enum FileManagerEvent {
     Select { path: str }
+    ClickRow { path: str, time_ns: u64 }
     OpenItem { path: str }
     NavigateDir { path: str }
     GoUp
@@ -491,6 +494,8 @@ priv fn fm_navigate_into(mut s: FileManagerState, target: str, mut effects: Vec<
         s.context_menu_path = .None
         s.renaming_path = .None
         s.rename_draft = ""
+        s.last_click_path = ""
+        s.last_click_ns = 0u64
         if s.real_fs {
             s.selected_path = ""
             s.status_note = "Loading $target..."
@@ -532,12 +537,18 @@ priv fn fm_open_entry(mut s: FileManagerState, path: str, mut effects: Vec<FileM
                     effects.push(.OpenInHtml { path: entry.path })
                 }
                 .Code => {
-                    s.status_note = "Opened code file ${entry.name}"
-                    effects.push(.Toast { message: "Opened ${entry.name}" })
+                    s.status_note = "Opening ${entry.name} in Markdown Studio"
+                    effects.push(.OpenInMarkdown { path: entry.path })
                 }
                 .Other => {
-                    s.status_note = "Opened ${entry.name}"
-                    effects.push(.Toast { message: "Opened ${entry.name}" })
+                    let low = fm_ascii_lower(entry.name)
+                    if low.ends_with(".txt") || low.ends_with(".log") {
+                        s.status_note = "Opening ${entry.name} in Markdown Studio"
+                        effects.push(.OpenInMarkdown { path: entry.path })
+                    } else {
+                        s.status_note = "Opened ${entry.name}"
+                        effects.push(.Toast { message: "Opened ${entry.name}" })
+                    }
                 }
             }
         }
@@ -703,8 +714,29 @@ pub fn FileManagerState.apply(mut s: FileManagerState, move ev: FileManagerEvent
     match ev {
         .Select { path } => {
             s.selected_path = path.clone()
+            s.last_click_path = path.clone()
+            s.last_click_ns = 0u64
             s.context_menu_path = .None
             s.status_note = "Selected $path"
+        }
+        .ClickRow { path, time_ns } => {
+            let is_double = s.selected_path == path
+                && s.last_click_path == path
+                && (
+                    (time_ns > 0u64 && s.last_click_ns > 0u64 && time_ns >= s.last_click_ns && time_ns - s.last_click_ns <= 550_000_000u64)
+                        || (time_ns == 0u64 && s.last_click_ns == 0u64)
+                )
+            if is_double {
+                s.last_click_path = ""
+                s.last_click_ns = 0u64
+                fm_open_entry(mut s, path, mut effects)
+            } else {
+                s.selected_path = path.clone()
+                s.last_click_path = path.clone()
+                s.last_click_ns = time_ns
+                s.context_menu_path = .None
+                s.status_note = "Selected $path"
+            }
         }
         .OpenItem { path } => {
             fm_open_entry(mut s, path, mut effects)
@@ -887,7 +919,7 @@ pub fn FileManagerState.apply(mut s: FileManagerState, move ev: FileManagerEvent
 }
 
 // ============================================================================
-// File Manager — Visual Helpers & Renderer
+// File Manager - Visual Helpers & Renderer
 // ============================================================================
 
 priv fn fm_kind_label(kind: FileKind) -> str {
@@ -1181,10 +1213,11 @@ priv fn fm_draw_list_view<Msg: std.Clone + std.Storable>(
     send: (move FileManagerEvent) -> Msg,
 ) {
     let narrow_cols = avail_w < 720.0
-    let type_w: f32 = if narrow_cols { 74.0 } else { 84.0 }
-    let size_w: f32 = if narrow_cols { 84.0 } else { 104.0 }
-    let mod_w: f32 = if narrow_cols { 78.0 } else { 86.0 }
+    let type_w: f32 = if narrow_cols { 72.0 } else { 82.0 }
+    let size_w: f32 = if narrow_cols { 72.0 } else { 90.0 }
+    let mod_w: f32 = if narrow_cols { 94.0 } else { 98.0 }
     let col_gap: f32 = if narrow_cols { 6.0 } else { 10.0 }
+    let mod_font: f32 = if narrow_cols { 10.5 } else { 11.0 }
     let name_clip_st = v.style(ui.Style { clip_children: true })
 
     let hdr_bg = if t.is_dark() { t.background_secondary() } else { t.surface_secondary }
@@ -1195,7 +1228,9 @@ priv fn fm_draw_list_view<Msg: std.Clone + std.Storable>(
         clip_children: true
     })
     v.row("fm_list_hdr", ui.Box { w: .Fill, align: .Center, gap: col_gap, style: hdr_style }) { mut v =>
-        hero.text(mut v, "lh_name", "Name", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true, width: .Fill })
+        v.row("fm_lh_name_wrap", ui.Box { w: .Fill, min_w: 0.0, align: .Center, style: name_clip_st }) { mut v =>
+            hero.text(mut v, "lh_name", "Name", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true, width: .Fill })
+        }
         hero.text(mut v, "lh_type", "Type", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true, width: .Fixed(type_w) })
         hero.text(mut v, "lh_size", "Size", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true, width: .Fixed(size_w) })
         hero.text(mut v, "lh_mod", "Modified", t, hero.Text { size: 11.0, face: ui.FACE_MEDIUM, muted: true, width: .Fixed(mod_w) })
@@ -1224,7 +1259,15 @@ priv fn fm_draw_list_view<Msg: std.Clone + std.Storable>(
             v.on_input { move ev =>
                 match ev.kind {
                     .Down { button: .Right, clicks: _ } => .Send(send(.OpenContextMenu { path: item_path.clone() }))
-                    .Down { button: .Left, clicks } if clicks >= 2 => .Send(send(.OpenItem { path: item_path.clone() }))
+                    .Down { button: .Left, clicks } => {
+                        if clicks >= 2 {
+                            .Send(send(.OpenItem { path: item_path.clone() }))
+                        } else if ev.x < ev.rect.w - 44.0 {
+                            .Send(send(.ClickRow { path: item_path.clone(), time_ns: ev.time_ns }))
+                        } else {
+                            .Pass
+                        }
+                    }
                     _ => .Pass
                 }
             }
@@ -1235,8 +1278,8 @@ priv fn fm_draw_list_view<Msg: std.Clone + std.Storable>(
             v.row("fm_rkind_$i", ui.Box { w: .Fixed(type_w), align: .Center }) { mut v =>
                 hero.chip(mut v, "fm_rchip_$i", fm_kind_label(item.kind), t, hero.Chip { color: fm_kind_color(item.kind), size: .Sm })
             }
-            hero.text(mut v, "fm_rsize_$i", item.size_label, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true, width: .Fixed(size_w) })
-            hero.text(mut v, "fm_rmod_$i", item.modified, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true, width: .Fixed(mod_w) })
+            hero.text(mut v, "fm_rsize_$i", item.size_label, t, hero.Text { size: mod_font, face: ui.FACE_MONO, muted: true, width: .Fixed(size_w) })
+            hero.text(mut v, "fm_rmod_$i", item.modified, t, hero.Text { size: mod_font, face: ui.FACE_MONO, muted: true, width: .Fixed(mod_w) })
             fm_draw_menu_trigger(mut v, "fm_menu_btn_$i", t, send(.OpenContextMenu { path: item_path.clone() }))
         }
     }
@@ -1277,7 +1320,15 @@ priv fn fm_draw_grid_view<Msg: std.Clone + std.Storable>(
                         v.on_input { move ev =>
                             match ev.kind {
                                 .Down { button: .Right, clicks: _ } => .Send(send(.OpenContextMenu { path: item_path.clone() }))
-                                .Down { button: .Left, clicks } if clicks >= 2 => .Send(send(.OpenItem { path: item_path.clone() }))
+                                .Down { button: .Left, clicks } => {
+                                    if clicks >= 2 {
+                                        .Send(send(.OpenItem { path: item_path.clone() }))
+                                    } else if ev.y >= 42.0 || ev.x < ev.rect.w - 44.0 {
+                                        .Send(send(.ClickRow { path: item_path.clone(), time_ns: ev.time_ns }))
+                                    } else {
+                                        .Pass
+                                    }
+                                }
                                 _ => .Pass
                             }
                         }

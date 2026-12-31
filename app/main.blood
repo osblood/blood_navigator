@@ -340,15 +340,20 @@ priv fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
         .Welcome => draw_welcome_modal(s, mut v)
         .None => ()
     }
-    let bubble_up = s.overlay == .None && s.has(.AskAi) && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open)
-    if bubble_up {
-        let lift_st = v.style(ui.Style { overlay: true, blocks_input: false })
-        v.col("toasts_lift", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { bottom: 64.0 }, style: lift_st }) { mut v =>
-            draw_toast_region(mut v, s.notices.view_of(), t)
+    let top_pad: f32 = if s.screen == .Happ {
+        46.0 + s.control_height + 10.0
+    } else if s.app_tabs.len() > 0 && !s.alone {
+        if s.screen == .AppTab {
+            42.0 + s.control_height + 14.0
+        } else {
+            42.0 + s.control_height + TOPBAR + 10.0
         }
     } else {
-        draw_toast_region(mut v, s.notices.view_of(), t)
+        TOPBAR
     }
+    let drawer_open = s.ai_drawer_open && s.screen != .AskAi
+    let right_pad: f32 = if drawer_open { ASK_DRAWER_WIDTH + 16.0 } else { 16.0 }
+    draw_toast_region(mut v, s.notices.view_of(), top_pad, right_pad, t)
 }
 
 priv fn toast_status_icon(color: hero.core.Color) -> hero.theme.IconName {
@@ -398,11 +403,21 @@ priv fn draw_toast_item(mut v: ui.View<Msg>, notice: hero.Toast, t: hero.theme.T
     v.describe(ui.READ_ONLY, notice.title)
 }
 
-priv fn draw_toast_region(mut v: ui.View<Msg>, messages: [hero.Toast], t: hero.theme.Theme) {
-    let w = std.f32.clamp(v.width() - 32.0, 1.0, 380.0)
+priv fn draw_toast_region(mut v: ui.View<Msg>, messages: [hero.Toast], top_pad: f32, right_pad: f32, t: hero.theme.Theme) {
+    let w = std.f32.clamp(v.width() - right_pad - 16.0, 1.0, 380.0)
     let stack_style = ui.Style { overlay: true, blocks_input: false }
-    v.col("toasts", ui.Box { h: .Fill, align: .End, justify: .End, pad: ui.Insets.all(16.0), style: v.style(stack_style) }) { mut v =>
-        v.col("messages", ui.Box { w: .Fixed(w), h: .Fill, justify: .End, gap: 8.0 }) { mut v =>
+    v.col(
+        "toasts",
+        ui.Box {
+            w: .Fill
+            h: .Fill
+            align: .End
+            justify: .Start
+            pad: ui.Insets { top: top_pad, right: right_pad, left: 16.0, bottom: 16.0 }
+            style: v.style(stack_style)
+        },
+    ) { mut v =>
+        v.col("messages", ui.Box { w: .Fixed(w), h: .Hug, justify: .Start, gap: 8.0 }) { mut v =>
             let first = if messages.len() > 3 { messages.len() - 3 } else { 0 }
             for i in first..messages.len() {
                 draw_toast_item(mut v, messages[i], t)
@@ -510,6 +525,28 @@ impl ui.App<Msg> for Model {
                     for i in 0..2 {
                         let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
                         v.key(.Char(47), mods, .ToggleAskDrawer)
+                    }
+                }
+                if !s.in_browser && s.has(.AskAi) && (s.ai_drawer_open || s.screen == .AskAi) {
+                    v.key(.Char(118), ui.Mods { opt: true }, .AiAltVHotkey)
+                    v.key(.Char(86), ui.Mods { opt: true }, .AiAltVHotkey)
+                }
+                if s.app_tabs.len() > 0 && !s.alone {
+                    v.key(.Tab, ui.Mods { ctrl: true }, .CycleAppTab { reverse: false })
+                    v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .CycleAppTab { reverse: true })
+                    if s.screen == .AppTab && s.active_tab_id is .Some(tid) {
+                        for i in 0..2 {
+                            let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
+                            v.key(.Char(119), mods, .CloseAppTab { id: tid })
+                        }
+                    }
+                }
+                if s.screen == .Files && s.file_manager.renaming_path is .None {
+                    if !s.file_manager.selected_path.is_empty() {
+                        v.key(.Enter, ui.Mods {}, .FileManagerEvent { event: .OpenItem { path: s.file_manager.selected_path.clone() } })
+                    }
+                    if s.file_manager.cwd != "/" && !s.file_manager.cwd.is_empty() {
+                        v.key(.Backspace, ui.Mods {}, .FileManagerEvent { event: .GoUp })
                     }
                 }
                 if s.screen == .Happ {
@@ -662,10 +699,8 @@ impl ui.App<Msg> for Model {
                 for eff in move effects {
                     match eff {
                         .OpenInOffice { path } => {
-                            s.last_launch = "blood_office $path"
-                            s.launches.push(Launch { app: "blood_office", file: .Some(path.clone()) })
-                            s.file_manager.status_note = "Launching Blood Office: $path"
-                            push_notification(mut s, "[Files] Launching Blood Office: $path")
+                            launch_app_request(mut s, "blood_office", .Some(path.clone()))
+                            s.file_manager.status_note = "Opening in Blood Office: $path"
                         }
                         .OpenInMarkdown { path } => {
                             if s.file_manager.real_fs {
@@ -915,6 +950,9 @@ impl ui.App<Msg> for Model {
                     }
                 }
             }
+            .CycleAppTab { reverse } => {
+                cycle_app_tab(mut s, reverse)
+            }
             .CloseAppTab { id } => {
                 close_app_tab(mut s, id)
             }
@@ -1143,8 +1181,14 @@ impl ui.App<Msg> for Model {
 
             .ToggleAskDrawer => {
                 s.ai_drawer_open = !s.ai_drawer_open
-                if s.ai_drawer_open && s.ai_turns.len() > 0 {
-                    s.ai_scroll_to_bottom = true
+                if s.ai_drawer_open {
+                    if s.ai_turns.len() > 0 {
+                        s.ai_scroll_to_bottom = true
+                    }
+                } else {
+                    let st = s.to_ai_state()
+                    st.cancel_voice()
+                    s.sync_ai_state(move st)
                 }
             }
             .OpenAskDrawer => {
@@ -1153,12 +1197,25 @@ impl ui.App<Msg> for Model {
                     s.ai_scroll_to_bottom = true
                 }
             }
-            .CloseAskDrawer => s.ai_drawer_open = false
+            .CloseAskDrawer => {
+                s.ai_drawer_open = false
+                let st = s.to_ai_state()
+                st.cancel_voice()
+                s.sync_ai_state(move st)
+            }
             .AiDrawer { msg: am } => {
                 match am {
-                    .Close => s.ai_drawer_open = false
+                    .Close => {
+                        s.ai_drawer_open = false
+                        let st = s.to_ai_state()
+                        st.cancel_voice()
+                        s.sync_ai_state(move st)
+                    }
                     .OpenSettings => {
                         s.ai_drawer_open = false
+                        let st = s.to_ai_state()
+                        st.cancel_voice()
+                        s.sync_ai_state(move st)
                         go_to(mut s, .Settings)
                     }
                     other => {
@@ -1201,6 +1258,16 @@ impl ui.App<Msg> for Model {
             .AiToggleTalkMode => {
                 let st = s.to_ai_state()
                 st.handle(.ToggleTalkMode)
+                s.sync_ai_state(move st)
+            }
+            .AiStopSpeaking => {
+                let st = s.to_ai_state()
+                st.handle(.StopSpeaking)
+                s.sync_ai_state(move st)
+            }
+            .AiAltVHotkey => {
+                let st = s.to_ai_state()
+                st.handle(.VoiceHotkey)
                 s.sync_ai_state(move st)
             }
             .AiClearChat => {
@@ -1549,6 +1616,7 @@ priv fn run_window_turn(
     or_answers: std.sync.Channel<OpenRouterAnswer>,
     ai_asks: std.sync.Channel<AiAsk>,
     ai_answers: std.sync.Channel<AiAnswer>,
+    voice_cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>,
     lists: std.sync.Channel<(str, std.Result<Vec<Offer>, str>)>,
     hero_answers: std.sync.Channel<HeroAnswer>,
     hero_asks: std.sync.Channel<HeroAsk>,
@@ -1653,6 +1721,7 @@ priv fn run_window_turn(
         changed = true
     }
     let ai_st = s.to_ai_state()
+    std.sync.Shared.with(voice_cancel_gen) { a => std.sync.Atomic.store(a, ai_st.voice_gen, .SeqCst) }
     if pump_ai_state(mut ai_st, p.or_path, p.or_fallback.clone(), ai_asks, ai_answers) {
         let dl_done = ai_st.download_result.take()
         s.sync_ai_state(move ai_st)
@@ -1757,6 +1826,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     let or_answers = std.sync.Channel.unbounded<OpenRouterAnswer>()
     let ai_asks = std.sync.Channel.unbounded<AiAsk>()
     let ai_answers = std.sync.Channel.unbounded<AiAnswer>()
+    let voice_cancel_gen = std.sync.Shared.new_atomic<u64>(m.ai_voice_gen)
     let tab_open_asks = std.sync.Channel.unbounded<TabOpenReq>()
     let tab_open_answers = std.sync.Channel.unbounded<TabOpenResult>()
     let tab_jobs = std.sync.Channel.unbounded<TabJob>()
@@ -1809,13 +1879,17 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         let voice_models_ai = voice_models_ov.clone()
         // Ask AI tool-calling and Voice STT/TTS run in a dedicated background task.
         let ai_task = fork {
+            let voice_cancel_layer = voice_cancel_gen.share()
+            let voice_cancel_serve = voice_cancel_gen.share()
             provide { OpenRouterIo.Live(allow_test_http) } {
                 provide { ToolBridge.Live(socket_ai.clone(), sockets_root.clone(), at_ai.clone(), init_dark, init_accent.clone()) } {
-                    provide { VoiceIo.Live(voice_cache.clone(), home_ai.clone(), own_ai.clone(), voice_bin_ai.clone(), voice_models_ai.clone(), allow_test_http) } {
-                        serve_ai(ai_asks, ai_answers)
+                    provide { VoiceIo.LiveCancel(voice_cache.clone(), home_ai.clone(), own_ai.clone(), voice_bin_ai.clone(), voice_models_ai.clone(), allow_test_http, voice_cancel_layer) } {
+                        serve_ai_with_gen(ai_asks, ai_answers, voice_cancel_serve)
                     }
                 }
             }
+            std.sync.Shared.release_atomic(move voice_cancel_layer)
+            std.sync.Shared.release_atomic(move voice_cancel_serve)
         }
         // Hosted app tabs: fetch happ folders and dispatch RPC / SSE calls concurrently.
         let at_fetch = at.clone()
@@ -1852,7 +1926,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
             { mut s, move news =>
                 let (t, next_dark, next_last) = run_window_turn(
                     mut s, news, run_paths, run_ch,
-                    or_asks, or_answers, ai_asks, ai_answers, lists, hero_answers, hero_asks, asks, doc_asks, doc_answers,
+                    or_asks, or_answers, ai_asks, ai_answers, voice_cancel_gen, lists, hero_answers, hero_asks, asks, doc_asks, doc_answers,
                     last_dark, last,
                 )
                 last_dark = next_dark
@@ -1912,6 +1986,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     std.sync.Channel.release(move or_answers)
     std.sync.Channel.release(move ai_asks)
     std.sync.Channel.release(move ai_answers)
+    std.sync.Shared.release_atomic(move voice_cancel_gen)
     std.sys.Signals.close(move watch) ?? ()
     code
 }

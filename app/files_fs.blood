@@ -169,7 +169,7 @@ pub fn read_real_dir(dir: str) -> std.Result<Vec<widgets.FileEntry>, str> needs 
             widgets.classify_file_kind(e.name, false)
         }
         let size_label = if is_dir {
-            if kind == .BookDir { "Book" } else { "Folder" }
+            "-"
         } else {
             "0 B"
         }
