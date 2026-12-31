@@ -1,0 +1,384 @@
+/// `Graph3D`: a graph in space, as lit spheres with curves between them. `graph3d` says what is where; here it becomes triangles and words,
+/// and the pointer, the wheel and the keys go to it. A drag turns it, with Shift or the right button it moves, a click picks and two open.
+namespace happ
+
+@derive(Copy, Eq)
+pub enum Touch {
+    Press { x: f32, y: f32, pans: bool, second: bool }
+    Move { x: f32, y: f32 }
+    Release { x: f32, y: f32 }
+    Leave
+    Wheel { dy: f32 }
+    Zoom { by: f32 }
+    Turn { dx: f32, dy: f32 }
+    Fit
+    Open
+    Clear
+}
+
+/// A graph in space that shows. It outlives the nodes of the tree, so that a page that is drawn anew keeps its camera.
+pub struct Room {
+    pub key: u64
+    pub stamp: u64
+    pub g: graph3d.Space
+    /// What the page said last is picked.
+    pub picked: str = ""
+    pub seen: u64 = 0
+    pub last: i64 = 0
+    /// How large it is drawn, and how often it was: one that nobody sees does not move.
+    pub wide: std.sync.Atomic<u32>
+    pub high: std.sync.Atomic<u32>
+    pub drawn: std.sync.Atomic<u32>
+    pub stepped: u32 = 0u32
+}
+
+priv fn Room.times(r: Room) -> u32 { std.sync.Atomic.load(r.drawn, .Relaxed) }
+priv fn Room.box(r: Room) -> (f64, f64) { (std.sync.Atomic.load(r.wide, .Relaxed).to_f64(), std.sync.Atomic.load(r.high, .Relaxed).to_f64()) }
+/// It was drawn, this large.
+priv fn Room.shown(r: Room, w: f32, h: f32) {
+    std.sync.Atomic.store(r.wide, w.to_u32(), .Relaxed)
+    std.sync.Atomic.store(r.high, h.to_u32(), .Relaxed)
+    std.sync.Atomic.store(r.drawn, (r.times() + 1u32) & 0xffffffu32, .Relaxed)
+}
+
+priv fn App.room(a: App, key: u64) -> Option<u64> { for k in 0..a.rooms.len() { if a.rooms[k].key == key { return .Some(k) } }; .None }
+
+/// The nodes and links as the page gives them. A node without a color has that of its group: its own `group`, or that of what it belongs to.
+pub fn Rt.graph_of(mut rt: Rt, nodes: Val, links: Val) -> graph3d.Graph {
+    let g = graph3d.Graph {}
+    let groups: Vec<str> = []
+    let plain: Vec<bool> = []
+    let at: Map<str, u64> = Map.new()
+    for j in 0..rt.h.span(nodes).n {
+        let x = rt.h.at(nodes, j)
+        let id = rt.word_of(x, "id")
+        if id == "" || at.contains(id) { continue }
+        let label = rt.word_of(x, "label")
+        let color = graph3d.Rgb.parse(rt.word_of(x, "color"))
+        let (weight, ring, muted) = (rt.p.syms.id("weight"), rt.p.syms.id("ring"), rt.p.syms.id("muted"))
+        at.insert(id.clone(), g.nodes.len())
+        groups.push(rt.word_of(x, "group"))
+        plain.push(color is .None)
+        g.nodes.push(graph3d.Node {
+            label: if label == "" { id.clone() } else { label }, id: move id, sub: rt.word_of(x, "sub"), kind: graph3d.Kind.parse(rt.word_of(x, "kind")), color: color ?? graph3d.SLATE
+            weight: num(rt.h.field(x, weight)), parent: rt.word_of(x, "parent"), marker: graph3d.Rgb.parse(rt.word_of(x, "marker"))
+            ring: truthy(rt.h.field(x, ring)), muted: truthy(rt.h.field(x, muted)), tip: rt.word_of(x, "tip")
+        })
+    }
+    let of: Vec<str> = []
+    for i in 0..g.nodes.len() {
+        let c = i
+        for _ in 0..8 { if groups[c] != "" { break }; let .Some(up) = at.lookup(g.nodes[c].parent) else { break }; c = up }
+        of.push(if groups[c] == "" { g.nodes[c].id.clone() } else { groups[c].clone() })
+    }
+    let names = of.clone()
+    names.sort_by { x, y => std.text.cmp(x, y) }
+    let place: Map<str, u64> = Map.new()
+    for x in names { if !place.contains(x) { place.insert(x.clone(), place.len()) } }
+    for i in 0..g.nodes.len() { if plain[i] { g.nodes[i].color = graph3d.palette(place.lookup(of[i]) ?? 0) } }
+    for j in 0..rt.h.span(links).n {
+        let x = rt.h.at(links, j)
+        let (a, b, kind, id) = (rt.word_of(x, "from"), rt.word_of(x, "to"), rt.word_of(x, "kind"), rt.word_of(x, "id"))
+        if a == "" || b == "" { continue }
+        let (weight, dim) = (rt.p.syms.id("weight"), rt.p.syms.id("dim"))
+        g.links.push(graph3d.Link {
+            id: if id == "" { "$a|$kind|$b" } else { id }, a: move a, b: move b, color: graph3d.Rgb.parse(rt.word_of(x, "color")) ?? graph3d.kind_color(kind), kind: move kind
+            weight: std.f64.max(1.0, num(rt.h.field(x, weight))), dim: truthy(rt.h.field(x, dim))
+        })
+    }
+    move g
+}
+
+pub fn App.sync_space(mut a: App, i: u64, g: u64) {
+    let key = a.rt.nodes[i].key
+    let (nodes, links) = (a.rt.get(i, "pos"), a.rt.get(i, "links"))
+    let theme = a.rt.text(i, "theme")
+    let dark = if theme == "dark" { true } else if theme == "light" { false } else { a.theme.is_dark() }
+    let stamp = mix_text(mix_text(5, a.rt.h.json(a.rt.p.syms, nodes)), a.rt.h.json(a.rt.p.syms, links))
+    let k = a.room(key) ?? a.rooms.len()
+    if k == a.rooms.len() { a.rooms.push(Room { key, stamp: 0, g: graph3d.Space.new(dark), wide: std.sync.Atomic.new(0u32), high: std.sync.Atomic.new(0u32), drawn: std.sync.Atomic.new(0u32) }) }
+    if a.rooms[k].stamp != stamp { let graph = a.rt.graph_of(nodes, links); a.rooms[k].g.show(move graph); a.rooms[k].stamp = stamp }
+    if a.rooms[k].g.ink.dark != dark { a.rooms[k].g.ink = graph3d.Ink.of(dark) }
+    a.rooms[k].g.labels = match a.rt.text(i, "labels") { "all" => .All, "none" => .None, _ => .Auto }
+    let picked = a.rt.text(i, "selected")
+    // Also when it was not there yet when the page picked it.
+    if a.rooms[k].picked != picked || picked != "" && a.rooms[k].g.picked is .None { a.rooms[k].picked = picked.clone(); if a.rooms[k].g.picked_id() != picked { a.rooms[k].g.pick(picked) } }
+    a.rooms[k].seen = g
+}
+
+/// The time goes on in each graph that was drawn since the last time. True when one of them has another picture.
+pub fn App.space_tick(mut a: App, now: i64) -> bool {
+    let moves = false
+    for k in 0..a.rooms.len() {
+        let drawn = a.rooms[k].times()
+        if drawn == a.rooms[k].stepped { continue }
+        let (w, h) = a.rooms[k].box()
+        let dt = if a.rooms[k].last > 0 { (now - a.rooms[k].last).to_f64() / 1000.0 } else { 0.016 }
+        a.rooms[k].last = now
+        if a.rooms[k].g.step(dt, w, h) { a.rooms[k].stepped = drawn; moves = true }
+    }
+    moves
+}
+
+pub fn App.space_on(mut a: App, key: u64, does: Touch, w: f32, h: f32) {
+    let .Some(k) = a.room(key) else { return }
+    let (w, h) = (w.to_f64(), h.to_f64())
+    let said: Option<graph3d.Said> = .None
+    a.rooms[k].g.wake()
+    match does {
+        .Press { x, y, pans, second } => a.rooms[k].g.press(x.to_f64(), y.to_f64(), pans, second)
+        .Move { x, y } => a.rooms[k].g.move_to(x.to_f64(), y.to_f64(), w, h)
+        .Release { x, y } => said = a.rooms[k].g.release(x.to_f64(), y.to_f64(), w, h)
+        .Leave => a.rooms[k].g.leave()
+        .Wheel { dy } => a.rooms[k].g.wheel(dy.to_f64())
+        .Zoom { by } => a.rooms[k].g.zoom(by.to_f64())
+        .Turn { dx, dy } => a.rooms[k].g.camera.orbit(dx.to_f64(), dy.to_f64())
+        .Fit => a.rooms[k].g.fit(w, h)
+        .Open => { let id = a.rooms[k].g.picked_id(); if id != "" { said = .Some(.Open(id)) } }
+        .Clear => { a.rooms[k].g.pick(""); said = .Some(.Pick("")) }
+    }
+    let at: u64 = 0
+    for i in 1..a.rt.nodes.len() { if a.rt.nodes[i].key == key && a.rt.nodes[i].el == .Space { at = i } }
+    if said is .Some(s) && at > 0 {
+        let (name, id) = match s { .Pick(id) => ("@select", id.clone()), .Open(id) => ("@open", id.clone()) }
+        if s is .Pick(_) { a.rooms[k].picked = id.clone() }
+        let act = a.rt.does(at, name)
+        if act > 0 { let x = a.rt.str(id); a.rt.fire_value(act, x) }
+    }
+}
+
+// ---- triangles ----
+
+priv const SHARP: u32 = ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA
+/// Points of a circle to choose from: each number of corners below divides it.
+priv const ROUND: u64 = 96
+
+priv struct Mesh { t: Vec<ui.engine.TriInst>, round: Vec<(f32, f32)> }
+/// A circle with one color all along it.
+@derive(Copy)
+priv struct Hoop { x: f32, y: f32, r: f32, ink: ui.Color }
+
+priv fn Mesh.new() -> Mesh {
+    let m = Mesh { t: Vec.with_capacity(16000), round: [] }
+    for i in 0..ROUND + 1 { let (s, c) = std.f64.sin_cos(graph3d.TAU * i.to_f64() / ROUND.to_f64()); m.round.push((c.to_f32(), s.to_f32())) }
+    m
+}
+priv fn tone(c: graph3d.Rgb, alpha: f64) -> ui.Color { ui.Color.srgb(c.r, c.g, c.b, alpha.to_f32()) }
+
+/// `open`: the edges that nothing lies against, which are to be smooth. Those between two triangles have to be sharp, or they show.
+priv fn Mesh.tri(mut m: Mesh, a: (f32, f32), b: (f32, f32), c: (f32, f32), ia: ui.Color, ib: ui.Color, ic: ui.Color, open: u32) {
+    m.t.push(ui.engine.tri_inst(a.0, a.1, b.0, b.1, c.0, c.1, ia, ib, ic, 1.0, ui.engine.NO_CLIP, SHARP ^ open))
+}
+
+/// From a point in the middle outward over these circles, the colors running into each other.
+priv fn Mesh.hoops(mut m: Mesh, corners: u64, hoops: Vec<Hoop>, smooth: bool) {
+    let by = ROUND / corners
+    for k in 1..hoops.len() {
+        let (p, q) = (hoops[k - 1], hoops[k])
+        let edge = if smooth && k + 1 == hoops.len() { ui.engine.TRI_SHARP_BC } else { 0u32 }
+        for s in 0..corners {
+            let ((c0, s0), (c1, s1)) = (m.round[s * by], m.round[(s + 1) * by])
+            let (b0, b1) = ((q.x + q.r * c0, q.y + q.r * s0), (q.x + q.r * c1, q.y + q.r * s1))
+            if k == 1 { m.tri((p.x, p.y), b0, b1, p.ink, q.ink, q.ink, edge); continue }
+            let (a0, a1) = ((p.x + p.r * c0, p.y + p.r * s0), (p.x + p.r * c1, p.y + p.r * s1))
+            m.tri(a0, b0, b1, p.ink, q.ink, q.ink, edge)
+            m.tri(a0, b1, a1, p.ink, q.ink, p.ink, 0u32)
+        }
+    }
+}
+
+priv fn Mesh.four(mut m: Mesh, a: (f32, f32), b: (f32, f32), c: (f32, f32), d: (f32, f32), ia: ui.Color, ib: ui.Color, ic: ui.Color, id: ui.Color) {
+    m.tri(a, b, c, ia, ib, ic, 0u32)
+    m.tri(a, c, d, ia, ic, id, 0u32)
+}
+
+/// A sphere with light from above on the left, and the glow around it.
+priv fn Mesh.ball(mut m: Mesh, x: f64, y: f64, r: f64, c: graph3d.Rgb, alpha: f64, glow: f64) {
+    let (px, py, pr) = (x.to_f32(), y.to_f32(), r.to_f32())
+    let k = std.f64.min(1.0, glow * alpha)
+    let wide = (r * graph3d.GLOW * (0.75 + glow * 0.45)).to_f32()
+    let off = tone(c, 0.0)
+    if r < 4.0 { m.hoops(8, [Hoop { x: px, y: py, r: 0.0, ink: tone(c, 0.5 * k) }, Hoop { x: px, y: py, r: wide * 0.4, ink: tone(c, 0.13 * k) }, Hoop { x: px, y: py, r: wide, ink: off }], false) }
+    else { m.hoops(16, [Hoop { x: px, y: py, r: 0.0, ink: tone(c, 0.55 * k) }, Hoop { x: px, y: py, r: wide * 0.18, ink: tone(c, 0.32 * k) }, Hoop { x: px, y: py, r: wide * 0.45, ink: tone(c, 0.1 * k) }, Hoop { x: px, y: py, r: wide, ink: off }], false) }
+    // From the lit point to the whole circle, each ring a bit more in the middle.
+    lit_ball(mut m, px, py, pr, c, alpha)
+}
+/// Of a sphere: the ring at `t` between the lit point and its edge.
+priv fn Hoop.hoop(h: Hoop, t: f32, ink: ui.Color) -> Hoop { Hoop { x: h.x - h.r * 0.36 * (1.0 - t), y: h.y - h.r * 0.42 * (1.0 - t), r: h.r * (0.05 + 0.95 * t), ink } }
+priv fn lit_ball(mut m: Mesh, x: f32, y: f32, r: f32, c: graph3d.Rgb, alpha: f64) {
+    let at = Hoop { x, y, r, ink: tone(c, alpha) }
+    let corners: u64 = if r < 3.0 { 8 } else if r < 7.0 { 12 } else if r < 16.0 { 24 } else { 32 }
+    let lit = tone(c.lighter(0.62), alpha)
+    if r < 4.0 { m.hoops(corners, [at.hoop(0.0, lit), at.hoop(0.5, tone(c, alpha)), at.hoop(1.0, tone(c.darker(0.4), alpha))], true) }
+    else { m.hoops(corners, [at.hoop(0.0, lit), at.hoop(0.28, tone(c.lighter(0.18), alpha)), at.hoop(0.7, tone(c, alpha)), at.hoop(1.0, tone(c.darker(0.52), alpha))], true) }
+}
+
+/// A curve as a band that fades at both sides.
+priv fn Mesh.band(mut m: Mesh, a: graph3d.P2, c: graph3d.P2, b: graph3d.P2, width: f64, color: graph3d.Rgb, alpha: f64) {
+    let long = std.f64.sqrt((b.x - a.x) * (b.x - a.x) + (b.y - a.y) * (b.y - a.y))
+    let parts = std.num.clamp((long / 22.0).to_u64(), 4, 18)
+    let (full, half) = (std.f64.max(0.0, width / 2.0 - 0.5), width / 2.0 + 0.6)
+    let ink = tone(color, alpha * std.f64.min(1.0, width / half))
+    let off = tone(color, 0.0)
+    let was: [(f32, f32); 4] = [(0.0, 0.0); 4]
+    for k in 0..parts + 1 {
+        let t = k.to_f64() / parts.to_f64()
+        let p = graph3d.on_curve(a, c, b, t)
+        let (tx, ty) = ((1.0 - t) * (c.x - a.x) + t * (b.x - c.x), (1.0 - t) * (c.y - a.y) + t * (b.y - c.y))
+        let l = std.f64.max(0.000001, std.f64.sqrt(tx * tx + ty * ty))
+        let (nx, ny) = (0.0 - ty / l, tx / l)
+        let now: [(f32, f32); 4] = [
+            ((p.x + nx * half).to_f32(), (p.y + ny * half).to_f32()), ((p.x + nx * full).to_f32(), (p.y + ny * full).to_f32())
+            ((p.x - nx * full).to_f32(), (p.y - ny * full).to_f32()), ((p.x - nx * half).to_f32(), (p.y - ny * half).to_f32())
+        ]
+        if k > 0 {
+            m.four(was[0], was[1], now[1], now[0], off, ink, ink, off)
+            if full > 0.0 { m.four(was[1], was[2], now[2], now[1], ink, ink, ink, ink) }
+            m.four(was[2], was[3], now[3], now[2], ink, off, off, ink)
+        }
+        was = now
+    }
+}
+
+/// Behind words: what lies there steps back, softly, so that they can be read.
+priv fn Mesh.patch(mut m: Mesh, x: f64, y: f64, wide: f64, size: f64, c: graph3d.Rgb, alpha: f64) {
+    let (in_ink, off) = (tone(c, alpha), tone(c, 0.0))
+    let xs: [f32; 4] = [(x - wide - 5.0).to_f32(), (x - wide + 3.0).to_f32(), (x + wide - 3.0).to_f32(), (x + wide + 5.0).to_f32()]
+    let ys: [f32; 4] = [(y - size - 2.0).to_f32(), (y - size + 3.0).to_f32(), (y - 1.0).to_f32(), (y + 4.0).to_f32()]
+    soft_box(mut m, xs, ys, in_ink, off)
+}
+priv fn inner(i: u64, j: u64, full: ui.Color, off: ui.Color) -> ui.Color { if (i == 1 || i == 2) && (j == 1 || j == 2) { full } else { off } }
+priv fn soft_box(mut m: Mesh, xs: [f32; 4], ys: [f32; 4], full: ui.Color, off: ui.Color) {
+    for i in 0..3 { for j in 0..3 {
+        let (a, b, c, d) = ((xs[i], ys[j]), (xs[i + 1], ys[j]), (xs[i + 1], ys[j + 1]), (xs[i], ys[j + 1]))
+        // The corners are cut so that they fade round.
+        if (i == 2 && j == 0) || (i == 0 && j == 2) { m.four(b, c, d, a, inner(i + 1, j, full, off), inner(i + 1, j + 1, full, off), inner(i, j + 1, full, off), inner(i, j, full, off)) }
+        else { m.four(a, b, c, d, inner(i, j, full, off), inner(i + 1, j, full, off), inner(i + 1, j + 1, full, off), inner(i, j + 1, full, off)) }
+    } }
+}
+
+priv fn mesh_of(f: graph3d.Frame, ink: graph3d.Ink, w: f32, h: f32) -> Mesh {
+    let m = Mesh.new()
+    // The ground: a soft light in the middle.
+    let (x, y) = (w * 0.5, h * 0.45)
+    let light = ink.middle.mix(ink.ground, if ink.dark { 0.75 } else { 0.8 })
+    m.hoops(12, [Hoop { x, y, r: 0.0, ink: tone(light, 1.0) }, Hoop { x, y, r: std.f32.max(w, h) * 0.75, ink: tone(ink.ground, 1.0) }], false)
+    for p in f.prims {
+        match p {
+            .Star { x, y, r, alpha } => {
+                let (x0, y0, x1, y1) = ((x - r).to_f32(), (y - r).to_f32(), (x + r).to_f32(), (y + r).to_f32())
+                let c = tone(ink.star, alpha)
+                m.tri((x0, y0), (x1, y0), (x1, y1), c, c, c, ui.engine.TRI_SHARP_AB | ui.engine.TRI_SHARP_BC)
+                m.tri((x0, y0), (x1, y1), (x0, y1), c, c, c, ui.engine.TRI_SHARP_BC | ui.engine.TRI_SHARP_CA)
+            }
+            .Edge { a, c, b, color, width, alpha, tip } => {
+                let foot = graph3d.step_to(b, c, tip)
+                m.band(a, c, if tip > 0.0 { foot } else { b }, width, color, alpha)
+                if tip > 0.0 {
+                    let (tx, ty) = ((b.x - foot.x) * 0.42, (b.y - foot.y) * 0.42)
+                    let i = tone(color, std.f64.min(1.0, alpha * 1.4))
+                    m.tri((b.x.to_f32(), b.y.to_f32()), ((foot.x - ty).to_f32(), (foot.y + tx).to_f32()), ((foot.x + ty).to_f32(), (foot.y - tx).to_f32()), i, i, i, SHARP)
+                }
+            }
+            .Spark { x, y, r, color, alpha } => {
+                let (x, y, r) = (x.to_f32(), y.to_f32(), r.to_f32())
+                let c = tone(color, alpha)
+                m.hoops(8, [Hoop { x, y, r: 0.0, ink: c }, Hoop { x, y, r: r * 0.6, ink: c }, Hoop { x, y, r: r * 1.5, ink: tone(color, 0.0) }], false)
+            }
+            .Ball { x, y, r, color, alpha, glow, ring, ring_color, marker } => {
+                m.ball(x, y, r, color, alpha, glow)
+                if ring > 0.0 {
+                    let (px, py, at, half) = (x.to_f32(), y.to_f32(), (r + ring * 1.6 + 1.0).to_f32(), (ring / 2.0).to_f32())
+                    let (c, off) = (tone(ring_color, std.f64.max(0.6, alpha)), tone(ring_color, 0.0))
+                    m.hoops(32, [Hoop { x: px, y: py, r: 0.0, ink: off }, Hoop { x: px, y: py, r: at - half - 0.6, ink: off }, Hoop { x: px, y: py, r: at - half + 0.2, ink: c }, Hoop { x: px, y: py, r: at + half - 0.2, ink: c }, Hoop { x: px, y: py, r: at + half + 0.6, ink: off }], false)
+                }
+                if marker is .Some(c) {
+                    let (mx, my, mr) = ((x + r * 0.62).to_f32(), (y - r * 0.62).to_f32(), std.f64.max(1.6, r * 0.32).to_f32())
+                    let (i, g) = (tone(c, alpha), tone(ink.ground, alpha))
+                    m.hoops(12, [Hoop { x: mx, y: my, r: 0.0, ink: g }, Hoop { x: mx, y: my, r: mr + 0.8, ink: g }], true)
+                    m.hoops(12, [Hoop { x: mx, y: my, r: 0.0, ink: i }, Hoop { x: mx, y: my, r: mr, ink: i }], true)
+                }
+            }
+        }
+    }
+    for x in f.words { m.patch(x.x, x.y, x.wide, x.size, ink.halo, x.alpha * 0.55) }
+    m
+}
+
+// ---- the element ----
+
+priv fn in_space(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let key = a.rt.nodes[i].key
+    let .Some(k) = a.room(key) else { return }
+    let h = if a.looks[i].h > 0.0 { a.looks[i].h } else { 480.0 }
+    let ink = a.rooms[k].g.ink
+    a.rooms[k].shown(w, h)
+    if a.rooms[k].g.graph.nodes.len() == 0 {
+        v.col_ix(key, ui.Box { w: .Fixed(w), min_h: 120.0, justify: .Center, align: .Center, style: v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 12.0 }) }) { mut v => if a.rt.nodes[i].first > 0 { stacked(a, n, i, w, false, mut v) } else { hero.text(mut v, "none", "Nothing to show", t, hero.Text { size: 13.0, muted: true }) } }
+        return
+    }
+    let s = v.open_stack_ix(key, ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(tone(ink.ground, 1.0)), radius: 12.0, clip_children: true }) })
+    // Before the first step it is not known where all of it lies.
+    let f = if v.is_probe || !a.rooms[k].g.ready() { graph3d.Frame {} } else { a.rooms[k].g.frame(w.to_f64(), h.to_f64()) }
+    let m = if v.is_probe { Mesh { t: [], round: [] } } else { mesh_of(f, ink, w, h) }
+    v.row("ground", ui.Box { w: .Fixed(w), h: .Fixed(h), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) }) { mut v => v.tris(m.t.view_of()) }
+    v.on_input { move e =>
+        let does: Option<Touch> = match e.kind {
+            .Down { button, .. } => .Some(.Press { x: e.x, y: e.y, pans: button == .Middle || e.mods.shift, second: button == .Right })
+            .Move => .Some(.Move { x: e.x, y: e.y })
+            .Up { .. } => .Some(.Release { x: e.x, y: e.y })
+            .Leave | .Cancel => .Some(.Leave)
+            .Wheel { dy, precise, .. } => .Some(.Wheel { dy: if precise { dy } else { dy * 40.0 } })
+            .Key { key: pressed, .. } => match pressed {
+                .Left => .Some(.Turn { dx: -24.0, dy: 0.0 }), .Right => .Some(.Turn { dx: 24.0, dy: 0.0 })
+                .Up => .Some(.Turn { dx: 0.0, dy: 24.0 }), .Down => .Some(.Turn { dx: 0.0, dy: -24.0 })
+                .Home => .Some(.Fit), .PageUp => .Some(.Zoom { by: 0.77 }), .PageDown => .Some(.Zoom { by: 1.3 }), .Enter => .Some(.Open), .Escape => .Some(.Clear)
+                _ => .None
+            }
+            _ => .None
+        }
+        if does is .Some(d) { .Send(.Space { key, does: d, w, h }) } else { .Pass }
+    }
+    v.describe_label("3D graph of ${a.rooms[k].g.graph.nodes.len()} nodes and ${a.rooms[k].g.graph.links.len()} links")
+    for j in 0..f.words.len() {
+        let x = f.words[j]
+        // Room for every letter, so that nothing has to be measured: the words stand in the middle of it.
+        let half = (x.wide * 1.35 + 8.0).to_f32()
+        let (left, high) = (x.x.to_f32() - half, (x.size * 1.3).to_f32())
+        let top = x.y.to_f32() - high * 0.79
+        if left < 0.0 || top < 0.0 || left > w || top > h { continue }
+        let place = v.open_col("w$j", ui.Box { w: .Fixed(left + half * 2.0), pad: ui.Insets { left, top }, style: v.style(ui.Style { blocks_input: false }) })
+        let font = ui.Font { size_pt: x.size.to_f32(), face: if x.bold { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, explicit_face: true, align: .Center, line_height: high }
+        v.text_box("t", x.text, .Fixed(half * 2.0), .Fixed(high), v.style(ui.Style { color: .Some(tone(if x.sub { ink.sub } else { ink.text }, x.alpha)), font, blocks_input: false, skip_text_measure: true }))
+        v.end(move place)
+    }
+    if a.rooms[k].g.hover is .Some(o) && !a.rooms[k].g.held() { about(a, a.rooms[k].g, o, w, h, mut v) }
+    v.row("tools", ui.Box { w: .Fixed(w - 10.0), pad: ui.Insets { left: std.f32.max(0.0, w - 146.0), top: h - 42.0 }, gap: 4.0, align: .Center, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        hero.button(mut v, "less", "Farther", t, hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(.Minus), icon_only: true }, .Space { key, does: .Zoom { by: 1.3 }, w, h })
+        hero.button(mut v, "fit", "Fit", t, hero.Button { variant: .Tertiary, size: .Sm }, .Space { key, does: .Fit, w, h })
+        hero.button(mut v, "more", "Nearer", t, hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(.Plus), icon_only: true }, .Space { key, does: .Zoom { by: 0.77 }, w, h })
+    }
+    v.end(move s)
+}
+
+/// Beside the pointer: what this node is.
+priv fn about(a: App, g: graph3d.Space, o: u64, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let x = g.graph.nodes[o]
+    let lines: Vec<str> = []
+    if x.sub != "" { lines.push(x.sub.clone()) }
+    for l in x.tip.split("\n") { if l != "" { lines.push(l.clone()) } }
+    let (wide, high) = (260.0f32, 34.0 + 18.0 * lines.len().to_f32())
+    let (px, py) = (g.pointer.x.to_f32(), g.pointer.y.to_f32())
+    let left = if px + 16.0 + wide > w { std.f32.max(0.0, px - wide - 12.0) } else { px + 16.0 }
+    let top = if py + 16.0 + high > h { std.f32.max(0.0, py - high - 12.0) } else { py + 16.0 }
+    v.col("about", ui.Box { w: .Fixed(left + wide), pad: ui.Insets { left, top }, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        let look = v.style(ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: 9.0, shadow_blur: 14.0, shadow_dy: 4.0, shadow_alpha: 0.22, blocks_input: false })
+        v.col("card", ui.Box { max_w: wide, pad: sides(11.0, 8.0), gap: 2.0, style: look }) { mut v =>
+            let font = ui.Font { size_pt: 13.0, face: ui.FACE_MEDIUM, explicit_face: true }
+            hero.text(mut v, "name", fit(mut v, x.label, font, wide - 24.0), t, hero.Text { size: 13.0, face: ui.FACE_MEDIUM })
+            for j in 0..lines.len() { hero.text(mut v, "l$j", fit(mut v, lines[j], ui.Font { size_pt: 12.0, explicit_face: true }, wide - 24.0), t, hero.Text { size: 12.0, muted: true }) }
+        }
+    }
+}

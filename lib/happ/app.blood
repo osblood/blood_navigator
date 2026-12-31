@@ -41,6 +41,8 @@ pub enum Msg {
     LogCopy { key: u64 }
     /// How large a graph is, and what of it is in the middle.
     Sight { key: u64, zoom: f32, x: f32, y: f32 }
+    /// What a person does to a graph in space, on a box of this size.
+    Space { key: u64, does: Touch, w: f32, h: f32 }
 }
 
 pub struct Choices { pub key: u64, pub stamp: u64, pub now: str, pub state: hero.PickerState, pub values: Vec<Val> = [], pub rows: Vec<Row> = [], pub seen: u64 = 0, pub typed: bool = false, pub left: bool = false }
@@ -66,6 +68,7 @@ pub struct App {
     pub areas: Vec<Area> = []
     pub days: Vec<Day> = []
     pub graphs: Vec<Graph> = []
+    pub rooms: Vec<Room> = []
     pub held: Option<Held> = .None
     pub first_lane: Map<u64, u64> = Map.new()
     pub tip: Option<(str, ui.Rect)> = .None
@@ -122,12 +125,13 @@ pub fn App.renew(mut a: App) {
 pub fn App.tick(mut a: App, now: i64) -> bool {
     let resized = a.rt.wide != std.sync.Atomic.load(a.width, .Relaxed).to_i64() || a.rt.tall != std.sync.Atomic.load(a.height, .Relaxed).to_i64()
     let screens = a.term_tick(now)
+    let moves = a.space_tick(now)
     if a.rt.tick(now) || resized { a.renew(); return true }
-    screens
+    screens || moves
 }
 
 pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    match msg { .Tip { .. } | .NoTip | .Left { .. } | .LogBy { .. } | .Sight { .. } => {}, .Pick { key, .. } => a.shut(key, mut cmds), _ => a.shut(0, mut cmds) }
+    match msg { .Tip { .. } | .NoTip | .Left { .. } | .LogBy { .. } | .Sight { .. } | .Space { .. } => {}, .Pick { key, .. } => a.shut(key, mut cmds), _ => a.shut(0, mut cmds) }
     match msg {
         .Do { act } => a.rt.fire(act, [])
         .Say { act, text } => { let v = a.rt.str(text); a.rt.fire_value(act, v) }
@@ -204,6 +208,7 @@ pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .LogTo { key, top } => { let m = a.rt.memory(key); a.rt.mems[m].top = top; a.rt.mems[m].y = 0.0; a.rt.dirty = true }
         .LogBy { key, by, last } => a.log_by(key, by, last)
         .LogCopy { key } => a.log_copy(key)
+        .Space { key, does, w, h } => a.space_on(key, does, w, h)
         .Sight { key, zoom, x, y } => { let m = a.rt.memory(key); a.rt.mems[m].zoom = zoom; a.rt.mems[m].x = x; a.rt.mems[m].y = y; a.rt.dirty = true }
     }
     if a.rt.dirty { a.renew(); a.look_at(mut cmds) }
@@ -285,6 +290,7 @@ priv fn App.sync(mut a: App) {
                 a.days[at].seen = g
             }
             .Chart | .Spark => a.sync_graph(i, g)
+            .Space => a.sync_space(i, g)
             .Dag => {
                 // Another one is looked for: it is shown again.
                 let m = a.rt.memory(a.rt.nodes[i].key)
@@ -298,6 +304,8 @@ priv fn App.sync(mut a: App) {
     a.areas.retain { x => x.seen == g }
     a.days.retain { x => x.seen == g }
     a.graphs.retain { x => x.seen == g }
+    let k: u64 = 0
+    while k < a.rooms.len() { if a.rooms[k].seen == g { k += 1 } else { let _ = try a.rooms.remove(k) } }
 }
 
 /// The open palette with this key, or 0.

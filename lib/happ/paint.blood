@@ -76,7 +76,7 @@ priv fn natural(a: App, n: Vec<f32>, i: u64, k: Look, mut v: ui.View<Msg>) -> f3
         .Bar => 120.0
         .Avatar | .Ring => if k.size > 0.0 { k.size } else { 36.0 }
         .Spark => 100.0
-        .Table | .Board | .Log | .Dag | .Terminal => 2000.0
+        .Table | .Board | .Log | .Dag | .Space | .Terminal => 2000.0
         .Code => 600.0
         .Markdown | .Chart | .Skeleton | .Tree => 320.0
         _ => 0.0
@@ -234,7 +234,7 @@ priv fn own_width(n: Vec<f32>, c: u64, k: Look, w: f32) -> f32 { if k.w < 0.0 { 
 priv fn hugs(e: E) -> bool { match e { .Button | .Pill | .Switch | .Check | .Icon | .Menu | .Segmented | .Spinner => true, _ => false } }
 
 /// These take the room that a row has left.
-priv fn stretches(a: App, c: u64) -> bool { let k = a.looks[c]; if k.w > 0.0 && !k.fill && !k.grow { return false }; k.fill || k.grow || k.w < 0.0 || (match a.rt.nodes[c].el { .Spacer | .Table | .Board | .Log | .Dag | .Terminal => true, _ => false }) }
+priv fn stretches(a: App, c: u64) -> bool { let k = a.looks[c]; if k.w > 0.0 && !k.fill && !k.grow { return false }; k.fill || k.grow || k.w < 0.0 || (match a.rt.nodes[c].el { .Spacer | .Table | .Board | .Log | .Dag | .Space | .Terminal => true, _ => false }) }
 
 priv fn softly(a: App, c: u64) -> bool { let k = a.looks[c]; if k.w > 0.0 || k.share > 0.0 { return false }; match a.rt.nodes[c].el { .TextInput | .TextArea | .Bar | .Chart | .Grid | .Code | .Markdown | .Skeleton => true, _ => false } }
 
@@ -254,7 +254,7 @@ priv fn shared(a: App, n: Vec<f32>, i: u64, w: f32) -> Vec<Vec<(u64, f32)>> {
         c = a.rt.nodes[c].next
         if q.hidden { continue }
         let x = if q.share > 0.0 { w * q.share } else if stretches(a, at) { std.f32.min(std.f32.max(q.min_w, q.w), w) } else { std.f32.min(n[at], if wraps { w } else { 100000.0 }) }
-        let least = if !stretches(a, at) || a.rt.nodes[at].el == .Spacer { x } else { match a.rt.nodes[at].el { .Column | .Grid | .Table | .Log | .Dag => std.f32.max(x, std.f32.min(w, std.f32.clamp(n[at], 120.0, if holds_choices(a, at) { 600.0 } else { 260.0 }))), _ => std.f32.max(x, 120.0) } }
+        let least = if !stretches(a, at) || a.rt.nodes[at].el == .Spacer { x } else { match a.rt.nodes[at].el { .Column | .Grid | .Table | .Log | .Dag | .Space => std.f32.max(x, std.f32.min(w, std.f32.clamp(n[at], 120.0, if holds_choices(a, at) { 600.0 } else { 260.0 }))), _ => std.f32.max(x, 120.0) } }
         let gap = if line.len() > 0 { k.gap } else { 0.0 }
         if wraps && line.len() > 0 && used + gap + least > w + 0.5 { lines.push(std.mem.replace(mut line, [])); floors.push(std.mem.replace(mut floor, [])); used = 0.0; gap = 0.0 }
         line.push((at, x))
@@ -614,6 +614,7 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
         .Tree => tree(a, i, w, mut v)
         .Board => board(a, n, i, w, mut v)
         .Dag => dag(a, n, i, w, mut v)
+        .Space => in_space(a, n, i, w, mut v)
         .Terminal => terminal(a, i, w, mut v)
         .Unknown => {
             v.col(key, ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { border: .Some(hero.ink(t.danger)), border_w: 1.0, radius: 8.0 }) }) { mut v =>

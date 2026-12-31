@@ -721,11 +721,11 @@ component Graph3D(nodes: [{}], links: [{}] = [], height: int = 480, theme: strin
     bind selected: string = ""
     event select(key: string)
     event open(key: string)
-    DagGraph (nodes.map(n, {id=n.id, label=(n.?label.orValue("") != "" ? n.label : n.id), sub=n.?sub.orValue(""), tone=(n.?kind.orValue("") == "hub" ? "accent" : "")})) edges=links selected=selected height=string(height)
+    Space3D nodes links=links selected=selected height=string(height) theme=theme labels=labels
         on select
             emit select(key=value)
-            if selected == value: emit open(key=value)
             set selected = value
+        on open: emit open(key=value)
 
 component RunProgress(run: string, title: string = "")
     query live = hero_reflex.run.run_inspect(run_sid=run)

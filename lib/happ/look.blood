@@ -192,6 +192,7 @@ priv fn Look.class(mut k: Look, c: str, t: hero.theme.Theme) {
 }
 
 priv fn css_color(v: str, t: hero.theme.Theme) -> Option<hero.core.RgbaColor> {
+    if v.starts_with("#") { return if graph3d.Rgb.parse(v.trim()) is .Some(c) { let x = ui.Color.srgb(c.r, c.g, c.b, 1.0); .Some(hero.core.RgbaColor { r: x.r, g: x.g, b: x.b, a: 1.0 }) } else { .None } }
     if v.contains("danger-bg") { return .Some(hero.core.soft_mix(t.soft(.Danger, false), 0.6)) }
     if v.contains("warn-bg") { return .Some(hero.core.soft_mix(t.soft(.Warning, false), 0.6)) }
     if v.contains("danger") { return .Some(t.soft_foreground(.Danger)) }
