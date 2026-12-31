@@ -1,6 +1,6 @@
 namespace navigator
 
-pub const BLOOD_OS_VERSION: str = "0.1.14"
+pub const BLOOD_OS_VERSION: str = "0.1.15"
 
 @derive(Copy, Eq)
 pub enum Screen {
