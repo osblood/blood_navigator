@@ -455,6 +455,7 @@ pub fn resolve_navigator_app_spec(raw_app: str, raw_page: str) -> Option<Navigat
                 ("blood_business" | "hero_business", "business") => "Blood Business"
                 ("hero_planner" | "blood_planner", "planner") => "Blood Planner"
                 ("blood_foundry" | "hero_foundry", "foundry") => "Blood Foundry"
+                ("blood_communicator" | "hero_communicator", "communicator") => "Blood Communicator"
                 ("hero_proc", "proc") => "Processes"
                 ("blood_lab", "lab") => "Blood Lab"
                 _ => hname.clone()
@@ -467,6 +468,7 @@ pub fn resolve_navigator_app_spec(raw_app: str, raw_page: str) -> Option<Navigat
             ("blood_business" | "hero_business", "business") => "Blood Business"
             ("hero_planner" | "blood_planner", "planner") => "Blood Planner"
             ("blood_foundry" | "hero_foundry", "foundry") => "Blood Foundry"
+            ("blood_communicator" | "hero_communicator", "communicator") => "Blood Communicator"
             ("hero_proc", "proc") => "Processes"
             ("blood_lab", "lab") => "Blood Lab"
             _ => hname.clone()
@@ -486,8 +488,8 @@ pub fn resolve_navigator_app_spec(raw_app: str, raw_page: str) -> Option<Navigat
             .Some(NavigatorAppSpec { canonical: "lab", kind: "happ", target: "blood_lab/lab", title: "Blood Lab", page })
         "office" | "blood office" | "blood_office" | "hoffice" =>
             .Some(NavigatorAppSpec { canonical: "office", kind: "external", target: "hoffice", title: "Blood Office", page })
-        "chat" | "communicator" | "blood communicator" | "blood_communicator" | "hchat" | "hcommunicator" =>
-            .Some(NavigatorAppSpec { canonical: "chat", kind: "external", target: "hchat", title: "Blood Chat", page })
+        "communicator" | "blood communicator" | "blood_communicator" | "hero_communicator" | "hero.communicator" | "hcommunicator" | "chat" | "hchat" =>
+            .Some(NavigatorAppSpec { canonical: "communicator", kind: "happ", target: "blood_communicator/communicator", title: "Blood Communicator", page })
         "mail" | "email" | "hmail" =>
             .Some(NavigatorAppSpec { canonical: "mail", kind: "external", target: "hmail", title: "Blood Mail", page })
         "calendar" | "cal" | "hcal" =>

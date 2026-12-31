@@ -2822,7 +2822,9 @@ test "navigator_open_app opens live happ tabs for resolved planner, business, an
     assert resolve_navigator_app_spec("blood_planner/planner", "") is .Some(sp1) && sp1.kind == "happ" && sp1.title == "Blood Planner"
     assert resolve_navigator_app_spec("hero_business/business", "") is .Some(sp2) && sp2.kind == "happ" && sp2.title == "Blood Business"
     assert resolve_navigator_app_spec("blood_foundry/foundry", "") is .Some(sp3) && sp3.kind == "happ" && sp3.title == "Blood Foundry"
-    assert resolve_navigator_app_spec("chat", "") is .Some(sp4) && sp4.kind == "external" && sp4.target == "hchat"
+    assert resolve_navigator_app_spec("chat", "") is .Some(sp4) && sp4.kind == "happ" && sp4.target == "blood_communicator/communicator"
+    assert resolve_navigator_app_spec("communicator", "") is .Some(sp5) && sp5.kind == "happ" && sp5.target == "blood_communicator/communicator" && sp5.title == "Blood Communicator"
+    assert resolve_navigator_app_spec("hchat", "") is .Some(sp6) && sp6.kind == "happ" && sp6.target == "blood_communicator/communicator"
 
     let h = test_harness()
     open_navigator_app(mut h.model, "planner", "")
@@ -4114,4 +4116,85 @@ test "standalone launch args include active --dark or --light shade flag and res
         assert resolve_external_binary("code", home, own) == .Some("$home/hero/bin/hcode_ui")
         assert resolve_external_binary("embedder", home, own) == .Some("$home/hero/bin/hembed")
     }
+}
+
+test "blood_communicator / communicator / hchat opens in top tab, refocuses, pops out, and docks back" {
+    let h = test_harness()
+    assert h.model.open_apps_in_tabs
+
+    // 1. Installed Marketplace / Desktop binary alias routes into Communicator happ tab
+    h.model.store = StoreState {
+        known: true
+        wanted: false
+        apps: [
+            StoreApp { id: "communicator", name: "Blood Communicator", category: "Core", summary: "Chat, mail, calendar, contacts", version: BLOOD_OS_VERSION, bins: ["hcommunicator", "hchat"], launch_bin: "hchat", bundled_in_os: true, status: .Installed }
+        ]
+    }
+    h.redraw()
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/installed_apps_btns/installed_communicator")
+    h.redraw()
+    assert h.model.tab_open_queue.len() == 1
+    assert h.model.tab_open_queue[0].service == "blood_communicator"
+    assert h.model.tab_open_queue[0].happ_name == "communicator"
+
+    // 2. Apply live happ open result -> renders inside [Desktop] [Communicator ^ x] tab bar
+    let comm_folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"Communicator\"\nentry = \"views/main.hview\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"Chat\"\nColumn\n    Text \"Communicator Chat\"\n" }
+    ])
+    let comm_req = h.model.tab_open_queue[0].clone()
+    h.model.tab_open_queue.clear()
+    apply_tab_open_result(mut h.model, .OpenedHapp { req: move comm_req, folder: move comm_folder }, 300)
+    h.redraw()
+    assert h.model.screen == .AppTab
+    assert h.model.app_tabs.len() == 1
+    assert h.model.app_tabs[0].is_happ && h.model.app_tabs[0].service == "blood_communicator" && h.model.app_tabs[0].happ_name == "communicator"
+    assert h.speak("root/shell_outer/app_tab_bar/app_tab_1/select/action").contains("Communicator")
+
+    // 3. Re-focusing via Desktop / Ask AI / launch_app_request focuses existing tab instead of duplicating
+    h.click("root/shell_outer/app_tab_bar/tab_desktop_wrap/tab_desktop/action")
+    h.redraw()
+    assert h.model.screen == .Desktop
+    launch_app_request(mut h.model, "hchat", .None)
+    h.redraw()
+    assert h.model.screen == .AppTab
+    assert h.model.app_tabs.len() == 1
+    assert h.model.tab_open_queue.is_empty()
+
+    // 4. Pop-out queues happ:blood_communicator/communicator and closes tab on launch success
+    let tid = h.model.app_tabs[0].id
+    assert h.click("root/shell_outer/app_tab_bar/app_tab_${tid}/popout/action")
+    h.redraw()
+    assert h.model.launches.len() == 1
+    assert h.model.launches[0].app == "happ:blood_communicator/communicator"
+    assert h.model.launches[0].source_tab_id == .Some(tid)
+    let launched = std.mem.take(mut h.model.launches)[0]
+    apply_launch_outcome(mut h.model, launched, "Launched communicator (pid 777)")
+    assert h.model.app_tabs.is_empty()
+
+    // 5. Back to Blood OS dock request re-queues Communicator happ tab cleanly
+    provide { std.sys.Host } {
+        let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+        let dock_dir = "$var_dir/navigator/test_comm_dock_roundtrip"
+        if (std.sys.Fs.exists(dock_dir) ?? false) { std.sys.Fs.remove_tree(dock_dir)? }
+        defer { try { if (std.sys.Fs.exists(dock_dir) ?? false) { std.sys.Fs.remove_tree(dock_dir)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $dock_dir: $kind") } }
+
+        assert write_dock_request(dock_dir, DockRequest { kind: "happ", service: "blood_communicator", happ: "communicator", hero: "local", file: "" }) is .Ok(())
+        assert process_dock_requests(mut h.model, dock_dir)
+        assert h.model.tab_open_queue.len() == 1
+        assert h.model.tab_open_queue[0].service == "blood_communicator"
+        assert h.model.tab_open_queue[0].happ_name == "communicator"
+
+        // 6. Focus dock request from standalone creative app returns cleanly to Desktop with toast
+        h.model.screen = .AppTab
+        assert write_dock_request(dock_dir, DockRequest { kind: "focus", service: "Blood Photo", happ: "", hero: "local", file: "" }) is .Ok(())
+        assert process_dock_requests(mut h.model, dock_dir)
+        assert h.model.screen == .Desktop
+        assert h.model.notices.len() >= 1
+    }
+
+    // 7. Standalone launcher ensures HERO_NAV_DOCK_DIR is propagated
+    let at = Places { home: "/home/tester", own: "/home/tester/hero/bin/hnav", dock_dir: "/home/tester/hero/var/navigator/dock_requests" }
+    let env_with_dock = ensure_dock_env(at)
+    assert has_dock_dir_env(env_with_dock)
 }
