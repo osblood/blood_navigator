@@ -1,0 +1,312 @@
+/// `Markdown` on the screen: words that are bold, slanted, code or a link in one paragraph, tables, and code in colors.
+namespace happ
+
+/// The slanted letters of `docs_view`; the window has them (app/window_host.blood). In a browser they are the upright ones.
+priv const SLANTED: u8 = ui.FACE_USER + 0u8
+priv const SLANTED_BOLD: u8 = ui.FACE_USER + 1u8
+
+/// A longer code has one color: every piece of a line is a node of the window.
+pub const COLORED: u64 = 600
+
+priv fn face_in(p: Piece, face: u8) -> u8 {
+    if p.code { return ui.FACE_MONO }
+    let thick = p.bold || face == ui.FACE_SEMIBOLD
+    if p.slant { if thick { SLANTED_BOLD } else { SLANTED } } else if thick { ui.FACE_SEMIBOLD } else { face }
+}
+
+/// Words of one look on one line. `gap`: a blank stands before them.
+priv struct Bit { text: str, of: u64, w: f32, gap: bool }
+
+/// How a paragraph looks.
+@derive(Copy)
+priv struct Prose { size: f32, pitch: f32, face: u8 = ui.FACE_REGULAR, muted: bool = false, right: bool = false }
+
+/// The lines of a paragraph in a width. What stands together without a blank stays together, unless it is longer than a line.
+priv fn set_in(all: Vec<Piece>, w: f32, k: Prose, mut v: ui.View<Msg>) -> Vec<Vec<Bit>> {
+    let out: Vec<Vec<Bit>> = []
+    let line: Vec<Bit> = []
+    let used: f32 = 0.0
+    let blank = v.measure_text("n n", ui.Font { size_pt: k.size, face: k.face, explicit_face: true }) - v.measure_text("nn", ui.Font { size_pt: k.size, face: k.face, explicit_face: true })
+    // A word can have pieces of more than one look: `**b**,`.
+    let word: Vec<Bit> = []
+    let wide: f32 = 0.0
+    let gap = false
+    for n in 0..all.len() + 1 {
+        let last = n == all.len()
+        let text = if last { "\n" } else { all[n].text.clone() }
+        let font = if last { ui.Font {} } else { ui.Font { size_pt: if all[n].code { k.size - 1.0 } else { k.size }, face: face_in(all[n], k.face), explicit_face: true } }
+        let from: u64 = 0
+        for i in 0..text.len() + 1 {
+            let c = if i < text.len() { text.byte(i) } else { 0u8 }
+            if i < text.len() && c != 32u8 && c != 10u8 { continue }
+            if i > from {
+                let s = text[from..i].clone()
+                let one = v.measure_text(s, font) + (if all[n].code { 8.0 } else { 0.0 })
+                if one > w && w > 20.0 {
+                    // An address or a hash that is longer than the line is cut where the line is full.
+                    let at: u64 = 0
+                    while at < s.len() {
+                        let step = std.num.max(1, ((s.len() - at).to_f32() * w / std.f32.max(v.measure_text(s[at..s.len()], font), 1.0)).to_u64())
+                        let to = s.floor_char_boundary(std.num.min(at + step, s.len()))
+                        while to > at + 1 && v.measure_text(s[at..to], font) + 8.0 > w { to = s.floor_char_boundary(to - 1) }
+                        if to <= at { to = at + 1; while to < s.len() && s.floor_char_boundary(to) != to { to += 1 } }
+                        let part = s[at..to].clone()
+                        let pw = v.measure_text(part, font) + (if all[n].code { 8.0 } else { 0.0 })
+                        if at > 0 || line.len() > 0 && word.len() == 0 { for b in word { line.push(b.clone()) }; word = []; if line.len() > 0 { out.push(line) }; line = []; used = 0.0; wide = 0.0; gap = false }
+                        word.push(Bit { text: part, of: n, w: pw, gap: gap && word.len() == 0 }); wide += pw
+                        at = to
+                    }
+                } else { word.push(Bit { text: s, of: n, w: one, gap: gap && word.len() == 0 }); wide += one }
+            }
+            from = i + 1
+            if i == text.len() { continue }
+            // A blank or an end: the word is whole.
+            if word.len() > 0 {
+                let before = if word[0].gap && line.len() > 0 { blank } else { 0.0 }
+                if line.len() > 0 && used + before + wide > w { out.push(line); line = []; used = 0.0; before = 0.0 }
+                for b in word { line.push(b.clone()) }
+                used += before + wide
+                word = []; wide = 0.0
+            }
+            if c == 10u8 { if line.len() > 0 || !last { out.push(line) }; line = []; used = 0.0; gap = false } else { gap = true }
+        }
+    }
+    out
+}
+
+/// A paragraph of a fixed width.
+priv fn prose(key: str, s: str, w: f32, k: Prose, t: hero.theme.Theme, mut v: ui.View<Msg>) {
+    let all = pieces(s)
+    let plain = true
+    for p in all { if p.bold || p.slant || p.code || p.gone || p.link != "" { plain = false } }
+    if plain { hero.text(mut v, key, plain_marks(s), t, hero.Text { size: k.size, line_height: k.pitch, face: k.face, muted: k.muted, width: .Fixed(w), align: if k.right { .Right } else { .Left } }); return }
+    let blank = v.measure_text("n n", ui.Font { size_pt: k.size, face: k.face, explicit_face: true }) - v.measure_text("nn", ui.Font { size_pt: k.size, face: k.face, explicit_face: true })
+    let g = v.open_col(key, ui.Box { w: .Fixed(w) })
+    let n: u64 = 0
+    for line in set_in(all, w, k, mut v) {
+        n += 1
+        v.row("l$n", ui.Box { w: .Fixed(w), h: .Fixed(k.pitch), align: .Center, justify: if k.right { .End } else { .Start } }) { mut v =>
+            let i: u64 = 0
+            while i < line.len() {
+                let p = all[line[i].of]
+                if line[i].gap && i > 0 { v.spacer("g$i", .Fixed(blank), .Fixed(1.0)) }
+                // Words of one look are one text.
+                let text = line[i].text.clone()
+                let j = i + 1
+                while j < line.len() && line[j].of == line[i].of { if line[j].gap { text.push(" ") }; text.push(line[j].text); j += 1 }
+                let ink: Option<hero.core.RgbaColor> = if p.link != "" { .Some(t.soft_foreground(.Accent)) } else { .None }
+                let spec = hero.Text { size: if p.code { k.size - 1.0 } else { k.size }, line_height: k.pitch, face: face_in(p, k.face), muted: k.muted || p.gone, color: ink }
+                if p.code {
+                    let long = v.measure_text(text, ui.Font { size_pt: k.size - 1.0, face: ui.FACE_MONO, explicit_face: true })
+                    v.row("c$i", ui.Box { w: .Fixed(long + 8.0), pad: sides(4.0, 0.0), h: .Fixed(k.pitch - 2.0), align: .Center, style: v.style(ui.Style { bg: .Some(hero.ink(t.default)), radius: 5.0 }) }) { mut v => hero.text(mut v, "t", text, t, spec) }
+                } else {
+                    // A stack takes all the width it can get.
+                    let long = v.measure_text(text, ui.Font { size_pt: k.size, face: face_in(p, k.face), explicit_face: true })
+                    v.stack("w$i", ui.Box { w: .Fixed(long), h: .Fixed(k.pitch) }) { mut v =>
+                        hero.text(mut v, "t", text, t, spec)
+                        if p.gone || p.link != "" {
+                            v.col("under", ui.Box { w: .Fixed(long), h: .Fixed(k.pitch), pad: ui.Insets { top: if p.gone { k.pitch * 0.52 } else { k.pitch * 0.5 + k.size * 0.52 } }, style: v.style(ui.Style { blocks_input: false }) }) { mut v => v.rect("r", ui.Box { w: .Fixed(long), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero.ink(if ink is .Some(c) { hero.core.soft_mix(c, 0.55) } else { t.muted })) }) }) }
+                        }
+                    }
+                }
+                if p.link != "" { v.on_click(.Link { address: p.link.clone() }); v.describe_click_label("$text, link") }
+                i = j
+            }
+        }
+    }
+    v.end(move g)
+}
+
+priv fn markdown(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let text = a.rt.text(i, "pos")
+    if text == "" { text = a.rt.text(i, "text") }
+    let g = v.open_col_ix(a.rt.nodes[i].key, ui.Box { w: .Fixed(w), gap: 8.0 })
+    let j: u64 = 0
+    // A line is easy to follow up to so many letters; a table and code may take all there is.
+    let page = std.f32.min(w, 860.0)
+    for b in blocks(text) {
+        j += 1
+        match b {
+            .Head { deep, text: s } => {
+                let size: f32 = if deep == 1 { 21.0 } else if deep == 2 { 17.5 } else { 15.0 }
+                v.col("h$j", ui.Box { w: .Fixed(page), pad: ui.Insets { top: if j == 1 { 0.0 } else if deep < 3 { 10.0 } else { 6.0 } } }) { mut v => prose("t", s, page, Prose { size, pitch: size * 1.4, face: ui.FACE_SEMIBOLD }, t, mut v) }
+                v.describe_label(plain_marks(s))
+                v.describe_heading()
+            }
+            .Text { text: s } => prose("p$j", s, page, Prose { size: 14.0, pitch: 21.5 }, t, mut v)
+            .Point { deep, mark, text: s } => {
+                let left = std.f32.min(deep.to_f32() * 18.0, 90.0) + 4.0
+                let wide = if mark.len() < 2 || mark == "•" { 14.0 } else { 22.0 }
+                v.row("b$j", ui.Box { w: .Fixed(page), gap: 6.0, pad: ui.Insets { left }, align: .Start }) { mut v =>
+                    hero.text(mut v, "dot", mark, t, hero.Text { size: 14.0, line_height: 21.5, muted: true, width: .Fixed(wide) })
+                    prose("t", s, std.f32.max(40.0, page - left - wide - 6.0), Prose { size: 14.0, pitch: 21.5 }, t, mut v)
+                }
+            }
+            .Quote { text: s } => v.row("q$j", ui.Box { w: .Fixed(page), gap: 12.0 }) { mut v =>
+                v.rect("edge", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(hero.ink(t.border)), radius: 2.0 }) })
+                prose("t", s, page - 15.0, Prose { size: 14.0, pitch: 21.5, muted: true }, t, mut v)
+            }
+            .Code { lang, text: s } => {
+                let look = v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 10.0 })
+                let lines = s.split("\n")
+                v.col("c$j", ui.Box { w: .Fixed(w), pad: sides(12.0, 10.0), style: look }) { mut v =>
+                    code_lines(code_rows(lines, if lines.len() > COLORED { "" } else { lang }, columns_in(w - 24.0, 12.5, mut v)), w - 24.0, 12.5, t, mut v)
+                }
+            }
+            .Line => v.rect("l$j", ui.Box { w: .Fixed(page), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.separator)) }) })
+            .Table { rows, right } => marks_table(rows, right, j, w, t, mut v)
+        }
+    }
+    v.end(move g)
+}
+
+/// Whether a column has only numbers: then it stands to the right.
+priv fn is_counted(rows: Vec<Vec<str>>, c: u64) -> bool {
+    let some = false
+    for r in 1..rows.len() {
+        if c >= rows[r].len() || rows[r][c] == "" { continue }
+        for b in std.bytes.of_str(rows[r][c]) { if !(b >= 48u8 && b <= 57u8 || b == 32u8 || b == 44u8 || b == 46u8 || b == 45u8 || b == 37u8) { return false } }
+        some = true
+    }
+    some
+}
+
+/// Every column gets what it asks when there is room for all; else the long ones give, and no word is cut that needs not be.
+pub fn shares(like: Vec<f32>, least: Vec<f32>, room: f32) -> Vec<f32> {
+    let sum: f32 = 0.0
+    for x in like { sum += x }
+    if sum <= room { return like.clone() }
+    let out = [std.f32.min(like[c], least[c]) for c in 0..like.len()]
+    let used: f32 = 0.0
+    for x in out { used += x }
+    if used >= room { return [x * room / used for x in out] }
+    let want = sum - used
+    let free = room - used
+    [out[c] + (like[c] - out[c]) * free / want for c in 0..out.len()]
+}
+
+priv fn marks_table(rows: Vec<Vec<str>>, right: Vec<bool>, j: u64, w: f32, t: hero.theme.Theme, mut v: ui.View<Msg>) {
+    let many = rows[0].len()
+    if many == 0 { return }
+    let font = ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD, explicit_face: true }
+    let like = Vec.filled<f32>(many, 28.0)
+    let least = Vec.filled<f32>(many, 28.0)
+    // Of a very long table the first rows say how wide its columns are.
+    for r in 0..std.num.min(rows.len(), 200) { for c in 0..std.num.min(many, rows[r].len()) {
+        let said = plain_marks(rows[r][c])
+        let coded: f32 = if rows[r][c].contains("`") { 9.0 } else { 0.0 }
+        like[c] = std.f32.max(like[c], std.f32.min(520.0, wide_of(mut v, said, font) + 24.0 + coded))
+        for x in said.replace("\n", " ").split(" ") { least[c] = std.f32.max(least[c], std.f32.min(180.0, v.measure_text(x, font) + 26.0 + coded)) }
+    } }
+    let room = w - 2.0
+    // With more columns than there is room for, each row is a record of its own: the first cell over the others by their names.
+    let need: f32 = 0.0
+    for x in least { need += x }
+    if need > room && many > 2 { records(rows, j, w, t, mut v); return }
+    let widths = shares(like, least, room)
+    let sum: f32 = 0.0
+    for x in widths { sum += x }
+    // A table that is nearly as wide as the page is as wide.
+    if sum < room && sum > room * 0.7 { for c in 0..many { widths[c] = widths[c] * room / sum }; sum = room }
+    let ends = [(if c < right.len() { right[c] } else { false }) || is_counted(rows, c) for c in 0..many]
+    let line = v.style(ui.Style { bg: .Some(hero.ink(t.separator)) })
+    v.col("t$j", ui.Box { w: .Fixed(sum + 2.0), style: v.style(ui.Style { border: .Some(hero.ink(t.separator)), border_w: 1.0, radius: 10.0, clip_children: true }), pad: ui.Insets.all(1.0) }) { mut v =>
+        for i in 0..rows.len() {
+            if i > 0 { v.rect("l$i", ui.Box { w: .Fixed(sum), h: .Fixed(1.0), style: line }) }
+            v.row("r$i", ui.Box { w: .Fixed(sum), align: .Start, style: v.style(ui.Style { bg: if i == 0 { .Some(hero.ink(t.surface_secondary)) } else { .None } }) }) { mut v =>
+                for c in 0..many {
+                    v.row("c$c", ui.Box { w: .Fixed(widths[c]), pad: sides(11.0, 7.0) }) { mut v =>
+                        if c < rows[i].len() { if rows[i][c] != "" { prose("t", rows[i][c], widths[c] - 22.0, Prose { size: 13.0, pitch: 19.0, face: if i == 0 { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, right: ends[c] }, t, mut v) } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+priv fn records(rows: Vec<Vec<str>>, j: u64, w: f32, t: hero.theme.Theme, mut v: ui.View<Msg>) {
+    let names: f32 = 0.0
+    let font = ui.Font { size_pt: 12.5, explicit_face: true }
+    for c in 1..rows[0].len() { names = std.f32.max(names, v.measure_text(plain_marks(rows[0][c]), font)) }
+    names = std.f32.min(names + 6.0, w * 0.38)
+    v.col("t$j", ui.Box { w: .Fixed(w), style: v.style(ui.Style { border: .Some(hero.ink(t.separator)), border_w: 1.0, radius: 10.0, clip_children: true }), pad: ui.Insets.all(1.0) }) { mut v =>
+        for i in 1..rows.len() {
+            if i > 1 { v.rect("l$i", ui.Box { w: .Fixed(w - 2.0), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.separator)) }) }) }
+            v.col("r$i", ui.Box { w: .Fixed(w - 2.0), pad: sides(11.0, 8.0), gap: 2.0 }) { mut v =>
+                if rows[i].len() > 0 { prose("h", rows[i][0], w - 24.0, Prose { size: 13.0, pitch: 19.0, face: ui.FACE_SEMIBOLD }, t, mut v) }
+                for c in 1..std.num.min(rows[0].len(), rows[i].len()) {
+                    if rows[i][c] == "" || rows[i][c] == "—" { continue }
+                    v.row("c$c", ui.Box { w: .Fixed(w - 24.0), gap: 10.0, align: .Start }) { mut v =>
+                        prose("n", rows[0][c], names, Prose { size: 12.5, pitch: 19.0, muted: true }, t, mut v)
+                        prose("t", rows[i][c], w - 34.0 - names, Prose { size: 13.0, pitch: 19.0 }, t, mut v)
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---- code in colors ----
+
+/// How many letters of code go in a width.
+priv fn columns_in(w: f32, size: f32, mut v: ui.View<Msg>) -> u64 {
+    let one = v.measure_text("00000000000000000000", ui.Font { size_pt: size, face: ui.FACE_MONO, explicit_face: true }) / 20.0
+    if one <= 0.0 { 80 } else { std.num.max(8, (w / one - 0.5).to_u64()) }
+}
+
+/// Code as lines that fit, each in parts of one color. A line that is too long goes on under itself, two letters in.
+pub fn code_rows(lines: Vec<str>, lang: str, columns: u64) -> Vec<Vec<(str, syntax.Tone)>> {
+    let pen = code_color.start(lang)
+    let out: Vec<Vec<(str, syntax.Tone)>> = []
+    let spans: Vec<syntax.Span> = []
+    for raw in lines {
+        let l = raw.replace("\t", "    ")
+        pen.line(l, mut spans)
+        let row: Vec<(str, syntax.Tone)> = []
+        let left = columns
+        for s in spans {
+            let at = s.start
+            while at < s.end {
+                let part = l[at..s.end].clone()
+                let n = std.text.grapheme_count(part)
+                if n <= left { row.push((part, s.tone)); left -= n; break }
+                let to = std.num.max(at + 1, l.floor_char_boundary(std.num.min(at + left, s.end)))
+                while to < s.end && l.floor_char_boundary(to) != to { to += 1 }
+                if left > 0 { row.push((l[at..to].clone(), s.tone)); at = to }
+                out.push(row)
+                row = [("  ", .Plain)]
+                left = std.num.max(columns, 6) - 2
+            }
+        }
+        out.push(row)
+    }
+    out
+}
+
+/// The colors are those of the editor of files.
+priv fn tone_ink(t: hero.theme.Theme, tone: syntax.Tone) -> hero.core.RgbaColor {
+    let dark = t.is_dark()
+    match tone {
+        .Keyword => hero.core.rgba32(if dark { 0xff7b72ff } else { 0xcf222eff })
+        .StringLit => hero.core.rgba32(if dark { 0xa5d6ffff } else { 0x0a3069ff })
+        .Number | .Constant | .Property => hero.core.rgba32(if dark { 0x79c0ffff } else { 0x0550aeff })
+        .Type | .Variable | .Parameter => hero.core.rgba32(if dark { 0xffa657ff } else { 0x953800ff })
+        .Info => hero.core.rgba32(if dark { 0x58a6ffff } else { 0x0969daff })
+        .Function => hero.core.rgba32(if dark { 0xd2a8ffff } else { 0x6639baff })
+        .Addition => t.success
+        .Deletion => t.danger
+        .Comment | .Punctuation => t.muted
+        _ => t.foreground
+    }
+}
+
+priv fn code_lines(rows: Vec<Vec<(str, syntax.Tone)>>, w: f32, size: f32, t: hero.theme.Theme, mut v: ui.View<Msg>) {
+    let pitch: f32 = if size > 12.2 { 19.0 } else { 18.0 }
+    for l in 0..rows.len() {
+        if rows[l].len() == 1 { hero.text(mut v, "l$l", if rows[l][0].0 == "" { " " } else { rows[l][0].0.clone() }, t, hero.Text { size, face: ui.FACE_MONO, line_height: pitch, color: .Some(tone_ink(t, rows[l][0].1)), width: .Fixed(w) }); continue }
+        v.row("l$l", ui.Box { w: .Fixed(w), h: .Fixed(pitch) }) { mut v =>
+            for n in 0..rows[l].len() { hero.text(mut v, "p$n", rows[l][n].0.clone(), t, hero.Text { size, face: ui.FACE_MONO, line_height: pitch, color: .Some(tone_ink(t, rows[l][n].1)) }) }
+        }
+    }
+}

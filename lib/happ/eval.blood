@@ -456,6 +456,8 @@ priv fn Rt.call(mut rt: Rt, f: F, args: Span, env: u64) -> Val {
         .Millis => .Int(rt.now % 1000)
         // Added to a time or taken from it.
         .Duration => { let n = seconds_of(rt.show(a)); rt.h.rec([rt.pair("seconds", .Int(n))]) }
+        .JsonMarks => { let s = json_marks(rt.h, rt.p.syms, rt.offset, a); rt.h.str(s) }
+        .HtmlMarks => { let s = rt.show(a); rt.h.str(html_marks(s)) }
         .HtmlText => { let s = rt.show(a); rt.h.str(html_text(s)) }
         .HtmlLinks => {
             let out: Vec<Val> = []

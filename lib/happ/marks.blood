@@ -1,6 +1,7 @@
-/// Markdown as blocks: what `Markdown` draws under each other.
+/// Markdown as blocks: what `Markdown` draws under each other, and the words in them with how they look.
 namespace happ
 
+/// The texts keep their marks of bold, code and links: `pieces` reads them, `plain_marks` leaves them out.
 @derive(Eq)
 pub enum Block {
     Head { deep: u64, text: str }
@@ -8,57 +9,191 @@ pub enum Block {
     /// `mark` is what stands before it: `•`, or `3.`. `deep`: how far it is in another list.
     Point { deep: u64, mark: str, text: str }
     Quote { text: str }
-    Code { text: str }
-    Table { rows: Vec<Vec<str>> }
+    Code { lang: str, text: str }
+    /// The first row is that of the heads. `right`: the columns that stand to the right.
+    Table { rows: Vec<Vec<str>>, right: Vec<bool> }
     Line
 }
 
-/// `[name](address)` as its name, `![name](file)` as what it is, and no marks of bold or code.
-pub fn plain_marks(s: str) -> str {
-    let out = ""
-    let at: u64 = 0
-    while at < s.len() {
-        let open = s.find_from("[", at) ?? s.len()
-        out.push(s[at..open])
-        if open >= s.len() { break }
-        let mid = s.find_from("](", open) ?? { out.push(s[open..s.len()]); break }
-        let end = s.find_from(")", mid) ?? { out.push(s[open..s.len()]); break }
-        let name: str = s[open + 1..mid].clone()
-        // `[x] done, see [y](z)`: the first bracket is not of the link.
-        if name.contains("]") { out.push("["); at = open + 1; continue }
-        if out.ends_with("!") { out = "${out[0..out.len() - 1]}(picture${if name == "" { "" } else { ": $name" }})" } else { out.push(name) }
-        at = end + 1
+/// Words that look the same. `link`: where a press on them goes.
+@derive(Eq, Show)
+pub struct Piece { pub text: str, pub bold: bool = false, pub slant: bool = false, pub code: bool = false, pub gone: bool = false, pub link: str = "" }
+
+priv fn is_word_sign(s: str, i: u64) -> bool { let b = s.byte(i); std.text.is_ascii_alpha(b) || std.text.is_ascii_digit(b) || b > 127u8 }
+priv fn blank_at(s: str, i: u64) -> bool { i >= s.len() || s.byte(i) == 32u8 || s.byte(i) == 10u8 }
+
+/// Where `mark` closes what was opened before `from`.
+priv fn closes(s: str, from: u64, mark: str) -> Option<u64> {
+    let at = from
+    while spot_of(s, mark, at) is .Some(i) {
+        let behind = i + mark.len()
+        let one = mark.len() == 1
+        // `a * b` and `snake_case` are no marks, and one star of two is not a single one.
+        let good = i > from && s.byte(i - 1) != 92u8 && (!one || !blank_at(s, i - 1) && !(behind < s.len() && s.byte(behind) == mark.byte(0)) && s.byte(i - 1) != mark.byte(0)) && !(mark.byte(0) == 95u8 && behind < s.len() && is_word_sign(s, behind))
+        if good { return .Some(i) }
+        at = if one && behind < s.len() && s.byte(behind) == mark.byte(0) { behind + 1 } else { behind }
     }
-    out.replace("**", "").replace("__", "").replace("`", "")
+    .None
 }
+
+/// Where the address ends that begins at `from`. A stop or a bracket behind it is not of it.
+priv fn address_end(s: str, from: u64) -> u64 {
+    let to = from
+    while to < s.len() { let b = s.byte(to); if b <= 32u8 || b == 60u8 || b == 62u8 || b == 34u8 || b == 96u8 || b == 42u8 || b == 124u8 { break }; to += 1 }
+    while to > from { let b = s.byte(to - 1); let open = s[from..to].contains("("); if b == 46u8 || b == 44u8 || b == 58u8 || b == 59u8 || b == 33u8 || b == 63u8 || b == 39u8 || b == 93u8 || b == 41u8 && !open { to -= 1 } else { break } }
+    to
+}
+
+priv fn put_piece(mut out: Vec<Piece>, p: Piece) {
+    if p.text == "" { return }
+    let n = out.len()
+    if n > 0 { let l = out[n - 1].clone(); if l.bold == p.bold && l.slant == p.slant && l.code == p.code && l.gone == p.gone && l.link == p.link { out[n - 1] = Piece { text: "${l.text}${p.text}", ..l }; return } }
+    out.push(p.clone())
+}
+
+/// The words of a line of Markdown. What is opened and never closed stands as it is written.
+pub fn pieces(s: str) -> Vec<Piece> { let out: Vec<Piece> = []; inline(s, Piece { text: "" }, 0, mut out); out }
+
+priv fn inline(s: str, like: Piece, deep: u64, mut out: Vec<Piece>) {
+    let run = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        // Most signs are no mark.
+        if !(b == 92u8 || b == 96u8 || b == 42u8 || b == 95u8 || b == 126u8 || b == 91u8 || b == 33u8 || b == 60u8 || b == 104u8 || b == 38u8) {
+            let to = i + 1
+            while to < s.len() { let c = s.byte(to); if c == 92u8 || c == 96u8 || c == 42u8 || c == 95u8 || c == 126u8 || c == 91u8 || c == 33u8 || c == 60u8 || c == 104u8 || c == 38u8 { break }; to += 1 }
+            run.push(s[i..to]); i = to
+            continue
+        }
+        if b == 92u8 && i + 1 < s.len() && s.byte(i + 1) < 128u8 && !is_word_sign(s, i + 1) && s.byte(i + 1) != 32u8 && s.byte(i + 1) != 10u8 { run.push(s[i + 1..i + 2]); i += 2; continue }
+        if b == 96u8 {
+            let n: u64 = 1
+            while i + n < s.len() && s.byte(i + n) == 96u8 { n += 1 }
+            let fence = s[i..i + n].clone()
+            if spot_of(s, fence, i + n) is .Some(end) {
+                if end > i + n {
+                    put_piece(mut out, Piece { text: run.clone(), ..like.clone() }); run = ""
+                    put_piece(mut out, Piece { text: s[i + n..end].trim().clone(), code: true, ..like.clone() })
+                    i = end + n
+                    continue
+                }
+            }
+            run.push(fence); i += n
+            continue
+        }
+        if deep < 6 && (b == 42u8 || b == 95u8 || b == 126u8) {
+            let two = i + 1 < s.len() && s.byte(i + 1) == b
+            let begins = b != 95u8 || i == 0 || !is_word_sign(s, i - 1)
+            let mark = s[i..i + (if two { 2 } else { 1 })].clone()
+            let from = i + mark.len()
+            if begins && (two || b != 126u8) && !blank_at(s, from) {
+                if closes(s, from, mark) is .Some(near) {
+                    let end = near
+                    // `***x***`: the last of them closes the outer one.
+                    if two && end + 2 < s.len() && s.byte(end + 2) == b && s.byte(from) == b { end += 1 }
+                    put_piece(mut out, Piece { text: run.clone(), ..like.clone() }); run = ""
+                    inline(s[from..end].clone(), Piece { bold: like.bold || two && b != 126u8, slant: like.slant || !two, gone: like.gone || b == 126u8, ..like.clone() }, deep + 1, mut out)
+                    i = end + mark.len()
+                    continue
+                }
+            }
+            run.push(mark); i = from
+            continue
+        }
+        if b == 91u8 || b == 33u8 && i + 1 < s.len() && s.byte(i + 1) == 91u8 {
+            let picture = b == 33u8
+            let open = if picture { i + 1 } else { i }
+            let mid = s.find_from("](", open) ?? s.len()
+            let end = if mid < s.len() { s.find_from(")", mid) ?? s.len() } else { s.len() }
+            if end < s.len() {
+                let name: str = s[open + 1..mid].clone()
+                // `[x] done, see [y](z)`: the first bracket is not of the link.
+                if !name.contains("]") {
+                    let whole: str = s[mid + 2..end].trim().clone()
+                    let parts = whole.split(" ")
+                    let to = parts[0].replace("<", "").replace(">", "")
+                    put_piece(mut out, Piece { text: run.clone(), ..like.clone() }); run = ""
+                    if picture { put_piece(mut out, Piece { text: "(picture${if name == "" { "" } else { ": $name" }})", ..like.clone() }) } else if deep < 6 { inline(if name == "" { to.clone() } else { name }, Piece { link: to, ..like.clone() }, 6, mut out) }
+                    i = end + 1
+                    continue
+                }
+            }
+        }
+        if b == 60u8 {
+            if std.text.matches_at(s, i, "<br>") || std.text.matches_at(s, i, "<br/>") || std.text.matches_at(s, i, "<br />") { run.push("\n"); i = (s.find_from(">", i) ?? i) + 1; continue }
+            if std.text.matches_at(s, i, "<http") { if spot_of(s, ">", i) is .Some(end) { let to: str = s[i + 1..end].clone(); put_piece(mut out, Piece { text: run.clone(), ..like.clone() }); run = ""; put_piece(mut out, Piece { text: to.clone(), link: to, ..like.clone() }); i = end + 1; continue } }
+        }
+        if b == 104u8 && like.link == "" && (i == 0 || !is_word_sign(s, i - 1)) && (std.text.matches_at(s, i, "https://") || std.text.matches_at(s, i, "http://")) {
+            let end = address_end(s, i)
+            if end > i + 8 {
+                let to: str = s[i..end].clone()
+                put_piece(mut out, Piece { text: run.clone(), ..like.clone() }); run = ""
+                put_piece(mut out, Piece { text: to.clone(), link: to, ..like.clone() })
+                i = end
+                continue
+            }
+        }
+        if b == 38u8 { let end = s.find_from(";", i) ?? s.len(); if end < s.len() && end - i < 10 { let sign = entities(s[i..end + 1].clone()); run.push(sign); i = end + 1; continue } }
+        run.push(s[i..i + 1]); i += 1
+    }
+    put_piece(mut out, Piece { text: run, ..like.clone() })
+}
+
+/// The words alone, without marks: `[name](address)` as its name, `![name](file)` as what it is.
+pub fn plain_marks(s: str) -> str { let out = ""; for p in pieces(s) { out.push(p.text) }; out }
+
+/// The cells of a row. A `|` in code or behind a `\` is no edge.
+priv fn cells_of(s: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let coded = false
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b == 96u8 { coded = !coded }
+        if b == 124u8 && !coded && !(i > 0 && s.byte(i - 1) == 92u8) { out.push(s[from..i].trim().clone()); from = i + 1 }
+    }
+    out.push(s[from..s.len()].trim().clone())
+    out
+}
+
+/// The line under the heads: only `-` and `:`, and at least one of the first.
+priv fn is_rule(cells: Vec<str>) -> bool { for c in cells { if !c.contains("-") { return false }; for b in std.bytes.of_str(c) { if b != 45u8 && b != 58u8 { return false } } }; true }
 
 pub fn blocks(text: str) -> Vec<Block> {
     let out: Vec<Block> = []
-    let coded: Option<str> = .None
+    let coded: Option<(str, str)> = .None
+    // How far in the fence stands: its lines lose that much.
+    let inset: u64 = 0
+    let first = true
     // Whether the next line goes on with what the line before said.
     let runs = false
     for raw in text.split("\n") {
         if raw.trim_start().starts_with("```") {
-            if coded is .Some(c) { out.push(.Code { text: c.clone() }); coded = .None } else { coded = .Some("") }
+            if coded is .Some((lang, c)) { out.push(.Code { lang: lang.clone(), text: c.clone() }); coded = .None } else { coded = .Some((fence_name(raw), "")); inset = raw.len() - raw.trim_start().len(); first = true }
             runs = false
             continue
         }
-        if coded is .Some(c) { coded = .Some(if c == "" { raw.clone() } else { "$c\n$raw" }); continue }
+        if coded is .Some((lang, c)) {
+            let cut = std.num.min(inset, raw.len() - raw.trim_start().len())
+            let line = raw[cut..raw.len()].clone()
+            coded = .Some((lang.clone(), if first { line } else { "$c\n$line" }))
+            first = false
+            continue
+        }
         let s = raw.trim().clone()
         if s == "" { runs = false; continue }
         let deep: u64 = 0
         while deep < s.len() && s.byte(deep) == 35u8 { deep += 1 }
-        if deep > 0 && deep < 7 && deep < s.len() && s.byte(deep) == 32u8 { out.push(.Head { deep, text: plain_marks(s[deep..s.len()].trim()) }); runs = false; continue }
+        if deep > 0 && deep < 7 && deep < s.len() && s.byte(deep) == 32u8 { out.push(.Head { deep, text: s[deep..s.len()].trim().clone() }); runs = false; continue }
         if s == "---" || s == "***" || s == "___" { out.push(.Line); runs = false; continue }
         if s.starts_with("|") && s.ends_with("|") && s.len() > 1 {
-            let inner: str = s[1..s.len() - 1].clone()
-            let cells: Vec<str> = []
-            for c in inner.split("|") { cells.push(plain_marks(c.trim())) }
-            // The line under the heads.
-            let rule = true
-            for c in cells { for b in std.bytes.of_str(c) { if b != 45u8 && b != 58u8 { rule = false } } }
+            let cells = cells_of(s[1..s.len() - 1].clone())
             let last = out.len()
-            if last > 0 && out[last - 1] is .Table { rows } && runs { if !rule { let more = rows.clone(); more.push(cells); out[last - 1] = .Table { rows: more } } } else { out.push(.Table { rows: [cells] }) }
+            if last > 0 && runs && out[last - 1] is .Table { rows, right } {
+                if is_rule(cells) && rows.len() == 1 { out[last - 1] = .Table { rows: rows.clone(), right: [c.ends_with(":") && !c.starts_with(":") for c in cells] } }
+                else { let more = rows.clone(); more.push(cells); out[last - 1] = .Table { rows: more, right: right.clone() } }
+            } else { out.push(.Table { rows: [cells], right: [] }) }
             runs = true
             continue
         }
@@ -67,27 +202,38 @@ pub fn blocks(text: str) -> Vec<Block> {
             let body: str = s[2..s.len()].trim().clone()
             let mark = "•"
             if body.starts_with("[ ] ") { mark = "☐"; body = body[4..body.len()].clone() } else if body.starts_with("[x] ") || body.starts_with("[X] ") { mark = "☑"; body = body[4..body.len()].clone() }
-            out.push(.Point { deep: far, mark, text: plain_marks(body) })
+            out.push(.Point { deep: far, mark, text: body })
             runs = true
             continue
         }
         let n: u64 = 0
         while n < s.len() && std.text.is_ascii_digit(s.byte(n)) { n += 1 }
-        if n > 0 && n < 5 && std.text.matches_at(s, n, ". ") { out.push(.Point { deep: far, mark: s[0..n + 1].clone(), text: plain_marks(s[n + 2..s.len()]) }); runs = true; continue }
+        if n > 0 && n < 5 && (std.text.matches_at(s, n, ". ") || std.text.matches_at(s, n, ") ")) { out.push(.Point { deep: far, mark: "${s[0..n]}.", text: s[n + 2..s.len()].trim().clone() }); runs = true; continue }
         let quote = s.starts_with(">")
-        let line = plain_marks(if quote { s[1..s.len()].trim().clone() } else { s })
+        let line = if quote { s[1..s.len()].trim().clone() } else { s }
+        // Two blanks at the end of a line, or a `\`, begin a new one.
+        let glue = if raw.ends_with("  ") || raw.ends_with("\\") { "<br>" } else { " " }
+        if raw.ends_with("\\") && line.ends_with("\\") { line = line[0..line.len() - 1].clone() }
         let last = out.len()
         if runs && last > 0 {
             match out[last - 1].clone() {
-                .Text { text: t } if !quote => { out[last - 1] = .Text { text: "$t $line" }; continue }
-                .Quote { text: t } => { out[last - 1] = .Quote { text: "$t $line" }; continue }
-                .Point { deep: d, mark, text: t } if !quote => { out[last - 1] = .Point { deep: d, mark, text: "$t $line" }; continue }
+                .Text { text: t } if !quote => { out[last - 1] = .Text { text: "$t${joint(t)}$line${if glue == " " { "" } else { glue }}" }; continue }
+                .Quote { text: t } => { out[last - 1] = .Quote { text: "$t${joint(t)}$line" }; continue }
+                .Point { deep: d, mark, text: t } if !quote => { out[last - 1] = .Point { deep: d, mark, text: "$t${joint(t)}$line" }; continue }
                 _ => {}
             }
         }
-        out.push(if quote { .Quote { text: line } } else { .Text { text: line } })
+        out.push(if quote { .Quote { text: line } } else { .Text { text: if glue == " " { line } else { "$line$glue" } } })
         runs = true
     }
-    if coded is .Some(c) { out.push(.Code { text: c.clone() }) }
+    if coded is .Some((lang, c)) { out.push(.Code { lang: lang.clone(), text: c.clone() }) }
     out
 }
+
+/// The language that a fence names.
+priv fn fence_name(raw: str) -> str { let s = raw.trim().replace("`", ""); let parts = s.trim().split(" "); parts[0].clone() }
+
+priv fn joint(before: str) -> str { if before.ends_with("<br>") { "" } else { " " } }
+
+/// Where `what` stands, from `from` on.
+priv fn spot_of(s: str, what: str, from: u64) -> Option<u64> { if from >= s.len() { return .None }; let at: Option<u64> = try s.find_from(what, from); at }

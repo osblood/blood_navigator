@@ -1,0 +1,134 @@
+/// JSON for people: a record as names with their values, records of one kind as a table, in Markdown.
+namespace happ
+
+/// More rows or columns are counted, not shown.
+priv const ROWS_SHOWN: u64 = 200
+priv const COLUMNS_SHOWN: u64 = 7
+
+pub fn json_marks(h: Heap, syms: Syms, zone: i64, v: Val) -> str {
+    let out = ""
+    marks_of(h, syms, zone, v, 3, mut out)
+    out.trim().clone()
+}
+
+priv fn is_flat(v: Val) -> bool { match v { .List(_) | .Rec(_) => false, _ => true } }
+
+priv fn is_one_line(h: Heap, v: Val) -> bool { if v is .Str(_) { let s = h.s(v); !s.contains("\n") && s.len() < 400 } else { is_flat(v) } }
+
+/// `started_at` as `Started at`.
+pub fn spoken(name: str) -> str {
+    let s = name.replace("_", " ")
+    if s.len() == 0 || s.byte(0) > 127u8 { return unmarked(s) }
+    unmarked("${std.text.upper(s[0..1])}${s[1..s.len()]}")
+}
+
+/// `*_at` and the like with seconds or milliseconds of our time: as a date on the clock of who reads.
+priv fn cell_of(h: Heap, syms: Syms, zone: i64, key: u64, v: Val) -> str {
+    if v is .Int(i) {
+        let name = syms.names[key].clone()
+        let timely = name.ends_with("_at") || name.ends_with("time") || name.ends_with("timestamp") || name.ends_with("epoch") || name == "at" || name == "created" || name == "updated" || name == "modified"
+        let s = if i > 1000000000000 { i / 1000 } else { i }
+        if timely && i == 0 { return "—" }
+        if timely && s > 1000000000 && s < 4200000000 { return stamp(s + zone).replace("T", " ")[0..16].clone() }
+    }
+    cell(h, syms, zone, v)
+}
+
+/// What a row is about comes first, how it is next, long words last.
+priv fn weight(name: str) -> u64 {
+    if name == "name" || name == "title" || name == "label" || name == "id" || name == "sid" { return 0 }
+    if name.ends_with("_id") || name.ends_with("_name") || name == "key" || name == "path" || name == "service" { return 1 }
+    if name == "status" || name == "state" || name == "health" || name == "ok" || name == "kind" || name == "level" { return 2 }
+    if name == "description" || name == "summary" || name == "message" || name == "text" { return 4 }
+    3
+}
+
+/// A value in a cell or behind a name.
+priv fn cell(h: Heap, syms: Syms, zone: i64, v: Val) -> str {
+    match v {
+        .Nil => "—"
+        .Bool(b) => if b { "yes" } else { "no" }
+        .Str(_) => { let s = h.s(v).to_owned(); if s == "" { "—" } else { unmarked(cut_to(s, 300)).replace("\n", "<br>") } }
+        .List(_) => {
+            let n = h.len(v)
+            if n == 0 { return "—" }
+            let words = ""
+            for i in 0..std.num.min(n, 12) { let x = h.at(v, i); if !is_flat(x) { return if n == 1 { "1 item" } else { "$n items" } }; if i > 0 { words.push(", ") }; words.push(cell(h, syms, zone, x)) }
+            if n > 12 { words.push(" and ${n - 12} more") }
+            words
+        }
+        .Rec(_) => {
+            let words = ""
+            let some: u64 = 0
+            let s = h.span(v)
+            for j in s.at..s.at + s.n {
+                let p = h.pairs[j]
+                if !is_flat(p.val) || is_nil(p.val) { continue }
+                if some == 4 { words.push(" …"); break }
+                if some > 0 { words.push(" · ") }
+                words.push("${unmarked(syms.names[p.key].replace("_", " "))}: ${cell(h, syms, zone, p.val)}")
+                some += 1
+            }
+            if words == "" { if s.n == 0 { "—" } else { "${s.n} fields" } } else { words }
+        }
+        _ => unmarked(h.show(syms, v))
+    }
+}
+
+priv fn cut_to(s: str, most: u64) -> str { if s.len() <= most { s.clone() } else { "${s[0..s.floor_char_boundary(most)]}…" } }
+
+priv fn marks_of(h: Heap, syms: Syms, zone: i64, v: Val, deep: u64, mut out: str) {
+    match v {
+        // A text can be Markdown itself.
+        .Str(_) => { out.push(h.s(v)); out.push("\n\n") }
+        .List(_) => list_marks(h, syms, zone, v, deep, mut out)
+        .Rec(_) => {
+            let s = h.span(v)
+            if s.n == 0 { out.push("*nothing*\n\n"); return }
+            let short = false
+            for j in s.at..s.at + s.n { let p = h.pairs[j]; if is_one_line(h, p.val) || (p.val is .List(_) && h.len(p.val) == 0) { out.push("- **${spoken(syms.names[p.key])}:** ${cell_of(h, syms, zone, p.key, p.val)}\n"); short = true } }
+            if short { out.push("\n") }
+            for j in s.at..s.at + s.n {
+                let p = h.pairs[j]
+                if is_one_line(h, p.val) || (p.val is .List(_) && h.len(p.val) == 0) { continue }
+                for _ in 0..std.num.min(deep, 6) { out.push("#") }
+                out.push(" ${spoken(syms.names[p.key])}\n\n")
+                if deep > 5 { out.push("```json\n${h.json(syms, p.val)}\n```\n\n") } else { marks_of(h, syms, zone, p.val, deep + 1, mut out) }
+            }
+        }
+        _ => { out.push(cell(h, syms, zone, v)); out.push("\n\n") }
+    }
+}
+
+priv fn list_marks(h: Heap, syms: Syms, zone: i64, v: Val, deep: u64, mut out: str) {
+    let n = h.len(v)
+    if n == 0 { out.push("*nothing*\n\n"); return }
+    let shown = std.num.min(n, ROWS_SHOWN)
+    let keys: Vec<u64> = []
+    let all = true
+    for i in 0..shown {
+        let x = h.at(v, i)
+        if x is .Rec(_) { let s = h.span(x); for j in s.at..s.at + s.n { let k = h.pairs[j].key; if !keys.contains(k) { keys.push(k) } } } else { all = false }
+    }
+    if all && keys.len() > 0 {
+        // What is empty everywhere says nothing; words and numbers go before what is made of parts.
+        let some: Vec<u64> = []
+        let later: Vec<u64> = []
+        for k in keys {
+            let (full, flat) = (false, true)
+            for i in 0..shown { let x = h.field(h.at(v, i), k); if !is_flat(x) { flat = false }; if cell(h, syms, zone, x) != "—" { full = true } }
+            if full { if flat { some.push(k) } else { later.push(k) } }
+        }
+        let order = [n for n in 0..some.len()]
+        order.sort_by { a, b => weight(syms.names[some[a]]).cmp(weight(syms.names[some[b]])).then(a.cmp(b)) }
+        some = [some[n] for n in order]
+        for k in later { some.push(k) }
+        if some.len() == 0 { some = keys.clone() }
+        let wide = std.num.min(some.len(), COLUMNS_SHOWN)
+        out.push("|"); for c in 0..wide { out.push(" ${spoken(syms.names[some[c]])} |") }; out.push("\n|"); for _ in 0..wide { out.push("---|") }; out.push("\n")
+        for i in 0..shown { out.push("|"); for c in 0..wide { out.push(" ${cell_of(h, syms, zone, some[c], h.field(h.at(v, i), some[c]))} |") }; out.push("\n") }
+        out.push("\n")
+        if some.len() > wide { out.push("*${some.len() - wide} more fields are in the JSON.*\n\n") }
+    } else { for i in 0..shown { let x = h.at(v, i); out.push("- ${cell(h, syms, zone, x)}\n") }; out.push("\n") }
+    if n > shown { out.push("*${n - shown} more are in the JSON.*\n\n") }
+}

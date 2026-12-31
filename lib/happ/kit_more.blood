@@ -629,12 +629,13 @@ component AutoForm(type: string = "", fields: [{name: string, label?: string, ki
 
 component Html(source: string, links: bool = false)
     event mailto(to: string, subject: string, body: string)
-    let ways = links ? html.links(source) : []
+    # Those of the web are links in the text itself.
+    let ways = links ? html.links(source).filter(w, w.href.startsWith("mailto:")) : []
     Column gap=3 width="fill"
-        Markdown html.text(source)
+        Markdown html.marks(source)
         if size(ways) > 0
             Column gap=1
-                Text "Links" size=12.5 tone=mut
+                Text "Mail" size=12.5 tone=mut
                 for w in ways key w.href + w.label max 30
                     Link text.middle(w.label, 90)
                         on click
@@ -659,7 +660,13 @@ component FileText(path: string, text: string, loading: bool = false)
 
 component JsonView(value: any, open: int = 1, mode: string = "fields", height: string = "420px")
     let v = value.matches("^[ \n]*[\\[{]") ? json.decode(value) : value
-    Code (json.encode(v)) max_height=(height.endsWith("vh") ? string(ui.height * int(height.replace("vh", "")) / 100) + "px" : height)
+    let most = height.endsWith("vh") ? string(ui.height * int(height.replace("vh", "")) / 100) + "px" : height
+    # "read": for people, names with values and tables. Else the JSON itself.
+    if mode == "read"
+        Scroll max_height=most
+            Markdown json.marks(v)
+    else
+        Code (json.encode(v)) lang="json" max_height=most
 
 # A unified diff, or two texts of which the lines that are only in one are marked.
 component DiffView(before: string = "", after: string = "", diff: string = "", mode: string = "unified", context: int = 3, lang: string = "", height: string = "")
@@ -703,13 +710,13 @@ component TextEditor(lang: string = "plain", title: string = "", readonly: bool 
 
 # ---- flows and runs ----
 
-component FlowGraph(steps: [{}], edges: [{}] = [], direction: string = "right", height: string = "320px", empty: string = "No steps yet")
+component FlowGraph(steps: [{}], edges: [{}] = [], direction: string = "auto", height: string = "320px", empty: string = "No steps yet")
     bind selected: string = ""
     event select(id: string)
     event open(id: string)
-    let nodes = steps.map(s, {id=s.id, label=(s.?label.orValue("") != "" ? s.label : s.id), sub=(s.?duration_ms.orValue(0) > 0 ? string(s.duration_ms) + " ms" : s.?call.orValue(s.?kind.orValue(""))), state=s.?state.orValue("")})
+    let nodes = steps.map(s, {id=s.id, label=(s.?label.orValue("") != "" ? s.label : s.id), sub=(s.?error.orValue("") != "" ? s.error : s.?call.orValue("") != "" ? s.call : s.?kind.orValue("")), time=(s.?duration_ms.orValue(0) >= 1000 ? string(math.round(double(s.duration_ms) / 100.0) / 10.0) + " s" : s.?duration_ms.orValue(0) > 0 ? string(s.duration_ms) + " ms" : ""), state=s.?state.orValue(""), tone=s.?tone.orValue("")})
     Column gap=1 width="fill"
-        DagGraph nodes edges=edges selected=selected height=height
+        DagGraph nodes edges=edges selected=selected height=height direction=direction
             on select
                 emit select(id=value)
                 if steps.exists(s, s.id == value && s.?subflow.orValue("") != ""): emit open(id=value)

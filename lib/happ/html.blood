@@ -55,34 +55,121 @@ priv fn close_up(s: str) -> str {
     std.text.from_utf8_lossy(out)
 }
 
-pub fn html_text(s: str) -> str {
+/// The words alone: for a line of a list, a search, or a mail that is answered.
+pub fn html_text(s: str) -> str { from_html(s, false) }
+
+/// The same page in Markdown: tables, lists in lists, what is bold, code and links stay.
+pub fn html_marks(s: str) -> str { from_html(s, true) }
+
+/// What a text would be a mark of, it is not here.
+pub fn unmarked(s: str) -> str {
+    let out = ""
+    let from: u64 = 0
+    for i in 0..s.len() { let b = s.byte(i); if b == 42u8 || b == 95u8 || b == 96u8 || b == 91u8 || b == 124u8 || b == 92u8 { out.push(s[from..i]); out.push("\\"); from = i } }
+    out.push(s[from..s.len()])
+    out
+}
+
+priv fn from_html(s: str, rich: bool) -> str {
     let out = ""
     let line = ""
     let at: u64 = 0
     let pre = false
+    // The row of a table that is read, how many rows it has, and how deep tables stand in each other: only the outer one is a table.
+    let row: Option<Vec<str>> = .None
+    let (rows, tables): (u64, u64) = (0, 0)
+    // Of each list that is open: the number of its last point, or -1 when it has none.
+    let lists: Vec<i64> = []
+    let links: Vec<str> = []
+    let quote = false
     while at < s.len() {
         let lt = s.find_from("<", at) ?? s.len()
-        if lt > at { let t = s[at..lt].clone(); line.push(entities(if pre { t } else { close_up(t) })) }
+        if lt > at { let t = s[at..lt].clone(); let said = entities(if pre { t } else { close_up(t) }); line.push(if rich && !pre { unmarked(said) } else { said }) }
         if lt >= s.len() { break }
         if std.text.matches_at(s, lt, "<!--") { at = (s.find_from("-->", lt) ?? s.len() - 3) + 3; continue }
-        let .Some((name, shut, _, end)) = tag_at(s, lt) else { line.push("<"); at = lt + 1; continue }
+        let .Some((name, shut, inside, end)) = tag_at(s, lt) else { line.push("<"); at = lt + 1; continue }
         at = end
+        let in_row = row.is_some()
         match name {
             // What is in these is never text.
             "script" | "style" | "head" | "title" | "noscript" | "template" if !shut => {
                 at = closing(s, at, name)
             }
+            _ if pre && name != "pre" => {}
+            "table" if rich => {
+                if shut { if tables > 0 { tables -= 1 } } else { tables += 1 }
+                if tables == (if shut { 0 } else { 1 }) { row = .None; put_line(mut out, mut line, true); rows = 0 }
+            }
+            "tr" if rich && tables == 1 => {
+                if row is .Some(cells) { if cells.len() > 0 { put_row(mut out, cells, rows); rows += 1 } }
+                line = ""
+                row = if shut { .None } else { .Some([]) }
+            }
+            "td" | "th" if rich && tables == 1 => if shut { if row is .Some(cells) { let all = cells.clone(); all.push(line.trim().replace("\n", "<br>").clone()); row = .Some(all) }; line = "" } else { line = "" }
+            // In a cell all is one line.
+            "br" if in_row => line.push("<br>")
+            "p" | "div" | "tr" | "table" | "ul" | "ol" | "li" | "section" | "blockquote" | "h1" | "h2" | "h3" | "h4" | "pre" if in_row => if line != "" && !line.ends_with(" ") && !line.ends_with("<br>") { line.push(" ") }
+            "b" | "strong" if rich => mark_at(mut line, "**", shut)
+            "i" | "em" if rich => mark_at(mut line, "*", shut)
+            "code" | "kbd" | "samp" if rich => line.push("`")
+            "a" if rich => {
+                if !shut {
+                    let href = attribute(inside, "href")
+                    let good = href.starts_with("https://") || href.starts_with("http://") || href.starts_with("mailto:")
+                    links.push(if good && !href.contains(")") && !href.contains(" ") { href } else { "" })
+                    if links[links.len() - 1] != "" { line.push("[") }
+                } else if links.try_pop() is .Some(to) { if to != "" { if line.ends_with("[") { line = line[0..line.len() - 1].clone() } else { line.push("]($to)") } } }
+            }
+            "hr" if rich => { put_line(mut out, mut line, true); out.push("---\n\n") }
             "br" => { put_line(mut out, mut line, false) }
-            "p" | "div" | "tr" | "table" | "ul" | "ol" | "section" | "article" | "header" | "footer" | "blockquote" => put_line(mut out, mut line, name == "p" || name == "table" || name == "blockquote")
+            "ul" | "ol" => {
+                if shut { let _ = lists.try_pop() } else { lists.push(if name == "ol" { 0 } else { -1 }) }
+                put_quoted(mut out, mut line, lists.len() == 0, quote)
+            }
+            "blockquote" if rich => { put_quoted(mut out, mut line, true, quote); quote = !shut }
+            "p" | "div" | "tr" | "table" | "section" | "article" | "header" | "footer" | "blockquote" => put_quoted(mut out, mut line, name == "p" || name == "table" || name == "blockquote", quote)
             "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => { put_line(mut out, mut line, true); if !shut { line = match name { "h1" => "# ", "h2" => "## ", _ => "### " } } }
-            "li" => { put_line(mut out, mut line, false); if !shut { line = "- " } }
+            "li" => {
+                put_line(mut out, mut line, false)
+                if !shut {
+                    let n = lists.len()
+                    if rich && n > 0 {
+                        if n > 1 { out.push(" ".repeat((n - 1) * 2)) }
+                        if lists[n - 1] >= 0 { lists[n - 1] += 1; line = "${lists[n - 1]}. " } else { line = "- " }
+                    } else { line = "- " }
+                }
+            }
             "td" | "th" => if shut { line.push("  ") }
-            "pre" => { put_line(mut out, mut line, true); out.push("```\n"); pre = !shut }
+            "pre" => {
+                if rich { if shut { out.push(line.trim_end()); line = ""; out.push("\n```\n\n") } else { put_line(mut out, mut line, true); out.push("```\n") } }
+                else { put_line(mut out, mut line, true); out.push("```\n") }
+                pre = !shut
+            }
             _ => {}
         }
     }
     put_line(mut out, mut line, false)
     out.trim().clone()
+}
+
+/// `**` before the first word or behind the last one, and nothing around no words.
+priv fn mark_at(mut line: str, mark: str, shut: bool) {
+    if !shut { line.push(mark); return }
+    if line.ends_with(mark) { line = line[0..line.len() - mark.len()].clone(); return }
+    let blank = line.ends_with(" ")
+    if blank { line = line.trim_end().clone() }
+    line.push(mark)
+    if blank { line.push(" ") }
+}
+
+priv fn put_row(mut out: str, cells: Vec<str>, n: u64) {
+    out.push("|"); for c in cells { out.push(" "); out.push(c); out.push(" |") }; out.push("\n")
+    if n == 0 { out.push("|"); for _ in cells { out.push("---|") }; out.push("\n") }
+}
+
+priv fn put_quoted(mut out: str, mut line: str, room: bool, quote: bool) {
+    if quote && line.trim() != "" { out.push("> ") }
+    put_line(mut out, mut line, room)
 }
 
 priv fn put_line(mut out: str, mut line: str, room: bool) {

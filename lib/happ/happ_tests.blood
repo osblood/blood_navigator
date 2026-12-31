@@ -482,6 +482,48 @@ test "a graph runs from left to right, and what stands alone lies under it" {
     assert placed(2, [(0, 1), (1, 0)], 900.0).at.len() == 2
 }
 
+/// Whether two nodes lie on each other.
+priv fn stacked_up(p: Placed) -> bool {
+    for i in 0..p.at.len() { for j in i + 1..p.at.len() { if std.f32.abs(p.at[i].0 - p.at[j].0) < DAG_W && std.f32.abs(p.at[i].1 - p.at[j].1) < DAG_H { return true } } }
+    false
+}
+
+test "steps go down or to the right, none on another, and a way goes around the steps it passes" {
+    let ways: Vec<(u64, u64)> = [(0, 1), (0, 2), (0, 3), (1, 4), (2, 4), (3, 5), (4, 5), (0, 5)]
+    for down in [false, true] {
+        let p = placed_to(6, ways, 900.0, down)
+        assert !stacked_up(p)
+        for (x, y) in ways { assert if down { p.at[x].1 < p.at[y].1 } else { p.at[x].0 < p.at[y].0 } }
+        for (x, y) in p.at { assert x > -0.5 && y > -0.5 && x + DAG_W < p.w + 0.5 && y + DAG_H < p.h + 0.5 }
+        // From the first to the last: two ranks lie between them, and at none of their steps the way is in one.
+        assert p.turns[0].len() == 0 && p.turns[7].len() == 4
+        for (tx, ty) in p.turns[7] { for (x, y) in p.at { assert !(tx > x + 1.0 && tx < x + DAG_W - 1.0 && ty > y + 1.0 && ty < y + DAG_H - 1.0) } }
+        for c in 0..2 { let (a, b) = (p.turns[7][c * 2], p.turns[7][c * 2 + 1]); for (x, y) in p.at { assert if down { !(a.0 > x && a.0 < x + DAG_W && a.1 <= y && b.1 >= y + DAG_H) } else { !(a.1 > y && a.1 < y + DAG_H && a.0 <= x && b.0 >= x + DAG_W) } } }
+    }
+    // One after the other is a straight line.
+    let line = placed_to(4, [(0, 1), (1, 2), (2, 3)], 900.0, true)
+    assert line.at[0].0 == line.at[3].0 && line.w == DAG_W
+    // A chain that does not fit goes down, unless it is told where to go.
+    let chain: Vec<(u64, u64)> = [(0, 1), (1, 2), (2, 3)]
+    assert goes_down("auto", 4, chain, 500.0) && !goes_down("auto", 4, chain, 1400.0) && !goes_down("right", 4, chain, 500.0) && goes_down("down", 4, chain, 1400.0) && !goes_down("", 4, chain, 500.0)
+}
+
+test "columns of a table: all they ask when there is room, and words stay whole when there is not" {
+    assert shares([100.0, 200.0], [50.0, 60.0], 400.0) == [100.0, 200.0]
+    let few = shares([80.0, 900.0], [80.0, 120.0], 500.0)
+    assert few[0] == 80.0 && std.f32.abs(few[1] - 420.0) < 0.01
+    assert shares([300.0, 300.0], [200.0, 200.0], 100.0) == [50.0, 50.0]
+}
+
+test "code in parts of a color, and a long line goes on under itself" {
+    let rows = code_rows(["{\"a\": 1}"], "json", 80)
+    assert rows.len() == 1 && rows[0].len() > 2
+    let long = code_rows(["abcdefghij klm", "", "é€漢字é€漢字é€漢字"], "", 8)
+    let all = ""
+    for r in long { let n: u64 = 0; for (s, _) in r { n += std.text.grapheme_count(s); all.push(s) }; assert n <= 8 }
+    assert all.replace(" ", "").contains("abcdefghijklm") && all.replace(" ", "").contains("é€漢字é€漢字é€漢字")
+}
+
 test "lines and arrows of an editor" {
     assert rows_of("", 10) == 1 && rows_of("one two three", 8) == 2 && rows_of("abcdefghijkl", 5) == 3
     let s = "one\ntwo2\nx"
@@ -581,8 +623,26 @@ test "HTML that is broken in any way ends" (seed: u64) {
         let s = ""
         for i in 0..40 { rnd = mix(rnd, i); s.push(["<", ">", "</", "a", " href=", "\"", "'", "&", ";", "#x", "é", "<!--", "script", "<a", "</a", "http://", "li"][rnd % 17]) }
         let _ = html_text(s)
+        let _ = blocks(html_marks(s))
         for (address, _) in html_links(s) { assert address.starts_with("http://") || address.starts_with("https://") || address.starts_with("mailto:") }
     }
+}
+
+test "HTML in Markdown: tables, lists in lists, bold, code and links" {
+    assert html_marks("<h2>Un*healthy</h2><p>44 <b>known</b>, <i>21</i> not.</p><table><thead><tr><th>Service</th><th>Error</th></tr></thead><tbody><tr><td><code>a_b</code></td><td>x | y<br>z</td></tr><tr><td></td><td><p>one</p><p>two</p></td></tr></tbody></table><p>end</p>")
+        == "## Un\\*healthy\n\n44 **known**, *21* not.\n\n| Service | Error |\n|---|---|\n| `a\\_b` | x \\| y<br>z |\n|  | one two |\n\nend"
+    assert html_marks("<ul><li>a<ol><li>b</li><li>c</li></ol></li><li>d</li></ul>") == "- a\n  1. b\n  2. c\n- d"
+    assert html_marks("<a href='https://a.b/x'>the <b>page</b></a> <a href='javascript:x()'>no</a><hr><pre>{\n  \"a_b\": 1\n}</pre>") == "[the **page**](https://a.b/x) no\n\n---\n\n```\n{\n  \"a_b\": 1\n}\n```"
+    assert html_marks("<b></b>x<table><tr><td>1</td></tr></table>") == "x\n\n| 1 |\n|---|"
+}
+
+priv fn said(s: str) -> str { let h = Heap {}; let syms = Syms {}; let v = h.parse(mut syms, s).unwrap_or(.Nil); json_marks(h, syms, 3600, v) }
+
+test "JSON for people" {
+    assert said("{\"run_id\": 3, \"ok\": true, \"why\": \"\", \"rows\": [{\"a_b\": 1, \"c\": null}, {\"a_b\": \"x|y\", \"c\": null}]}") == "- **Run id:** 3\n- **Ok:** yes\n- **Why:** —\n\n### Rows\n\n| A b |\n|---|\n| 1 |\n| x\\|y |"
+    assert said("[{\"count\": 2, \"seen_at\": 1798761600, \"status\": \"up\", \"name\": \"a\"}]") == "| Name | Status | Count | Seen at |\n|---|---|---|---|\n| a | up | 2 | 2027-01-01 01:00 |"
+    assert said("[1, \"two\", [3, 4]]") == "- 1\n- two\n- 3, 4"
+    assert said("[]") == "*nothing*" && said("{}") == "*nothing*" && said("\"# As it is\"") == "# As it is" && said("null") == "—"
 }
 
 test "Markdown that is broken in any way ends, and nothing in it is empty" (seed: u64) {
@@ -591,7 +651,7 @@ test "Markdown that is broken in any way ends, and nothing in it is empty" (seed
         let s = ""
         for i in 0..40 { rnd = mix(rnd, i); s.push(["#", " ", "\n", "- ", "|", "|\n", "---", "`", "```\n", "[", "](", ")", "!", "é", "> ", "1. ", "**", "x"][rnd % 18]) }
         let bad: u64 = 0
-        for b in blocks(s) { if (match b { .Table { rows } => rows.len() == 0 || rows[0].len() == 0, .Head { deep, .. } => deep == 0 || deep > 6, _ => false }) { bad += 1 } }
+        for b in blocks(s) { if (match b { .Table { rows, .. } => rows.len() == 0 || rows[0].len() == 0, .Head { deep, .. } => deep == 0 || deep > 6, _ => false }) { bad += 1 } }
         assert bad == 0
     }
 }
@@ -675,13 +735,26 @@ test "a flow is found, started, followed and read" {
 }
 
 test "Markdown in blocks" {
-    let b = blocks("# A **b**\none\ntwo [x](http://y) `z`\n\n- p\n  goes on\n  - q\n1. n\n> said\n> more\n\n| a | b |\n|---|:-:|\n| 1 | |\n```sh\nls\n\n-l\n```\n---\n![pic](f.png) #tag\n- [x] done")
+    let b = blocks("# A **b**\none\ntwo [x](http://y) `z`\n\n- p\n  goes on\n  - q\n1. n\n> said\n> more\n\n| a | b |\n|---|--:|\n| 1 `x|y` | |\n```sh\nls\n\n-l\n```\n---\n![pic](f.png) #tag\n- [x] done")
     assert b == [
-        .Head { deep: 1, text: "A b" }, .Text { text: "one two x z" }, .Point { deep: 0, mark: "•", text: "p goes on" }, .Point { deep: 1, mark: "•", text: "q" }, .Point { deep: 0, mark: "1.", text: "n" }
-        .Quote { text: "said more" }, .Table { rows: [["a", "b"], ["1", ""]] }, .Code { text: "ls\n\n-l" }, .Line, .Text { text: "(picture: pic) #tag" }, .Point { deep: 0, mark: "☑", text: "done" }
+        .Head { deep: 1, text: "A **b**" }, .Text { text: "one two [x](http://y) `z`" }, .Point { deep: 0, mark: "•", text: "p goes on" }, .Point { deep: 1, mark: "•", text: "q" }, .Point { deep: 0, mark: "1.", text: "n" }
+        .Quote { text: "said more" }, .Table { rows: [["a", "b"], ["1 `x|y`", ""]], right: [false, true] }, .Code { lang: "sh", text: "ls\n\n-l" }, .Line, .Text { text: "![pic](f.png) #tag" }, .Point { deep: 0, mark: "☑", text: "done" }
     ]
-    assert blocks("```\nnever closed") == [.Code { text: "never closed" }]
+    assert blocks("```\nnever closed") == [.Code { lang: "", text: "never closed" }]
+    // A fence in a point of a list stands further in, and a line can end where its writer says.
+    assert blocks("- a\n  ```json\n  {\n    1\n  ```") == [.Point { deep: 0, mark: "•", text: "a" }, .Code { lang: "json", text: "{\n  1" }]
+    assert blocks("one  \ntwo") == [.Text { text: "one<br>two" }]
     assert plain_marks("a [b] c [d](e") == "a [b] c [d](e"
+    assert plain_marks("A **b** [x](y) `z` ![pic](f.png)") == "A b x z (picture: pic)"
+}
+
+test "the words of Markdown: bold, slanted, code, links, and what is no mark" {
+    assert pieces("a **b *c* d** e") == [Piece { text: "a " }, Piece { text: "b ", bold: true }, Piece { text: "c", bold: true, slant: true }, Piece { text: " d", bold: true }, Piece { text: " e" }]
+    assert pieces("***x*** ~~y~~") == [Piece { text: "x", bold: true, slant: true }, Piece { text: " " }, Piece { text: "y", gone: true }]
+    assert pieces("run `a**b` now") == [Piece { text: "run " }, Piece { text: "a**b", code: true }, Piece { text: " now" }]
+    assert pieces("see [the `x` page](https://a.b/c_d) or https://e.f/g.") == [Piece { text: "see " }, Piece { text: "the ", link: "https://a.b/c_d" }, Piece { text: "x", code: true, link: "https://a.b/c_d" }, Piece { text: " page", link: "https://a.b/c_d" }, Piece { text: " or " }, Piece { text: "https://e.f/g", link: "https://e.f/g" }, Piece { text: "." }]
+    for s in ["snake_case_name and 2 * 3 * 4", "a ** b", "**never closed", "`open", "__init", "5 < 6"] { assert pieces(s) == [Piece { text: s.clone() }] }
+    assert pieces("\\*as it is\\* a &amp; b<br>c") == [Piece { text: "*as it is* a & b\nc" }]
 }
 
 test "a block for a slot that a component does not have is said" {

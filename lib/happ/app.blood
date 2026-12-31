@@ -23,6 +23,8 @@ pub enum Msg {
     /// A press in a menu: does it, and the menu goes.
     Chosen { act: u64 }
     Toast { key: str }
+    /// A link in a text.
+    Link { address: str }
     Tip { text: str, rect: ui.Rect }
     NoTip
     /// A press beside an open list.
@@ -132,6 +134,8 @@ pub fn App.tick(mut a: App, now: i64) -> bool {
 
 pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
     match msg { .Tip { .. } | .NoTip | .Left { .. } | .LogBy { .. } | .Sight { .. } | .Space { .. } => {}, .Pick { key, .. } => a.shut(key, mut cmds), _ => a.shut(0, mut cmds) }
+    // What a tip was about can be gone after a press, and then nobody says that the pointer left it.
+    match msg { .Do { .. } | .Say { .. } | .Put { .. } | .Chosen { .. } | .Link { .. } | .Nav { .. } => a.tip = .None, _ => {} }
     match msg {
         .Do { act } => a.rt.fire(act, [])
         .Say { act, text } => { let v = a.rt.str(text); a.rt.fire_value(act, v) }
@@ -193,6 +197,7 @@ pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Toast { key } => { let i: u64 = 0; while i < a.rt.notices.len() { if "${a.rt.notices[i].id}" == key { let _ = try a.rt.notices.remove(i) } else { i += 1 } } }
         .Tip { text, rect } => a.tip = .Some((text.clone(), rect))
         .NoTip => a.tip = .None
+        .Link { address } => if address.starts_with("https://") || address.starts_with("http://") { a.rt.want.push(.Open { address: address.clone() }) } else if address.starts_with("mailto:") { a.rt.want.push(.Copy { text: address[7..address.len()].clone() }); a.rt.notify("The address is copied", "success") }
         .Beside => {}
         .Left { key } => for i in 0..a.picks.len() {
             if a.picks[i].key != key || !a.picks[i].left { continue }

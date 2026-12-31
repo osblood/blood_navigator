@@ -436,6 +436,16 @@ priv fn listing(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
     let from = if lines.len() > 1500 { lines.len() - 1500 } else { 0 }
     let look = v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 10.0 })
     let lang = a.rt.text(i, "lang")
+    // Data is seen by its first sign.
+    let kind = if lang != "" { lang.clone() } else if text.starts_with("{") || text.starts_with("[") { "json" } else { "" }
+    if !numbers && lines.len() <= COLORED && code_color.start(kind).colors() {
+        let rows = code_rows(lines, kind, columns_in(w - 24.0, 12.0, mut v))
+        let own = rows.len().to_f32() * 18.0 + 20.0
+        let g = v.open_scroll("c${a.rt.nodes[i].key}", ui.Box { w: .Fixed(w), h: if own > high { .Fixed(high) } else { .Hug }, pad: sides(12.0, 10.0), style: look })
+        code_lines(rows, w - 24.0, 12.0, t, mut v)
+        v.end(move g)
+        return
+    }
     let own = lines.len().to_f32() * 18.0 + 20.0
     let g = v.open_scroll("c${a.rt.nodes[i].key}", ui.Box { w: .Fixed(w), h: if own > high { .Fixed(high) } else { .Hug }, pad: sides(12.0, 10.0), style: look })
     if lang != "" && !numbers { hero.text(mut v, "lang", lang, t, hero.Text { size: 11.0, muted: true, line_height: 18.0 }) }
@@ -468,58 +478,6 @@ pub fn plain_text(s: str) -> str {
         i += 1
     }
     std.text.from_utf8_lossy(out)
-}
-
-/// Headings, lists, code and paragraphs.
-priv fn markdown(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
-    let t = a.theme
-    let text = a.rt.text(i, "pos")
-    if text == "" { text = a.rt.text(i, "text") }
-    let g = v.open_col_ix(a.rt.nodes[i].key, ui.Box { w: .Fixed(w), gap: 6.0 })
-    let j: u64 = 0
-    for b in blocks(text) {
-        j += 1
-        match b {
-            .Head { deep, text: s } => hero.text(mut v, "h$j", s, t, hero.Text { size: if deep == 1 { 20.0 } else if deep == 2 { 17.0 } else { 15.0 }, face: ui.FACE_MEDIUM, width: .Fixed(w) })
-            .Text { text: s } => hero.text(mut v, "p$j", s, t, hero.Text { size: 14.0, line_height: 21.0, width: .Fixed(w) })
-            .Point { deep, mark, text: s } => {
-                let left = std.f32.min(deep.to_f32() * 16.0, 64.0)
-                let wide = if mark.len() < 2 || mark == "•" { 14.0 } else { 22.0 }
-                v.row("b$j", ui.Box { w: .Fixed(w), gap: 8.0, pad: ui.Insets { left } }) { mut v =>
-                    hero.text(mut v, "dot", mark, t, hero.Text { size: 14.0, line_height: 21.0, muted: true, width: .Fixed(wide) })
-                    hero.text(mut v, "t", s, t, hero.Text { size: 14.0, line_height: 21.0, width: .Fixed(std.f32.max(40.0, w - left - wide - 8.0)) })
-                }
-            }
-            .Quote { text: s } => v.col("q$j", ui.Box { w: .Fixed(w), pad: sides(12.0, 8.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface)), radius: 8.0 }) }) { mut v => hero.text(mut v, "t", s, t, hero.Text { size: 14.0, line_height: 21.0, muted: true, width: .Fixed(w - 24.0) }) }
-            .Code { text: s } => v.col("c$j", ui.Box { w: .Fixed(w), pad: sides(12.0, 10.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 10.0 }) }) { mut v => hero.text(mut v, "t", s, t, hero.Text { size: 12.0, face: ui.FACE_MONO, line_height: 18.0, width: .Fixed(w - 24.0) }) }
-            .Line => v.rect("l$j", ui.Box { w: .Fixed(w), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.separator)) }) })
-            .Table { rows } => marks_table(rows, j, w, t, mut v)
-        }
-    }
-    v.end(move g)
-}
-
-/// The columns get their room by the longest text in them, but none is without.
-priv fn marks_table(rows: Vec<Vec<str>>, j: u64, w: f32, t: hero.theme.Theme, mut v: ui.View<Msg>) {
-    let many = rows[0].len()
-    if many == 0 { return }
-    let like: Vec<f32> = Vec.filled<f32>(many, 30.0)
-    for r in rows { for c in 0..std.num.min(many, r.len()) { like[c] = std.f32.max(like[c], std.f32.min(300.0, wide_of(mut v, r[c], ui.Font { size_pt: 13.0, face: ui.FACE_MEDIUM, explicit_face: true }) + 14.0)) } }
-    let sum: f32 = 0.0
-    for x in like { sum += x }
-    let part = (w - 20.0) / sum
-    if part > 1.4 { part = 1.4 }
-    let line = v.style(ui.Style { bg: .Some(hero.ink(t.separator)) })
-    v.col("t$j", ui.Box { w: .Fixed(w) }) { mut v =>
-        for i in 0..rows.len() {
-            if i > 0 { v.rect("l$i", ui.Box { w: .Fixed(w), h: .Fixed(1.0), style: line }) }
-            v.row("r$i", ui.Box { w: .Fixed(w), pad: sides(10.0, 6.0), align: .Start, style: v.style(ui.Style { bg: if i == 0 { .Some(hero.ink(t.surface_secondary)) } else { .None }, radius: if i == 0 { 8.0 } else { 0.0 } }) }) { mut v =>
-                for c in 0..std.num.min(many, rows[i].len()) {
-                    v.row("c$c", ui.Box { w: .Fixed(like[c] * part), pad: ui.Insets { right: 10.0 } }) { mut v => if rows[i][c] != "" { hero.text(mut v, "t", rows[i][c].clone(), t, hero.Text { size: 13.0, face: if i == 0 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, line_height: 18.0, width: .Fixed(like[c] * part - 10.0) }) } }
-                }
-            }
-        }
-    }
 }
 
 // ---- trees and graphs ----
