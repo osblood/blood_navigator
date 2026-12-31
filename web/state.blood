@@ -170,7 +170,7 @@ priv fn State.look(mut s: State, now_ms: i64) -> bool {
             .List => s.ask(.Heroes, "local", "remoting", "remote_view_list", "{}")
             .Join { invitation, me } => s.ask(.Join, "local", "remoting", "pairing_connect", navigator.join_ask(invitation, me))
             .Invite => s.ask(.InviteKey, "local", "remoting", "info_get", "{}")
-            .SystemProbe { .. } => ()
+            .SystemProbe { .. } | .Store(_) | .StoreCancel(_) => ()
         }
     }
     // Lists that somebody looks at are kept fresh.

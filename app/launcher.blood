@@ -23,14 +23,26 @@ priv fn user_home() -> str needs { std.sys.Env } {
 
 priv fn binary_candidates(app_name: str) -> (Vec<str>, str) {
     match app_name {
-        "hoffice" | "blood_office" => (["hoffice"], "hero/code/blood_office/target/hoffice")
-        "hbiz" | "hbiz_ui" | "blood_business" => (["hbiz_ui", "hbiz"], "hero/code/blood_business/target/biz_ui")
-        "hplanner" | "hplanner_ui" | "blood_planner" => (["hplanner_ui", "hplanner"], "hero/code/blood_planner/target/planner_ui")
+        "hoffice" | "office" | "blood_office" => (["hoffice"], "hero/code/blood_office/target/hoffice")
+        "hbiz" | "hbiz_ui" | "business" | "blood_business" => (["hbiz_ui", "hbiz"], "hero/code/blood_business/target/biz_ui")
+        "hplanner" | "hplanner_ui" | "planner" | "blood_planner" => (["hplanner_ui", "hplanner"], "hero/code/blood_planner/target/planner_ui")
         "hcode" | "hcode_ui" | "blood_code" => (["hcode_ui", "hcode"], "hero/code/blood_code/target/hcode_ui")
         "hboard" | "hboard_ui" | "blood_whiteboard" => (["hboard_ui", "hboard"], "hero/code/blood_whiteboard/target/hboard_ui")
-        "hfoundry" | "hfoundry_ui" | "blood_foundry" => (["hfoundry_ui", "hfoundry"], "")
-        "hlab" | "hlab_ui" | "blood_lab" => (["hlab_ui", "hlab"], "")
+        "hfoundry" | "hfoundry_ui" | "foundry" | "blood_foundry" => (["hfoundry_ui", "hfoundry"], "")
+        "hlab" | "hlab_ui" | "lab" | "blood_lab" => (["hlab_ui", "hlab"], "")
         "hdocs" | "hdocs_ui" | "blood_doc_generator" => (["hdocs_ui", "hdocs"], "")
+        "hphoto" | "hphoto_ui" | "photo" | "blood_photo" => (["hphoto_ui", "hphoto"], "")
+        "hvector" | "hvector_ui" | "vector" | "blood_vector" => (["hvector_ui", "hvector"], "")
+        "hcad" | "hcad_ui" | "cad" | "blood_cad" => (["hcad_ui", "hcad"], "")
+        "hfilm" | "hfilm_ui" | "film" | "blood_film" => (["hfilm_ui", "hfilm"], "")
+        "hmusic" | "hmusic_ui" | "music" | "blood_music" => (["hmusic_ui", "hmusic"], "")
+        "hvideo" | "hvideo_ui" | "video_director" | "blood_video_director" => (["hvideo_ui", "hvideo"], "")
+        "hdb" | "db" | "blood_db" => (["hdb"], "")
+        "hembed" | "embedder" | "blood_embedder" => (["hembed"], "")
+        "hindex" | "indexer" | "blood_indexer" => (["hindex"], "")
+        "hproc" | "proc" | "blood_proc" => (["hproc"], "")
+        "hvoice" | "htts" | "voice" | "blood_voice" => (["hvoice", "htts"], "")
+        "communicator" | "blood_communicator" => (["hchat", "hcommunicator"], "")
         "hchat" | "hmail" | "hcal" | "hcontacts" | "hcommunicator" | "hpub" => ([app_name.clone()], "")
         _ => ([], "")
     }
@@ -196,6 +208,16 @@ pub fn launch_external(
     let bin = match resolve_external_binary(app_name, at.home, at.own) {
         .Some(p) => p
         .None => return "External app '$app_name' binary not found."
+    }
+
+    if app_name == "hdb" || app_name == "db" || app_name == "hindex" || app_name == "indexer" || app_name == "hproc" || app_name == "proc" || app_name == "hembed" || app_name == "embedder" {
+        return match spawn_daemon_server(bin.clone(), at.child_env) {
+            .Ok(pid) => "Started $app_name service (pid $pid)"
+            .Err(why) => why
+        }
+    }
+    if app_name == "hvoice" || app_name == "htts" || app_name == "voice" {
+        return "Ready: $bin (use Settings -> Voice or Ask AI Voice)"
     }
 
     let cmd = std.sys.command(bin)

@@ -373,6 +373,7 @@ priv fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
         }
         .Welcome => draw_welcome_modal(s, mut v)
         .ShortcutsHelp => draw_shortcuts_modal(s, mut v)
+        .MarketInstallConfirm => draw_market_install_confirm_modal(s, mut v)
         .None => ()
     }
     let top_pad: f32 = if s.screen == .Happ {
@@ -834,8 +835,92 @@ impl ui.App<Msg> for Model {
             }
 
             .HeroEvent { event } => if s.heroes.on(event) { other_hero(mut s) }
-            .MarketAsk => { s.market.wanted = true; s.market.busy = true }
+            .MarketAsk => {
+                s.market.wanted = true
+                s.market.busy = true
+                s.store.wanted = true
+                s.store.busy = true
+                s.store.trouble = ""
+            }
             .MarketFind { text } => s.market.find = text.clone()
+            .StoreCategorySelected { cat } => s.store.category = cat
+            .StoreToggleSelect { id } => s.store.toggle_select(id)
+            .StoreToggleSelectAll => s.store.toggle_select_all_in_view(s.market.find)
+            .StoreClearSelection => s.store.clear_selection()
+            .StoreInstallOne { id } => {
+                if !s.store.install_busy {
+                    if s.store.find_app(id) is .Some(app) {
+                        s.store.install_error = ""
+                        s.store.install_busy = true
+                        s.store.install_index = 1u64
+                        s.store.install_total = 1u64
+                        s.store.install_current_name = app.name.clone()
+                        s.store.install_phase = "downloading"
+                        s.store_install_queue.push(move app)
+                    }
+                }
+            }
+            .StoreUpdateOne { id } => {
+                if !s.store.install_busy {
+                    if s.store.find_app(id) is .Some(app) {
+                        s.store.install_error = ""
+                        s.store.install_busy = true
+                        s.store.install_index = 1u64
+                        s.store.install_total = 1u64
+                        s.store.install_current_name = app.name.clone()
+                        s.store.install_phase = "downloading"
+                        s.store_install_queue.push(move app)
+                    }
+                }
+            }
+            .StoreOpenInstallSelectedModal { owner } => {
+                if s.store.build_confirm_selected() is .Some(plan) {
+                    s.store.confirm_plan = .Some(move plan)
+                    open_overlay(mut s, .MarketInstallConfirm, owner, mut cmds)
+                }
+            }
+            .StoreOpenInstallAllModal { owner } => {
+                if s.store.build_confirm_all() is .Some(plan) {
+                    s.store.confirm_plan = .Some(move plan)
+                    open_overlay(mut s, .MarketInstallConfirm, owner, mut cmds)
+                }
+            }
+            .StoreOpenUpdateAllModal { owner } => {
+                if s.store.build_confirm_updates() is .Some(plan) {
+                    s.store.confirm_plan = .Some(move plan)
+                    open_overlay(mut s, .MarketInstallConfirm, owner, mut cmds)
+                }
+            }
+            .MarketConfirmInstall => {
+                if s.store.confirm_plan is .Some(plan) && !s.store.install_busy {
+                    let count = plan.apps.len()
+                    if count > 0 {
+                        s.store.install_error = ""
+                        s.store.install_busy = true
+                        s.store.install_index = 1u64
+                        s.store.install_total = count
+                        s.store.install_current_name = plan.apps[0].name.clone()
+                        s.store.install_phase = "downloading"
+                        for a in plan.apps {
+                            s.store_install_queue.push(a.clone())
+                        }
+                    }
+                }
+                s.store.confirm_plan = .None
+                close_overlay(mut s, mut cmds)
+            }
+            .StoreCancelInstall => {
+                s.store_cancel_gen += 1u64
+                s.store_install_queue.clear()
+            }
+            .StoreUninstall { id } => {
+                if !s.store.install_busy {
+                    if s.store.find_app(id) is .Some(app) {
+                        s.store_uninstall_queue.push(move app)
+                    }
+                }
+            }
+            .StoreDismissError => s.store.install_error = ""
 
             .RpcServiceChanged { value } => s.rpc_service = value.clone()
             .RpcDomainChanged { value } => s.rpc_domain = value.clone()
@@ -1650,19 +1735,53 @@ priv fn run_hero_probe(
     hero_asks: std.sync.Channel<HeroAsk>,
     hero_answers: std.sync.Channel<HeroAnswer>,
     name: str,
-) needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+) needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+    let at_st = places()
+    let home = at_st.home.clone()
+    let own_exe = at_st.own.clone()
     let _ = hero_answers.send(.Me { text: who_we_are(here) })
-    while (try hero_asks.recv()) is .Ok(a) {
-        match a {
-            .SystemProbe { .. } => {
-                let snap = router_client.probe_system()
-                let _ = hero_answers.send(.SystemProbed { snap: move snap, note: "Refreshed router and service status.", ok: true })
-            }
-            other => {
-                let _ = hero_answers.send(answer_hero(here, other, name, "hnav-${millis()}"))
+    let var_apps = store_var_dir(home)
+    let install_bin = store_install_bin_dir(home)
+    let opt_bin = store_opt_bin_dir()
+    let manifest_url = default_manifest_url()
+    if refresh_store_from_cache(var_apps, install_bin, opt_bin, own_exe) is .Some(cached_apps) {
+        let _ = hero_answers.send(.Store(.CatalogLoaded { result: move .Ok(move cached_apps), offline_cached: true, url: manifest_url }))
+    }
+    let store_asks = std.sync.Channel.unbounded<StoreAsk>()
+    let store_answers = std.sync.Channel.unbounded<StoreAnswer>()
+    let store_cancel_gen = std.sync.Mutex.new<u64>(1u64)
+    scope {
+        let store_worker = fork { serve_store_worker(store_asks, move store_answers.sink(), store_cancel_gen, home, own_exe) }
+        let store_fwd = fork {
+            while (try store_answers.recv()) is .Ok(ans) {
+                let _ = hero_answers.send(.Store(move ans))
             }
         }
+        while (try hero_asks.recv()) is .Ok(a) {
+            match move a {
+                .Store(sask) => {
+                    let _ = store_asks.send(move sask)
+                }
+                .StoreCancel(gen) => {
+                    store_cancel_gen.with { mut g => g = gen }
+                }
+                .SystemProbe { .. } => {
+                    let snap = router_client.probe_system()
+                    let _ = hero_answers.send(.SystemProbed { snap: move snap, note: "Refreshed router and service status.", ok: true })
+                }
+                other => {
+                    let _ = hero_answers.send(answer_hero(here, other, name, "hnav-${millis()}"))
+                }
+            }
+        }
+        store_asks.close()
+        std.tasks.Task.join_ok(move store_worker)
+        store_answers.close()
+        std.tasks.Task.join_ok(move store_fwd)
     }
+    std.sync.Channel.release(move store_asks)
+    std.sync.Channel.release(move store_answers)
+    let _ = std.sync.Mutex.into_inner(move store_cancel_gen)
 }
 
 priv fn tab_fetch_work(
@@ -1842,6 +1961,87 @@ priv struct RunPaths {
     voice_bin_ov: str
     voice_tts_ov: str
     voice_models_ov: str
+}
+
+priv fn apply_store_answer(mut s: Model, move ans: StoreAnswer) {
+    match move ans {
+        .CatalogLoaded { result, offline_cached, url } => {
+            s.store.heard_catalog(move result, offline_cached, url)
+        }
+        .InstallProgress { index, total, app_name, phase } => {
+            s.store.install_busy = true
+            s.store.install_index = index
+            s.store.install_total = total
+            s.store.install_current_name = app_name
+            s.store.install_phase = phase
+        }
+        .InstallItemDone { app_id, app_name, version, ok, error } => {
+            if ok {
+                s.store.mark_app_installed(app_id, version)
+                push_toast(mut s, "Installed $app_name", "Ready in ~/hero/bin/", .Success)
+                push_notification(mut s, "[Store] Installed $app_name v$version")
+            } else {
+                s.store.install_error = error.clone()
+                push_toast(mut s, "Install Failed: $app_name", error, .Danger)
+                push_notification(mut s, "[Store] Failed $app_name: $error")
+            }
+        }
+        .InstallQueueDone { cancelled, installed_count, failed_count, last_error, refreshed } => {
+            s.store.install_busy = false
+            s.store.install_phase = ""
+            s.store.install_current_name = ""
+            if refreshed is .Some(apps) {
+                s.store.apps = move apps
+                s.store.known = true
+                s.store.trouble = ""
+                s.store.offline_cached = false
+                if !cancelled && failed_count == 0 {
+                    s.store.selected_ids.clear()
+                }
+            }
+            if cancelled {
+                push_toast(mut s, "Install Cancelled", "Installed $installed_count app(s) before cancel.", .Warning)
+            } else if failed_count > 0 && installed_count == 0 {
+                s.store.install_error = last_error.clone()
+            } else if failed_count > 0 {
+                s.store.install_error = last_error.clone()
+                push_toast(mut s, "Partial Install", "$installed_count installed, $failed_count failed.", .Warning)
+            }
+        }
+        .UninstallDone { app_id, app_name, ok, error, refreshed } => {
+            if ok {
+                s.store.mark_app_uninstalled(app_id)
+                if refreshed is .Some(apps) {
+                    s.store.apps = move apps
+                }
+                push_toast(mut s, "Uninstalled $app_name", "Removed from ~/hero/bin/", .Success)
+                push_notification(mut s, "[Store] Uninstalled $app_name")
+            } else {
+                s.store.install_error = error.clone()
+                push_toast(mut s, "Uninstall Failed: $app_name", error, .Danger)
+            }
+        }
+    }
+}
+
+priv fn pump_store_requests(mut s: Model, hero_asks: std.sync.Channel<HeroAsk>) -> bool {
+    let changed = false
+    if std.mem.replace(mut s.store.wanted, false) {
+        s.store.busy = true
+        let _ = hero_asks.send(.Store(.FetchCatalog))
+        changed = true
+    }
+    if !s.store_install_queue.is_empty() {
+        let queue = std.mem.take(mut s.store_install_queue)
+        let _ = hero_asks.send(.Store(.InstallQueue { apps: move queue, expected_gen: s.store_cancel_gen }))
+        changed = true
+    }
+    let uqueue = std.mem.take(mut s.store_uninstall_queue)
+    for app in uqueue {
+        let _ = hero_asks.send(.Store(.UninstallApp { app: app.clone() }))
+        changed = true
+    }
+    changed
 }
 
 priv fn run_window_turn(
@@ -2034,11 +2234,17 @@ priv fn run_window_turn(
         changed = true
     }
     while lists.try_recv() is .Ok((whose, got)) { if whose == s.heroes.chosen { s.market.heard(got); changed = true } }
+    if s.store.install_busy { let _ = hero_asks.send(.StoreCancel(s.store_cancel_gen)) }
+    if pump_store_requests(mut s, hero_asks) { changed = true }
     while hero_answers.try_recv() is .Ok(a) {
         match move a {
             .SystemProbed { snap, note, ok } => {
                 s.router = move snap
                 push_toast(mut s, if ok { "System" } else { "Recovery Failed" }, note, if ok { .Success } else { .Danger })
+                changed = true
+            }
+            .Store(ans) => {
+                apply_store_answer(mut s, move ans)
                 changed = true
             }
             other => {
@@ -2361,12 +2567,15 @@ pub fn run() -> u8 needs { std.sys.Host, ui.WindowHost, std.tasks.Tasks, assets.
         let welcome_cfg = load_welcome_settings(welcome_env_path())
         let suppress_welcome = cli_app_rt is .Some(_) || after(args.view_of(), "--hflow-sample") is .Some(_) || cli_book is .Some(_) || parse_page_cli_arg(args.view_of()) is .Some(_) || has_link || has_arg(args.view_of(), "--no-welcome")
         apply_startup_welcome(mut m, welcome_cfg.show_on_startup, suppress_welcome)
+        m.store.wanted = true
         return run_window(mut m, reading)
     }
     let scenes = [
         "desktop",
         "welcome",
         "desktop_drawer",
+        "market_multiselect",
+        "market_install_modal",
         "studio",
         "dev_reflex",
         "blocks_viz",

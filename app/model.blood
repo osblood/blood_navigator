@@ -42,6 +42,7 @@ pub enum OverlayKind {
     ConfirmClear
     StudioModal
     ShortcutsHelp
+    MarketInstallConfirm
 }
 
 pub enum Msg {
@@ -84,6 +85,19 @@ pub enum Msg {
     LaunchExternalApp { app: str, file: Option<str> }
     MarketAsk
     MarketFind { text: str }
+    StoreCategorySelected { cat: StoreCategory }
+    StoreToggleSelect { id: str }
+    StoreToggleSelectAll
+    StoreClearSelection
+    StoreInstallOne { id: str }
+    StoreUpdateOne { id: str }
+    StoreOpenInstallSelectedModal { owner: ui.Id }
+    StoreOpenInstallAllModal { owner: ui.Id }
+    StoreOpenUpdateAllModal { owner: ui.Id }
+    MarketConfirmInstall
+    StoreCancelInstall
+    StoreUninstall { id: str }
+    StoreDismissError
 
     // System Explorer RPC builder & recovery
     RpcServiceChanged { value: str }
@@ -292,6 +306,10 @@ pub struct Model {
     /// Programs and happs that were asked for: the window starts them, for `on` may not.
     pub launches: Vec<Launch>
     pub market: Market
+    pub store: StoreState = StoreState {}
+    pub store_install_queue: Vec<StoreApp> = []
+    pub store_uninstall_queue: Vec<StoreApp> = []
+    pub store_cancel_gen: u64 = 1u64
     pub heroes: Heroes
 
     pub router: router_client.RouterSnapshot
@@ -1325,6 +1343,18 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
             m.overlay = .Welcome
             m.layer.open = true
         }
+        "market_multiselect" => {
+            m.screen = .Market
+            m.store = preview_store_state()
+            m.store.selected_ids = ["photo", "cad"]
+        }
+        "market_install_modal" => {
+            m.screen = .Market
+            m.store = preview_store_state()
+            m.store.confirm_plan = m.store.build_confirm_all()
+            m.overlay = .MarketInstallConfirm
+            m.layer.open = true
+        }
         "palette" => {
             m.screen = .Desktop
             m.overlay = .CommandPalette
@@ -1447,6 +1477,10 @@ pub fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui.
         }
         .ShortcutsHelp => {
             let target = root.child("shortcuts_modal").child("place").child("panel").child("title").child("close").child("action")
+            s.layer.show(owner, target, mut cmds)
+        }
+        .MarketInstallConfirm => {
+            let target = root.child("market_install_modal").child("place").child("panel").child("title").child("close").child("action")
             s.layer.show(owner, target, mut cmds)
         }
         .None => {

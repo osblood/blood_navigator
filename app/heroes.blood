@@ -23,9 +23,9 @@ pub struct Heroes {
     pub asks: Vec<HeroAsk> = []
 }
 
-pub enum HeroAsk { List, Join { invitation: Invitation, me: str }, Invite, SystemProbe { service: Option<str> } }
+pub enum HeroAsk { List, Join { invitation: Invitation, me: str }, Invite, SystemProbe { service: Option<str> }, Store(StoreAsk), StoreCancel(u64) }
 
-pub enum HeroAnswer { List(std.Result<Vec<Far>, str>), Me { text: str }, Joined(std.Result<Far, str>), Invited(std.Result<Invitation, str>), SystemProbed { snap: router_client.RouterSnapshot, note: str, ok: bool } }
+pub enum HeroAnswer { List(std.Result<Vec<Far>, str>), Me { text: str }, Joined(std.Result<Far, str>), Invited(std.Result<Invitation, str>), SystemProbed { snap: router_client.RouterSnapshot, note: str, ok: bool }, Store(StoreAnswer) }
 
 pub enum HeroMsg { Pick { name: str }, Link { text: str }, Name { text: str }, Me { text: str }, Join, Invite, Copy, Again }
 
@@ -35,7 +35,7 @@ pub fn answer_hero(door: router_client.Door, ask: HeroAsk, name: str, label: str
         .List => .List(ask_fars(door))
         .Join { invitation, me } => .Joined(join(door, invitation, me))
         .Invite => .Invited(invite(door, label, 3600, 1, name))
-        .SystemProbe { .. } => .SystemProbed { snap: router_client.standalone_snapshot(""), note: "", ok: false }
+        .SystemProbe { .. } | .Store(_) | .StoreCancel(_) => .SystemProbed { snap: router_client.standalone_snapshot(""), note: "", ok: false }
     }
 }
 
@@ -81,7 +81,7 @@ pub fn Heroes.heard(mut h: Heroes, a: HeroAnswer) -> bool {
             }
         }
         .Invited(got) => { h.busy = false; match got { .Err(why) => h.bad = why.clone(), .Ok(i) => h.made = i.link() } }
-        .SystemProbed { .. } => ()
+        .SystemProbed { .. } | .Store(_) => ()
     }
     false
 }

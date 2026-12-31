@@ -3575,3 +3575,248 @@ test "gate_hero_scoped_tabs_and_typed_tool_effects" {
     assert h.find("root/shell_outer/app_tab_bar/app_tab_$bad_tab_id/tab_sample_badge").is_some()
     assert h.find("root/shell_outer/shell/app_tab_stage/sample_preview_banner/sp_row/sp_left/sample_preview_badge").is_some()
 }
+
+priv const STORE_TEST_MANIFEST: str = """
+{
+  "schema_version": 1,
+  "release_version": "0.1.12",
+  "base_url": "https://github.com/osblood/blood_release/releases/download/v0.1.12",
+  "apps": [
+    {
+      "id": "photo",
+      "name": "Blood Photo",
+      "category": "Creative",
+      "summary": "Native raster photo editor.",
+      "version": "0.1.12",
+      "bins": ["hphoto", "hphoto_ui"],
+      "launch_bin": "hphoto_ui",
+      "bundled_in_os": false,
+      "platforms": {
+        "linux_x86_64": { "asset": "app-photo-0.1.12-linux-x86_64.tar.gz", "url": "https://example.invalid/app-photo.tar.gz", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size_bytes": 10485760 },
+        "macos_arm64": { "asset": "app-photo-0.1.12-macos-arm64.tar.gz", "url": "https://example.invalid/app-photo-mac.tar.gz", "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "size_bytes": 10485760 }
+      }
+    },
+    {
+      "id": "cad",
+      "name": "Blood CAD",
+      "category": "Creative",
+      "summary": "Parametric 2D/3D CAD studio.",
+      "version": "0.1.12",
+      "bins": ["hcad", "hcad_ui"],
+      "launch_bin": "hcad_ui",
+      "bundled_in_os": false,
+      "platforms": {
+        "linux_x86_64": { "asset": "app-cad-0.1.12-linux-x86_64.tar.gz", "url": "https://example.invalid/app-cad.tar.gz", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "size_bytes": 5242880 },
+        "macos_arm64": { "asset": "app-cad-0.1.12-macos-arm64.tar.gz", "url": "https://example.invalid/app-cad-mac.tar.gz", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "size_bytes": 5242880 }
+      }
+    },
+    {
+      "id": "office",
+      "name": "Blood Office",
+      "category": "Core",
+      "summary": "Native office suite.",
+      "version": "0.1.12",
+      "bins": ["hoffice"],
+      "launch_bin": "hoffice",
+      "bundled_in_os": true,
+      "platforms": {
+        "linux_x86_64": { "asset": "app-office-0.1.12-linux-x86_64.tar.gz", "url": "https://example.invalid/app-office.tar.gz", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "size_bytes": 2097152 },
+        "macos_arm64": { "asset": "app-office-0.1.12-macos-arm64.tar.gz", "url": "https://example.invalid/app-office-mac.tar.gz", "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc", "size_bytes": 2097152 }
+      }
+    },
+    {
+      "id": "db",
+      "name": "Blood DB",
+      "category": "Infrastructure",
+      "summary": "Encrypted local database service.",
+      "version": "0.1.12",
+      "bins": ["hdb"],
+      "launch_bin": "hdb",
+      "bundled_in_os": false,
+      "platforms": {
+        "linux_x86_64": { "asset": "app-db-0.1.12-linux-x86_64.tar.gz", "url": "https://example.invalid/app-db.tar.gz", "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "size_bytes": 1048576 },
+        "macos_arm64": { "asset": "app-db-0.1.12-macos-arm64.tar.gz", "url": "https://example.invalid/app-db-mac.tar.gz", "sha256": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd", "size_bytes": 1048576 }
+      }
+    }
+  ]
+}
+"""
+
+test "market_manifest_parse_and_filter" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/mem/bin")?
+        std.sys.Fs.write("/mem/bin/hoffice", std.bytes.of_str("bin"))?
+        let plat = host_store_platform_key()
+        let empty_apps: Vec<StoreApp> = []
+        let apps = match parse_store_manifest_for(STORE_TEST_MANIFEST, plat, [], "/mem/bin", "", "") {
+            .Ok(list) => list
+            .Err(_) => { assert false; empty_apps }
+        }
+        assert apps.len() == 4
+        assert apps[0].id == "photo" && apps[0].status == .Available
+        assert apps[2].id == "office" && apps[2].status == .Bundled
+        assert format_bytes_mb(apps[0].size_bytes) == "10.0 MB"
+
+        let st = StoreState { apps: move apps, known: true, wanted: false }
+        assert st.shown_apps("").len() == 4
+        st.category = .Creative
+        assert st.shown_apps("").len() == 2
+        st.category = .Infrastructure
+        assert st.shown_apps("").len() == 1 && st.shown_apps("")[0].id == "db"
+        st.category = .All
+        assert st.shown_apps("parametric").len() == 1 && st.shown_apps("parametric")[0].id == "cad"
+    }
+}
+
+test "market_multiselect_and_install_all_modal" {
+    let h = test_harness()
+    h.model.screen = .Market
+    h.model.store = preview_store_state()
+    h.redraw()
+
+    let mkt = "root/shell/workspace/stage_scroll/market"
+    assert h.speak("$mkt/actions_bar/actions/install_selected_btn/action").contains("Install Selected (0)")
+
+    // Check 2 boxes: photo and cad
+    assert h.click("$mkt/store_grid/app_photo/top/left/sel/action")
+    assert h.click("$mkt/store_grid/app_cad/top/left/sel/action")
+    h.redraw()
+    assert h.model.store.selected_ids.len() == 2
+    let sel_txt = h.speak("$mkt/actions_bar/actions/install_selected_btn/action")
+    assert sel_txt.contains("Install Selected (2") && sel_txt.contains("MB)")
+
+    // Open Install Selected modal -> lists exact 2 apps & summed MB
+    assert h.click("$mkt/actions_bar/actions/install_selected_btn/action")
+    h.redraw()
+    let _ = h.settle(240)
+    assert h.model.overlay == .MarketInstallConfirm
+    let modal = "root/market_install_modal/place/panel"
+    assert h.find(modal).is_some()
+    assert h.speak("$modal/title/text").contains("Install selected apps?")
+    assert h.find("$modal/confirm_list/item_photo").is_some()
+    assert h.find("$modal/confirm_list/item_cad").is_some()
+    assert h.find("$modal/confirm_list/item_db").is_none()
+    let expected_sel_mb = format_bytes_mb(7_563_463u64 + 6_396_723u64)
+    assert h.speak("$modal/total_row/total_lbl").contains(expected_sel_mb)
+
+    // Escape dismisses modal
+    h.key(.Escape)
+    h.redraw()
+    let _ = h.settle(240)
+    assert h.model.overlay == .None
+
+    // Click Install All -> lists all 3 uninstalled apps (photo, cad, db) & summed MB
+    assert h.click("$mkt/actions_bar/actions/install_all_btn/action")
+    h.redraw()
+    let _ = h.settle(240)
+    assert h.model.overlay == .MarketInstallConfirm
+    assert h.speak("$modal/title/text").contains("Install all available apps?")
+    assert h.find("$modal/confirm_list/item_photo").is_some()
+    assert h.find("$modal/confirm_list/item_cad").is_some()
+    assert h.find("$modal/confirm_list/item_db").is_some()
+    let expected_all_mb = format_bytes_mb(7_563_463u64 + 6_396_723u64 + 1_747_758u64)
+    assert h.speak("$modal/total_row/total_lbl").contains(expected_all_mb)
+
+    // Escape dismisses modal cleanly
+    h.key(.Escape)
+    h.redraw()
+    let _ = h.settle(240)
+    assert h.model.overlay == .None
+}
+
+priv fn market_test_root(tag: str) -> str needs { std.sys.Env } {
+    let base = if std.sys.Env.var("PATH_VAR") is .Some(v) && !v.trim().is_empty() {
+        v.trim()
+    } else {
+        let h = std.sys.Env.var("HOME") ?? "."
+        std.path.join(h, "hero/var")
+    }
+    std.path.join(base, "tmp/test_$tag")
+}
+
+test "market_sha256_mismatch_rejected" {
+    provide { std.sys.Host } {
+    let root = market_test_root("sha_bad")
+    defer { let _ = try std.sys.Fs.remove_tree(root) }
+    let src_dir = std.path.join(root, "src")
+    let var_apps = std.path.join(root, "var_apps")
+    let inst_bin = std.path.join(root, "bin")
+    std.sys.Fs.make_dir_all("$src_dir/bin")?
+    std.sys.Fs.make_dir_all(inst_bin)?
+    std.sys.Fs.write("$src_dir/bin/htestapp", std.bytes.of_str("#!/bin/sh\necho ok\n"))?
+    let tar_path = std.path.join(src_dir, "app-testapp-0.1.12.tar.gz")
+    let mk_tar = std.sys.Process.run_status(std.sys.Command {
+        args: ["-C", src_dir.clone(), "-czf", tar_path.clone(), "bin"]
+        timeout_ns: 10_000_000_000
+        ..std.sys.command("tar")
+    })?
+    assert match mk_tar.status { .Code { code } => code == 0u8, _ => false }
+
+    let bad_app = StoreApp {
+        id: "testapp"
+        name: "Test App"
+        category: "Creative"
+        summary: "Test"
+        version: "0.1.12"
+        bins: ["htestapp"]
+        launch_bin: "htestapp"
+        asset: "app-testapp-0.1.12.tar.gz"
+        url: "file://$tar_path"
+        sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+        size_bytes: 128u64
+        status: .Available
+    }
+    let res = install_one_store_app(bad_app, "file://$src_dir/apps-manifest.json", var_apps, inst_bin) { _ => () }
+    assert res is .Err(_)
+    let extracted_stat: std.Result<std.sys.Stat, std.sys.IoError> = try { std.sys.Fs.stat("$inst_bin/htestapp")? }
+    assert extracted_stat is .Err(_)
+    }
+}
+
+test "market_local_manifest_install_e2e" {
+    provide { std.sys.Host } {
+    let root = market_test_root("e2e_ok")
+    defer { let _ = try std.sys.Fs.remove_tree(root) }
+    let src_dir = std.path.join(root, "src")
+    let var_apps = std.path.join(root, "var_apps")
+    let inst_bin = std.path.join(root, "bin")
+    std.sys.Fs.make_dir_all("$src_dir/bin")?
+    std.sys.Fs.make_dir_all(inst_bin)?
+    std.sys.Fs.write("$src_dir/bin/hlocal_ui", std.bytes.of_str("#!/bin/sh\necho local_ok\n"))?
+    let asset = "app-localapp-0.1.12-test.tar.gz"
+    let tar_path = std.path.join(src_dir, asset)
+    let mk_tar = std.sys.Process.run_status(std.sys.Command {
+        args: ["-C", src_dir.clone(), "-czf", tar_path.clone(), "bin"]
+        timeout_ns: 10_000_000_000
+        ..std.sys.command("tar")
+    })?
+    assert match mk_tar.status { .Code { code } => code == 0u8, _ => false }
+
+    let tar_bytes = std.sys.Fs.read(tar_path)?
+    let digest = std.crypto.sha256(tar_bytes.view_of())
+    let sha = rpcbin.hex(digest[0..32]).lower()
+    let sz = tar_bytes.len()
+    let plat = host_store_platform_key()
+    let manifest_path = std.path.join(src_dir, "apps-manifest.json")
+    let manifest_json = "{\"schema_version\":1,\"release_version\":\"0.1.12\",\"base_url\":\"file://$src_dir\",\"apps\":[{\"id\":\"localapp\",\"name\":\"Local App\",\"category\":\"Creative\",\"summary\":\"Test local GUI app.\",\"version\":\"0.1.12\",\"bins\":[\"hlocal_ui\"],\"launch_bin\":\"hlocal_ui\",\"bundled_in_os\":false,\"platforms\":{\"$plat\":{\"asset\":\"$asset\",\"url\":\"file://$tar_path\",\"sha256\":\"$sha\",\"size_bytes\":$sz}}}]}"
+    std.sys.Fs.write(manifest_path, std.bytes.of_str(manifest_json))?
+
+    let empty_apps: Vec<StoreApp> = []
+    let (cat_res, cached) = fetch_store_catalog("file://$manifest_path", var_apps, inst_bin, "", "")
+    assert !cached
+    let apps = match move cat_res { .Ok(list) => list, .Err(_) => { assert false; empty_apps } }
+    assert apps.len() == 1 && apps[0].status == .Available
+
+    let inst_res = install_one_store_app(apps[0].clone(), "file://$manifest_path", var_apps, inst_bin) { _ => () }
+    assert inst_res is .Ok(_)
+    let bin_stat = std.sys.Fs.stat("$inst_bin/hlocal_ui")?
+    assert bin_stat.kind is .File
+
+    let (cat_after, _) = fetch_store_catalog("file://$manifest_path", var_apps, inst_bin, "", "")
+    let empty_after: Vec<StoreApp> = []
+    let apps_after = match move cat_after { .Ok(list) => list, .Err(_) => { assert false; empty_after } }
+    assert apps_after.len() == 1 && apps_after[0].status == .Installed
+    let st = StoreState { apps: move apps_after, known: true, wanted: false }
+    assert st.installed_gui_apps().len() == 1 && st.installed_gui_apps()[0].id == "localapp"
+    }
+}

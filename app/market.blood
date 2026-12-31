@@ -1,6 +1,10 @@
-/// The marketplace: the happs for this Navigator that the running programs of a Hero carry. A program has them
-/// in it, from `services/<name>/happs2/` of its repo, and hero_router hands them out. No checkout is needed.
+/// The marketplace: standalone Blood OS app catalog (apps-manifest.json) with multi-select,
+/// SHA256-verified 1-click install/update/uninstall, plus running Hero happs from hero_router.
 namespace navigator
+
+// ---------------------------------------------------------------------------
+// Running Hero Happs (hero_router)
+// ---------------------------------------------------------------------------
 
 /// One happ, as the router lists it.
 pub struct Offer {
@@ -95,38 +99,1291 @@ pub fn Market.heard(mut m: Market, move got: std.Result<Vec<Offer>, str>) {
 /// What [[Msg.LaunchExternalApp]] calls a happ.
 pub fn Offer.address(o: Offer) -> str { "happ:${o.service}/${o.happ.name}" }
 
+// ---------------------------------------------------------------------------
+// Standalone Blood App Store (apps-manifest.json)
+// ---------------------------------------------------------------------------
+
+pub const DEFAULT_APPS_MANIFEST_URL: str = "https://github.com/osblood/blood_release/releases/latest/download/apps-manifest.json"
+
+@derive(Copy, Eq)
+pub enum StoreCategory {
+    All
+    Creative
+    Core
+    Infrastructure
+}
+
+pub fn StoreCategory.label(c: StoreCategory) -> str {
+    match c {
+        .All => "All"
+        .Creative => "Creative"
+        .Core => "Core"
+        .Infrastructure => "Infrastructure"
+    }
+}
+
+@derive(Copy, Eq)
+pub enum StoreAppStatus {
+    Available
+    Installed
+    Bundled
+    UpdateAvailable
+}
+
+pub struct StoreApp {
+    pub id: str
+    pub name: str
+    pub category: str
+    pub summary: str
+    pub version: str
+    pub bins: Vec<str> = []
+    pub launch_bin: str = ""
+    pub bundled_in_os: bool = false
+    pub asset: str = ""
+    pub url: str = ""
+    pub sha256: str = ""
+    pub size_bytes: u64 = 0
+    pub status: StoreAppStatus = .Available
+    pub installed_version: str = ""
+}
+
+pub struct StoreConfirmPlan {
+    pub is_install_all: bool = false
+    pub is_update_all: bool = false
+    pub title: str = ""
+    pub apps: Vec<StoreApp> = []
+    pub total_bytes: u64 = 0
+}
+
+pub struct StoreState {
+    pub apps: Vec<StoreApp> = []
+    pub selected_ids: Vec<str> = []
+    pub category: StoreCategory = .All
+    pub known: bool = false
+    pub offline_cached: bool = false
+    pub busy: bool = false
+    pub wanted: bool = true
+    pub trouble: str = ""
+    pub manifest_url: str = ""
+    pub install_busy: bool = false
+    pub install_index: u64 = 0
+    pub install_total: u64 = 0
+    pub install_current_name: str = ""
+    pub install_phase: str = ""
+    pub install_error: str = ""
+    pub confirm_plan: Option<StoreConfirmPlan> = .None
+}
+
+@derive(std.Json)
+pub struct StorePlatformJson {
+    pub asset: str = ""
+    pub url: str = ""
+    pub sha256: str = ""
+    pub size_bytes: u64 = 0
+}
+
+@derive(std.Json)
+pub struct StorePlatformsJson {
+    pub linux_x86_64: Option<StorePlatformJson> = .None
+    pub macos_arm64: Option<StorePlatformJson> = .None
+}
+
+@derive(std.Json)
+pub struct StoreAppJson {
+    pub id: str
+    pub name: str = ""
+    pub category: str = "Other"
+    pub summary: str = ""
+    pub version: str = ""
+    pub bins: Vec<str> = []
+    pub launch_bin: str = ""
+    pub bundled_in_os: bool = false
+    pub platforms: StorePlatformsJson = StorePlatformsJson {}
+}
+
+@derive(std.Json)
+pub struct StoreManifestJson {
+    pub schema_version: u64 = 1
+    pub release_version: str = ""
+    pub base_url: str = ""
+    pub apps: Vec<StoreAppJson> = []
+}
+
+@derive(std.Json)
+pub struct InstalledAppRecord {
+    pub id: str
+    pub name: str = ""
+    pub category: str = "Other"
+    pub version: str = ""
+    pub bins: Vec<str> = []
+    pub launch_bin: str = ""
+    pub sha256: str = ""
+}
+
+@derive(std.Json)
+pub struct InstalledAppsFile {
+    pub schema_version: u64 = 1
+    pub apps: Vec<InstalledAppRecord> = []
+}
+
+pub enum StoreAsk {
+    FetchCatalog
+    InstallQueue { apps: Vec<StoreApp>, expected_gen: u64 }
+    UninstallApp { app: StoreApp }
+}
+
+pub enum StoreAnswer {
+    CatalogLoaded { result: std.Result<Vec<StoreApp>, str>, offline_cached: bool, url: str }
+    InstallProgress { index: u64, total: u64, app_name: str, phase: str }
+    InstallItemDone { app_id: str, app_name: str, version: str, ok: bool, error: str }
+    InstallQueueDone { cancelled: bool, installed_count: u64, failed_count: u64, last_error: str, refreshed: Option<Vec<StoreApp>> }
+    UninstallDone { app_id: str, app_name: str, ok: bool, error: str, refreshed: Option<Vec<StoreApp>> }
+}
+
+pub fn host_store_platform_key() -> str {
+    if std.os.target() is .MacOs { "macos_arm64" } else { "linux_x86_64" }
+}
+
+pub fn default_manifest_url() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("HERO_APPS_MANIFEST_URL") is .Some(raw) {
+        let trimmed = raw.trim()
+        if !trimmed.is_empty() {
+            return trimmed
+        }
+    }
+    DEFAULT_APPS_MANIFEST_URL.clone()
+}
+
+pub fn store_var_dir(home: str) -> str needs { std.sys.Env } {
+    let base = if std.sys.Env.var("HERO_VAR") is .Some(v) && !v.trim().is_empty() {
+        v.trim()
+    } else if std.sys.Env.var("PATH_VAR") is .Some(v) && !v.trim().is_empty() {
+        v.trim()
+    } else {
+        std.path.join(home, "hero/var")
+    }
+    std.path.join(base, "apps")
+}
+
+pub fn store_install_bin_dir(home: str) -> str needs { std.sys.Env } {
+    if std.sys.Env.var("HERO_INSTALL_BIN") is .Some(v) && !v.trim().is_empty() {
+        return v.trim()
+    }
+    std.path.join(home, "hero/bin")
+}
+
+pub fn store_opt_bin_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("HERO_OPT_BIN") is .Some(v) && !v.trim().is_empty() {
+        return v.trim()
+    }
+    OPT_HERO_BIN.clone()
+}
+
+pub fn format_bytes_mb(bytes: u64) -> str {
+    if bytes == 0 {
+        return "0.0 MB"
+    }
+    let tenths = (bytes * 10u64 + 524288u64) / 1048576u64
+    let safe_tenths = if tenths == 0 { 1u64 } else { tenths }
+    let whole = safe_tenths / 10u64
+    let frac = safe_tenths % 10u64
+    "${whole}.${frac} MB"
+}
+
+pub fn is_gui_store_app(app: StoreApp) -> bool {
+    let b = app.launch_bin.trim()
+    b.ends_with("_ui") || b == "hoffice" || b == "hchat" || b == "hnav"
+}
+
+pub fn store_app_icon(app: StoreApp) -> hero.theme.IconName {
+    match app.id {
+        "photo" => .Image
+        "vector" => .Pencil
+        "cad" => .Box
+        "film" => .Film
+        "music" => .Sparkles
+        "video_director" => .Video
+        "db" => .Database
+        "embedder" => .Cpu
+        "indexer" => .Search
+        "office" => .FileText
+        "business" => .Wallet
+        "planner" => .Sparkles
+        "foundry" => .GitBranch
+        "communicator" => .MessageSquare
+        "proc" => .Server
+        "lab" => .Terminal
+        "voice" => .Mic
+        _ => .Package
+    }
+}
+
+priv fn category_matches(cat: StoreCategory, raw_cat: str) -> bool {
+    let clean = raw_cat.trim().lower()
+    match cat {
+        .All => true
+        .Creative => clean == "creative"
+        .Core => clean == "core"
+        .Infrastructure => clean == "infrastructure" || clean == "infra"
+    }
+}
+
+pub fn StoreState.shown_apps(st: StoreState, query: str) -> Vec<StoreApp> {
+    let q = query.trim().lower()
+    let out: Vec<StoreApp> = []
+    for a in st.apps {
+        if !category_matches(st.category, a.category) {
+            continue
+        }
+        if q.is_empty() || "${a.id} ${a.name} ${a.category} ${a.summary} ${std.text.join(a.bins, " ")}".lower().contains(q) {
+            out.push(a.clone())
+        }
+    }
+    out
+}
+
+pub fn StoreState.uninstalled_in_view(st: StoreState, query: str) -> Vec<StoreApp> {
+    let out: Vec<StoreApp> = []
+    for a in st.shown_apps(query) {
+        if a.status == .Available {
+            out.push(a.clone())
+        }
+    }
+    out
+}
+
+pub fn StoreState.all_uninstalled(st: StoreState) -> Vec<StoreApp> {
+    let out: Vec<StoreApp> = []
+    for a in st.apps {
+        if a.status == .Available {
+            out.push(a.clone())
+        }
+    }
+    out
+}
+
+pub fn StoreState.all_updatable(st: StoreState) -> Vec<StoreApp> {
+    let out: Vec<StoreApp> = []
+    for a in st.apps {
+        if a.status == .UpdateAvailable {
+            out.push(a.clone())
+        }
+    }
+    out
+}
+
+pub fn StoreState.selected_apps(st: StoreState) -> Vec<StoreApp> {
+    let out: Vec<StoreApp> = []
+    for a in st.apps {
+        if a.status == .Available && st.selected_ids.contains(a.id) {
+            out.push(a.clone())
+        }
+    }
+    out
+}
+
+pub fn StoreState.selected_total_bytes(st: StoreState) -> u64 {
+    let total: u64 = 0
+    for a in st.selected_apps() {
+        total += a.size_bytes
+    }
+    total
+}
+
+pub fn StoreState.all_selected_in_view(st: StoreState, query: str) -> bool {
+    let uninst = st.uninstalled_in_view(query)
+    if uninst.is_empty() {
+        return false
+    }
+    for a in uninst {
+        if !st.selected_ids.contains(a.id) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn StoreState.toggle_select(mut st: StoreState, id: str) {
+    if st.selected_ids.contains(id) {
+        st.selected_ids.retain { x => x != id }
+    } else {
+        st.selected_ids.push(id.clone())
+    }
+}
+
+pub fn StoreState.toggle_select_all_in_view(mut st: StoreState, query: str) {
+    let uninst = st.uninstalled_in_view(query)
+    if uninst.is_empty() {
+        return
+    }
+    if st.all_selected_in_view(query) {
+        for a in uninst {
+            st.selected_ids.retain { x => x != a.id }
+        }
+    } else {
+        for a in uninst {
+            if !st.selected_ids.contains(a.id) {
+                st.selected_ids.push(a.id.clone())
+            }
+        }
+    }
+}
+
+pub fn StoreState.clear_selection(mut st: StoreState) {
+    st.selected_ids.clear()
+}
+
+pub fn StoreState.installed_gui_apps(st: StoreState) -> Vec<StoreApp> {
+    let out: Vec<StoreApp> = []
+    for a in st.apps {
+        if (a.status == .Installed || a.status == .UpdateAvailable) && is_gui_store_app(a) {
+            out.push(a.clone())
+        }
+    }
+    out
+}
+
+pub fn StoreState.find_app(st: StoreState, id: str) -> Option<StoreApp> {
+    for a in st.apps {
+        if a.id == id {
+            return .Some(a.clone())
+        }
+    }
+    .None
+}
+
+pub fn StoreState.build_confirm_selected(st: StoreState) -> Option<StoreConfirmPlan> {
+    let apps = st.selected_apps()
+    if apps.is_empty() {
+        return .None
+    }
+    let total: u64 = 0
+    for a in apps { total += a.size_bytes }
+    .Some(StoreConfirmPlan {
+        is_install_all: false
+        is_update_all: false
+        title: "Install selected apps?"
+        apps: move apps
+        total_bytes: total
+    })
+}
+
+pub fn StoreState.build_confirm_all(st: StoreState) -> Option<StoreConfirmPlan> {
+    let apps = st.all_uninstalled()
+    if apps.is_empty() {
+        return .None
+    }
+    let total: u64 = 0
+    for a in apps { total += a.size_bytes }
+    .Some(StoreConfirmPlan {
+        is_install_all: true
+        is_update_all: false
+        title: "Install all available apps?"
+        apps: move apps
+        total_bytes: total
+    })
+}
+
+pub fn StoreState.build_confirm_updates(st: StoreState) -> Option<StoreConfirmPlan> {
+    let apps = st.all_updatable()
+    if apps.is_empty() {
+        return .None
+    }
+    let total: u64 = 0
+    for a in apps { total += a.size_bytes }
+    .Some(StoreConfirmPlan {
+        is_install_all: false
+        is_update_all: true
+        title: "Update all installed apps?"
+        apps: move apps
+        total_bytes: total
+    })
+}
+
+pub fn StoreState.heard_catalog(mut st: StoreState, move got: std.Result<Vec<StoreApp>, str>, offline_cached: bool, url: str) {
+    st.busy = false
+    st.manifest_url = url.clone()
+    match move got {
+        .Ok(list) => {
+            st.apps = move list
+            st.known = true
+            st.offline_cached = offline_cached
+            st.trouble = if offline_cached { "Offline: showing cached app catalog." } else { "" }
+            // Drop stale checked IDs that are no longer Available
+            let kept: Vec<str> = []
+            for sid in st.selected_ids {
+                if st.find_app(sid) is .Some(a) && a.status == .Available {
+                    kept.push(sid.clone())
+                }
+            }
+            st.selected_ids = move kept
+        }
+        .Err(why) => {
+            st.offline_cached = false
+            st.trouble = move why
+        }
+    }
+}
+
+pub fn StoreState.mark_app_installed(mut st: StoreState, id: str, version: str) {
+    for i in 0..st.apps.len() {
+        if st.apps[i].id == id {
+            st.apps[i].status = .Installed
+            st.apps[i].installed_version = version.clone()
+            break
+        }
+    }
+    st.selected_ids.retain { x => x != id }
+}
+
+pub fn StoreState.mark_app_uninstalled(mut st: StoreState, id: str) {
+    for i in 0..st.apps.len() {
+        if st.apps[i].id == id {
+            st.apps[i].status = .Available
+            st.apps[i].installed_version = ""
+            break
+        }
+    }
+    st.selected_ids.retain { x => x != id }
+}
+
+// ---------------------------------------------------------------------------
+// Manifest Parsing, Installed Registry, SHA256 Verification & Extraction
+// ---------------------------------------------------------------------------
+
+priv fn file_exists(path: str) -> bool needs { std.sys.Fs } {
+    try {
+        let st = std.sys.Fs.stat(path)?
+        st.kind is .File
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+}
+
+priv fn bin_exists_any(bin_name: str, install_bin: str, opt_bin: str, own_exe: str) -> bool needs { std.sys.Fs } {
+    let clean = bin_name.trim()
+    if clean.is_empty() { return false }
+    if !install_bin.trim().is_empty() && file_exists(std.path.join(install_bin, clean)) {
+        return true
+    }
+    if !opt_bin.trim().is_empty() && file_exists(std.path.join(opt_bin, clean)) {
+        return true
+    }
+    let clean_own = own_exe.trim()
+    if !clean_own.is_empty() {
+        if (try std.path.parent(clean_own)) is .Ok(sib) {
+            if file_exists(std.path.join(sib, clean)) {
+                return true
+            }
+        }
+    }
+    false
+}
+
+priv fn all_bins_present(bins: [str], install_bin: str, opt_bin: str, own_exe: str) -> bool needs { std.sys.Fs } {
+    if bins.is_empty() { return false }
+    for b in bins {
+        if !bin_exists_any(b, install_bin, opt_bin, own_exe) {
+            return false
+        }
+    }
+    true
+}
+
+priv fn all_bins_in_dir(bins: [str], dir: str) -> bool needs { std.sys.Fs } {
+    if bins.is_empty() || dir.trim().is_empty() { return false }
+    for b in bins {
+        if !file_exists(std.path.join(dir, b)) {
+            return false
+        }
+    }
+    true
+}
+
+pub fn read_installed_apps_file(path: str) -> Vec<InstalledAppRecord> needs { std.sys.Fs } {
+    let raw: Option<str> = try std.sys.Fs.read_text(path)
+    match raw {
+        .Some(text) => {
+            let parsed = try { std.json.decode<InstalledAppsFile>(text)? } catch {
+                std.json.Bad { .. } => InstalledAppsFile {}
+            }
+            parsed.apps
+        }
+        .None => []
+    }
+}
+
+pub fn write_installed_apps_file(path: str, records: Vec<InstalledAppRecord>) -> std.Result<(), str> needs { std.sys.Fs } {
+    let parent_opt: Option<str> = try std.path.parent(path)
+    if parent_opt is .Some(parent_dir) && !parent_dir.is_empty() {
+        std.sys.Fs.make_dir_all(parent_dir) catch {
+            e => return .Err("Could not create apps directory: ${e.kind}")
+        }
+    }
+    let payload = InstalledAppsFile { schema_version: 1u64, apps: records.clone() }
+    let json_text = std.json.encode(payload)
+    std.sys.Fs.write_atomic(path, std.bytes.of_str("${json_text}\n")) catch {
+        e => return .Err("Could not write $path: ${e.kind}")
+    }
+    .Ok(())
+}
+
+pub fn parse_store_manifest_for(
+    raw: str,
+    platform_key: str,
+    installed: Vec<InstalledAppRecord>,
+    install_bin: str,
+    opt_bin: str,
+    own_exe: str,
+) -> std.Result<Vec<StoreApp>, str> needs { std.sys.Fs } {
+    let parsed = std.json.decode<StoreManifestJson>(raw) catch {
+        std.json.Bad { .. } => return .Err("Invalid apps-manifest.json format.")
+    }
+    let out: Vec<StoreApp> = []
+    for a in parsed.apps {
+        let plat_opt: Option<StorePlatformJson> = if platform_key == "macos_arm64" {
+            a.platforms.macos_arm64.clone()
+        } else {
+            a.platforms.linux_x86_64.clone()
+        }
+        let .Some(plat) = plat_opt else { continue }
+        let rec_opt: Option<InstalledAppRecord> = .None
+        for r in installed {
+            if r.id == a.id {
+                rec_opt = .Some(r.clone())
+                break
+            }
+        }
+        let status: StoreAppStatus = if rec_opt is .Some(rec) {
+            if all_bins_present(a.bins.view_of(), install_bin, opt_bin, own_exe) {
+                if !rec.version.is_empty() && !a.version.is_empty() && rec.version != a.version {
+                    .UpdateAvailable
+                } else {
+                    .Installed
+                }
+            } else {
+                .Available
+            }
+        } else if a.bundled_in_os && all_bins_present(a.bins.view_of(), install_bin, opt_bin, own_exe) {
+            .Bundled
+        } else if !a.bundled_in_os && all_bins_in_dir(a.bins.view_of(), install_bin) {
+            .Installed
+        } else {
+            .Available
+        }
+        let inst_ver = if rec_opt is .Some(r) { r.version.clone() } else { "" }
+        let lbin = if a.launch_bin.is_empty() && !a.bins.is_empty() { a.bins[0].clone() } else { a.launch_bin.clone() }
+        out.push(StoreApp {
+            id: a.id.clone()
+            name: if a.name.is_empty() { a.id.clone() } else { a.name.clone() }
+            category: a.category.clone()
+            summary: a.summary.clone()
+            version: a.version.clone()
+            bins: a.bins.clone()
+            launch_bin: lbin
+            bundled_in_os: a.bundled_in_os
+            asset: plat.asset.clone()
+            url: plat.url.clone()
+            sha256: plat.sha256.clone()
+            size_bytes: plat.size_bytes
+            status: status
+            installed_version: inst_ver
+        })
+    }
+    .Ok(out)
+}
+
+pub fn verify_file_sha256(path: str, expected_hex: str) -> std.Result<(), str> needs { std.sys.Fs } {
+    let want = expected_hex.trim().lower()
+    if want.len() != 64 {
+        return .Err("Manifest missing valid SHA256 checksum for $path.")
+    }
+    let data = std.sys.Fs.read(path) catch {
+        e => return .Err("Could not read downloaded archive $path: ${e.kind}")
+    }
+    let digest = std.crypto.sha256(data.view_of())
+    let got = rpcbin.hex(digest[0..32]).lower()
+    if got != want {
+        return .Err("SHA256 mismatch (expected $want, got $got). Refusing to extract.")
+    }
+    .Ok(())
+}
+
+priv fn manifest_local_dir(manifest_url: str) -> str {
+    let clean = manifest_url.trim()
+    if clean.starts_with("file://") {
+        let p = clean[7..clean.len()].clone()
+        let par: Option<str> = try std.path.parent(p)
+        return par ?? ""
+    }
+    if !clean.starts_with("http://") && !clean.starts_with("https://") {
+        let par: Option<str> = try std.path.parent(clean)
+        return par ?? ""
+    }
+    ""
+}
+
+priv fn fetch_url_to_file(url: str, dest: str, allow_http: bool, timeout_secs: u64) -> std.Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    let part = "$dest.part"
+    let _ = try std.sys.Fs.remove(part)
+    if url.starts_with("file://") {
+        let local_src = url[7..url.len()].clone()
+        if !file_exists(local_src) {
+            return .Err("Local file not found: $local_src")
+        }
+        let _ = std.sys.Fs.copy_file(local_src, part) catch {
+            e => return .Err("Could not read $local_src: ${e.kind}")
+        }
+    } else if !url.starts_with("http://") && !url.starts_with("https://") {
+        if !file_exists(url) {
+            return .Err("Local file not found: $url")
+        }
+        let _ = std.sys.Fs.copy_file(url, part) catch {
+            e => return .Err("Could not read $url: ${e.kind}")
+        }
+    } else {
+        let proto = if allow_http { "=http,https" } else { "=https" }
+        let cmd = std.sys.Command {
+            args: [
+                "-fsSL",
+                "--proto", proto,
+                "--max-redirs", "5",
+                "--connect-timeout", "10",
+                "--max-time", "$timeout_secs",
+                "-o", part.clone(),
+                url.clone(),
+            ]
+            timeout_ns: (timeout_secs + 15u64) * 1_000_000_000u64
+            ..std.sys.command("curl")
+        }
+        let out = std.sys.Process.run_status(cmd) catch {
+            e => {
+                let _ = try std.sys.Fs.remove(part)
+                return .Err("Failed to launch curl: ${e.kind}")
+            }
+        }
+        let ok = !out.timed_out && match out.status { .Code { code } => code == 0u8, _ => false }
+        if !ok || !file_exists(part) {
+            let _ = try std.sys.Fs.remove(part)
+            if out.timed_out {
+                return .Err("Download timed out for $url")
+            }
+            let err_txt = std.text.trim(out.stderr)
+            return .Err(if !err_txt.is_empty() { truncate_text(err_txt, 160) } else { "Download failed for $url" })
+        }
+    }
+    std.sys.Fs.rename(part, dest) catch {
+        e => {
+            let _ = try std.sys.Fs.remove(part)
+            return .Err("Could not finalize $dest: ${e.kind}")
+        }
+    }
+    .Ok(())
+}
+
+pub fn fetch_store_catalog(
+    manifest_url: str,
+    var_apps: str,
+    install_bin: str,
+    opt_bin: str,
+    own_exe: str,
+) -> (std.Result<Vec<StoreApp>, str>, bool) needs { std.sys.Fs, std.sys.Process } {
+    std.sys.Fs.make_dir_all(var_apps) catch {
+        e => return (.Err("Could not create apps directory: ${e.kind}"), false)
+    }
+    let cache_path = std.path.join(var_apps, "apps-manifest.json")
+    let inst_path = std.path.join(var_apps, "installed.json")
+    let installed = read_installed_apps_file(inst_path)
+    let plat = host_store_platform_key()
+    let allow_http = manifest_url != DEFAULT_APPS_MANIFEST_URL
+
+    match fetch_url_to_file(manifest_url, cache_path, allow_http, 30u64) {
+        .Ok(()) => {
+            let raw = std.sys.Fs.read_text(cache_path) catch {
+                std.sys.IoError { kind, .. } => return (.Err("Could not read manifest cache: $kind"), false)
+                std.Malformed { .. } => return (.Err("Manifest cache is not valid UTF-8"), false)
+            }
+            (parse_store_manifest_for(raw, plat, installed, install_bin, opt_bin, own_exe), false)
+        }
+        .Err(why) => {
+            if file_exists(cache_path) {
+                let cached_raw: Option<str> = try std.sys.Fs.read_text(cache_path)
+                if cached_raw is .Some(text) {
+                    if parse_store_manifest_for(text, plat, installed, install_bin, opt_bin, own_exe) is .Ok(apps) {
+                        return (.Ok(move apps), true)
+                    }
+                }
+            }
+            (.Err(why), false)
+        }
+    }
+}
+
+priv fn chmod_exec(path: str) -> std.Result<(), str> needs { std.sys.Process } {
+    let cmd = std.sys.Command {
+        args: ["+x", path.clone()]
+        timeout_ns: 10_000_000_000
+        ..std.sys.command("chmod")
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        e => return .Err("chmod +x failed for $path: ${e.kind}")
+    }
+    let ok = !out.timed_out && match out.status { .Code { code } => code == 0u8, _ => false }
+    if !ok {
+        return .Err("chmod +x failed for $path")
+    }
+    .Ok(())
+}
+
+pub fn install_one_store_app(
+    app: StoreApp,
+    manifest_url: str,
+    var_apps: str,
+    install_bin: str,
+    on_phase: (str) -> (),
+) -> std.Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    let dl_dir = std.path.join(var_apps, "downloads")
+    let stage_dir = std.path.join(var_apps, "stage-${app.id}")
+    std.sys.Fs.make_dir_all(dl_dir) catch { e => return .Err("Could not create downloads dir: ${e.kind}") }
+    std.sys.Fs.make_dir_all(install_bin) catch { e => return .Err("Could not create install bin dir: ${e.kind}") }
+    let _ = try std.sys.Fs.remove_tree(stage_dir)
+
+    let archive_name = if app.asset.is_empty() { "${app.id}.tar.gz" } else { app.asset.clone() }
+    let archive_path = std.path.join(dl_dir, archive_name)
+    let _ = try std.sys.Fs.remove(archive_path)
+
+    on_phase("downloading")
+    let local_dir = manifest_local_dir(manifest_url)
+    let local_asset = if !local_dir.is_empty() { std.path.join(local_dir, archive_name) } else { "" }
+    let allow_http = manifest_url != DEFAULT_APPS_MANIFEST_URL
+    let fetch_res = if !local_asset.is_empty() && file_exists(local_asset) {
+        fetch_url_to_file(local_asset, archive_path, true, 300u64)
+    } else {
+        fetch_url_to_file(app.url, archive_path, allow_http, 300u64)
+    }
+    if fetch_res is .Err(why) {
+        let _ = try std.sys.Fs.remove(archive_path)
+        return .Err(why)
+    }
+
+    on_phase("verifying SHA256")
+    if verify_file_sha256(archive_path, app.sha256) is .Err(why) {
+        let _ = try std.sys.Fs.remove(archive_path)
+        return .Err(why)
+    }
+
+    on_phase("extracting")
+    std.sys.Fs.make_dir_all(stage_dir) catch {
+        e => {
+            let _ = try std.sys.Fs.remove(archive_path)
+            return .Err("Could not create stage dir: ${e.kind}")
+        }
+    }
+    let tar_cmd = std.sys.Command {
+        args: ["-xzf", archive_path.clone(), "-C", stage_dir.clone()]
+        timeout_ns: 60_000_000_000
+        ..std.sys.command("tar")
+    }
+    let tar_out = std.sys.Process.run_status(tar_cmd) catch {
+        e => {
+            let _ = try std.sys.Fs.remove(archive_path)
+            let _ = try std.sys.Fs.remove_tree(stage_dir)
+            return .Err("tar extraction failed: ${e.kind}")
+        }
+    }
+    let _ = try std.sys.Fs.remove(archive_path)
+    let tar_ok = !tar_out.timed_out && match tar_out.status { .Code { code } => code == 0u8, _ => false }
+    if !tar_ok {
+        let _ = try std.sys.Fs.remove_tree(stage_dir)
+        return .Err("Failed to extract ${archive_name}")
+    }
+
+    let stage_bin_dir = std.path.join(stage_dir, "bin")
+    for b in app.bins {
+        let src_bin = std.path.join(stage_bin_dir, b)
+        if !file_exists(src_bin) {
+            let _ = try std.sys.Fs.remove_tree(stage_dir)
+            return .Err("Archive $archive_name is missing bin/$b")
+        }
+        let dst_bin = std.path.join(install_bin, b)
+        let dst_new = "${dst_bin}.new"
+        let _ = std.sys.Fs.copy_file(src_bin, dst_new) catch {
+            e => {
+                let _ = try std.sys.Fs.remove(dst_new)
+                let _ = try std.sys.Fs.remove_tree(stage_dir)
+                return .Err("Failed to copy $b: ${e.kind}")
+            }
+        }
+        if chmod_exec(dst_new) is .Err(why) {
+            let _ = try std.sys.Fs.remove(dst_new)
+            let _ = try std.sys.Fs.remove_tree(stage_dir)
+            return .Err(why)
+        }
+        std.sys.Fs.rename(dst_new, dst_bin) catch {
+            e => {
+                let _ = try std.sys.Fs.remove(dst_new)
+                let _ = try std.sys.Fs.remove_tree(stage_dir)
+                return .Err("Failed to install $dst_bin: ${e.kind}")
+            }
+        }
+    }
+    let _ = try std.sys.Fs.remove_tree(stage_dir)
+
+    let inst_path = std.path.join(var_apps, "installed.json")
+    let records = read_installed_apps_file(inst_path)
+    records.retain { r => r.id != app.id }
+    records.push(InstalledAppRecord {
+        id: app.id.clone()
+        name: app.name.clone()
+        category: app.category.clone()
+        version: app.version.clone()
+        bins: app.bins.clone()
+        launch_bin: app.launch_bin.clone()
+        sha256: app.sha256.clone()
+    })
+    write_installed_apps_file(inst_path, records)
+}
+
+pub fn uninstall_one_store_app(app: StoreApp, var_apps: str, install_bin: str) -> std.Result<(), str> needs { std.sys.Fs } {
+    let inst_path = std.path.join(var_apps, "installed.json")
+    let records = read_installed_apps_file(inst_path)
+    let found = for r in records {
+        if r.id == app.id { break true }
+    } else { false }
+    if app.bundled_in_os && !found {
+        return .Err("${app.name} is bundled with Blood OS and cannot be uninstalled.")
+    }
+    records.retain { r => r.id != app.id }
+    let keep_bins: Vec<str> = []
+    for r in records {
+        for b in r.bins {
+            if !keep_bins.contains(b) { keep_bins.push(b.clone()) }
+        }
+    }
+    for b in app.bins {
+        if !keep_bins.contains(b) {
+            let p = std.path.join(install_bin, b)
+            if file_exists(p) {
+                std.sys.Fs.remove(p) catch {
+                    e => return .Err("Could not remove $p: ${e.kind}")
+                }
+            }
+        }
+    }
+    write_installed_apps_file(inst_path, records)
+}
+
+pub fn refresh_store_from_cache(
+    var_apps: str,
+    install_bin: str,
+    opt_bin: str,
+    own_exe: str,
+) -> Option<Vec<StoreApp>> needs { std.sys.Fs } {
+    let cache_path = std.path.join(var_apps, "apps-manifest.json")
+    let inst_path = std.path.join(var_apps, "installed.json")
+    let raw: Option<str> = try std.sys.Fs.read_text(cache_path)
+    let .Some(text) = raw else { return .None }
+    let installed = read_installed_apps_file(inst_path)
+    let plat = host_store_platform_key()
+    match parse_store_manifest_for(text, plat, installed, install_bin, opt_bin, own_exe) {
+        .Ok(apps) => .Some(move apps)
+        .Err(_) => .None
+    }
+}
+
+pub fn serve_store_worker(
+    asks: std.sync.Channel<StoreAsk>,
+    move answers: std.sync.Sink<StoreAnswer>,
+    cancel_gen: std.sync.Mutex<u64>,
+    home: str,
+    own_exe: str,
+) needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    let manifest_url = default_manifest_url()
+    let var_apps = store_var_dir(home)
+    let install_bin = store_install_bin_dir(home)
+    let opt_bin = store_opt_bin_dir()
+    while (try asks.recv()) is .Ok(ask) {
+        match move ask {
+            .FetchCatalog => {
+                let (res, cached) = fetch_store_catalog(manifest_url, var_apps, install_bin, opt_bin, own_exe)
+                let _ = answers.send(.CatalogLoaded { result: move res, offline_cached: cached, url: manifest_url.clone() })
+            }
+            .InstallQueue { apps, expected_gen } => {
+                let total = apps.len()
+                let installed_count: u64 = 0
+                let failed_count: u64 = 0
+                let last_error = ""
+                let cancelled = false
+                for i in 0..total {
+                    let cur_gen = cancel_gen.with { mut g => g }
+                    if cur_gen != expected_gen {
+                        cancelled = true
+                        break
+                    }
+                    let app = apps[i]
+                    let step_num = i + 1u64
+                    let _ = answers.send(.InstallProgress { index: step_num, total: total, app_name: app.name.clone(), phase: "downloading" })
+                    let res = install_one_store_app(app, manifest_url, var_apps, install_bin) { phase =>
+                        let _ = answers.send(.InstallProgress { index: step_num, total: total, app_name: app.name.clone(), phase: phase.clone() })
+                    }
+                    match res {
+                        .Ok(()) => {
+                            installed_count += 1u64
+                            let _ = answers.send(.InstallItemDone { app_id: app.id.clone(), app_name: app.name.clone(), version: app.version.clone(), ok: true, error: "" })
+                        }
+                        .Err(why) => {
+                            failed_count += 1u64
+                            last_error = why.clone()
+                            let _ = answers.send(.InstallItemDone { app_id: app.id.clone(), app_name: app.name.clone(), version: app.version.clone(), ok: false, error: why })
+                        }
+                    }
+                }
+                let refreshed = refresh_store_from_cache(var_apps, install_bin, opt_bin, own_exe)
+                let _ = answers.send(.InstallQueueDone { cancelled: cancelled, installed_count: installed_count, failed_count: failed_count, last_error: last_error, refreshed: move refreshed })
+            }
+            .UninstallApp { app } => {
+                match uninstall_one_store_app(app, var_apps, install_bin) {
+                    .Ok(()) => {
+                        let refreshed = refresh_store_from_cache(var_apps, install_bin, opt_bin, own_exe)
+                        let _ = answers.send(.UninstallDone { app_id: app.id.clone(), app_name: app.name.clone(), ok: true, error: "", refreshed: move refreshed })
+                    }
+                    .Err(why) => {
+                        let _ = answers.send(.UninstallDone { app_id: app.id.clone(), app_name: app.name.clone(), ok: false, error: why, refreshed: .None })
+                    }
+                }
+            }
+        }
+    }
+    std.sync.Sink.release(move answers)
+}
+
+// ---------------------------------------------------------------------------
+// Marketplace UI (App Store + Running Hero Happs + Confirm Modal)
+// ---------------------------------------------------------------------------
+
 priv fn count(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" } }
 
+priv fn status_badge_spec(status: StoreAppStatus) -> (str, BloodBadgeTone, bool) {
+    match status {
+        .Bundled => ("Bundled", .Neutral, false)
+        .Installed => ("Installed", .Gold, true)
+        .UpdateAvailable => ("Update available", .Crimson, true)
+        .Available => ("Available", .Neutral, false)
+    }
+}
+
+priv fn draw_store_card(s: Model, app: StoreApp, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let is_selected = s.store.selected_ids.contains(app.id)
+    let (st_label, st_tone, st_dot) = status_badge_spec(app.status)
+    let busy = s.store.install_busy
+
+    hero.card(mut v, "app_${app.id}", t, hero.Card { padding: 16.0, gap: 10.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.row("left", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 8.0 }) { mut v =>
+                if app.status == .Available {
+                    hero.checkbox(mut v, "sel", "Select ${app.name}", is_selected, t, hero.Choice { color: .Accent, compact: true, disabled: busy }, .StoreToggleSelect { id: app.id.clone() })
+                }
+                hero.hero_icon(mut v, "icon", store_app_icon(app), 18.0, t.accent, "")
+                v.col("title_col", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
+                    hero.card_title(mut v, app.name, t)
+                }
+            }
+            draw_blood_badge(mut v, "status", st_label, st_tone, .Sm, .None, st_dot, t)
+        }
+        hero.card_description(mut v, app.summary, t)
+        v.row("meta", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.row("meta_left", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                draw_blood_badge(mut v, "cat", app.category, .Neutral, .Sm, .None, false, t)
+                hero.text(mut v, "size", "${format_bytes_mb(app.size_bytes)} · v${app.version}", t, hero.Text { size: t.font_xs, muted: true })
+            }
+        }
+        v.row("foot", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
+            match app.status {
+                .Available => {
+                    hero.button(mut v, "install", "Install", t, hero.Button { variant: .Primary, color: .Accent, size: .Sm, icon: .Some(.Download), disabled: busy }, .StoreInstallOne { id: app.id.clone() })
+                }
+                .UpdateAvailable => {
+                    hero.button(mut v, "open", "Open", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowRight), trailing: true }, .LaunchExternalApp { app: app.launch_bin.clone(), file: .None })
+                    hero.button(mut v, "update", "Update", t, hero.Button { variant: .Primary, color: .Success, size: .Sm, icon: .Some(.Download), disabled: busy }, .StoreUpdateOne { id: app.id.clone() })
+                }
+                .Installed => {
+                    if !app.bundled_in_os {
+                        hero.button(mut v, "uninstall", "Uninstall", t, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.Trash2), disabled: busy }, .StoreUninstall { id: app.id.clone() })
+                    }
+                    hero.button(mut v, "open", "Open", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowRight), trailing: true }, .LaunchExternalApp { app: app.launch_bin.clone(), file: .None })
+                }
+                .Bundled => {
+                    hero.button(mut v, "open", "Open", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowRight), trailing: true }, .LaunchExternalApp { app: app.launch_bin.clone(), file: .None })
+                }
+            }
+        }
+    }
+}
+
 pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
-    let (t, m) = (s.theme.clone(), s.market.clone())
-    let shown = m.shown()
+    let (t, m, st) = (s.theme.clone(), s.market.clone(), s.store.clone())
+    let shown_offers = m.shown()
     let services: Vec<str> = []
-    for o in shown { if !services.contains(o.service) { services.push(o.service.clone()) } }
+    for o in shown_offers { if !services.contains(o.service) { services.push(o.service.clone()) } }
+
+    let shown_apps = st.shown_apps(m.find)
+    let uninst_in_view = st.uninstalled_in_view(m.find)
+    let all_uninst = st.all_uninstalled()
+    let all_upd = st.all_updatable()
+    let sel_apps = st.selected_apps()
+    let sel_bytes = st.selected_total_bytes()
+    let all_sel_view = st.all_selected_in_view(m.find)
+    let show_legacy_empty = !st.known && st.trouble == "" && !st.busy && st.apps.is_empty()
+
     v.col("market", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
         v.row("head", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
             v.col("titles", ui.Box { w: .Fill, min_w: 0.0, gap: 4.0 }) { mut v =>
                 hero.heading(mut v, "title", "Marketplace", t, .H2)
-                hero.description(mut v, "line", if m.known { "${count(shown.len(), "happ")} in ${count(services.len(), "program")} that run on ${if s.heroes.chosen == "local" { "this Hero" } else { "the Hero ${s.heroes.chosen}" }}. Each comes out of the program itself." } else { "The happs in the programs that run on this Hero." }, t)
+                let sub = if st.known {
+                    "${st.apps.len()} apps in the Blood OS catalog · ${all_uninst.len()} available to install."
+                } else if m.known {
+                    "${count(shown_offers.len(), "happ")} in ${count(services.len(), "program")} that run on ${if s.heroes.chosen == "local" { "this Hero" } else { "the Hero ${s.heroes.chosen}" }}."
+                } else {
+                    "Install Creative, Core, and Infrastructure Blood apps with 1-click SHA256 verification."
+                }
+                hero.description(mut v, "line", sub, t)
             }
-            hero.search_field(mut v, "find", "Find a happ or program", m.find, t, hero.Input { width: .Fixed(220.0) }) { move x => .MarketFind { text: move x } }
-            hero.button(mut v, "again", "Refresh", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.RefreshCw), disabled: m.busy }, .MarketAsk)
+            hero.search_field(mut v, "find", "Find apps or programs", m.find, t, hero.Input { width: .Fixed(220.0) }) { move x => .MarketFind { text: move x } }
+            hero.button(mut v, "again", "Refresh", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.RefreshCw), disabled: m.busy || st.busy }, .MarketAsk)
         }
-        if m.trouble != "" { hero.alert(mut v, "trouble", t, hero.Alert { title: if m.known { "The list may be old" } else { "There is no list" }, description: m.trouble.clone(), color: .Warning }, .None) }
-        if !m.known && m.trouble == "" { hero.columns(mut v, "wait", hero.Columns { min_width: 280.0, gap: 14.0, most: 3 }) { mut v => for i in 0..3 { hero.skeleton(mut v, "wait_$i", t, 280.0, 110.0) } } }
-        else if m.known && shown.is_empty() {
+
+        // Category filter chips
+        if st.known || !st.apps.is_empty() {
+            v.row("cat_bar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                v.row("cats", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    let cats: Vec<StoreCategory> = [.All, .Creative, .Core, .Infrastructure]
+                    for cat in cats {
+                        let active = st.category == cat
+                        hero.button(
+                            mut v,
+                            "cat_${cat.label().lower()}",
+                            cat.label(),
+                            t,
+                            hero.Button { variant: if active { .Primary } else { .Outline }, color: .Accent, size: .Sm },
+                            .StoreCategorySelected { cat: cat },
+                        )
+                    }
+                }
+                hero.text(mut v, "shown_cnt", "${shown_apps.len()} shown", t, hero.Text { size: t.font_xs, muted: true })
+            }
+
+            // Multi-select & Install All action bar
+            v.row("actions_bar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                v.row("sel_left", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                    if !uninst_in_view.is_empty() {
+                        hero.button(
+                            mut v,
+                            "select_all_btn",
+                            if all_sel_view { "Clear Selection" } else { "Select All" },
+                            t,
+                            hero.Button { variant: .Outline, size: .Sm, disabled: st.install_busy },
+                            if all_sel_view { .StoreClearSelection } else { .StoreToggleSelectAll },
+                        )
+                    }
+                    let sel_note = if sel_apps.is_empty() {
+                        "Select apps below to batch-install"
+                    } else {
+                        "${sel_apps.len()} selected (~${format_bytes_mb(sel_bytes)})"
+                    }
+                    hero.text(mut v, "sel_note", sel_note, t, hero.Text { size: t.font_xs, muted: true })
+                }
+                let parent = v.scope_id()
+                v.row("actions", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    let sel_label = if sel_apps.is_empty() {
+                        "Install Selected (0)"
+                    } else {
+                        "Install Selected (${sel_apps.len()} - ~${format_bytes_mb(sel_bytes)})"
+                    }
+                    hero.button(
+                        mut v,
+                        "install_selected_btn",
+                        sel_label,
+                        t,
+                        hero.Button { variant: .Primary, color: .Accent, size: .Sm, icon: .Some(.Download), disabled: sel_apps.is_empty() || st.install_busy },
+                        .StoreOpenInstallSelectedModal { owner: parent.child("actions").child("install_selected_btn").child("action") },
+                    )
+                    hero.button(
+                        mut v,
+                        "install_all_btn",
+                        "Install All (${all_uninst.len()})",
+                        t,
+                        hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Package), disabled: all_uninst.is_empty() || st.install_busy },
+                        .StoreOpenInstallAllModal { owner: parent.child("actions").child("install_all_btn").child("action") },
+                    )
+                    if !all_upd.is_empty() {
+                        hero.button(
+                            mut v,
+                            "update_all_btn",
+                            "Update All (${all_upd.len()})",
+                            t,
+                            hero.Button { variant: .Primary, color: .Success, size: .Sm, icon: .Some(.RefreshCw), disabled: st.install_busy },
+                            .StoreOpenUpdateAllModal { owner: parent.child("actions").child("update_all_btn").child("action") },
+                        )
+                    }
+                }
+            }
+        }
+
+        // Inline live progress banner while installing 1 or N apps
+        if st.install_busy {
+            hero.surface(mut v, "install_progress_bar", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.xy(16.0, 12.0), gap: 10.0 }) { mut v =>
+                v.row("prog_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+                    v.row("prog_left", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 10.0 }) { mut v =>
+                        hero.spinner(mut v, "prog_spin", "Installing", t, .Accent, 18.0)
+                        hero.text(
+                            mut v,
+                            "prog_txt",
+                            "Installing ${st.install_index} of ${st.install_total}: ${st.install_current_name} (${st.install_phase})...",
+                            t,
+                            hero.Text { size: t.font_sm, face: ui.FACE_MEDIUM, width: .Fill },
+                        )
+                    }
+                    hero.button(mut v, "cancel_install_btn", "Cancel", t, hero.Button { variant: .Outline, size: .Sm }, .StoreCancelInstall)
+                }
+            }
+        }
+
+        if !st.install_error.is_empty() {
+            hero.alert_with_action(
+                mut v,
+                "install_error_alert",
+                t,
+                hero.Alert { title: "Install failed", description: st.install_error.clone(), color: .Danger },
+                .Some(.StoreDismissError),
+            ) { mut v =>
+                hero.button(mut v, "retry_btn", "Refresh", t, hero.Button { variant: .Secondary, size: .Sm }, .MarketAsk)
+            }
+        }
+
+        // Offline / error states for App Store
+        if !st.known && st.trouble != "" {
+            hero.surface(mut v, "store_offline", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(18.0), gap: 10.0 }) { mut v =>
+                hero.empty_state(
+                    mut v,
+                    "offline_state",
+                    t,
+                    hero.EmptyState {
+                        title: "App Store is offline"
+                        description: "Unable to load the Blood OS app catalog. Check your internet connection and retry."
+                        icon: .Some(.WifiOff)
+                    },
+                ) { mut v =>
+                    hero.button(mut v, "retry_store_btn", "Retry", t, hero.Button { variant: .Primary, color: .Accent, size: .Sm, icon: .Some(.RefreshCw) }, .MarketAsk)
+                }
+            }
+        } else if st.offline_cached {
+            hero.alert_with_action(
+                mut v,
+                "store_cached_alert",
+                t,
+                hero.Alert { title: "Offline mode", description: "Showing cached app catalog. Connect to the internet to check for updates or install new apps.", color: .Warning },
+                .None,
+            ) { mut v =>
+                hero.button(mut v, "retry_cached_btn", "Retry", t, hero.Button { variant: .Secondary, size: .Sm }, .MarketAsk)
+            }
+        }
+
+        // Loading skeleton while store catalog is initially fetching
+        if st.busy && !st.known && st.apps.is_empty() {
+            hero.columns(mut v, "store_wait", hero.Columns { min_width: 280.0, gap: 14.0, most: 3 }) { mut v =>
+                for i in 0..3 { hero.skeleton(mut v, "wait_$i", t, 280.0, 120.0) }
+            }
+        }
+
+        // App Store grid
+        if st.known || !st.apps.is_empty() {
+            if shown_apps.is_empty() {
+                hero.empty_state(
+                    mut v,
+                    "store_none",
+                    t,
+                    hero.EmptyState {
+                        title: "No apps match your filter"
+                        description: "Switch categories or clear the search filter to browse all Blood OS apps."
+                        icon: .Some(.Package)
+                    },
+                ) { mut _v => () }
+            } else {
+                hero.columns(mut v, "store_grid", hero.Columns { min_width: 290.0, gap: 14.0, most: 3 }) { mut v =>
+                    for a in shown_apps { draw_store_card(s, a, mut v) }
+                }
+            }
+        }
+
+        // Running Hero Happs section
+        if m.trouble != "" && !m.known {
+            if !st.known {
+                hero.alert(mut v, "trouble", t, hero.Alert { title: "There is no list", description: m.trouble.clone(), color: .Warning }, .None)
+            }
+        } else if m.trouble != "" && m.known {
+            hero.alert(mut v, "trouble", t, hero.Alert { title: "The list may be old", description: m.trouble.clone(), color: .Warning }, .None)
+        }
+
+        if show_legacy_empty && m.known && shown_offers.is_empty() {
             hero.empty_state(mut v, "none", t, hero.EmptyState { title: if m.find.trim() == "" { "No apps installed on this Hero" } else { "Nothing matches '${m.find.trim()}'" }, description: if m.find.trim() == "" { "Start a Blood service or switch Heroes to browse available apps." } else { "Clear the search filter or refresh the list to see all apps." }, icon: .Some(.Package) }) { mut _v => () }
         }
-        for name in services {
-            let mine = [o.clone() for o in shown if o.service == name]
-            v.col("of_$name", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-                v.row("program", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-                    hero.hero_icon(mut v, "icon", .Package, 16.0, t.muted, "")
-                    hero.heading(mut v, "title", mine[0].title, t, .H4)
-                    if mine[0].title != name { hero.description(mut v, "name", name, t) }
-                    hero.chip(mut v, "hash", mine[0].hash[0..std.num.min(8, mine[0].hash.len())], t, hero.Chip { size: .Sm })
-                }
-                hero.columns(mut v, "happs", hero.Columns { min_width: 280.0, gap: 14.0, most: 3 }) { mut v => for o in mine { offer_card(s, o, mut v) } }
+
+        if !services.is_empty() {
+            if st.known || !st.apps.is_empty() {
+                hero.separator(mut v, "happs_sep", .Horizontal, t)
+                hero.heading(mut v, "happs_heading", "Running Hero Happs", t, .H3)
             }
+            for name in services {
+                let mine = [o.clone() for o in shown_offers if o.service == name]
+                v.col("of_$name", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                    v.row("program", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                        hero.hero_icon(mut v, "icon", .Package, 16.0, t.muted, "")
+                        hero.heading(mut v, "title", mine[0].title, t, .H4)
+                        if mine[0].title != name { hero.description(mut v, "name", name, t) }
+                        hero.chip(mut v, "hash", mine[0].hash[0..std.num.min(8, mine[0].hash.len())], t, hero.Chip { size: .Sm })
+                    }
+                    hero.columns(mut v, "happs", hero.Columns { min_width: 280.0, gap: 14.0, most: 3 }) { mut v => for o in mine { offer_card(s, o, mut v) } }
+                }
+            }
+        }
+    }
+}
+
+pub fn draw_market_install_confirm_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let plan = s.store.confirm_plan.clone() ?? StoreConfirmPlan { title: "Install selected apps?" }
+    let n = plan.apps.len()
+    let btn_label = if plan.is_update_all { "Update $n Apps" } else if n == 1 { "Install 1 App" } else { "Install $n Apps" }
+
+    hero.modal(
+        mut v,
+        "market_install_modal",
+        plan.title.clone(),
+        t,
+        hero.Panel { width: 500.0, padding: 24.0, gap: 14.0, close_button: true, dismiss_outside: true },
+        .CloseOverlay,
+    ) { mut v =>
+        hero.description(mut v, "confirm_desc", "The following apps will be downloaded, verified via SHA256, and installed into ~/hero/bin/:", t)
+        hero.surface(mut v, "confirm_list", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(12.0), gap: 8.0 }) { mut v =>
+            for a in plan.apps {
+                v.row("item_${a.id}", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                    v.row("item_l", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        hero.hero_icon(mut v, "ico", store_app_icon(a), 15.0, t.accent, "")
+                        hero.text(mut v, "name", "${a.name} (${format_bytes_mb(a.size_bytes)})", t, hero.Text { size: t.font_sm })
+                    }
+                    draw_blood_badge(mut v, "cat", a.category, .Neutral, .Sm, .None, false, t)
+                }
+            }
+        }
+        v.row("total_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            hero.text(mut v, "total_lbl", "Total download: ~${format_bytes_mb(plan.total_bytes)}", t, hero.Text { size: t.font_md, face: ui.FACE_SEMIBOLD })
+            hero.text(mut v, "dest_lbl", "~/hero/bin/", t, hero.Text { size: t.font_xs, muted: true })
+        }
+        hero.card_footer(mut v) { mut v =>
+            v.spacer("sp", .Fill, .Hug)
+            hero.button(mut v, "modal_cancel", "Cancel", t, hero.Button { variant: .Secondary }, .CloseOverlay)
+            hero.button(mut v, "modal_confirm", btn_label, t, hero.Button { variant: .Primary, color: .Accent, icon: .Some(.Download) }, .MarketConfirmInstall)
         }
     }
 }
@@ -141,5 +1398,88 @@ priv fn offer_card(s: Model, o: Offer, mut v: ui.View<Msg>) {
         }
         hero.card_description(mut v, o.happ.line, t)
         v.row("foot", ui.Box { w: .Fill, justify: .End }) { mut v => hero.button(mut v, "open", "Open ${o.happ.title}", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowRight), trailing: true }, .LaunchExternalApp { app: o.address(), file: .None }) }
+    }
+}
+
+pub fn preview_store_state() -> StoreState {
+    StoreState {
+        known: true
+        wanted: false
+        apps: [
+            StoreApp {
+                id: "photo"
+                name: "Blood Photo"
+                category: "Creative"
+                summary: "Native non-destructive raster photo editor and imaging service."
+                version: "0.1.12"
+                bins: ["hphoto", "hphoto_ui"]
+                launch_bin: "hphoto_ui"
+                bundled_in_os: false
+                size_bytes: 7_563_463u64
+                status: .Available
+            }
+            StoreApp {
+                id: "vector"
+                name: "Blood Vector"
+                category: "Creative"
+                summary: "Native vector graphics editor, bezier paths, and SVG studio."
+                version: "0.1.12"
+                bins: ["hvector", "hvector_ui"]
+                launch_bin: "hvector_ui"
+                bundled_in_os: false
+                size_bytes: 6_494_434u64
+                status: .Installed
+                installed_version: "0.1.12"
+            }
+            StoreApp {
+                id: "cad"
+                name: "Blood CAD"
+                category: "Creative"
+                summary: "Parametric 2D sketching and 3D solid modeling CAD studio."
+                version: "0.1.12"
+                bins: ["hcad", "hcad_ui"]
+                launch_bin: "hcad_ui"
+                bundled_in_os: false
+                size_bytes: 6_396_723u64
+                status: .Available
+            }
+            StoreApp {
+                id: "film"
+                name: "Blood Film"
+                category: "Creative"
+                summary: "Non-linear video editor with timeline, color grading, and audio mixing."
+                version: "0.1.12"
+                bins: ["hfilm", "hfilm_ui"]
+                launch_bin: "hfilm_ui"
+                bundled_in_os: false
+                size_bytes: 7_419_363u64
+                status: .UpdateAvailable
+                installed_version: "0.1.11"
+            }
+            StoreApp {
+                id: "office"
+                name: "Blood Office"
+                category: "Core"
+                summary: "Native word processor, spreadsheet, and presentation suite."
+                version: "0.1.12"
+                bins: ["hoffice"]
+                launch_bin: "hoffice"
+                bundled_in_os: true
+                size_bytes: 10_559_618u64
+                status: .Bundled
+            }
+            StoreApp {
+                id: "db"
+                name: "Blood DB"
+                category: "Infrastructure"
+                summary: "Encrypted keys, streams, graphs, ontologies, and vectors database service."
+                version: "0.1.12"
+                bins: ["hdb"]
+                launch_bin: "hdb"
+                bundled_in_os: false
+                size_bytes: 1_747_758u64
+                status: .Available
+            }
+        ]
     }
 }

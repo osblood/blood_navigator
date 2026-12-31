@@ -189,6 +189,24 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     .LaunchExternalApp { app: "blood_planner", file: .None },
                 )
             }
+            let installed_gui = s.store.installed_gui_apps()
+            if !installed_gui.is_empty() {
+                v.row("installed_apps_btns", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                    hero.card_description(mut v, "Installed:", t)
+                    let max_inst = if s.ai_drawer_open { 3u64 } else { 6u64 }
+                    for i in 0..std.num.min(installed_gui.len(), max_inst) {
+                        let a = installed_gui[i]
+                        hero.button(
+                            mut v,
+                            "installed_${a.id}",
+                            a.name.clone(),
+                            t,
+                            hero.Button { variant: .Secondary, size: .Sm, icon: .Some(store_app_icon(a)) },
+                            .LaunchExternalApp { app: a.launch_bin.clone(), file: .None },
+                        )
+                    }
+                }
+            }
             // The happs in the programs that run here: each opens in a window of its own.
             let max_happs = if s.ai_drawer_open { 3u64 } else { 6u64 }
             v.row("happs_btns", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
