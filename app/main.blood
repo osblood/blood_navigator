@@ -104,11 +104,10 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
 
         v.spacer("brand_sp", .Hug, .Fixed(10.0))
 
-        let nav_keys = ["nav_desktop", "nav_ask_ai", "nav_market", "nav_heroes", "nav_studio", "nav_files", "nav_markdown", "nav_books", "nav_browser", "nav_system", "nav_settings"]
-        let nav_labels = ["Desktop", "Ask AI", "Marketplace", "Heroes", "UI Studio", "Files", "Markdown", "Books", "Browser", "System", "Settings"]
+        let nav_keys = ["nav_desktop", "nav_market", "nav_heroes", "nav_studio", "nav_files", "nav_markdown", "nav_books", "nav_browser", "nav_system", "nav_settings"]
+        let nav_labels = ["Desktop", "Marketplace", "Heroes", "UI Studio", "Files", "Markdown", "Books", "Browser", "System", "Settings"]
         let nav_icons = [
             hero.theme.IconName.LayoutDashboard,
-            .Bot,
             .Package,
             .Wifi,
             .Sparkles,
@@ -121,7 +120,6 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
         ]
         let nav_screens = [
             Screen.Desktop,
-            .AskAi,
             .Market,
             .Heroes,
             .Studio,
@@ -179,6 +177,30 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
             t,
             .ToggleTheme,
         )
+
+        let ver_label = if narrow { "v$BLOOD_OS_VERSION" } else { "Blood OS v$BLOOD_OS_VERSION" }
+        v.row(
+            "rail_version_wrap",
+            ui.Box {
+                w: .Fill
+                align: .Center
+                justify: if narrow { .Center } else { .Start }
+                pad: ui.Insets { left: if narrow { 0.0 } else { 14.0 }, right: if narrow { 0.0 } else { 14.0 }, top: 2.0, bottom: 0.0 }
+            },
+        ) { mut v =>
+            hero.text(
+                mut v,
+                "rail_version",
+                ver_label,
+                t,
+                hero.Text {
+                    size: 11.0
+                    muted: true
+                    align: if narrow { .Center } else { .Left }
+                    width: if narrow { .Fill } else { .Hug }
+                },
+            )
+        }
     }
 }
 
@@ -1961,6 +1983,7 @@ priv struct RunPaths {
     voice_bin_ov: str
     voice_tts_ov: str
     voice_models_ov: str
+    dock_dir: str
 }
 
 priv fn apply_store_answer(mut s: Model, move ans: StoreAnswer) {
@@ -2066,12 +2089,14 @@ priv fn run_window_turn(
     let asked: Vec<Launch> = std.mem.take(mut s.launches)
     let accent_hex = s.accent_color.to_hex()
     let hero_default = s.heroes.chosen.clone()
-    let base_from = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: hero_default.clone(), child_env: p.at.child_env.clone(), pinned: p.at.pinned }
+    let dock_dir = p.dock_dir.clone()
+    let dock_env = with_dock_dir_env(p.at.child_env.clone(), dock_dir.clone())
+    let base_from = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: hero_default.clone(), child_env: dock_env.clone(), pinned: p.at.pinned }
     for x in asked {
         if x.app.starts_with("hflow:") {
             let sub = x.app[6..x.app.len()].clone()
             let res = if !x.hero_name.is_empty() && x.hero_name != hero_default {
-                let custom = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: x.hero_name.clone(), child_env: p.at.child_env.clone(), pinned: p.at.pinned }
+                let custom = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: x.hero_name.clone(), child_env: dock_env.clone(), pinned: p.at.pinned }
                 launch_hflow_sample(sub, custom, s.dark, accent_hex)
             } else {
                 launch_hflow_sample(sub, base_from, s.dark, accent_hex)
@@ -2079,7 +2104,7 @@ priv fn run_window_turn(
             apply_launch_outcome(mut s, x, res)
         } else {
             let res = if !x.hero_name.is_empty() && x.hero_name != hero_default {
-                let custom = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: x.hero_name.clone(), child_env: p.at.child_env.clone(), pinned: p.at.pinned }
+                let custom = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: x.hero_name.clone(), child_env: dock_env.clone(), pinned: p.at.pinned }
                 launch_external(x.app, x.file, custom, s.dark, accent_hex)
             } else {
                 launch_external(x.app, x.file, base_from, s.dark, accent_hex)
@@ -2257,6 +2282,12 @@ priv fn run_window_turn(
     if std.mem.replace(mut s.heroes.save, false) { let _ = save_chosen(p.chosen_file, s.heroes.chosen) }
     let now = millis()
     let next_last = last
+    if now - s.last_dock_poll_ms >= 300 || s.last_dock_poll_ms == 0 {
+        s.last_dock_poll_ms = now
+        if process_dock_requests(mut s, dock_dir) {
+            changed = true
+        }
+    }
     // A program that starts or stops shows by itself, while somebody looks.
     if s.market.wanted || (s.screen == .Market && now - last > MARKET_FRESH) { s.market.wanted = false; next_last = now; let _ = asks.send(router_client.Door { socket: p.socket.clone(), hero: s.heroes.chosen.clone() }) }
     let copy: Option<str> = fs_copy
@@ -2422,6 +2453,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
             voice_bin_ov: voice_bin_ov.clone()
             voice_tts_ov: voice_tts_ov.clone()
             voice_models_ov: voice_models_ov.clone()
+            dock_dir: resolve_dock_dir()
         }
         code = run_maximized_with_window(
             "Blood Navigator", 1280.0, 820.0, theme, watch, mut m, { s, mut v => ui.App.draw(s, mut v) },

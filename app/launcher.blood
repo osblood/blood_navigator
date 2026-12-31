@@ -189,6 +189,23 @@ pub fn scrubbed_child_env_pairs(vars: Vec<(str, str)>) -> Vec<str> {
     out
 }
 
+pub fn with_dock_dir_env(env_opt: Option<Vec<str>>, dock_dir: str) -> Option<Vec<str>> {
+    let clean = dock_dir.trim()
+    if clean.is_empty() {
+        return env_opt.clone()
+    }
+    let out: Vec<str> = []
+    if env_opt is .Some(pairs) {
+        for pair in pairs {
+            if !pair.starts_with("HERO_NAV_DOCK_DIR=") {
+                out.push(pair.clone())
+            }
+        }
+    }
+    out.push("HERO_NAV_DOCK_DIR=$clean")
+    .Some(move out)
+}
+
 /// Launch a standalone native Blood desktop binary (`hoffice`, `hbiz_ui`, `hplanner_ui`,
 /// `hfoundry_ui`, `hchat`, `hmail`, `hcal`, `hcontacts`, `hlab_ui`).
 /// Standalone binaries open as maximized desktop windows by default (never borderless

@@ -91,10 +91,14 @@ pub fn is_ask_hero_address(address: str) -> bool {
 pub struct HappWin {
     pub hero_name: str
     pub app: happ.App
+    pub service: str = ""
+    pub happ_name: str = ""
     pub ai_open: bool = false
     pub ai: AiState = AiState {}
     pub os_fullscreen: bool = false
     pub open_settings_pending: bool = false
+    pub dock_back_pending: bool = false
+    pub should_quit: bool = false
 }
 
 pub enum HappWinMsg {
@@ -103,6 +107,7 @@ pub enum HappWinMsg {
     OpenAskDrawer
     CloseAskDrawer
     ToggleOsFullscreen
+    DockBack
     Ai { msg: AiMsg }
     /// Light or dark, for all windows of this person.
     Shade
@@ -145,10 +150,23 @@ pub fn HappWin.load_openrouter(mut s: HappWin) needs { std.sys.Env, std.sys.Fs, 
     s.ai.openrouter_configured = is_provider_ready(cfg.provider, s.ai.openrouter_base_url, s.ai.openrouter_model, has_key, allow_http)
 }
 
-/// Clean top strip for a standalone happ window: Hero indicator only (F11 and Ctrl+/ work as shortcuts).
-priv fn happ_top_bar(hero_name: str, t: hero.theme.Theme, mut v: ui.View<HappWinMsg>) {
-    hero_bar(hero_name, 34.0, t, mut v) { mut v =>
-        hero.button(mut v, "shade", if t.is_dark() { "Light mode" } else { "Dark mode" }, t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(if t.is_dark() { .Sun } else { .Moon }), icon_only: true }, .Shade)
+/// Clean top strip for a standalone happ window: Hero indicator, Back to Blood OS dock button, and theme toggle.
+priv fn happ_top_bar(s: HappWin, t: hero.theme.Theme, mut v: ui.View<HappWinMsg>) {
+    let can_dock = !s.service.is_empty() && !s.happ_name.is_empty()
+    hero_bar(s.hero_name, 34.0, t, mut v) { mut v =>
+        v.row("right_actions", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            if can_dock {
+                hero.button(
+                    mut v,
+                    "dock_back",
+                    "Back to Blood OS",
+                    t,
+                    hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.LayoutDashboard) },
+                    .DockBack,
+                )
+            }
+            hero.button(mut v, "shade", if t.is_dark() { "Light mode" } else { "Dark mode" }, t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(if t.is_dark() { .Sun } else { .Moon }), icon_only: true }, .Shade)
+        }
     }
 }
 
@@ -170,7 +188,7 @@ pub fn draw_happ_win(s: HappWin, mut v: ui.View<HappWinMsg>) {
         // Behind the bar, whose corners are round.
         let behind = v.style(ui.Style { bg: .Some(hero.ink(s.app.theme.surface)) })
         v.col("layout", ui.Box { w: .Fill, h: .Fill, style: behind }) { mut v =>
-            happ_top_bar(s.hero_name, s.app.theme, mut v)
+            happ_top_bar(s, s.app.theme, mut v)
             hero.separator(mut v, "bar_sep", .Horizontal, s.app.theme)
             v.row("body", ui.Box { w: .Fill, min_w: 0.0, h: .Fill }) { mut v =>
                 v.col("happ_pane", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, style: pane_clip }) { mut v =>
@@ -243,6 +261,13 @@ pub fn happ_win_on(mut s: HappWin, move msg: HappWinMsg, mut cmds: ui.Cmds<HappW
         .ToggleOsFullscreen => {
             s.os_fullscreen = !s.os_fullscreen
             cmds.fullscreen()
+        }
+        .DockBack => {
+            if !s.service.is_empty() && !s.happ_name.is_empty() {
+                s.dock_back_pending = true
+                s.should_quit = true
+                cmds.quit()
+            }
         }
         .Ai { msg: am } => {
             match am {
@@ -325,6 +350,8 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, mov
     app.rt.offset = ahead_of_utc()
     app.rt.service = if root == "" { carrier(resolved_dir) } else { "" }
     let win = HappWin.new(door.hero, move app, start_fullscreen)
+    win.service = win.app.rt.service.clone()
+    win.happ_name = happ_name.clone()
     win.ai.active_context_label = canonical_app_context_name(title, win.app.rt.service, happ_name)
     win.ai.active_context_detail = "Standalone happ window: ${win.ai.active_context_label}"
     win.load_openrouter()
@@ -436,6 +463,16 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, mov
     std.sync.Shared.release_atomic(move voice_cancel_gen)
     let _ = std.sync.Mutex.into_inner(move left)
     let _ = std.sync.Mutex.into_inner(move going)
+    if win.dock_back_pending && !win.service.is_empty() && !win.happ_name.is_empty() {
+        let req = DockRequest {
+            kind: "happ"
+            service: win.service.clone()
+            happ: win.happ_name.clone()
+            hero: if std.text.trim(win.hero_name).is_empty() { "local" } else { std.text.trim(win.hero_name) }
+            file: ""
+        }
+        let _ = write_dock_request(resolve_dock_dir(), req)
+    }
     code
 }
 

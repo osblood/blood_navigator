@@ -676,6 +676,18 @@ pub fn service_aliases_for(service: str) -> ServiceAliases {
             daemon_bin: "hoffice"
             friendly: "Blood Office"
         }
+        "blood_lab" | "hero_lab" => ServiceAliases {
+            primary: "blood_lab"
+            fallback: "hero_lab"
+            daemon_bin: "hlab"
+            friendly: "Blood Lab"
+        }
+        "hero_proc" | "blood_proc" => ServiceAliases {
+            primary: "hero_proc"
+            fallback: "blood_proc"
+            daemon_bin: "hproc"
+            friendly: "Processes"
+        }
         _ => ServiceAliases {
             primary: service.clone()
             fallback: service.clone()

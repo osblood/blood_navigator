@@ -1285,26 +1285,6 @@ priv fn fm_draw_list_view<Msg: std.Clone + std.Storable>(
         })
 
         v.row("fm_row_$i", ui.Box { w: .Fill, align: .Center, gap: col_gap, style: row_style }) { mut v =>
-            v.on_click(send(.Select { path: item_path.clone() }))
-            v.on_input { move ev =>
-                match ev.kind {
-                    .Down { button: .Right, clicks: _ } => .Send(send(.OpenContextMenu { path: item_path.clone() }))
-                    .Down { button: .Left, clicks } => {
-                        if ev.x < ev.rect.w - 44.0 {
-                            if clicks == 2 {
-                                .Send(send(.OpenItem { path: item_path.clone() }))
-                            } else if clicks == 1 {
-                                .Send(send(.ClickRow { path: item_path.clone(), time_ns: ev.time_ns }))
-                            } else {
-                                .Pass
-                            }
-                        } else {
-                            .Pass
-                        }
-                    }
-                    _ => .Pass
-                }
-            }
             v.row("fm_rname_$i", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 8.0, style: name_clip_st }) { mut v =>
                 hero.hero_icon(mut v, "fm_rico_$i", fm_kind_icon(item.kind), 16.0, fm_kind_tint(item.kind, t), "")
                 hero.text(mut v, "fm_rtxt_$i", item.name, t, hero.Text { size: 13.0, face: if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, width: .Fill })
@@ -1316,6 +1296,26 @@ priv fn fm_draw_list_view<Msg: std.Clone + std.Storable>(
             hero.text(mut v, "fm_rsize_$i", size_txt, t, hero.Text { size: mod_font, face: ui.FACE_MONO, muted: true, width: .Fixed(size_w) })
             hero.text(mut v, "fm_rmod_$i", item.modified, t, hero.Text { size: mod_font, face: ui.FACE_MONO, muted: true, width: .Fixed(mod_w) })
             fm_draw_menu_trigger(mut v, "fm_menu_btn_$i", t, send(.OpenContextMenu { path: item_path.clone() }))
+        }
+        v.on_click(send(.Select { path: item_path.clone() }))
+        v.on_input { move ev =>
+            match ev.kind {
+                .Down { button: .Right, clicks: _ } => .Send(send(.OpenContextMenu { path: item_path.clone() }))
+                .Down { button: .Left, clicks } => {
+                    if ev.x < ev.rect.x + ev.rect.w - 44.0 {
+                        if clicks == 2 {
+                            .Send(send(.OpenItem { path: item_path.clone() }))
+                        } else if clicks == 1 {
+                            .Send(send(.ClickRow { path: item_path.clone(), time_ns: ev.time_ns }))
+                        } else {
+                            .Pass
+                        }
+                    } else {
+                        .Pass
+                    }
+                }
+                _ => .Pass
+            }
         }
     }
 }
@@ -1351,26 +1351,6 @@ priv fn fm_draw_grid_view<Msg: std.Clone + std.Storable>(
                         clip_children: true
                     })
                     v.col("fm_card_$idx", ui.Box { w: .Fill, min_w: 0.0, gap: 8.0, style: card_style }) { mut v =>
-                        v.on_click(send(.Select { path: item_path.clone() }))
-                        v.on_input { move ev =>
-                            match ev.kind {
-                                .Down { button: .Right, clicks: _ } => .Send(send(.OpenContextMenu { path: item_path.clone() }))
-                                .Down { button: .Left, clicks } => {
-                                    if ev.y >= 42.0 || ev.x < ev.rect.w - 44.0 {
-                                        if clicks == 2 {
-                                            .Send(send(.OpenItem { path: item_path.clone() }))
-                                        } else if clicks == 1 {
-                                            .Send(send(.ClickRow { path: item_path.clone(), time_ns: ev.time_ns }))
-                                        } else {
-                                            .Pass
-                                        }
-                                    } else {
-                                        .Pass
-                                    }
-                                }
-                                _ => .Pass
-                            }
-                        }
                         v.row("fm_ctop_$idx", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
                             hero.hero_icon(mut v, "fm_cico_$idx", fm_kind_icon(item.kind), 24.0, fm_kind_tint(item.kind, t), "")
                             fm_draw_menu_trigger(mut v, "fm_menu_btn_$idx", t, send(.OpenContextMenu { path: item_path.clone() }))
@@ -1379,6 +1359,26 @@ priv fn fm_draw_grid_view<Msg: std.Clone + std.Storable>(
                         v.row("fm_cmeta_$idx", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 6.0 }) { mut v =>
                             hero.chip(mut v, "fm_cchip_$idx", fm_kind_label(item.kind), t, hero.Chip { color: fm_kind_color(item.kind), size: .Sm })
                             hero.text(mut v, "fm_csize_$idx", item.size_label, t, hero.Text { size: 11.0, face: ui.FACE_MONO, muted: true })
+                        }
+                    }
+                    v.on_click(send(.Select { path: item_path.clone() }))
+                    v.on_input { move ev =>
+                        match ev.kind {
+                            .Down { button: .Right, clicks: _ } => .Send(send(.OpenContextMenu { path: item_path.clone() }))
+                            .Down { button: .Left, clicks } => {
+                                if ev.y >= ev.rect.y + 42.0 || ev.x < ev.rect.x + ev.rect.w - 44.0 {
+                                    if clicks == 2 {
+                                        .Send(send(.OpenItem { path: item_path.clone() }))
+                                    } else if clicks == 1 {
+                                        .Send(send(.ClickRow { path: item_path.clone(), time_ns: ev.time_ns }))
+                                    } else {
+                                        .Pass
+                                    }
+                                } else {
+                                    .Pass
+                                }
+                            }
+                            _ => .Pass
                         }
                     }
                 } else {

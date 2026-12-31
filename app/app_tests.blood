@@ -181,7 +181,7 @@ test "a book is opened from the shelf, read, and gets a bookmark inside the full
     h.redraw()
     assert docs_count(h.model) == "1"
     let reader = "root/shell/workspace/stage_books/reader/all"
-    assert h.click("$reader/shelf scroll/shelf list/book 0")
+    assert h.click("$reader/shelf scroll/shelf list/group card 0/group row 0_0/book 0")
     assert h.model.docs.opening == "/small"
     h.model.docs.heard(.Book { path: "/small", book: small_book() })
     let _ = h.model.docs.arrange(room, .Even)
@@ -1299,8 +1299,10 @@ test "ask ai 4-state x theme x size harness matrix and hero.hero command routing
             h.redraw()
             assert h.settle(480)
 
-            // Navigate to Ask AI via first-class navigation rail item
-            assert h.click("root/shell/nav_rail/nav_ask_ai")
+            // Ask AI is removed from the left sidebar; bottom-right Ask AI orb is present, and Ask AI opens via Command Palette
+            assert h.find("root/shell/nav_rail/nav_ask_ai").is_none()
+            assert h.find("root/ask_bubble_slot/ask_bubble_btn").is_some()
+            go_to(mut h.model, .AskAi)
             h.redraw()
             assert h.model.screen == .AskAi
             assert h.settle(480)
@@ -1634,7 +1636,7 @@ test "persistent bottom-right ask ai bubble and right-side drawer in navigator s
     assert !h.model.ai_drawer_open
     assert h.find(bubble_path).is_some()
 
-    assert h.click("root/shell/nav_rail/nav_ask_ai")
+    go_to(mut h.model, .AskAi)
     h.redraw()
     assert h.model.screen == .AskAi
     assert h.find(bubble_path).is_none()
@@ -2013,7 +2015,7 @@ test "settings stt engine dropdown switches modes and updates ask ai voice badge
     assert h.speak(trigger).contains("Local only")
 
     // Ask AI composer badge shows Local voice
-    assert h.click("root/shell/nav_rail/nav_ask_ai")
+    go_to(mut h.model, .AskAi)
     h.redraw()
     let ai_root = "root/shell/workspace/stage_ask_ai/ask_ai_root"
     assert h.speak("$ai_root/ai_composer/ai_toggles_row/ai_stt_engine_badge").contains("Local voice")
@@ -2026,7 +2028,7 @@ test "settings stt engine dropdown switches modes and updates ask ai voice badge
     assert click_scrolled(mut h, "$stt_select/place/panel/menu/rows/#2/line", 1280.0, 900.0)
     let _ = h.settle(60)
     assert h.model.stt_engine == .OpenRouter
-    assert h.click("root/shell/nav_rail/nav_ask_ai")
+    go_to(mut h.model, .AskAi)
     h.redraw()
     assert h.speak("$ai_root/ai_composer/ai_toggles_row/ai_stt_engine_badge").contains("Cloud voice")
 
@@ -2039,7 +2041,7 @@ test "settings stt engine dropdown switches modes and updates ask ai voice badge
     assert click_scrolled(mut h, "$stt_select/place/panel/menu/rows/#0/line", 1280.0, 900.0)
     let _ = h.settle(60)
     assert h.model.stt_engine == .Auto
-    assert h.click("root/shell/nav_rail/nav_ask_ai")
+    go_to(mut h.model, .AskAi)
     h.redraw()
     assert h.speak("$ai_root/ai_composer/ai_toggles_row/ai_stt_engine_badge").contains("Cloud voice")
 }
@@ -3835,5 +3837,207 @@ test "market_local_manifest_install_e2e" {
     assert apps_after.len() == 1 && apps_after[0].status == .Installed
     let st = StoreState { apps: move apps_after, known: true, wanted: false }
     assert st.installed_gui_apps().len() == 1 && st.installed_gui_apps()[0].id == "localapp"
+    }
+}
+
+test "sidebar omits Ask AI item, keeps bottom-right Ask AI orb, and renders Blood OS version cleanly" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    for is_dark in [false, true] {
+        let m = Model.new(is_dark, true, router)
+        let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, is_dark)
+        h.redraw()
+        assert h.find("root/shell/nav_rail/nav_ask_ai").is_none()
+        assert h.find("root/ask_bubble_slot/ask_bubble_btn").is_some()
+
+        let .Some(rail) = h.find("root/shell/nav_rail") else { assert false; return }
+        let .Some(ver) = h.find("root/shell/nav_rail/rail_version_wrap/rail_version") else { assert false; return }
+        assert h.speak("root/shell/nav_rail/rail_version_wrap/rail_version").contains("Blood OS v$BLOOD_OS_VERSION")
+        assert ver.w > 0.0 && ver.h > 0.0
+        assert ver.x >= rail.x && ver.x + ver.w <= rail.x + rail.w + 0.5
+        assert ver.y + ver.h <= rail.y + rail.h + 0.5
+
+        // Compact rail shows short v0.1.13 label without clipping
+        h.model.compact_rail = true
+        h.redraw()
+        let .Some(crail) = h.find("root/shell/nav_rail") else { assert false; return }
+        let .Some(cver) = h.find("root/shell/nav_rail/rail_version_wrap/rail_version") else { assert false; return }
+        assert h.speak("root/shell/nav_rail/rail_version_wrap/rail_version").contains("v$BLOOD_OS_VERSION")
+        assert cver.x >= crail.x && cver.x + cver.w <= crail.x + crail.w + 0.5
+        assert cver.y + cver.h <= crail.y + crail.h + 0.5
+    }
+}
+
+test "files screen real Harness pointer double-click enters folder, opens md/docx, and attaches on_input in list and grid" {
+    let h = test_harness()
+    h.model.file_manager = widgets.FileManagerState.sample()
+    go_to(mut h.model, .Files)
+    h.redraw()
+    let fm_items = "root/shell/workspace/stage_files/files_mgr/fm_body/fm_items"
+    let start_cwd = h.model.file_manager.cwd.clone()
+    let .Some(row0) = h.find("$fm_items/fm_row_0") else { assert false; return }
+    let rx = row0.x + row0.w * 0.35
+    let ry = row0.y + row0.h * 0.5
+
+    // Verify on_input handler is genuinely attached to closed fm_row_0 (not swallowed inside open row)
+    assert h.scene.pick_input_below(rx, ry, h.scene.pointer_routes_len(), ui.InputMask.of(.Down)).is_some()
+
+    // Single left click selects row 0 without entering folder
+    h.input(.Move { x: rx, y: ry })
+    h.input(.Down { x: rx, y: ry })
+    h.input(.Up { x: rx, y: ry })
+    h.redraw()
+    assert h.model.file_manager.cwd == start_cwd
+    assert h.model.file_manager.selected_path == "$start_cwd/docs"
+
+    // Wait > 700ms so next click is a fresh single click, then two fast clicks (80ms apart) trigger real double-click
+    let _ = h.frame(750_000_000u64)
+    h.input(.Down { x: rx, y: ry })
+    h.input(.Up { x: rx, y: ry })
+    let _ = h.frame(80_000_000u64)
+    h.input(.Down { x: rx, y: ry })
+    h.input(.Up { x: rx, y: ry })
+    h.redraw()
+    assert h.model.file_manager.cwd == "$start_cwd/docs"
+
+    // Go back to root, test double-click on README.md (row 6) opens Markdown Studio
+    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_toolbar/fm_nav/fm_back")
+    h.redraw()
+    assert h.model.file_manager.cwd == start_cwd
+    let .Some(md_row) = h.find("$fm_items/fm_row_6") else { assert false; return }
+    let mx = md_row.x + md_row.w * 0.35
+    let my = md_row.y + md_row.h * 0.5
+    let _ = h.frame(750_000_000u64)
+    h.input(.Move { x: mx, y: my })
+    h.input(.Down { x: mx, y: my })
+    h.input(.Up { x: mx, y: my })
+    let _ = h.frame(80_000_000u64)
+    h.input(.Down { x: mx, y: my })
+    h.input(.Up { x: mx, y: my })
+    h.redraw()
+    assert h.model.screen == .Markdown
+
+    // Return to Files, verify double-click on proposal.docx (row 3) opens Office tab
+    go_to(mut h.model, .Files)
+    h.redraw()
+    let .Some(doc_row) = h.find("$fm_items/fm_row_3") else { assert false; return }
+    let dx = doc_row.x + doc_row.w * 0.35
+    let dy = doc_row.y + doc_row.h * 0.5
+    let _ = h.frame(750_000_000u64)
+    h.input(.Move { x: dx, y: dy })
+    h.input(.Down { x: dx, y: dy })
+    h.input(.Up { x: dx, y: dy })
+    let _ = h.frame(80_000_000u64)
+    h.input(.Down { x: dx, y: dy })
+    h.input(.Up { x: dx, y: dy })
+    h.redraw()
+    assert h.model.screen == .AppTab && h.model.app_tabs.len() == 1 && h.model.app_tabs[0].is_office
+
+    // Switch back to Files and verify Grid mode attaches on_input and opens folder on double-click
+    go_to(mut h.model, .Files)
+    h.redraw()
+    assert h.click("root/shell_outer/shell/workspace/stage_files/files_mgr/fm_toolbar/fm_actions/fm_view_grid")
+    h.redraw()
+    let fm_items_tab = "root/shell_outer/shell/workspace/stage_files/files_mgr/fm_body/fm_items"
+    let .Some(card0) = h.find("$fm_items_tab/fm_grid_row_0/fm_card_0") else { assert false; return }
+    let gx = card0.x + card0.w * 0.35
+    let gy = card0.y + card0.h * 0.7
+    assert h.scene.pick_input_below(gx, gy, h.scene.pointer_routes_len(), ui.InputMask.of(.Down)).is_some()
+    let _ = h.frame(750_000_000u64)
+    h.input(.Move { x: gx, y: gy })
+    h.input(.Down { x: gx, y: gy })
+    h.input(.Up { x: gx, y: gy })
+    let _ = h.frame(80_000_000u64)
+    h.input(.Down { x: gx, y: gy })
+    h.input(.Up { x: gx, y: gy })
+    h.redraw()
+    assert h.model.file_manager.cwd == "$start_cwd/docs"
+}
+
+test "marketplace and desktop Core app binary aliases route to top tabs when open_apps_in_tabs is true" {
+    let h = test_harness()
+    assert h.model.open_apps_in_tabs
+    h.model.store = StoreState {
+        known: true
+        wanted: false
+        apps: [
+            StoreApp { id: "business", name: "Blood Business", category: "Core", summary: "CRM", version: BLOOD_OS_VERSION, bins: ["hbiz", "hbiz_ui"], launch_bin: "hbiz_ui", bundled_in_os: true, status: .Installed }
+            StoreApp { id: "planner", name: "Blood Planner", category: "Core", summary: "Projects", version: BLOOD_OS_VERSION, bins: ["hplanner", "hplanner_ui"], launch_bin: "hplanner_ui", bundled_in_os: true, status: .Installed }
+            StoreApp { id: "foundry", name: "Blood Foundry", category: "Core", summary: "Code", version: BLOOD_OS_VERSION, bins: ["hfoundry", "hfoundry_ui"], launch_bin: "hfoundry_ui", bundled_in_os: true, status: .Installed }
+            StoreApp { id: "lab", name: "Blood Lab", category: "Core", summary: "Lab", version: BLOOD_OS_VERSION, bins: ["hlab", "hlab_ui"], launch_bin: "hlab_ui", bundled_in_os: true, status: .Installed }
+            StoreApp { id: "office", name: "Blood Office", category: "Core", summary: "Office", version: BLOOD_OS_VERSION, bins: ["hoffice"], launch_bin: "hoffice", bundled_in_os: true, status: .Installed }
+        ]
+    }
+    h.redraw()
+
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/installed_apps_btns/installed_business")
+    h.redraw()
+    assert h.model.tab_open_queue.len() == 1 && h.model.tab_open_queue[0].service == "blood_business"
+
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/installed_apps_btns/installed_planner")
+    h.redraw()
+    assert h.model.tab_open_queue.len() == 2 && h.model.tab_open_queue[1].service == "hero_planner"
+
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/installed_apps_btns/installed_foundry")
+    h.redraw()
+    assert h.model.tab_open_queue.len() == 3 && h.model.tab_open_queue[2].service == "blood_foundry"
+
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/installed_apps_btns/installed_lab")
+    h.redraw()
+    assert h.model.tab_open_queue.len() == 4 && h.model.tab_open_queue[3].service == "blood_lab"
+
+    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/installed_apps_btns/installed_office")
+    h.redraw()
+    assert h.model.screen == .AppTab && h.model.app_tabs.len() == 1 && h.model.app_tabs[0].is_office
+    assert h.model.launches.is_empty()
+}
+
+test "popped-out HappWin Back to Blood OS writes dock request, quits, and main Navigator re-docks tab" {
+    provide { std.sys.Host } {
+        let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+        let dock_dir = "$var_dir/navigator/test_dock_roundtrip"
+        if (std.sys.Fs.exists(dock_dir) ?? false) { std.sys.Fs.remove_tree(dock_dir)? }
+        defer { try { if (std.sys.Fs.exists(dock_dir) ?? false) { std.sys.Fs.remove_tree(dock_dir)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $dock_dir: $kind") } }
+
+        let green = default_accent_for_skin(true)
+        let themed = resolve_theme(true, true, green)
+        let folder = happ.open_texts([
+            happ.Text { path: "happ.otoml", text: "title = \"Business\"\nentry = \"main\"\n" }
+            happ.Text { path: "views/main.hview", text: "view main \"Business\"\nColumn gap=12\n    Text \"Business\"\n" }
+        ])
+        let app = happ.App.new_themed(move folder, "main", 1000i64, true, themed)
+        app.rt.service = "blood_business"
+        let win = HappWin.new("local", move app, false)
+        win.service = "blood_business"
+        win.happ_name = "business"
+
+        let hw = hero.scene.Harness.open<TestHappWin, HappWinMsg>(TestHappWin { win: move win }, 1240.0, 820.0, true)
+        hw.redraw()
+        assert hw.find("window/layout/hero_bar/row/right_actions/dock_back").is_some()
+        assert hw.click("window/layout/hero_bar/row/right_actions/dock_back")
+        hw.redraw()
+        assert hw.model.win.should_quit && hw.model.win.dock_back_pending
+
+        let req = DockRequest {
+            kind: "happ"
+            service: hw.model.win.service.clone()
+            happ: hw.model.win.happ_name.clone()
+            hero: hw.model.win.hero_name.clone()
+            file: ""
+        }
+        assert write_dock_request(dock_dir, req) is .Ok(())
+
+        // Main Navigator consumes the dock request, deletes the file, and queues the happ tab
+        let nav = test_harness()
+        assert process_dock_requests(mut nav.model, dock_dir)
+        assert nav.model.tab_open_queue.len() == 1
+        assert nav.model.tab_open_queue[0].service == "blood_business"
+        assert nav.model.tab_open_queue[0].happ_name == "business"
+        assert nav.model.notices.len() >= 1
+        assert !process_dock_requests(mut nav.model, dock_dir)
+
+        // Office dock request opens/focuses the Office tab
+        assert write_dock_request(dock_dir, DockRequest { kind: "office", file: "" }) is .Ok(())
+        assert process_dock_requests(mut nav.model, dock_dir)
+        assert nav.model.screen == .AppTab && nav.model.app_tabs.len() == 1 && nav.model.app_tabs[0].is_office
     }
 }

@@ -681,23 +681,162 @@ pub fn launch_app_request(mut s: Model, raw_app: str, file: Option<str>) {
                 return
             }
         }
-        if raw_app == "blood_business" {
-            open_navigator_app(mut s, "business", "")
-            return
-        }
-        if raw_app == "blood_planner" {
-            open_navigator_app(mut s, "planner", "")
-            return
-        }
-        if raw_app == "blood_foundry" {
-            open_navigator_app(mut s, "foundry", "")
-            return
+        match std.text.trim(raw_app) {
+            "blood_business" | "hbiz" | "hbiz_ui" => {
+                open_navigator_app(mut s, "business", "")
+                return
+            }
+            "blood_planner" | "hplanner" | "hplanner_ui" => {
+                open_navigator_app(mut s, "planner", "")
+                return
+            }
+            "blood_foundry" | "hfoundry" | "hfoundry_ui" => {
+                open_navigator_app(mut s, "foundry", "")
+                return
+            }
+            "blood_lab" | "hlab" | "hlab_ui" => {
+                open_navigator_app(mut s, "lab", "")
+                return
+            }
+            "blood_proc" | "hproc" => {
+                let offered = for o in s.market.offers {
+                    if o.happ.name == "proc" || o.service == "hero_proc" || o.service == "blood_proc" {
+                        break true
+                    }
+                } else { false }
+                if offered {
+                    open_navigator_app(mut s, "proc", "")
+                    return
+                }
+            }
+            _ => {}
         }
     }
     let desc = if file is .Some(f) { "$raw_app $f" } else { raw_app.clone() }
     s.last_launch = desc.clone()
     push_notification(mut s, "[Launcher] $desc")
     s.launches.push(Launch { app: raw_app.clone(), file: file.clone() })
+}
+
+@derive(std.Json, Eq, Show)
+pub struct DockRequest {
+    pub kind: str = ""
+    pub service: str = ""
+    pub happ: str = ""
+    pub hero: str = "local"
+    pub file: str = ""
+}
+
+pub fn resolve_dock_dir() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("HERO_NAV_DOCK_DIR") is .Some(ov) {
+        let clean = ov.trim()
+        if !clean.is_empty() {
+            return clean
+        }
+    }
+    if std.sys.Env.var("PATH_VAR") is .Some(pv) {
+        let clean = pv.trim()
+        if !clean.is_empty() {
+            return std.path.join(clean, "navigator/dock_requests")
+        }
+    }
+    let home = (std.sys.Env.var("HOME") ?? ".").trim()
+    let base = if home.is_empty() { "." } else { home }
+    std.path.join(base, "hero/var/navigator/dock_requests")
+}
+
+pub fn write_dock_request(dock_dir: str, req: DockRequest) -> std.Result<(), str> needs { std.sys.Fs, std.sys.Clock } {
+    let dir = dock_dir.trim()
+    if dir.is_empty() {
+        return .Err("empty dock directory")
+    }
+    std.sys.Fs.make_dir_all(dir) catch {
+        std.sys.IoError { kind, .. } => return .Err("cannot create dock dir $dir: $kind")
+    }
+    let stamp = std.sys.Clock.wall().ns
+    let tmp_path = std.path.join(dir, "dock_${stamp}.tmp")
+    let final_path = std.path.join(dir, "dock_${stamp}.json")
+    let payload = std.json.encode(req)
+    std.sys.Fs.write_atomic(tmp_path.clone(), std.bytes.of_str(payload)) catch {
+        std.sys.IoError { kind, .. } => return .Err("cannot write dock request: $kind")
+    }
+    std.sys.Fs.rename(tmp_path, final_path) catch {
+        std.sys.IoError { kind, .. } => return .Err("cannot publish dock request: $kind")
+    }
+    .Ok(())
+}
+
+pub fn process_dock_requests(mut s: Model, dock_dir: str) -> bool needs { std.sys.Fs } {
+    let dir = dock_dir.trim()
+    if dir.is_empty() {
+        return false
+    }
+    let has_dir = std.sys.Fs.exists(dir) catch {
+        std.sys.IoError { .. } => false
+    }
+    if !has_dir {
+        return false
+    }
+    let entries = std.sys.Fs.list(dir) catch {
+        std.sys.IoError { .. } => return false
+    }
+    let names: Vec<str> = []
+    for e in entries {
+        if !(e.kind is .Dir) && e.name.ends_with(".json") {
+            names.push(e.name.clone())
+        }
+    }
+    if names.is_empty() {
+        return false
+    }
+    names.sort()
+    let handled = false
+    for name in names {
+        let full = std.path.join(dir, name)
+        let raw = std.sys.Fs.read_text(full.clone()) catch {
+            std.sys.IoError { .. } => continue
+            std.Malformed { .. } => {
+                std.sys.Fs.remove(full) catch {
+                    std.sys.IoError { kind, .. } => {
+                        push_toast(mut s, "Dock Request", "Bad file $name ($kind)", .Warning)
+                    }
+                }
+                continue
+            }
+        }
+        std.sys.Fs.remove(full) catch {
+            std.sys.IoError { kind, .. } => {
+                push_toast(mut s, "Dock Request", "Could not consume $name: $kind", .Warning)
+                continue
+            }
+        }
+        let req = std.json.decode<DockRequest>(raw) catch {
+            std.json.Bad { .. } => continue
+        }
+        let k = std.text.trim(req.kind).lower()
+        if k == "happ" {
+            let svc = std.text.trim(req.service)
+            let hname = std.text.trim(req.happ)
+            if !svc.is_empty() && !hname.is_empty() {
+                let prev_hero = s.heroes.chosen.clone()
+                let target_hero = if std.text.trim(req.hero).is_empty() { "local" } else { std.text.trim(req.hero) }
+                s.heroes.chosen = target_hero
+                queue_happ_tab_open(mut s, svc.clone(), hname.clone(), "", "")
+                s.heroes.chosen = prev_hero
+                s.screen = .AppTab
+                let (title, _) = title_for_happ(svc, hname, s.market.offers)
+                push_toast(mut s, "Docked Back", "Docked $title back into Blood OS", .Success)
+                handled = true
+            }
+        } else if k == "office" {
+            let f = std.text.trim(req.file)
+            open_or_focus_office_tab(mut s, if f.is_empty() { .None } else { .Some(f) })
+            s.screen = .AppTab
+            push_toast(mut s, "Docked Back", "Docked Blood Office back into Blood OS", .Success)
+            handled = true
+        }
+    }
+    handled
 }
 
 pub fn screen_of(target: str) -> Screen {

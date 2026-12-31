@@ -1,5 +1,7 @@
 namespace navigator
 
+pub const BLOOD_OS_VERSION: str = "0.1.13"
+
 @derive(Copy, Eq)
 pub enum Screen {
     Desktop
@@ -293,6 +295,7 @@ pub struct Model {
     pub last_nav_screen: Screen = .Desktop
     pub tab_open_queue: Vec<TabOpenReq> = []
     pub tab_close_ids: Vec<u64> = []
+    pub last_dock_poll_ms: i64 = 0
 
     pub docs: docs_view.Reader
     pub browser: browser.BrowserState
@@ -1083,6 +1086,22 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
         }
         "books" => {
             m.screen = .Books
+            if m.docs.shelf is .None {
+                m.docs.shelf = .Some([
+                    docbook.Source { name: "blood_os_user_guide", group: "blood_os_manuals", path: "/sample/books/blood_os_user_guide" }
+                    docbook.Source { name: "blood_navigator_manual", group: "blood_os_manuals", path: "/sample/books/blood_navigator_manual" }
+                    docbook.Source { name: "blood_agent_architecture", group: "blood_agent", path: "/sample/books/blood_agent_architecture" }
+                    docbook.Source { name: "blood_business_handbook", group: "blood_business", path: "/sample/books/blood_business_handbook", packed: true }
+                    docbook.Source { name: "antidote_innovation_brief_01", group: "antidote_innovation_briefs", path: "/sample/books/antidote_innovation_brief_01" }
+                    docbook.Source { name: "antidote_innovation_brief_02", group: "antidote_innovation_briefs", path: "/sample/books/antidote_innovation_brief_02" }
+                ])
+                m.docs.memory = docs_view.Memory {
+                    books: [
+                        docs_view.Progress { path: "/sample/books/blood_os_user_guide", book: "blood_os_user_guide", page: "Getting Started", pages: 6, read: ["Getting Started", "Desktop"] }
+                        docs_view.Progress { path: "/sample/books/blood_agent_architecture", book: "blood_agent_architecture", page: "Overview", pages: 5, read: [] }
+                    ]
+                }
+            }
         }
         "browser" => {
             m.screen = .Browser
