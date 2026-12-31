@@ -13,12 +13,14 @@ include lib.mk
 NAME     := hnav
 PROGRAM  := $(CURDIR)/target/$(NAME)
 BIN      := $(or $(PATH_BIN),$(HOME)/hero/bin)
+# The pages that hero_router gives out
+WWW      := $(HOME)/hero/var/www/blood_navigator
 UI_HOME  ?= $(HOME)/.local/blood-ui
 M        ?=
 # What is written here: the app, and the libraries that lib.own names
-OWN      := app $(addprefix lib/,$(shell cat lib.own))
+OWN      := app web $(addprefix lib/,$(shell cat lib.own))
 
-.PHONY: help build install check lint test test-hflow test-happ test-live test-browser test-router test-app snap ui-qa run run-fg docs-check push
+.PHONY: help build web install-web install check lint test test-hflow test-happ test-live test-browser test-router test-app snap ui-qa run run-fg docs-check push
 
 help: ## Show available targets
 	@echo "$(NAME): $$(sed -n 's/^description *= *"\(.*\)"/\1/p' hero_repo.toml | head -1)"
@@ -33,6 +35,15 @@ build: libs ## Build the native Hero Navigator desktop binary (hnav)
 install: build ## Build and install hnav into ~/hero/bin
 	@mkdir -p $(BIN)
 	@cp $(PROGRAM) $(BIN)/$(NAME).new && mv -f $(BIN)/$(NAME).new $(BIN)/$(NAME)
+
+web: libs ## Build the Navigator for a browser, as WebAssembly: target/web/ui
+	@scripts/build_web.py
+
+install-web: web ## Put it where hero_router gives it out: /local/blood_navigator/ui/
+	@mkdir -p $(WWW)
+	@rm -rf $(WWW)/ui.new && cp -r target/web/ui $(WWW)/ui.new
+	@rm -rf $(WWW)/ui.prev; if [ -e $(WWW)/ui ]; then mv $(WWW)/ui $(WWW)/ui.prev; fi; mv $(WWW)/ui.new $(WWW)/ui
+	@echo "ok: /local/blood_navigator/ui/ on the port of hero_router"
 
 ##@ Check and test
 lint: libs ## Lint the app and our own libraries

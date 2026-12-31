@@ -59,11 +59,11 @@ test "a happ comes out of the packed files of its program, and only with their h
         file("services/test_x/happs2/other/happ.otoml", "title = \"Other\""),
     ]
     let (packed, hash) = (rpcbin.pack_meta(files)?, rpcbin.hex(rpcbin.meta_hash(files)))
-    let .Ok(texts) = happ_texts(packed, hash, "one") else { assert false; return }
+    let .Ok(texts) = happ.happ_texts(packed, hash, "one") else { assert false; return }
     assert texts.len() == 2 && texts[0].path == "happ.otoml" && texts[1].path == "views/main.hview"
     assert happ.open_texts(texts).about.title == "New"
-    assert happ_texts(packed, hash, "none") is .Err(_)
-    assert happ_texts(packed, "00", "one") is .Err(_)
+    assert happ.happ_texts(packed, hash, "none") is .Err(_)
+    assert happ.happ_texts(packed, "00", "one") is .Err(_)
 }
 
 test "what names a happ in a program" {

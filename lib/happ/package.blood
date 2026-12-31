@@ -10,5 +10,6 @@ Package {
         Dep { name: "hero" }
         Dep { name: "hero.scene" }
         Dep { name: "regex", source: .Blood }
+        Dep { name: "rpcbin" }
     ]
 }

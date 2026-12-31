@@ -177,6 +177,16 @@ priv fn shortcut(c: Command, mut v: ui.View<Msg>) {
     }
 }
 
+/// Whether a shortcut of what is open now is on this letter or named key. `main`: Ctrl, or Cmd.
+pub fn App.binds(a: App, key: u32, shift: bool, alt: bool, main: bool) -> bool {
+    for c in a.rt.commands { for w in c.keys.split(" ") {
+        let (k, mods, m, ctrl) = chord(w) ?? { continue }
+        let same = if k is .Char { ch } { ch == key } else { ui.KeyChord.from_key_in(k, ui.Mods {}) is .Some(x) && x.key_code == key }
+        if same && mods.shift == shift && mods.opt == alt && (m || ctrl) == main { return true }
+    } }
+    false
+}
+
 /// The key of `Mod+Shift+K`, with Shift and Alt, and whether the main key of the system or Ctrl goes with it.
 pub fn chord(text: str) -> Option<(ui.KeyIn, ui.Mods, bool, bool)> {
     let mods = ui.Mods {}

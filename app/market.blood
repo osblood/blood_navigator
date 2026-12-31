@@ -38,12 +38,6 @@ priv struct Why { priv message: str = "" }
 @derive(std.Json)
 priv struct Listed { priv result: Option<Vec<Row>> = .None, priv error: Option<Why> = .None }
 
-@derive(std.Json)
-priv struct Pack { priv hash: str, priv packed: Vec<u8> }
-
-@derive(std.Json)
-priv struct Packed { priv result: Option<Pack> = .None, priv error: Option<Why> = .None }
-
 /// The happs2 in an answer of `happ_list`, or why there are none.
 pub fn read_offers(body: str) -> std.Result<Vec<Offer>, str> {
     let got = std.json.decode<Listed>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave a list that cannot be read") }
@@ -65,29 +59,9 @@ pub fn ask_offers(door: router_client.Door) -> std.Result<Vec<Offer>, str> needs
     match router_client.call(door, "hero_router", "services", "happ_list", "{\"req\":{\"hero\":\"\",\"kind\":\"happs2\"}}") { .Ok(body) => read_offers(body), .Err(why) => .Err(told(why)) }
 }
 
-/// The texts of the happ `name`, in `happs2/`, out of the packed files of a service. They have to be those of `hash`.
-pub fn happ_texts(packed: Vec<u8>, hash: str, name: str) -> std.Result<Vec<happ.Text>, str> {
-    let want = std.enc.hex_decode_vec(hash) ?? []
-    let files = rpcbin.unpack_meta(packed, want) catch { rpcbin.BadMeta { what } => return .Err(what.clone()) }
-    let out: Vec<happ.Text> = []
-    for f in files {
-        // `services/<name>/happs2/<happ>/…`: the folder can have another name than the program that runs.
-        let parts = f.path.split("/")
-        if parts.len() < 5 || parts[2] != "happs2" || parts[3] != name || !(f.path.ends_with(".hview") || f.path.ends_with(".otoml")) { continue }
-        let front = parts[0].len() + parts[1].len() + parts[2].len() + parts[3].len() + 4
-        let text = std.text.from_utf8(f.data) catch { std.Malformed { .. } => return .Err("${f.path} is not text") }
-        out.push(happ.Text { path: f.path[front..f.path.len()].clone(), text })
-    }
-    if out.is_empty() { .Err("it has no happ $name") } else { .Ok(out) }
-}
-
 /// Gets the happ `name` out of the program of a running service, through the router.
 pub fn ask_happ(door: router_client.Door, service: str, name: str) -> std.Result<happ.Folder, str> needs { std.sys.Net } {
-    let body = match router_client.call(door, "hero_router", "services", "metadata_pack", "{\"req\":{\"hero\":\"\",\"service\":${std.json.encode(service)}}}") { .Ok(b) => b, .Err(why) => return .Err(why) }
-    let got = std.json.decode<Packed>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave files that cannot be read") }
-    if got.error is .Some(e) { return .Err(e.message.clone()) }
-    let .Some(p) = got.result else { return .Err("$service carries nothing") }
-    match happ_texts(p.packed, p.hash, name) { .Ok(texts) => .Ok(happ.open_texts(texts)), .Err(why) => .Err("$service: $why") }
+    match router_client.call(door, "hero_router", "services", "metadata_pack", happ.pack_ask(service)) { .Ok(body) => happ.open_pack(service, name, body), .Err(why) => .Err(why) }
 }
 
 /// Those that fit what is looked for.

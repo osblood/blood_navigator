@@ -36,7 +36,19 @@ make snap        # Capture headless GPU PNG screenshots in target/snaps/
 make run         # Launch Blood Navigator
 make test-live   # Use the happs in the running programs of this Hero
 make docs-check  # Validate ebook specifications
+make install-web # The Navigator as WebAssembly, served by hero_router
 ```
+
+## In a browser
+
+`make install-web` compiles the happ engine to WebAssembly (`web/`, target `wasm32-unknown-unknown`), puts the page around it and copies it to `~/hero/var/www/blood_navigator/ui/`. hero_router serves it from there, nothing has to be restarted:
+
+- `http://127.0.0.1:<port of hero_router>/local/blood_navigator/ui/` lists the happs
+- `…/ui/?app=hero_proc/proc` opens one; `&page=`, `&hero=` and `&theme=light` are optional
+
+A happ and its data come from the running service, by the calls `/local/<service>/api/<domain>/rpc` of the router that served the page. Through a door of `hproxy` it does not work yet: everybody is a stranger there, and the router gives happs only to its own Hero and its admins.
+
+Not in the browser: Ask AI, the top bar, and reading a file of the computer by its path.
 
 ## Start from a folder
 

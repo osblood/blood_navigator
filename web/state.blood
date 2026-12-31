@@ -1,0 +1,200 @@
+/// One happ in a page of a browser. The page has the network: it takes what the happ wants (`happ_wants`), asks the
+/// router with `fetch`, and gives back what came.
+namespace navigator_web
+
+pub struct Model {
+    /// An empty one until `ready`.
+    pub app: happ.App
+    pub ready: bool = false
+    /// What stands in the page while there is no happ.
+    pub note: str = "Opening…"
+    pub dark: bool = true
+}
+
+pub fn Model.new() -> Model { Model { app: happ.App.new_themed(happ.open_texts([]), "", 0, true, theme_of(true)) } }
+
+pub struct State {
+    model: Model
+    surface: ui.web.Surface<happ.Msg>
+    /// What `happ_take` hands over.
+    out: Vec<u8> = []
+    width: f32
+    height: f32
+}
+
+pub fn draw(m: Model, mut v: ui.View<happ.Msg>) {
+    if m.ready { happ.draw(m.app, mut v); return }
+    let t = theme_of(m.dark)
+    hero.surface(mut v, "wait", t, .Default, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(24.0, 24.0) }) { mut v => hero.description(mut v, "note", m.note, t) }
+}
+
+pub fn on(mut m: Model, move msg: happ.Msg, move cmds: ui.Cmds<happ.Msg>) -> ui.Cmds<happ.Msg> {
+    m.app.on(move msg, mut cmds)
+    cmds
+}
+
+/// The theme that Hero Navigator starts with.
+priv fn theme_of(dark: bool) -> hero.theme.Theme { hero.theme.Theme.skin(if dark { .Dark } else { .Light }, .BloodRed) }
+
+@derive(std.Json)
+priv struct Wish {
+    priv kind: str
+    /// A text: JavaScript has no whole numbers of 64 bits in JSON.
+    priv id: str = ""
+    priv service: str = ""
+    priv domain: str = ""
+    priv method: str = ""
+    /// The arguments, a text, an address or a path.
+    priv text: str = ""
+    priv name: str = ""
+    priv base64: bool = false
+}
+
+priv fn wish_of(w: happ.Want) -> Wish {
+    match w {
+        .Call { id, service, domain, method, params } => Wish { kind: "call", id: "$id", service: service.clone(), domain: domain.clone(), method: method.clone(), text: params.clone() }
+        .Follow { id, service, domain, args } => Wish { kind: "follow", id: "$id", service: service.clone(), domain: domain.clone(), text: args.clone() }
+        .Leave { id } => Wish { kind: "leave", id: "$id" }
+        .Copy { text } => Wish { kind: "copy", text: text.clone() }
+        .Paste { key } => Wish { kind: "paste", id: "$key" }
+        .Save { name, text, base64 } => Wish { kind: "save", name: name.clone(), text: text.clone(), base64 }
+        .Open { address } => Wish { kind: "open", text: address.clone() }
+        .Launch { address } => Wish { kind: "launch", text: address.clone() }
+        .Read { act, path } => Wish { kind: "read", id: "$act", text: path.clone() }
+    }
+}
+
+priv fn said(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
+
+/// Does something to the happ, and has it drawn again.
+priv fn with_app(handle: u64, f: (mut happ.App) -> ()) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    if !s.model.ready { return false }
+    f(mut s.model.app)
+    if s.model.app.rt.dirty { s.model.app.renew() }
+    s.surface.win.invalidate()
+    true
+}
+
+/// Opens the happ `name` out of `body`, the answer of `metadata_pack` for `service`. False: `happ_take` says why not.
+@export("happ_open")
+pub fn happ_open(handle: u64, now_ms: i64, ahead_s: i64, dark: bool, service: [u8], name: [u8], page: [u8], body: [u8]) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.dark = dark
+    s.surface.win.invalidate()
+    match happ.open_pack(said(service), said(name), said(body)) {
+        .Ok(f) => {
+            let a = happ.App.new_themed(move f, said(page), now_ms, dark, theme_of(dark))
+            a.rt.offset = ahead_s
+            a.rt.service = said(service)
+            std.sync.Atomic.store(a.width, s.width.to_u32(), .Relaxed)
+            std.sync.Atomic.store(a.height, s.height.to_u32(), .Relaxed)
+            a.renew()
+            s.model.app = move a
+            s.model.ready = true
+            true
+        }
+        .Err(why) => { s.model.note = why.clone(); s.out = std.bytes.of_str(why); false }
+    }
+}
+
+/// Says something in the page: in the happ when there is one.
+@export("happ_note")
+pub fn happ_note(handle: u64, bad: bool, text: [u8]) {
+    let what = said(text)
+    let told = with_app(handle) { mut a => a.rt.notify(what, if bad { "danger" } else { "info" }) }
+    if told { return }
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.note = what
+    s.surface.win.invalidate()
+}
+
+/// The time passes. True when the page is to be drawn again.
+@export("happ_tick")
+pub fn happ_tick(handle: u64, now_ms: i64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let changed = s.model.ready && s.model.app.tick(now_ms)
+    if changed { s.surface.win.invalidate() }
+    changed
+}
+
+/// Puts what the happ wants ready as JSON, and says how long that is: 0 when it wants nothing.
+@export("happ_wants")
+pub fn happ_wants(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let all: Vec<Wish> = []
+    for w in std.mem.take(mut s.model.app.rt.want) { all.push(wish_of(w)) }
+    s.out = if all.is_empty() { [] } else { std.bytes.of_str(std.json.encode(all)) }
+    s.out.len().to_u32()
+}
+
+/// Copies what is ready.
+@export("happ_take")
+pub fn happ_take(handle: u64, mut out: [u8]) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let n = std.num.min(out.len(), s.out.len())
+    for i in 0..n { out[i] = s.out[i] }
+    s.out.len().to_u32()
+}
+
+@export("happ_reply")
+pub fn happ_reply(handle: u64, id: u64, ok: bool, body: [u8]) -> bool { let b = said(body); with_app(handle) { mut a => a.reply(id, if ok { .Ok(b.clone()) } else { .Err(b.clone()) }) } }
+
+@export("happ_stream_open")
+pub fn happ_stream_open(handle: u64, id: u64) -> bool { with_app(handle) { mut a => a.stream_open(id) } }
+
+@export("happ_stream_event")
+pub fn happ_stream_event(handle: u64, id: u64, name: [u8], data: [u8]) -> bool { let (n, d) = (said(name), said(data)); with_app(handle) { mut a => a.heard(id, n, d) } }
+
+@export("happ_stream_end")
+pub fn happ_stream_end(handle: u64, id: u64, why: [u8]) -> bool { let w = said(why); with_app(handle) { mut a => a.stream_end(id, w) } }
+
+@export("happ_pasted")
+pub fn happ_pasted(handle: u64, key: u64, text: [u8]) -> bool { let t = text.to_vec(); with_app(handle) { mut a => a.pasted(key, t) } }
+
+/// The room around the text of each field, for the `<input>` that lies over it: top, right, bottom and left as four bytes in
+/// a word that `ui.web` leaves empty, and 1 in `reserved` to say so. The same as the web gallery of PoraUI does.
+pub fn room_of_fields(mut s: ui.web.Surface<happ.Msg>) {
+    let role = ui.engine.Role.TextField.raw()
+    for i in 0..s.controls.len() {
+        let c = s.controls[i]
+        if c.role != role { continue }
+        for f in s.win.slab.v.fields {
+            if f.id.bits != c.id { continue }
+            let at = f.node.to_u64()
+            if at >= s.win.slab.shown.style.len() { break }
+            let p = s.win.slab.shown.style[at].pad
+            if !p.specified { break }
+            c.pad = byte_of(p.top) | (byte_of(p.right) << 8u32) | (byte_of(p.bottom) << 16u32) | (byte_of(p.left) << 24u32)
+            c.reserved = c.reserved | 1u16
+            s.controls[i] = c
+            break
+        }
+    }
+}
+
+priv fn byte_of(x: f32) -> u32 { if std.f32.is_finite(x) { std.f32.clamp(x + 0.5, 0.0, 255.0).to_u32() } else { 0u32 } }
+
+/// Whether the happ has a shortcut on this key now, so that the browser does not take it. `key` and `mods` as in `step_surface`.
+@export("happ_binds")
+pub fn happ_binds(handle: u64, key: u32, mods: u32) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.model.ready && s.model.app.binds(key, (mods & 2u32) != 0u32, (mods & 4u32) != 0u32, (mods & 9u32) != 0u32)
+}
+
+/// Whether the keys go to a field of more lines, for which the page has no `<input>`.
+@export("happ_edits")
+pub fn happ_edits(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let focus = s.surface.win.eph.focus
+    for f in s.surface.win.slab.v.fields { if f.kind is .MultiLine && f.id == focus { return true } }
+    false
+}

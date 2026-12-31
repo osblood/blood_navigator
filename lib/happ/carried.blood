@@ -1,0 +1,38 @@
+/// A happ out of the files that a running program carries, as `metadata_pack` of hero_router gives them.
+namespace happ
+
+@derive(std.Json)
+priv struct Pack { priv hash: str, priv packed: Vec<u8> }
+
+@derive(std.Json)
+priv struct WhyNot { priv message: str = "" }
+
+@derive(std.Json)
+priv struct Packed { priv result: Option<Pack> = .None, priv error: Option<WhyNot> = .None }
+
+/// The arguments of `services.metadata_pack` for one service.
+pub fn pack_ask(service: str) -> str { "{\"req\":{\"hero\":\"\",\"service\":${std.json.encode(service)}}}" }
+
+/// The texts of the happ `name`, in `happs2/`, out of the packed files of a service. They have to be those of `hash`.
+pub fn happ_texts(packed: Vec<u8>, hash: str, name: str) -> std.Result<Vec<Text>, str> {
+    let want = std.enc.hex_decode_vec(hash) ?? []
+    let files = rpcbin.unpack_meta(packed, want) catch { rpcbin.BadMeta { what } => return .Err(what.clone()) }
+    let out: Vec<Text> = []
+    for f in files {
+        // `services/<name>/happs2/<happ>/…`: the folder can have another name than the program that runs.
+        let parts = f.path.split("/")
+        if parts.len() < 5 || parts[2] != "happs2" || parts[3] != name || !(f.path.ends_with(".hview") || f.path.ends_with(".otoml")) { continue }
+        let front = parts[0].len() + parts[1].len() + parts[2].len() + parts[3].len() + 4
+        let text = std.text.from_utf8(f.data) catch { std.Malformed { .. } => return .Err("${f.path} is not text") }
+        out.push(Text { path: f.path[front..f.path.len()].clone(), text })
+    }
+    if out.is_empty() { .Err("it has no happ $name") } else { .Ok(out) }
+}
+
+/// The happ `name` out of the answer of `metadata_pack` for `service`.
+pub fn open_pack(service: str, name: str, body: str) -> std.Result<Folder, str> {
+    let got = std.json.decode<Packed>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave files that cannot be read") }
+    if got.error is .Some(e) { return .Err(e.message.clone()) }
+    let .Some(p) = got.result else { return .Err("$service carries nothing") }
+    match happ_texts(p.packed, p.hash, name) { .Ok(texts) => .Ok(open_texts(texts)), .Err(why) => .Err("$service: $why") }
+}

@@ -199,6 +199,16 @@ Lock {
       path: "pkg/ui/tokens"
     }
     LockedDep {
+      name: "ui.web"
+      url: "https://github.com/anomalyco/blood.git"
+      version: "0.1.0"
+      ref: "refs/tags/v0.0.28"
+      commit: "c3b7430d145ebedb7248e0b92a86780d14c8c211"
+      hash: "blake3:edba75f64c6217d742e967a340159722b686ca467bdc1fd026b29d3f18e02906"
+      path: "pkg/ui/web"
+      deps: ["abi", "ui", "ui.authority", "ui.doc"]
+    }
+    LockedDep {
       name: "xml"
       url: "https://github.com/anomalyco/blood.git"
       version: "0.1.0"
