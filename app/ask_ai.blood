@@ -233,12 +233,12 @@ priv fn tool_status_label(status: str, ok: bool) -> str {
     }
 }
 
-priv fn tool_status_color(status: str, ok: bool) -> hero.core.Color {
+priv fn tool_status_tone(status: str, ok: bool) -> BloodBadgeTone {
     match status {
-        "done" => .Success
-        "offline" | "cancelled" | "confirm" => .Warning
-        "running" => .Accent
-        _ => if ok { .Success } else { .Danger }
+        "done" => .Gold
+        "offline" | "cancelled" | "confirm" => .Neutral
+        "running" => .Crimson
+        _ => if ok { .Gold } else { .Danger }
     }
 }
 
@@ -261,39 +261,53 @@ priv fn draw_prompt_chip<M: std.Clone + std.Storable>(
     avail: f32,
     on_click_msg: M,
 ) {
-    if drawer_mode || avail < 480.0 {
-        let rest_bg = hero.for_blend(t.default, t.surface)
-        let hover_bg = hero.for_blend(t.hover(.Default), t.surface)
-        let down_bg = hero.for_blend(t.pressed(.Default), t.surface)
-        let chip_st = v.style(ui.Style {
-            bg: .Some(hero.ink(rest_bg))
-            hover_bg: .Some(hero.ink(if busy { rest_bg } else { hover_bg }))
-            pressed_bg: .Some(hero.ink(if busy { rest_bg } else { down_bg }))
-            border: .Some(hero.ink(t.border))
-            border_w: t.border_width
-            radius: t.corner(.Md)
-            opacity: if busy { t.disabled_opacity } else { 1.0 }
-            clip_children: true
-        })
-        v.row("ai_chip_$idx", ui.Box { w: .Fill, min_w: 0.0, align: .Start, gap: 8.0, pad: ui.Insets.xy(10.0, 8.0), style: chip_st }) { mut v =>
-            if !busy {
-                v.on_click(on_click_msg.clone())
-            } else {
-                v.describe(ui.DISABLED, prompt.clone())
-            }
-            hero.hero_icon(mut v, "ico", .Sparkles, 14.0, t.accent, "")
-            hero.text(mut v, "lbl", prompt.clone(), t, hero.Text { size: t.font_xs, width: .Fill })
-        }
-        return
-    }
-    hero.button(
-        mut v,
+    let full_row = drawer_mode || avail < 480.0
+    let dark = t.is_dark()
+    let rest_bg = if dark { blood_hex("#292524") } else { blood_hex("#F5F5F4") }
+    let hover_bg = if dark { blood_hex("#35302E") } else { blood_hex("#E7E5E4") }
+    let down_bg = if dark { blood_hex("#3F3A37") } else { blood_hex("#D6D3D1") }
+    let border_c = if dark { blood_hex("#44403C") } else { blood_hex("#E7E5E4") }
+    let text_c = if dark { blood_hex("#FAF9F6") } else { blood_hex("#1C1917") }
+    let sparkle_c = blood_hex("#DC2626")
+    let pad_box = if full_row { ui.Insets.xy(10.0, 8.0) } else { ui.Insets.xy(12.0, 8.0) }
+    let chip_st = v.style(ui.Style {
+        bg: .Some(hero.ink(rest_bg))
+        hover_bg: .Some(hero.ink(if busy { rest_bg } else { hover_bg }))
+        pressed_bg: .Some(hero.ink(if busy { rest_bg } else { down_bg }))
+        border: .Some(hero.ink(border_c))
+        border_w: 1.0
+        radius: t.corner(.Md)
+        opacity: if busy { t.disabled_opacity } else { 1.0 }
+        clip_children: true
+    })
+    let lbl_st = v.style(ui.Style {
+        color: .Some(hero.ink(text_c))
+        font: ui.Font { size_pt: t.font_xs, face: ui.FACE_MEDIUM, explicit_face: true }
+    })
+    v.row(
         "ai_chip_$idx",
-        prompt.clone(),
-        t,
-        hero.Button { variant: .Outline, size: .Sm, icon: .Some(.Sparkles), disabled: busy },
-        on_click_msg.clone(),
-    )
+        ui.Box {
+            w: if full_row { .Fill } else { .Hug }
+            min_w: 0.0
+            align: if full_row { .Start } else { .Center }
+            gap: 8.0
+            pad: pad_box
+            style: chip_st
+        },
+    ) { mut v =>
+        if !busy {
+            v.on_click(on_click_msg.clone())
+        } else {
+            v.describe(ui.DISABLED, prompt.clone())
+        }
+        hero.hero_icon(mut v, "ico", .Sparkles, 14.0, sparkle_c, "")
+        if full_row {
+            v.text_box("lbl", prompt.clone(), .Fill, .Hug, lbl_st)
+        } else {
+            v.text("lbl", prompt.clone(), lbl_st)
+        }
+    }
+    v.describe(if busy { ui.DISABLED } else { 0u8 }, prompt)
 }
 
 priv fn draw_tool_card<M: std.Clone + std.Storable>(
@@ -305,8 +319,9 @@ priv fn draw_tool_card<M: std.Clone + std.Storable>(
     t: hero.theme.Theme,
 ) {
     let st_label = tool_status_label(tc.status, tc.ok)
-    let st_color = tool_status_color(tc.status, tc.ok)
-    let st_theme = pill_theme(t)
+    let st_tone = tool_status_tone(tc.status, tc.ok)
+    let st_icon: Option<hero.theme.IconName> = if st_tone == .Danger { .Some(.CircleAlert) } else { .None }
+    let st_dot = st_tone == .Gold
 
     hero.surface(mut v, "ai_turn_${turn_idx}_tool_${tool_idx}", t, .Default, ui.Box { w: .Fill, min_w: 0.0, pad: ui.Insets.all(12.0), gap: 6.0 }) { mut v =>
         if avail < 460.0 {
@@ -315,7 +330,7 @@ priv fn draw_tool_card<M: std.Clone + std.Storable>(
                     hero.hero_icon(mut v, "ico", .Wrench, 14.0, t.accent, "")
                     hero.card_title(mut v, tc.name.clone(), t)
                 }
-                hero.chip(mut v, "status", st_label, st_theme, hero.Chip { color: st_color, variant: .Soft, size: .Sm })
+                draw_blood_badge(mut v, "status", st_label, st_tone, .Sm, st_icon, st_dot, t)
             }
         } else {
             v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
@@ -323,7 +338,7 @@ priv fn draw_tool_card<M: std.Clone + std.Storable>(
                     hero.hero_icon(mut v, "ico", .Wrench, 14.0, t.accent, "")
                     hero.card_title(mut v, tc.name.clone(), t)
                 }
-                hero.chip(mut v, "status", st_label, st_theme, hero.Chip { color: st_color, variant: .Soft, size: .Sm })
+                draw_blood_badge(mut v, "status", st_label, st_tone, .Sm, st_icon, st_dot, t)
             }
         }
         if tc.args_compact.len() > 0 && tc.args_compact != "{}" {
@@ -372,10 +387,11 @@ priv fn draw_turn<M: std.Clone + std.Storable>(
                     CardHdrChip {
                         key: "hdr"
                         title: "Hero AI"
+                        title_color: .Some(blood_crimson_ink(t.is_dark()))
                         chip_key: "model"
                         chip_label: badge_label.clone()
-                        chip_theme: t.clone()
-                        chip_spec: hero.Chip { color: .Default, variant: .Secondary, size: .Md }
+                        chip_tone: .Neutral
+                        chip_size: .Md
                     },
                     avail - 24.0,
                     t,
@@ -386,7 +402,7 @@ priv fn draw_turn<M: std.Clone + std.Storable>(
         if turn.error.len() > 0 {
             hero.surface(mut v, "err_box", t, .Secondary, ui.Box { w: .Fill, min_w: 0.0, pad: ui.Insets.all(12.0), gap: 6.0 }) { mut v =>
                 v.row("err_hdr", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-                    hero.chip(mut v, "err_chip", "Error", t, hero.Chip { color: .Danger, size: .Sm })
+                    draw_blood_badge(mut v, "err_chip", "Error", .Danger, .Sm, .Some(.CircleAlert), false, t)
                     hero.card_title(mut v, "Turn failed", t)
                 }
                 hero.text(mut v, "err_txt", sanitize_display_text(turn.error), t, hero.Text { width: .Fill })
@@ -531,37 +547,26 @@ priv fn draw_calm_status_pill<M: std.Clone + std.Storable>(
     has_error: bool,
     t: hero.theme.Theme,
 ) {
-    let bg = hero.for_blend(t.default, t.surface)
-    let dot_color = if !configured {
-        hero.core.mix_oklab(t.warning, t.muted, 0.25)
+    let tone: BloodBadgeTone = if !configured {
+        .Neutral
     } else {
         match phase {
-            .Listening => hero.core.mix_oklab(t.warning, t.muted, 0.15)
-            .Transcribing | .Thinking => t.accent
-            .Speaking => hero.core.mix_oklab(t.success, t.muted, 0.22)
-            .Idle => if has_error { t.danger } else { hero.core.mix_oklab(t.success, t.muted, 0.28) }
+            .Listening | .Speaking => .Gold
+            .Transcribing | .Thinking => .Crimson
+            .Idle => if has_error { .Danger } else { .Gold }
         }
     }
-    let pill_st = v.style(ui.Style {
-        bg: .Some(hero.ink(bg))
-        border: .Some(hero.ink(t.border))
-        border_w: t.border_width
-        corners: .Capsule
-    })
-    let dot_st = v.style(ui.Style {
-        bg: .Some(hero.ink(dot_color))
-        corners: .Circle
-    })
-    let txt_st = v.style(ui.Style {
-        color: .Some(hero.ink(t.default_foreground))
-        font: ui.Font { size_pt: t.font_xs, face: ui.FACE_MEDIUM, explicit_face: true }
-        text_trim: .Cap
-    })
-    v.row(key, ui.Box { w: .Hug, h: .Fixed(22.0), align: .Center, gap: 6.0, pad: ui.Insets.xy(8.0, 0.0), style: pill_st }) { mut v =>
-        v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: dot_st })
-        v.text("label", label.clone(), txt_st)
-    }
-    v.describe(ui.READ_ONLY, label)
+    let show_err_icon = configured && phase == .Idle && has_error
+    draw_blood_badge(
+        mut v,
+        key,
+        label,
+        tone,
+        .Sm,
+        if show_err_icon { .Some(.CircleAlert) } else { .None },
+        !show_err_icon,
+        t,
+    )
 }
 
 priv fn draw_clickable_model_chip<M: std.Clone + std.Storable>(
@@ -671,7 +676,6 @@ priv fn draw_ai_composer_inner<M: std.Clone + std.Storable>(
     let send_disabled = busy || std.text.trim(prompt_val).len() == 0 || has_pending_confirm
     let stt_badge = stt_badge_label(stt_engine, local_stt_available)
     let stt_is_local = effective_stt_is_local(stt_engine, local_stt_available)
-    let stt_badge_theme = pill_theme(t)
     let compact_send = drawer_mode || avail < 540.0
 
     v.row("ai_input_row", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
@@ -710,20 +714,18 @@ priv fn draw_ai_composer_inner<M: std.Clone + std.Storable>(
     let switch_size: hero.core.Size = if drawer_mode { .Sm } else { .Md }
     v.row("ai_toggles_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 4.0 }) { mut v =>
         v.row("ai_voice_switches", ui.Box { align: .Center, gap: if drawer_mode { 8.0 } else { 10.0 } }) { mut v =>
-            hero.switch(mut v, "ai_tts_toggle", "Read aloud", auto_speak, t, hero.Choice { color: .Success, size: switch_size }, msg_tts.clone())
-            hero.switch(mut v, "ai_talk_toggle", "Talk Mode", talk_mode, t, hero.Choice { color: .Success, size: switch_size }, msg_talk.clone())
+            hero.switch(mut v, "ai_tts_toggle", "Read aloud", auto_speak, t, hero.Choice { color: .Accent, size: switch_size }, msg_tts.clone())
+            hero.switch(mut v, "ai_talk_toggle", "Talk Mode", talk_mode, t, hero.Choice { color: .Accent, size: switch_size }, msg_talk.clone())
         }
-        hero.chip(
+        draw_blood_badge(
             mut v,
             "ai_stt_engine_badge",
             stt_badge,
-            stt_badge_theme,
-            hero.Chip {
-                color: if stt_is_local { .Success } else { .Default }
-                variant: .Secondary
-                size: .Sm
-                icon: .Some(if stt_is_local { .Cpu } else { .Cloud })
-            },
+            if stt_is_local { .Gold } else { .Neutral },
+            .Sm,
+            .Some(if stt_is_local { .Cpu } else { .Cloud }),
+            false,
+            t,
         )
     }
 }
@@ -1010,7 +1012,7 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
         if pending_opt is .Some(pending) {
             hero.surface(mut v, "ai_confirm_bar", t, .Secondary, ui.Box { w: .Fill, min_w: 0.0, pad: ui.Insets.all(12.0), gap: 8.0 }) { mut v =>
                 v.row("hdr", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-                    hero.chip(mut v, "warn_chip", "Confirm", t, hero.Chip { color: .Danger, size: .Sm, icon: .Some(.Shield) })
+                    draw_blood_badge(mut v, "warn_chip", "Confirm", .Danger, .Sm, .Some(.Shield), false, t)
                     hero.card_title(mut v, pending.name.clone(), t)
                 }
                 hero.text(mut v, "detail", "Hero AI proposed a destructive tool. Review arguments before executing:", t, hero.Text { muted: true, size: t.font_xs, width: .Fill })
@@ -1077,7 +1079,7 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
                 hero.surface(mut v, "ai_error_box", t, .Secondary, ui.Box { w: .Fill, min_w: 0.0, pad: ui.Insets.all(12.0), gap: 8.0 }) { mut v =>
                     v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
                         v.row("left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                            hero.chip(mut v, "err_chip", "Error", t, hero.Chip { color: .Danger, size: .Sm })
+                            draw_blood_badge(mut v, "err_chip", "Error", .Danger, .Sm, .Some(.CircleAlert), false, t)
                             hero.card_title(mut v, "Ask AI error", t)
                         }
                         if !openrouter_configured {

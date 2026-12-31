@@ -2589,3 +2589,70 @@ test "ask ai system prompt forbids emoji and sanitize_display_text strips tofu c
     assert h.speak("$md_path/reply_md_bul_0/reply_md_bul_r_0_1/reply_md_bul_w_0_1/reply_md_bul_t_0_1") == "People, text"
     assert h.speak("$md_path/reply_md_bul_0/reply_md_bul_r_0_2/reply_md_bul_w_0_2/reply_md_bul_t_0_2") == "Done, text"
 }
+
+test "desktop topbar omits Hide Ask AI and Ctrl+K chip, pushes Hero and Commands flush right, and Ctrl+K still opens palette" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    for dark in [false, true] {
+        let model = Model.new(dark, true, router)
+        let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, dark)
+        h.redraw()
+
+        let bar_row = "root/shell/workspace/topbar/topbar_row"
+        assert h.find("$bar_row/topbar_crumbs").is_some()
+        assert h.find("$bar_row/topbar_right/topbar_hero").is_some()
+        assert h.find("$bar_row/topbar_right/topbar_commands").is_some()
+        assert h.find("$bar_row/topbar_right/topbar_ask_ai").is_none()
+        assert h.find("$bar_row/topbar_right/topbar_kbd").is_none()
+        assert !h.speak("$bar_row").contains("Hide Ask AI")
+
+        let .Some(crumbs_box) = h.find("$bar_row/topbar_crumbs") else { assert false; return }
+        let .Some(right_box) = h.find("$bar_row/topbar_right") else { assert false; return }
+        assert right_box.x > crumbs_box.x + crumbs_box.w + 100.0
+        assert right_box.x + right_box.w >= 1255.0
+
+        // Ctrl+K keyboard shortcut still opens Command Palette without a standalone Ctrl+K pill
+        h.input(.Key { key: .Char(107), mods: ui.Mods { ctrl: true } })
+        let _ = h.settle(30)
+        assert h.model.overlay == .CommandPalette
+        assert h.model.commands.overlay.open
+    }
+}
+
+test "official Blood OS palette uses Warm Gold, Crimson, Stone Neutral, and Deep Oxblood across light and dark modes" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let connected_router = router_client.RouterSnapshot {
+        mode: .Connected
+        node_name: "local"
+        router_present: true
+        proc_present: true
+        services: router.services.clone()
+        jobs: router.jobs.clone()
+        sockets_root: router.sockets_root.clone()
+        last_note: "Connected"
+    }
+
+    for dark in [false, true] {
+        let m = Model.new(dark, true, connected_router)
+        let expected_gold = if dark { blood_hex("#EAB308") } else { blood_hex("#CA8A04") }
+        let expected_oxblood = blood_hex("#991B1B")
+        let expected_crimson = blood_hex("#DC2626")
+        assert m.theme.accent.packed() == expected_crimson.packed()
+        assert m.theme.success.packed() == expected_gold.packed()
+        assert m.theme.danger.packed() == expected_oxblood.packed()
+
+        let (gold_bg, gold_border, _, gold_dot) = blood_badge_colors(.Gold, dark)
+        assert gold_bg.packed() == blood_hex(if dark { "#2E2307" } else { "#FEFCE8" }).packed()
+        assert gold_border.packed() == blood_hex(if dark { "#854D0E" } else { "#FDE047" }).packed()
+        assert gold_dot.packed() == expected_gold.packed()
+
+        let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, dark)
+        h.redraw()
+        let desk = "root/shell/workspace/stage_scroll/desktop_root"
+        assert h.speak("$desk/welcome_banner/banner_top/banner_chips/node_chip").contains("local")
+        assert h.speak("$desk/welcome_banner/banner_top/banner_chips/mode_chip").contains("Router Connected")
+        assert h.speak("$desk/kpi_grid/kpi_services/hdr/chip").contains("Live")
+        assert h.speak("$desk/kpi_grid/kpi_books/hdr/chip").contains("Native")
+        assert h.speak("$desk/kpi_grid/kpi_tabs/hdr/chip").contains("Zero-WebView")
+        assert h.speak("$desk/apps_section/apps_grid/app_business/top/tag").contains(".hflow")
+    }
+}

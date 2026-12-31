@@ -127,13 +127,13 @@ pub fn draw_welcome_modal(s: Model, mut v: ui.View<Msg>) {
                     hero.card_description(mut v, "Local GPU workspace with OpenRouter AI", t)
                 }
             }
-            hero.chip(mut v, "welcome_default_chip", "Qwen 4 Default", t, hero.Chip { color: .Accent, size: .Sm })
+            draw_blood_badge(mut v, "welcome_default_chip", "Qwen 4 Default", .Neutral, .Sm, .None, false, t)
         }
 
         hero.surface(mut v, "welcome_or_card", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(14.0), gap: 10.0 }) { mut v =>
             v.row("welcome_or_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
                 hero.card_title(mut v, "OpenRouter API Key", t)
-                hero.chip(
+                draw_blood_badge(
                     mut v,
                     "welcome_or_status",
                     if s.openrouter_configured {
@@ -141,8 +141,11 @@ pub fn draw_welcome_modal(s: Model, mut v: ui.View<Msg>) {
                     } else {
                         "Not configured"
                     },
-                    status_pill_theme(t, s.openrouter_configured),
-                    hero.Chip { color: if s.openrouter_configured { .Success } else { .Warning }, size: .Sm },
+                    if s.openrouter_configured { .Gold } else { .Neutral },
+                    .Sm,
+                    .None,
+                    s.openrouter_configured,
+                    t,
                 )
             }
             hero.input(

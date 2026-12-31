@@ -199,10 +199,10 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
         .Default,
         ui.Box { w: .Fill, h: .Fixed(TOPBAR), justify: .Center, pad: ui.Insets.xy(18.0, 0.0) },
     ) { mut v =>
-        v.row("topbar_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+        v.row("topbar_row", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
             hero.breadcrumbs(mut v, "topbar_crumbs", crumbs.view_of(), t) { idx => .BreadcrumbClicked { index: idx } }
-
-            v.row("topbar_right", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            v.spacer("topbar_sp", .Fill, .Hug)
+            v.row("topbar_right", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
                 // Whose services and happs this screen is about.
                 let at = hero_of(s)
                 hero.button(
@@ -214,16 +214,6 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
                     .Navigate { screen: .Heroes },
                 )
                 let parent = v.scope_id()
-                if s.screen != .AskAi {
-                    hero.button(
-                        mut v,
-                        "topbar_ask_ai",
-                        if s.ai_drawer_open { "Hide Ask AI" } else { "Ask AI" },
-                        t,
-                        hero.Button { variant: if s.ai_drawer_open { .Primary } else { .Outline }, size: .Sm, icon: .Some(.Bot) },
-                        .ToggleAskDrawer,
-                    )
-                }
                 hero.button(
                     mut v,
                     "topbar_commands",
@@ -232,7 +222,6 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
                     hero.Button { variant: .Outline, size: .Sm, icon: .Some(.Command) },
                     .OpenOverlay { kind: .CommandPalette, owner: parent.child("topbar_commands").child("action") },
                 )
-                hero.kbd(mut v, "topbar_kbd", "Ctrl+K", t)
             }
         }
     }

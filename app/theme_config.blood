@@ -152,3 +152,93 @@ pub fn resolve_startup_theme(args: [str], saved: ThemeSettings) -> (bool, hero.c
     }
     (dark, accent)
 }
+
+@derive(Copy, Eq)
+pub enum BloodBadgeTone {
+    Neutral
+    Crimson
+    Gold
+    Danger
+}
+
+pub fn blood_hex(hex: str) -> hero.core.RgbaColor {
+    let fallback = hero.core.PickerColor.hsb(0.0, 0.0, 0.5)
+    (hero.core.PickerColor.from_hex(hex) ?? fallback).linear()
+}
+
+pub fn blood_gold_spark(dark: bool) -> hero.core.RgbaColor {
+    if dark { blood_hex("#EAB308") } else { blood_hex("#CA8A04") }
+}
+
+pub fn blood_oxblood_danger(_dark: bool) -> hero.core.RgbaColor {
+    blood_hex("#991B1B")
+}
+
+pub fn blood_crimson_ink(dark: bool) -> hero.core.RgbaColor {
+    if dark { blood_hex("#EF4444") } else { blood_hex("#DC2626") }
+}
+
+pub fn blood_badge_colors(tone: BloodBadgeTone, dark: bool) -> (hero.core.RgbaColor, hero.core.RgbaColor, hero.core.RgbaColor, hero.core.RgbaColor) {
+    match tone {
+        .Neutral => if dark {
+            (blood_hex("#292524"), blood_hex("#44403C"), blood_hex("#E7E5E4"), blood_hex("#A8A29E"))
+        } else {
+            (blood_hex("#F5F5F4"), blood_hex("#E7E5E4"), blood_hex("#44403C"), blood_hex("#78716C"))
+        }
+        .Gold => if dark {
+            (blood_hex("#2E2307"), blood_hex("#854D0E"), blood_hex("#EAB308"), blood_hex("#EAB308"))
+        } else {
+            (blood_hex("#FEFCE8"), blood_hex("#FDE047"), blood_hex("#854D0E"), blood_hex("#CA8A04"))
+        }
+        .Crimson => if dark {
+            (blood_hex("#3A1112"), blood_hex("#7F1D1D"), blood_hex("#FCA5A5"), blood_hex("#DC2626"))
+        } else {
+            (blood_hex("#FEF2F2"), blood_hex("#FECACA"), blood_hex("#B91C1C"), blood_hex("#DC2626"))
+        }
+        .Danger => if dark {
+            (blood_hex("#2A0A0A"), blood_hex("#7F1D1D"), blood_hex("#FCA5A5"), blood_hex("#EF4444"))
+        } else {
+            (blood_hex("#FEF2F2"), blood_hex("#FCA5A5"), blood_hex("#7F1D1D"), blood_hex("#991B1B"))
+        }
+    }
+}
+
+pub fn draw_blood_badge<M: std.Storable>(
+    mut v: ui.View<M>,
+    key: str,
+    label: str,
+    tone: BloodBadgeTone,
+    size: hero.core.Size,
+    icon: Option<hero.theme.IconName>,
+    dot: bool,
+    t: hero.theme.Theme,
+) {
+    let (bg, border, fg, dot_c) = blood_badge_colors(tone, t.is_dark())
+    let height: f32 = match size { .Sm => 20.0, .Md => 24.0, .Lg => 28.0 }
+    let pad_x: f32 = match size { .Sm => 8.0, .Md => 10.0, .Lg => 12.0 }
+    let font_size: f32 = if size == .Lg { t.font_sm } else { t.font_xs }
+    let icon_side: f32 = if size == .Sm { 12.0 } else { 14.0 }
+    let pill_st = v.style(ui.Style {
+        bg: .Some(hero.ink(bg))
+        border: .Some(hero.ink(border))
+        border_w: 1.0
+        corners: .Capsule
+    })
+    let txt_st = v.style(ui.Style {
+        text_align: .Some(.Center)
+        color: .Some(hero.ink(fg))
+        font: ui.Font { size_pt: font_size, face: ui.FACE_MEDIUM, explicit_face: true }
+        text_trim: .Cap
+    })
+    v.row(key, ui.Box { w: .Hug, h: .Fixed(height), align: .Center, justify: .Center, gap: 5.0, pad: ui.Insets.xy(pad_x, 0.0), style: pill_st }) { mut v =>
+        if dot {
+            let dot_st = v.style(ui.Style { bg: .Some(hero.ink(dot_c)), corners: .Circle })
+            v.rect("dot", ui.Box { w: .Fixed(6.0), h: .Fixed(6.0), style: dot_st })
+        }
+        if icon is .Some(ic) {
+            hero.hero_icon(mut v, "icon", ic, icon_side, dot_c, "")
+        }
+        v.text("label", label.clone(), txt_st)
+    }
+    v.describe(ui.READ_ONLY, label)
+}

@@ -564,6 +564,8 @@ priv fn resolve_theme(dark: bool, blood_red: bool, accent_color: hero.core.Picke
     let preset: hero.theme.Preset = if blood_red { .BloodRed } else { .Default }
     let b = hero.theme.ThemeBuilder.new(appearance, preset)
     b.accent(accent_color.linear())
+    b.document.success = .Some(blood_gold_spark(dark))
+    b.document.danger = .Some(blood_oxblood_danger(dark))
     b.build()
 }
 
@@ -613,8 +615,8 @@ priv fn make_bar_chart_data() -> hero.ChartData {
     hero.ChartData.new(
         ["Router", "Proc", "Books", "Browser", "Flows"],
         [
-            hero.ChartSeries { label: "Requests", values: [86.0, 64.0, 48.0, 72.0, 94.0] }
-            hero.ChartSeries { label: "Cache Hits", values: [62.0, 51.0, 44.0, 58.0, 80.0] }
+            hero.ChartSeries { label: "Requests", values: [86.0, 64.0, 48.0, 72.0, 94.0], color: .Some(blood_hex("#DC2626")) }
+            hero.ChartSeries { label: "Cache Hits", values: [62.0, 51.0, 44.0, 58.0, 80.0], color: .Some(blood_hex("#D97706")) }
         ],
         .Compact,
     )
@@ -634,9 +636,9 @@ priv fn make_radial_chart_data() -> hero.ChartData {
     hero.ChartData.new(
         ["Health", "Cache", "Uptime"],
         [
-            hero.ChartSeries { label: "Health", values: [84.0] }
-            hero.ChartSeries { label: "Cache", values: [72.0] }
-            hero.ChartSeries { label: "Uptime", values: [96.0] }
+            hero.ChartSeries { label: "Health", values: [84.0], color: .Some(blood_hex("#DC2626")) }
+            hero.ChartSeries { label: "Cache", values: [72.0], color: .Some(blood_hex("#D97706")) }
+            hero.ChartSeries { label: "Uptime", values: [96.0], color: .Some(blood_hex("#78716C")) }
         ],
         .Compact,
     )

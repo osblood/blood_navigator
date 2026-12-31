@@ -1,16 +1,5 @@
 namespace navigator
 
-priv fn status_pill_theme(t: hero.theme.Theme, is_success: bool) -> hero.theme.Theme {
-    if !is_success || t.is_dark() {
-        return t
-    }
-    // Strengthen light-mode .Success pill contrast so green text and tint read crisply.
-    hero.theme.Theme {
-        success: hero.core.mix_oklab(t.success, t.foreground, 0.34)
-        ..t
-    }
-}
-
 priv fn format_model_chip(model: str, avail: f32) -> str {
     let clean = std.text.trim(model)
     let cap: u64 = if avail < 520.0 { 26 } else { 40 }
@@ -20,10 +9,31 @@ priv fn format_model_chip(model: str, avail: f32) -> str {
 priv struct CardHdrChip {
     key: str
     title: str
+    title_color: Option<hero.core.RgbaColor> = .None
     chip_key: str
     chip_label: str
-    chip_theme: hero.theme.Theme
-    chip_spec: hero.Chip
+    chip_tone: BloodBadgeTone = .Neutral
+    chip_size: hero.core.Size = .Sm
+    chip_dot: bool = false
+    chip_icon: Option<hero.theme.IconName> = .None
+}
+
+priv fn draw_card_title_colored<M: std.Storable>(
+    mut v: ui.View<M>,
+    title: str,
+    color: Option<hero.core.RgbaColor>,
+    t: hero.theme.Theme,
+) {
+    if color is .Some(c) {
+        let st = v.style(ui.Style {
+            color: .Some(hero.ink(c))
+            font: ui.Font { size_pt: t.font_md, face: ui.FACE_MEDIUM, explicit_face: true }
+        })
+        v.text("card-title", title, st)
+        v.describe_heading()
+    } else {
+        hero.card_title(mut v, title, t)
+    }
 }
 
 priv fn draw_card_hdr_chip<M: std.Storable>(
@@ -34,13 +44,13 @@ priv fn draw_card_hdr_chip<M: std.Storable>(
 ) {
     if avail < 460.0 {
         v.col(hdr.key, ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            hero.card_title(mut v, hdr.title, t)
-            hero.chip(mut v, hdr.chip_key, hdr.chip_label, hdr.chip_theme, hdr.chip_spec)
+            draw_card_title_colored(mut v, hdr.title, hdr.title_color, t)
+            draw_blood_badge(mut v, hdr.chip_key, hdr.chip_label, hdr.chip_tone, hdr.chip_size, hdr.chip_icon, hdr.chip_dot, t)
         }
     } else {
         v.row(hdr.key, ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-            hero.card_title(mut v, hdr.title, t)
-            hero.chip(mut v, hdr.chip_key, hdr.chip_label, hdr.chip_theme, hdr.chip_spec)
+            draw_card_title_colored(mut v, hdr.title, hdr.title_color, t)
+            draw_blood_badge(mut v, hdr.chip_key, hdr.chip_label, hdr.chip_tone, hdr.chip_size, hdr.chip_icon, hdr.chip_dot, t)
         }
     }
 }
@@ -74,7 +84,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     "BloodRed accent (off = Default Blue)",
                     s.blood_red,
                     t,
-                    hero.Choice { color: .Danger },
+                    hero.Choice { color: .Accent },
                     .ToggleSkin,
                 )
                 hero.switch(
@@ -102,7 +112,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     "Enable toast notifications",
                     s.notify_enabled,
                     t,
-                    hero.Choice { color: .Success },
+                    hero.Choice { color: .Accent },
                     .ToggleNotificationsEnabled,
                 )
                 hero.separator(mut v, "set_sep_2", .Horizontal, t)
@@ -154,8 +164,8 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     title: "AI Provider"
                     chip_key: "or_status"
                     chip_label: status_label
-                    chip_theme: status_pill_theme(t, s.openrouter_configured)
-                    chip_spec: hero.Chip { color: if s.openrouter_configured { .Success } else { .Warning }, size: .Sm }
+                    chip_tone: if s.openrouter_configured { .Gold } else { .Neutral }
+                    chip_dot: s.openrouter_configured
                 },
                 avail,
                 t,
@@ -320,12 +330,15 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                 }
             } else if s.openrouter_test_ok is .Some(ok) {
                 v.row("or_test_result", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
-                    hero.chip(
+                    draw_blood_badge(
                         mut v,
                         "or_test_chip",
                         if ok { "Connected" } else { "Connection error" },
-                        status_pill_theme(t, ok),
-                        hero.Chip { color: if ok { .Success } else { .Danger }, size: .Sm },
+                        if ok { .Gold } else { .Danger },
+                        .Sm,
+                        if ok { .None } else { .Some(.CircleAlert) },
+                        ok,
+                        t,
                     )
                     hero.text(mut v, "or_note", s.openrouter_note, t, hero.Text { width: .Fill })
                 }
@@ -353,8 +366,8 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     title: "Voice"
                     chip_key: "voice_status"
                     chip_label: voice_chip_label
-                    chip_theme: status_pill_theme(t, both_ready)
-                    chip_spec: hero.Chip { color: if both_ready { .Success } else if any_ready { .Accent } else { .Warning }, size: .Sm }
+                    chip_tone: if both_ready || any_ready { .Gold } else { .Neutral }
+                    chip_dot: both_ready || any_ready
                 },
                 avail,
                 t,
@@ -376,12 +389,15 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                             t,
                             hero.Picker { width: if avail < 520.0 { 260.0 } else { 320.0 }, rows: 3 },
                         ) { move ev => .SttEnginePickerEvent { event: move ev } }
-                        hero.chip(
+                        draw_blood_badge(
                             mut v,
                             "or_stt_local_chip",
                             s.local_stt_note.clone(),
-                            status_pill_theme(t, s.local_stt_available),
-                            hero.Chip { color: if s.local_stt_available { .Success } else { .Warning }, size: .Sm },
+                            if s.local_stt_available { .Gold } else { .Neutral },
+                            .Sm,
+                            .None,
+                            s.local_stt_available,
+                            t,
                         )
                     }
                 } else {
@@ -394,12 +410,15 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                             t,
                             hero.Picker { width: 340.0, rows: 3 },
                         ) { move ev => .SttEnginePickerEvent { event: move ev } }
-                        hero.chip(
+                        draw_blood_badge(
                             mut v,
                             "or_stt_local_chip",
                             s.local_stt_note.clone(),
-                            status_pill_theme(t, s.local_stt_available),
-                            hero.Chip { color: if s.local_stt_available { .Success } else { .Warning }, size: .Sm },
+                            if s.local_stt_available { .Gold } else { .Neutral },
+                            .Sm,
+                            .None,
+                            s.local_stt_available,
+                            t,
                         )
                     }
                 }
@@ -419,12 +438,15 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                             t,
                             hero.Picker { width: if avail < 520.0 { 260.0 } else { 320.0 }, rows: 3 },
                         ) { move ev => .TtsEnginePickerEvent { event: move ev } }
-                        hero.chip(
+                        draw_blood_badge(
                             mut v,
                             "or_tts_local_chip",
                             s.local_tts_note.clone(),
-                            status_pill_theme(t, s.local_tts_available),
-                            hero.Chip { color: if s.local_tts_available { .Success } else { .Warning }, size: .Sm },
+                            if s.local_tts_available { .Gold } else { .Neutral },
+                            .Sm,
+                            .None,
+                            s.local_tts_available,
+                            t,
                         )
                     }
                 } else {
@@ -437,12 +459,15 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                             t,
                             hero.Picker { width: 340.0, rows: 3 },
                         ) { move ev => .TtsEnginePickerEvent { event: move ev } }
-                        hero.chip(
+                        draw_blood_badge(
                             mut v,
                             "or_tts_local_chip",
                             s.local_tts_note.clone(),
-                            status_pill_theme(t, s.local_tts_available),
-                            hero.Chip { color: if s.local_tts_available { .Success } else { .Warning }, size: .Sm },
+                            if s.local_tts_available { .Gold } else { .Neutral },
+                            .Sm,
+                            .None,
+                            s.local_tts_available,
+                            t,
                         )
                     }
                 }
@@ -498,8 +523,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                         title: "Quick AI Prompt"
                         chip_key: "or_chat_model_chip"
                         chip_label: active_model_chip.clone()
-                        chip_theme: t.clone()
-                        chip_spec: hero.Chip { color: .Accent, size: .Sm }
+                        chip_tone: .Neutral
                     },
                     avail,
                     t,
@@ -550,7 +574,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                 } else if s.openrouter_chat_error.len() > 0 {
                     hero.surface(mut v, "or_chat_err_box", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(12.0), gap: 6.0 }) { mut v =>
                         v.row("or_chat_err_hdr", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-                            hero.chip(mut v, "or_chat_err_chip", "Error", t, hero.Chip { color: .Danger, size: .Sm })
+                            draw_blood_badge(mut v, "or_chat_err_chip", "Error", .Danger, .Sm, .Some(.CircleAlert), false, t)
                             hero.card_title(mut v, if s.ai_provider == .Custom { "AI request failed" } else { "OpenRouter request failed" }, t)
                         }
                         hero.text(mut v, "or_chat_err_txt", sanitize_display_text(s.openrouter_chat_error), t, hero.Text { width: .Fill })
@@ -566,8 +590,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                                 title: "Assistant reply"
                                 chip_key: "or_chat_reply_model"
                                 chip_label: reply_model_chip.clone()
-                                chip_theme: status_pill_theme(t, true)
-                                chip_spec: hero.Chip { color: .Success, size: .Sm }
+                                chip_tone: .Neutral
                             },
                             avail - 24.0,
                             t,
@@ -586,8 +609,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     title: "About Blood Navigator"
                     chip_key: "about_ver"
                     chip_label: "Blood 0.0.28 · BloodHeroUI v0.2.0"
-                    chip_theme: t.clone()
-                    chip_spec: hero.Chip { color: .Accent, size: .Sm }
+                    chip_tone: .Neutral
                 },
                 avail,
                 t,
@@ -601,20 +623,20 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
             if avail < 480.0 {
                 v.col("about_chips", ui.Box { gap: 8.0 }) { mut v =>
                     v.row("about_chips_1", ui.Box { gap: 8.0 }) { mut v =>
-                        hero.chip(mut v, "about_hflow", "hflow_ui ${hflow_ui.version()}", t, hero.Chip { size: .Sm })
-                        hero.chip(mut v, "about_widgets", "widgets ${widgets.version()}", t, hero.Chip { size: .Sm })
+                        draw_blood_badge(mut v, "about_hflow", "hflow_ui ${hflow_ui.version()}", .Neutral, .Sm, .None, false, t)
+                        draw_blood_badge(mut v, "about_widgets", "widgets ${widgets.version()}", .Neutral, .Sm, .None, false, t)
                     }
                     v.row("about_chips_2", ui.Box { gap: 8.0 }) { mut v =>
-                        hero.chip(mut v, "about_browser", "browser ${browser.version()}", t, hero.Chip { size: .Sm })
-                        hero.chip(mut v, "about_router", "router_client ${router_client.version()}", t, hero.Chip { size: .Sm })
+                        draw_blood_badge(mut v, "about_browser", "browser ${browser.version()}", .Neutral, .Sm, .None, false, t)
+                        draw_blood_badge(mut v, "about_router", "router_client ${router_client.version()}", .Neutral, .Sm, .None, false, t)
                     }
                 }
             } else {
                 v.row("about_chips", ui.Box { gap: 8.0 }) { mut v =>
-                    hero.chip(mut v, "about_hflow", "hflow_ui ${hflow_ui.version()}", t, hero.Chip { size: .Sm })
-                    hero.chip(mut v, "about_widgets", "widgets ${widgets.version()}", t, hero.Chip { size: .Sm })
-                    hero.chip(mut v, "about_browser", "browser ${browser.version()}", t, hero.Chip { size: .Sm })
-                    hero.chip(mut v, "about_router", "router_client ${router_client.version()}", t, hero.Chip { size: .Sm })
+                    draw_blood_badge(mut v, "about_hflow", "hflow_ui ${hflow_ui.version()}", .Neutral, .Sm, .None, false, t)
+                    draw_blood_badge(mut v, "about_widgets", "widgets ${widgets.version()}", .Neutral, .Sm, .None, false, t)
+                    draw_blood_badge(mut v, "about_browser", "browser ${browser.version()}", .Neutral, .Sm, .None, false, t)
+                    draw_blood_badge(mut v, "about_router", "router_client ${router_client.version()}", .Neutral, .Sm, .None, false, t)
                 }
             }
         }
