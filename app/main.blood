@@ -72,6 +72,50 @@ priv fn draw_rail_item<Msg: std.Storable>(
     }
 }
 
+priv fn draw_sidebar_update_pill(
+    mut v: ui.View<Msg>,
+    latest_ver: str,
+    narrow: bool,
+    t: hero.theme.Theme,
+) {
+    let (bg, border, fg, dot_c) = blood_badge_colors(.Gold, t)
+    let label = if narrow { "Upd" } else { "Update v$latest_ver" }
+    let hover_bg = hero.core.mix_oklab(bg, dot_c, 0.14)
+    let down_bg = hero.core.mix_oklab(bg, dot_c, 0.24)
+    let owner = v.scope_id().child("rail_update_pill").child("action")
+    let btn_st = ui.Style {
+        font: ui.Font { size_pt: 10.5, face: ui.FACE_MEDIUM, explicit_face: true }
+        color: .Some(ui.Color.clear())
+        bg: .Some(hero.ink(bg))
+        hover_bg: .Some(hero.ink(hover_bg))
+        pressed_bg: .Some(hero.ink(down_bg))
+        border: .Some(hero.ink(border))
+        border_w: 1.0
+        focus_for: owner
+        corners: .Capsule
+        text_trim: .Cap
+    }
+    let txt_st = ui.Style {
+        text_align: .Some(.Center)
+        color: .Some(hero.ink(fg))
+        font: ui.Font { size_pt: 10.5, face: ui.FACE_MEDIUM, explicit_face: true }
+        text_trim: .Cap
+    }
+    let pad_x: f32 = if narrow { 6.0 } else { 7.0 }
+    v.stack("rail_update_pill", ui.Box { w: .Hug, h: .Fixed(20.0) }) { mut v =>
+        v.button_box("action", label.clone(), .Fill, .Fill, v.style(btn_st), .Navigate { screen: .Settings })
+        v.describe(0u8, "Blood OS update available: v$latest_ver")
+        v.row("content", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, justify: .Center, gap: 4.0, pad: ui.Insets.xy(pad_x, 0.0) }) { mut v =>
+            v.decorative()
+            if !narrow {
+                let dot_st = v.style(ui.Style { bg: .Some(hero.ink(dot_c)), corners: .Circle })
+                v.rect("dot", ui.Box { w: .Fixed(5.0), h: .Fixed(5.0), style: dot_st })
+            }
+            v.text("label", label, v.style(txt_st))
+        }
+    }
+}
+
 priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let width = rail_width(s.compact_rail, v.width())
@@ -166,40 +210,62 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
             .OpenOverlay { kind: .Notifications, owner: parent.child("rail_notifs").child("action") },
         )
 
-        draw_rail_item(
-            mut v,
-            "rail_theme",
-            if s.dark { "Light mode" } else { "Dark mode" },
-            .SunMoon,
-            false,
-            narrow,
-            "",
-            t,
-            .ToggleTheme,
-        )
-
         let ver_label = if narrow { "v$BLOOD_OS_VERSION" } else { "Blood OS v$BLOOD_OS_VERSION" }
-        v.row(
-            "rail_version_wrap",
-            ui.Box {
-                w: .Fill
-                align: .Center
-                justify: if narrow { .Center } else { .Start }
-                pad: ui.Insets { left: if narrow { 0.0 } else { 14.0 }, right: if narrow { 0.0 } else { 14.0 }, top: 2.0, bottom: 0.0 }
-            },
-        ) { mut v =>
-            hero.text(
-                mut v,
-                "rail_version",
-                ver_label,
-                t,
-                hero.Text {
-                    size: 11.0
-                    muted: true
-                    align: if narrow { .Center } else { .Left }
-                    width: if narrow { .Fill } else { .Hug }
+        let show_upd_pill = !s.in_browser && s.core_update_available && !s.core_update_latest.is_empty()
+        if narrow {
+            v.col(
+                "rail_version_wrap",
+                ui.Box {
+                    w: .Fill
+                    align: .Center
+                    justify: .Center
+                    gap: 4.0
+                    pad: ui.Insets { left: 0.0, right: 0.0, top: 2.0, bottom: 0.0 }
                 },
-            )
+            ) { mut v =>
+                hero.text(
+                    mut v,
+                    "rail_version",
+                    ver_label,
+                    t,
+                    hero.Text {
+                        size: 11.0
+                        muted: true
+                        align: .Center
+                        width: .Fill
+                    },
+                )
+                if show_upd_pill {
+                    draw_sidebar_update_pill(mut v, s.core_update_latest.clone(), true, t)
+                }
+            }
+        } else {
+            v.row(
+                "rail_version_wrap",
+                ui.Box {
+                    w: .Fill
+                    align: .Center
+                    justify: if show_upd_pill { .SpaceBetween } else { .Start }
+                    gap: 4.0
+                    pad: ui.Insets { left: if show_upd_pill { 8.0 } else { 14.0 }, right: if show_upd_pill { 4.0 } else { 14.0 }, top: 2.0, bottom: 0.0 }
+                },
+            ) { mut v =>
+                hero.text(
+                    mut v,
+                    "rail_version",
+                    ver_label,
+                    t,
+                    hero.Text {
+                        size: 11.0
+                        muted: true
+                        align: .Left
+                        width: .Hug
+                    },
+                )
+                if show_upd_pill {
+                    draw_sidebar_update_pill(mut v, s.core_update_latest.clone(), false, t)
+                }
+            }
         }
     }
 }
@@ -245,6 +311,7 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
                     hero.Button { variant: .Outline, size: .Sm, icon: .Some(.Command) },
                     .OpenOverlay { kind: .CommandPalette, owner: parent.child("topbar_commands").child("action") },
                 )
+                draw_theme_trigger(mut v, "topbar_theme", s.theme_mode, s.theme_menu_open, t, .ToggleThemeMenu)
             }
         }
     }
@@ -569,6 +636,10 @@ impl ui.App<Msg> for Model {
             if s.overlay == .None && s.has(.AskAi) && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) && !active_tab_covered(s) {
                 draw_ask_ai_bubble(s.to_ai_state(), s.theme, mut v, .OpenAskDrawer) { move am => .AiDrawer { msg: move am } }
             }
+            if s.theme_menu_open && s.overlay == .None && s.screen != .AppTab && s.screen != .Happ {
+                let tab_h: f32 = if s.app_tabs.len() > 0 && !s.alone { 42.0 + s.control_height } else { 0.0 }
+                draw_theme_menu_overlay(mut v, s.theme_mode, s.system_dark, tab_h + TOPBAR - 2.0, 18.0, s.theme, .CloseThemeMenu) { mode => .SetThemeMode { mode } }
+            }
             draw_overlays(s, mut v)
             if s.overlay == .None {
                 v.key(.Escape, ui.Mods {}, .DispatchEscape)
@@ -646,6 +717,7 @@ impl ui.App<Msg> for Model {
     fn on(mut s: Model, msg: Msg, mut cmds: ui.Cmds<Msg>) {
         match msg {
             .Navigate { screen } => {
+                s.theme_menu_open = false
                 go_to(mut s, screen)
                 if screen == .AskAi && s.ai_turns.len() > 0 {
                     s.ai_scroll_to_bottom = true
@@ -656,9 +728,17 @@ impl ui.App<Msg> for Model {
                 if nav.from_key { cmds.focus(nav.target) }
             }
             .ToggleTheme => {
-                s.dark = !s.dark
-                apply_theme(mut s)
-                s.theme_save_pending = true
+                let next_mode: ThemeMode = if s.dark { .Light } else { .Dark }
+                set_theme_mode(mut s, next_mode)
+            }
+            .ToggleThemeMenu => {
+                s.theme_menu_open = !s.theme_menu_open
+            }
+            .CloseThemeMenu => {
+                s.theme_menu_open = false
+            }
+            .SetThemeMode { mode } => {
+                set_theme_mode(mut s, mode)
             }
             .ToggleSkin => {
                 s.blood_red = !s.blood_red
@@ -668,7 +748,10 @@ impl ui.App<Msg> for Model {
             }
             .ToggleCompactRail => s.compact_rail = !s.compact_rail
             .ToggleNotificationsEnabled => s.notify_enabled = !s.notify_enabled
-            .OpenOverlay { kind, owner } => open_overlay(mut s, kind, owner, mut cmds)
+            .OpenOverlay { kind, owner } => {
+                s.theme_menu_open = false
+                open_overlay(mut s, kind, owner, mut cmds)
+            }
             .CloseOverlay => close_overlay(mut s, mut cmds)
             .CommandEvent { event } => {
                 let choice = s.commands.apply(event, mut cmds)
@@ -1003,6 +1086,29 @@ impl ui.App<Msg> for Model {
             .StudioPieChartEvent { event } => s.studio_pie_state.apply(event)
             .StudioRadialChartEvent { event } => s.studio_radial_state.apply(event)
 
+            .CheckForUpdates => {
+                if !s.in_browser && s.core_update_state != .Checking && !s.core_update_busy {
+                    s.core_update_state = .Checking
+                    s.core_update_note = ""
+                    s.core_update_error = ""
+                    s.core_update_check_manual = true
+                    s.core_update_check_pending = true
+                }
+            }
+            .StartBloodOsUpdate => {
+                if !s.in_browser && !s.core_update_busy {
+                    s.core_update_busy = true
+                    s.core_update_state = .Updating
+                    s.core_update_error = ""
+                    s.core_update_run_pending = true
+                }
+            }
+            .RelaunchBloodOs => {
+                if !s.in_browser {
+                    s.core_update_relaunch_pending = true
+                    cmds.quit()
+                }
+            }
             .SettingsAccentEvent { event } => {
                 match event {
                     .Choose { value, .. } => {
@@ -1177,6 +1283,8 @@ impl ui.App<Msg> for Model {
                     close_overlay(mut s, mut cmds)
                 } else if s.overlay == .CommandPalette || s.commands.overlay.open {
                     close_overlay(mut s, mut cmds)
+                } else if s.theme_menu_open {
+                    s.theme_menu_open = false
                 } else if s.screen == .Files && s.file_manager.context_menu_path is .Some(_) {
                     s.file_manager.context_menu_path = .None
                 } else if s.screen == .Browser && s.browser.active_panel != .Page {
@@ -1763,6 +1871,8 @@ priv fn run_hero_probe(
     let at_st = places()
     let home = at_st.home.clone()
     let own_exe = at_st.own.clone()
+    let path_env = at_st.path_env.clone()
+    let upd_api = default_update_api_url()
     let _ = hero_answers.send(.Me { text: who_we_are(here) })
     let var_apps = store_var_dir(home)
     let install_bin = store_install_bin_dir(home)
@@ -1774,11 +1884,19 @@ priv fn run_hero_probe(
     let store_asks = std.sync.Channel.unbounded<StoreAsk>()
     let store_answers = std.sync.Channel.unbounded<StoreAnswer>()
     let store_cancel_gen = std.sync.Mutex.new<u64>(1u64)
+    let upd_asks = std.sync.Channel.unbounded<UpdateAsk>()
+    let upd_answers = std.sync.Channel.unbounded<UpdateAnswer>()
     scope {
         let store_worker = fork { serve_store_worker(store_asks, move store_answers.sink(), store_cancel_gen, home, own_exe) }
         let store_fwd = fork {
             while (try store_answers.recv()) is .Ok(ans) {
                 let _ = hero_answers.send(.Store(move ans))
+            }
+        }
+        let upd_worker = fork { serve_updater(upd_asks, upd_answers, upd_api, home, own_exe, path_env) }
+        let upd_fwd = fork {
+            while (try upd_answers.recv()) is .Ok(uans) {
+                let _ = hero_answers.send(.Update(move uans))
             }
         }
         while (try hero_asks.recv()) is .Ok(a) {
@@ -1788,6 +1906,9 @@ priv fn run_hero_probe(
                 }
                 .StoreCancel(gen) => {
                     store_cancel_gen.with { mut g => g = gen }
+                }
+                .Update(uask) => {
+                    let _ = upd_asks.send(move uask)
                 }
                 .SystemProbe { .. } => {
                     let snap = router_client.probe_system()
@@ -1799,12 +1920,18 @@ priv fn run_hero_probe(
             }
         }
         store_asks.close()
+        upd_asks.close()
         std.tasks.Task.join_ok(move store_worker)
+        std.tasks.Task.join_ok(move upd_worker)
         store_answers.close()
+        upd_answers.close()
         std.tasks.Task.join_ok(move store_fwd)
+        std.tasks.Task.join_ok(move upd_fwd)
     }
     std.sync.Channel.release(move store_asks)
     std.sync.Channel.release(move store_answers)
+    std.sync.Channel.release(move upd_asks)
+    std.sync.Channel.release(move upd_answers)
     let _ = std.sync.Mutex.into_inner(move store_cancel_gen)
 }
 
@@ -1986,6 +2113,7 @@ priv struct RunPaths {
     voice_tts_ov: str
     voice_models_ov: str
     dock_dir: str
+    gtk_theme: str
 }
 
 priv fn apply_store_answer(mut s: Model, move ans: StoreAnswer) {
@@ -2155,6 +2283,18 @@ priv fn run_window_turn(
     }
     let (fs_changed, fs_copy) = run_pending_file_ops(mut s)
     if fs_changed { changed = true }
+    if std.mem.replace(mut s.system_theme_refresh_pending, false) {
+        let fresh_sys = detect_system_dark_with(p.gtk_theme)
+        if fresh_sys != s.system_dark {
+            s.system_dark = fresh_sys
+            if s.theme_mode == .System && s.dark != fresh_sys {
+                s.dark = fresh_sys
+                apply_theme(mut s)
+                s.theme_save_pending = true
+                changed = true
+            }
+        }
+    }
     let wish_theme: Option<ui.tokens.Theme> = .None
     let next_dark = last_dark
     if s.dark != last_dark {
@@ -2162,7 +2302,7 @@ priv fn run_window_turn(
         wish_theme = .Some(if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
     }
     if std.mem.replace(mut s.theme_save_pending, false) && p.theme_path != "" {
-        let _ = save_theme_settings(p.theme_path, s.dark, s.accent_color)
+        let _ = save_theme_settings_with_mode(p.theme_path, s.theme_mode, s.dark, s.accent_color)
     }
     if std.mem.replace(mut s.welcome_save_pending, false) {
         let _ = save_welcome_settings(p.welcome_path, s.show_welcome_on_startup)
@@ -2277,6 +2417,49 @@ priv fn run_window_turn(
                 apply_store_answer(mut s, move ans)
                 changed = true
             }
+            .Update(uans) => {
+                match uans {
+                    .Checked { manual, ok, latest, note } => {
+                        if ok {
+                            if is_newer_version(BLOOD_OS_VERSION, latest) {
+                                s.core_update_available = true
+                                s.core_update_latest = latest.clone()
+                                s.core_update_state = .Available
+                                s.core_update_note = ""
+                            } else {
+                                s.core_update_available = false
+                                s.core_update_latest = latest.clone()
+                                s.core_update_state = if manual { .UpToDate } else { .Idle }
+                                s.core_update_note = ""
+                            }
+                        } else if manual {
+                            s.core_update_state = .CheckFailed
+                            s.core_update_note = if note.is_empty() { "Offline / could not check" } else { note }
+                        } else {
+                            s.core_update_state = .Idle
+                        }
+                    }
+                    .UpdateFinished { ok, version, error } => {
+                        s.core_update_busy = false
+                        if ok {
+                            let applied_ver = if !version.is_empty() { version } else if !s.core_update_latest.is_empty() { s.core_update_latest.clone() } else { BLOOD_OS_VERSION.clone() }
+                            s.core_update_applied = true
+                            s.core_update_applied_version = applied_ver.clone()
+                            s.core_update_available = false
+                            s.core_update_state = .Applied
+                            s.core_update_error = ""
+                            push_toast(mut s, "Blood OS updated to v$applied_ver - Relaunch to apply", "Click Relaunch Now in Settings > About to run the new version.", .Success)
+                            push_notification(mut s, "[Update] Blood OS updated to v$applied_ver - Relaunch to apply")
+                        } else {
+                            s.core_update_state = .UpdateFailed
+                            s.core_update_error = if error.is_empty() { "Blood OS update failed." } else { error.clone() }
+                            push_toast(mut s, "Blood OS Update Failed", s.core_update_error.clone(), .Danger)
+                            push_notification(mut s, "[Update Failed] ${s.core_update_error}")
+                        }
+                    }
+                }
+                changed = true
+            }
             other => {
                 if s.heroes.heard(other) { other_hero(mut s) }
                 changed = true
@@ -2284,6 +2467,15 @@ priv fn run_window_turn(
         }
     }
     for a in std.mem.take(mut s.heroes.asks) { let _ = hero_asks.send(a.clone()) }
+    if std.mem.replace(mut s.core_update_check_pending, false) {
+        let manual = std.mem.replace(mut s.core_update_check_manual, false)
+        let _ = hero_asks.send(.Update(.Check { manual }))
+        changed = true
+    }
+    if std.mem.replace(mut s.core_update_run_pending, false) {
+        let _ = hero_asks.send(.Update(.RunSelfUpdate))
+        changed = true
+    }
     if std.mem.replace(mut s.heroes.save, false) { let _ = save_chosen(p.chosen_file, s.heroes.chosen) }
     let now = millis()
     if expire_toast_timers(mut s, now) {
@@ -2327,7 +2519,12 @@ priv fn turned(mut s: Model) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let .Some(k) = s.shade.take() else { return false }
     let d = k.turn(s.dark)
     s.shade = .Some(move k)
-    if d is .Some(dark) { s.dark = dark; apply_theme(mut s); return true }
+    if d is .Some(dark) {
+        s.dark = dark
+        s.theme_mode = if dark { .Dark } else { .Light }
+        apply_theme(mut s)
+        return true
+    }
     false
 }
 
@@ -2349,6 +2546,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     let voice_bin_ov = std.sys.Env.var("HERO_VOICE_BIN") ?? ""
     let voice_tts_ov = std.sys.Env.var("HERO_TTS_BIN") ?? ""
     let voice_models_ov = std.sys.Env.var("HERO_VOICE_MODELS_DIR") ?? ""
+    let gtk_theme = std.sys.Env.var("GTK_THEME") ?? ""
     let local_stt = detect_local_voice_status_full(at.home, at.own, voice_bin_ov, voice_tts_ov, voice_models_ov)
     m.local_stt_available = local_stt.ready()
     m.local_stt_note = local_stt.summary()
@@ -2378,6 +2576,9 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     let tab_left = std.sync.Mutex.new<Vec<(u64, u64)>>([])
     let office_asks = std.sync.Channel.unbounded<OfficeAsk>()
     let office_answers = std.sync.Channel.unbounded<OfficeAnswer>()
+    if !m.in_browser {
+        m.core_update_check_pending = true
+    }
     let sockets_root = router_client.resolve_socket_paths().root
     let voice_cache = voice_cache_dir(at.home)
     let init_dark = m.dark
@@ -2462,6 +2663,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
             voice_tts_ov: voice_tts_ov.clone()
             voice_models_ov: voice_models_ov.clone()
             dock_dir: resolve_dock_dir()
+            gtk_theme: gtk_theme.clone()
         }
         code = run_maximized_with_window(
             "Blood Navigator", 1280.0, 820.0, theme, watch, mut m, { s, mut v => ui.App.draw(s, mut v) },
@@ -2533,12 +2735,18 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
     std.sync.Channel.release(move ai_answers)
     std.sync.Shared.release_atomic(move voice_cancel_gen)
     std.sys.Signals.close(move watch) ?? ()
+    if m.core_update_relaunch_pending {
+        let _ = spawn_relaunch_launcher(at)
+    }
     code
 }
 
 /// Launch Blood Navigator in interactive desktop mode or headless capture mode.
 pub fn run() -> u8 needs { std.sys.Host, ui.WindowHost, std.tasks.Tasks, assets.Inside } {
     let args = std.os.args()
+    if has_arg(args.view_of(), "--version") || has_arg(args.view_of(), "-v") {
+        return write_cli_line("Blood OS v$BLOOD_OS_VERSION")
+    }
     if maybe_handle_external_launch_cli(args.view_of()) is .Some(code) {
         return code
     }
@@ -2576,8 +2784,9 @@ pub fn run() -> u8 needs { std.sys.Host, ui.WindowHost, std.tasks.Tasks, assets.
     // Without a picture to take it is the window that a person uses, which can start other programs.
     if !wants_capture(args.view_of()) {
         let saved_theme = load_theme_settings(theme_env_path())
-        let (dark, accent) = resolve_startup_theme(args.view_of(), saved_theme)
-        let m = Model.new_with_accent(dark, accent, router)
+        let sys_dark = detect_system_dark()
+        let (mode, dark, accent) = resolve_startup_theme_mode(args.view_of(), saved_theme, sys_dark)
+        let m = Model.new_with_mode(mode, dark, sys_dark, accent, router)
         init_real_files(mut m)
         // Which Hero: said on the command line, else the one of last time.
         m.heroes.chosen = if after(args.view_of(), "--hero") is .Some(h) { h } else { load_chosen(chosen_path()) }

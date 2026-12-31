@@ -105,7 +105,11 @@ pub fn page_start(handle: u64, ahead_s: i64, theme: u32, kept: [u8], app: [u8], 
     with_state(handle) { mut s =>
         let look = navigator.parse_theme_settings_text(k.theme)
         s.ahead = ahead_s
-        s.m = new_model(theme == 2u32 || theme == 0u32 && k.theme != "" && look.dark, look.accent_hex)
+        let start_dark = theme == 2u32 || (theme == 0u32 && k.theme != "" && look.dark)
+        s.m = new_model(start_dark, look.accent_hex)
+        if theme == 0u32 && k.theme != "" {
+            s.m.theme_mode = look.mode
+        }
         s.was_dark = s.m.dark
         if k.role != "" { s.m.openrouter_model = k.role.clone(); s.m.ai_role_chosen = true }
         s.ask(.Roles, "local", "aimodels", "ai_role_list", "{}")
@@ -160,7 +164,7 @@ priv fn State.look(mut s: State, now_ms: i64) -> bool {
     if s.think() { changed = true }
     if navigator.take_ai_scroll_input(mut s.m, s.w, s.h) is .Some(.Wheel { x, y, .. }) { s.wishes.push(Wish { kind: "bottom", text: "$x $y" }) }
     if std.mem.replace(mut s.m.ai_role_save, false) { s.keep("role", s.m.openrouter_model.clone()) }
-    if std.mem.replace(mut s.m.theme_save_pending, false) { s.keep("theme", navigator.format_theme_settings_text(s.m.dark, s.m.accent_color)) }
+    if std.mem.replace(mut s.m.theme_save_pending, false) { s.keep("theme", navigator.format_theme_settings_text_with_mode(s.m.theme_mode, s.m.dark, s.m.accent_color)) }
     if std.mem.replace(mut s.m.prefs_save_pending, false) { s.keep("prefs", navigator.format_navigator_prefs_text(s.m.open_apps_in_tabs)) }
     if std.mem.replace(mut s.m.heroes.save, false) { s.keep("hero", s.m.heroes.chosen.clone()) }
     if std.mem.replace(mut s.m.heroes.copy, false) { s.wishes.push(Wish { kind: "copy", text: s.m.heroes.made.clone() }) }
@@ -170,7 +174,7 @@ priv fn State.look(mut s: State, now_ms: i64) -> bool {
             .List => s.ask(.Heroes, "local", "remoting", "remote_view_list", "{}")
             .Join { invitation, me } => s.ask(.Join, "local", "remoting", "pairing_connect", navigator.join_ask(invitation, me))
             .Invite => s.ask(.InviteKey, "local", "remoting", "info_get", "{}")
-            .SystemProbe { .. } | .Store(_) | .StoreCancel(_) => ()
+            .SystemProbe { .. } | .Store(_) | .StoreCancel(_) | .Update(_) => ()
         }
     }
     // Lists that somebody looks at are kept fresh.

@@ -1395,7 +1395,7 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
                     v.row("program", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
                         hero.hero_icon(mut v, "icon", .Package, 16.0, t.muted, "")
                         hero.heading(mut v, "title", mine[0].title, t, .H4)
-                        if mine[0].title != name { hero.description(mut v, "name", name, t) }
+                        if mine[0].title != name { hero.text(mut v, "name", name, t, hero.Text { size: t.font_xs, muted: true }) }
                         hero.chip(mut v, "hash", mine[0].hash[0..std.num.min(8, mine[0].hash.len())], t, hero.Chip { size: .Sm })
                     }
                     hero.columns(mut v, "happs", hero.Columns { min_width: 280.0, gap: 14.0, most: 3 }) { mut v => for o in mine { offer_card(s, o, mut v) } }
@@ -1466,7 +1466,7 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood Photo"
                 category: "Creative"
                 summary: "Native non-destructive raster photo editor and imaging service."
-                version: "0.1.16"
+                version: "0.1.17"
                 bins: ["hphoto", "hphoto_ui"]
                 launch_bin: "hphoto_ui"
                 bundled_in_os: false
@@ -1478,20 +1478,20 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood Vector"
                 category: "Creative"
                 summary: "Native vector graphics editor, bezier paths, and SVG studio."
-                version: "0.1.16"
+                version: "0.1.17"
                 bins: ["hvector", "hvector_ui"]
                 launch_bin: "hvector_ui"
                 bundled_in_os: false
                 size_bytes: 6_494_434u64
                 status: .Installed
-                installed_version: "0.1.16"
+                installed_version: "0.1.17"
             }
             StoreApp {
                 id: "cad"
                 name: "Blood CAD"
                 category: "Creative"
                 summary: "Parametric 2D sketching and 3D solid modeling CAD studio."
-                version: "0.1.16"
+                version: "0.1.17"
                 bins: ["hcad", "hcad_ui"]
                 launch_bin: "hcad_ui"
                 bundled_in_os: false
@@ -1503,20 +1503,20 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood Film"
                 category: "Creative"
                 summary: "Non-linear video editor with timeline, color grading, and audio mixing."
-                version: "0.1.16"
+                version: "0.1.17"
                 bins: ["hfilm", "hfilm_ui"]
                 launch_bin: "hfilm_ui"
                 bundled_in_os: false
                 size_bytes: 7_419_363u64
                 status: .UpdateAvailable
-                installed_version: "0.1.14"
+                installed_version: "0.1.15"
             }
             StoreApp {
                 id: "office"
                 name: "Blood Office"
                 category: "Core"
                 summary: "Native word processor, spreadsheet, and presentation suite."
-                version: "0.1.16"
+                version: "0.1.17"
                 bins: ["hoffice"]
                 launch_bin: "hoffice"
                 bundled_in_os: true
@@ -1528,7 +1528,7 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood DB"
                 category: "Infrastructure"
                 summary: "Encrypted keys, streams, graphs, ontologies, and vectors database service."
-                version: "0.1.16"
+                version: "0.1.17"
                 bins: ["hdb"]
                 launch_bin: "hdb"
                 bundled_in_os: false

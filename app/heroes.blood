@@ -23,9 +23,9 @@ pub struct Heroes {
     pub asks: Vec<HeroAsk> = []
 }
 
-pub enum HeroAsk { List, Join { invitation: Invitation, me: str }, Invite, SystemProbe { service: Option<str> }, Store(StoreAsk), StoreCancel(u64) }
+pub enum HeroAsk { List, Join { invitation: Invitation, me: str }, Invite, SystemProbe { service: Option<str> }, Store(StoreAsk), StoreCancel(u64), Update(UpdateAsk) }
 
-pub enum HeroAnswer { List(std.Result<Vec<Far>, str>), Me { text: str }, Joined(std.Result<Far, str>), Invited(std.Result<Invitation, str>), SystemProbed { snap: router_client.RouterSnapshot, note: str, ok: bool }, Store(StoreAnswer) }
+pub enum HeroAnswer { List(std.Result<Vec<Far>, str>), Me { text: str }, Joined(std.Result<Far, str>), Invited(std.Result<Invitation, str>), SystemProbed { snap: router_client.RouterSnapshot, note: str, ok: bool }, Store(StoreAnswer), Update(UpdateAnswer) }
 
 pub enum HeroMsg { Pick { name: str }, Link { text: str }, Name { text: str }, Me { text: str }, Join, Invite, Copy, Again }
 
@@ -35,7 +35,7 @@ pub fn answer_hero(door: router_client.Door, ask: HeroAsk, name: str, label: str
         .List => .List(ask_fars(door))
         .Join { invitation, me } => .Joined(join(door, invitation, me))
         .Invite => .Invited(invite(door, label, 3600, 1, name))
-        .SystemProbe { .. } | .Store(_) | .StoreCancel(_) => .SystemProbed { snap: router_client.standalone_snapshot(""), note: "", ok: false }
+        .SystemProbe { .. } | .Store(_) | .StoreCancel(_) | .Update(_) => .SystemProbed { snap: router_client.standalone_snapshot(""), note: "", ok: false }
     }
 }
 
@@ -81,7 +81,7 @@ pub fn Heroes.heard(mut h: Heroes, a: HeroAnswer) -> bool {
             }
         }
         .Invited(got) => { h.busy = false; match got { .Err(why) => h.bad = why.clone(), .Ok(i) => h.made = i.link() } }
-        .SystemProbed { .. } | .Store(_) => ()
+        .SystemProbed { .. } | .Store(_) | .Update(_) => ()
     }
     false
 }
@@ -94,11 +94,12 @@ pub fn hero_bar<Msg: std.Storable>(hero_name: str, height: f32, t: hero.theme.Th
     let far = hero_name != "local"
     hero.surface(mut v, "hero_bar", t, if far { .Secondary } else { .Default }, ui.Box { w: .Fill, h: .Fixed(height), justify: .Center, pad: ui.Insets { left: if std.os.target() is .MacOs { 84.0 } else { 14.0 }, right: 14.0 } }) { mut v =>
         v.row("row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-            v.row("left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.row("left", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                 hero.hero_icon(mut v, "icon", if far { .Globe } else { .Server }, 14.0, if far { t.accent } else { t.muted }, "")
                 if far { hero.chip(mut v, "name", "Hero $hero_name", t, hero.Chip { color: .Accent, size: .Sm }) }
-                else { hero.description(mut v, "name", "This Hero (local)", t) }
+                else { hero.text(mut v, "name", "This Hero (local)", t, hero.Text { size: t.font_xs, muted: true }) }
             }
+            v.spacer("bar_spacer", .Fill, .Hug)
             right(mut v)
         }
     }

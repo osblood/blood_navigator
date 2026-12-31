@@ -1,7 +1,56 @@
-/// Theme persistence (~/.config/hero-blood/theme.env) and CLI accent parsing.
+/// Theme persistence (~/.config/hero-blood/theme.env), CLI accent parsing, and harmonized 6-color palettes.
 namespace navigator
 
+@derive(Copy, Eq)
+pub enum ThemeMode {
+    Light
+    Dark
+    System
+}
+
+pub fn ThemeMode.label(m: ThemeMode) -> str {
+    match m {
+        .Light => "Light"
+        .Dark => "Dark"
+        .System => "System"
+    }
+}
+
+pub fn ThemeMode.config_value(m: ThemeMode) -> str {
+    match m {
+        .Light => "light"
+        .Dark => "dark"
+        .System => "system"
+    }
+}
+
+pub fn ThemeMode.icon(m: ThemeMode) -> hero.theme.IconName {
+    match m {
+        .Light => .Sun
+        .Dark => .Moon
+        .System => .Monitor
+    }
+}
+
+pub fn ThemeMode.parse(raw: str) -> Option<ThemeMode> {
+    match std.text.trim(raw).lower() {
+        "light" => .Some(.Light)
+        "dark" => .Some(.Dark)
+        "system" | "auto" => .Some(.System)
+        _ => .None
+    }
+}
+
+pub fn ThemeMode.resolve_dark(m: ThemeMode, system_dark: bool) -> bool {
+    match m {
+        .Light => false
+        .Dark => true
+        .System => system_dark
+    }
+}
+
 pub struct ThemeSettings {
+    pub mode: ThemeMode = .Dark
     pub dark: bool = true
     pub accent_hex: str = ""
 }
@@ -23,8 +72,10 @@ pub fn default_accent_for_skin(blood_red: bool) -> hero.core.PickerColor {
 }
 
 pub fn is_blood_red_color(c: hero.core.PickerColor) -> bool {
-    let red = default_accent_for_skin(true)
-    c.linear().packed() == red.linear().packed()
+    let packed = c.linear().packed()
+    let light_red = blood_hex("#DC2626").packed()
+    let dark_red = blood_hex("#EF4444").packed()
+    packed == light_red || packed == dark_red
 }
 
 pub fn parse_accent_color(raw: str) -> Option<hero.core.PickerColor> {
@@ -63,14 +114,28 @@ priv fn parse_bool_flag(raw: str) -> Option<bool> {
 
 pub fn parse_theme_settings_text(raw: str) -> ThemeSettings {
     let out = ThemeSettings {}
+    let saw_mode = false
+    let saw_dark = false
     for line_raw in raw.split("\n") {
         let line = std.text.trim(line_raw)
         if line.is_empty() || line.starts_with("#") {
             continue
         }
-        if line.starts_with("THEME_DARK=") {
+        if line.starts_with("THEME_MODE=") {
+            if ThemeMode.parse(line[11..line.len()]) is .Some(m) {
+                out.mode = m
+                saw_mode = true
+                if !saw_dark && m != .System {
+                    out.dark = m == .Dark
+                }
+            }
+        } else if line.starts_with("THEME_DARK=") {
             if parse_bool_flag(line[11..line.len()]) is .Some(b) {
                 out.dark = b
+                saw_dark = true
+                if !saw_mode {
+                    out.mode = if b { .Dark } else { .Light }
+                }
             }
         } else if line.starts_with("THEME_ACCENT=") {
             let val = line[13..line.len()]
@@ -82,10 +147,16 @@ pub fn parse_theme_settings_text(raw: str) -> ThemeSettings {
     out
 }
 
-pub fn format_theme_settings_text(dark: bool, accent: hero.core.PickerColor) -> str {
+pub fn format_theme_settings_text_with_mode(mode: ThemeMode, dark: bool, accent: hero.core.PickerColor) -> str {
+    let mode_str = mode.config_value()
     let dark_str = if dark { "true" } else { "false" }
     let hex = accent.to_hex()
-    "# Blood Navigator appearance settings.\nTHEME_DARK=$dark_str\nTHEME_ACCENT=$hex\n"
+    "# Blood Navigator appearance settings.\nTHEME_MODE=$mode_str\nTHEME_DARK=$dark_str\nTHEME_ACCENT=$hex\n"
+}
+
+pub fn format_theme_settings_text(dark: bool, accent: hero.core.PickerColor) -> str {
+    let mode: ThemeMode = if dark { .Dark } else { .Light }
+    format_theme_settings_text_with_mode(mode, dark, accent)
 }
 
 pub fn load_theme_settings(path: str) -> ThemeSettings needs { std.sys.Fs } {
@@ -96,7 +167,7 @@ pub fn load_theme_settings(path: str) -> ThemeSettings needs { std.sys.Fs } {
     }
 }
 
-pub fn save_theme_settings(path: str, dark: bool, accent: hero.core.PickerColor) -> std.Result<(), str> needs { std.sys.Fs } {
+pub fn save_theme_settings_with_mode(path: str, mode: ThemeMode, dark: bool, accent: hero.core.PickerColor) -> std.Result<(), str> needs { std.sys.Fs } {
     let slash = path.rfind("/") catch { std.NotFound { .. } => 0u64 }
     if slash > 0 {
         std.sys.Fs.make_dir_all(path[0..slash].clone()) catch {
@@ -108,11 +179,16 @@ pub fn save_theme_settings(path: str, dark: bool, accent: hero.core.PickerColor)
             return .Err("Refusing to write theme config through symlink $path.")
         }
     }
-    let content = format_theme_settings_text(dark, accent)
+    let content = format_theme_settings_text_with_mode(mode, dark, accent)
     std.sys.Fs.write_atomic(path, std.bytes.of_str(content)) catch {
         e => return .Err("Could not save theme settings $path: ${e.kind}")
     }
     .Ok(())
+}
+
+pub fn save_theme_settings(path: str, dark: bool, accent: hero.core.PickerColor) -> std.Result<(), str> needs { std.sys.Fs } {
+    let mode: ThemeMode = if dark { .Dark } else { .Light }
+    save_theme_settings_with_mode(path, mode, dark, accent)
 }
 
 priv fn flag_value(args: [str], flag: str) -> Option<str> {
@@ -135,13 +211,75 @@ priv fn flag_present(args: [str], flag: str) -> bool {
     false
 }
 
-pub fn resolve_startup_theme(args: [str], saved: ThemeSettings) -> (bool, hero.core.PickerColor) {
-    let dark = if flag_present(args, "--light") {
-        false
+pub fn detect_system_dark_with(gtk_theme: str) -> bool needs { std.sys.Process } {
+    if std.os.target() is .MacOs {
+        let cmd = std.sys.Command {
+            args: ["read", "-g", "AppleInterfaceStyle"]
+            timeout_ns: 800_000_000
+            ..std.sys.command("defaults")
+        }
+        let out = std.sys.Process.run_status(cmd) catch {
+            std.sys.IoError { .. } => return false
+        }
+        let ok = !out.timed_out && match out.status { .Code { code } => code == 0u8, _ => false }
+        return ok && std.text.trim(out.stdout).lower() == "dark"
+    }
+    if !(std.os.target() is .Linux) {
+        return false
+    }
+    let gcmd = std.sys.Command {
+        args: ["get", "org.gnome.desktop.interface", "color-scheme"]
+        timeout_ns: 800_000_000
+        ..std.sys.command("gsettings")
+    }
+    if (try std.sys.Process.run_status(gcmd)) is .Ok(gout) {
+        let gok = !gout.timed_out && match gout.status { .Code { code } => code == 0u8, _ => false }
+        if gok {
+            let low = std.text.trim(gout.stdout).lower()
+            if low.contains("prefer-dark") { return true }
+            if low.contains("prefer-light") { return false }
+        }
+    }
+    let pcmd = std.sys.Command {
+        args: [
+            "call", "--session",
+            "--dest", "org.freedesktop.portal.Desktop",
+            "--object-path", "/org/freedesktop/portal/desktop",
+            "--method", "org.freedesktop.portal.Settings.Read",
+            "org.freedesktop.appearance", "color-scheme",
+        ]
+        timeout_ns: 800_000_000
+        ..std.sys.command("gdbus")
+    }
+    if (try std.sys.Process.run_status(pcmd)) is .Ok(pout) {
+        let pok = !pout.timed_out && match pout.status { .Code { code } => code == 0u8, _ => false }
+        if pok {
+            let low = pout.stdout.lower()
+            if low.contains("uint32 1") { return true }
+            if low.contains("uint32 2") { return false }
+        }
+    }
+    let low = std.text.trim(gtk_theme).lower()
+    if low == "dark" || low.ends_with(":dark") || low.ends_with("-dark") || low.contains(":dark") {
+        return true
+    }
+    false
+}
+
+pub fn detect_system_dark() -> bool needs { std.sys.Env, std.sys.Process } {
+    detect_system_dark_with(std.sys.Env.var("GTK_THEME") ?? "")
+}
+
+pub fn resolve_startup_theme_mode(args: [str], saved: ThemeSettings, system_dark: bool) -> (ThemeMode, bool, hero.core.PickerColor) {
+    let (mode, dark) = if flag_present(args, "--light") {
+        (ThemeMode.Light, false)
     } else if flag_present(args, "--dark") {
-        true
+        (ThemeMode.Dark, true)
+    } else if flag_present(args, "--system") {
+        (ThemeMode.System, system_dark)
     } else {
-        saved.dark
+        let d = if saved.mode == .System { system_dark } else { saved.mode.resolve_dark(system_dark) }
+        (saved.mode, d)
     }
     let accent = if flag_value(args, "--accent") is .Some(raw) && parse_accent_color(raw) is .Some(c) {
         c
@@ -150,7 +288,41 @@ pub fn resolve_startup_theme(args: [str], saved: ThemeSettings) -> (bool, hero.c
     } else {
         default_accent_for_skin(true)
     }
+    (mode, dark, accent)
+}
+
+pub fn resolve_startup_theme(args: [str], saved: ThemeSettings) -> (bool, hero.core.PickerColor) {
+    let (_, dark, accent) = resolve_startup_theme_mode(args, saved, saved.dark)
     (dark, accent)
+}
+
+@derive(Copy, Eq)
+pub enum PaletteId {
+    BloodRed
+    CobaltBlue
+    ForestGreen
+    AmberCopper
+    RoyalViolet
+    OceanTeal
+}
+
+@derive(Copy, Eq)
+pub struct PillPalette {
+    pub bg: hero.core.RgbaColor
+    pub border: hero.core.RgbaColor
+    pub fg: hero.core.RgbaColor
+    pub dot: hero.core.RgbaColor
+}
+
+pub struct PaletteHarmony {
+    pub id: PaletteId
+    pub name: str
+    pub primary: hero.core.RgbaColor
+    pub primary_pill: PillPalette
+    pub secondary: hero.core.RgbaColor
+    pub secondary_pill: PillPalette
+    pub alert: hero.core.RgbaColor
+    pub alert_pill: PillPalette
 }
 
 @derive(Copy, Eq)
@@ -166,41 +338,245 @@ pub fn blood_hex(hex: str) -> hero.core.RgbaColor {
     (hero.core.PickerColor.from_hex(hex) ?? fallback).linear()
 }
 
-pub fn blood_gold_spark(dark: bool) -> hero.core.RgbaColor {
-    if dark { blood_hex("#EAB308") } else { blood_hex("#CA8A04") }
+priv fn pill(bg: str, border: str, fg: str, dot: str) -> PillPalette {
+    PillPalette {
+        bg: blood_hex(bg)
+        border: blood_hex(border)
+        fg: blood_hex(fg)
+        dot: blood_hex(dot)
+    }
 }
 
-pub fn blood_oxblood_danger(_dark: bool) -> hero.core.RgbaColor {
-    blood_hex("#991B1B")
+pub fn palette_by_id(id: PaletteId, dark: bool) -> PaletteHarmony {
+    match id {
+        .BloodRed => if dark {
+            PaletteHarmony {
+                id: .BloodRed
+                name: "Blood Red"
+                primary: blood_hex("#EF4444")
+                primary_pill: pill("#3A1112", "#7F1D1D", "#FCA5A5", "#EF4444")
+                secondary: blood_hex("#EAB308")
+                secondary_pill: pill("#2E2307", "#854D0E", "#FACC15", "#EAB308")
+                alert: blood_hex("#FB923C")
+                alert_pill: pill("#331706", "#C2410C", "#FDBA74", "#FB923C")
+            }
+        } else {
+            PaletteHarmony {
+                id: .BloodRed
+                name: "Blood Red"
+                primary: blood_hex("#DC2626")
+                primary_pill: pill("#FEF2F2", "#FECACA", "#B91C1C", "#DC2626")
+                secondary: blood_hex("#CA8A04")
+                secondary_pill: pill("#FEFCE8", "#FDE047", "#854D0E", "#CA8A04")
+                alert: blood_hex("#EA580C")
+                alert_pill: pill("#FFF7ED", "#FDBA74", "#9A3412", "#EA580C")
+            }
+        }
+        .CobaltBlue => if dark {
+            PaletteHarmony {
+                id: .CobaltBlue
+                name: "Cobalt Blue"
+                primary: blood_hex("#3B82F6")
+                primary_pill: pill("#0E1E3A", "#1D4ED8", "#93C5FD", "#3B82F6")
+                secondary: blood_hex("#10B981")
+                secondary_pill: pill("#062A20", "#047857", "#6EE7B7", "#10B981")
+                alert: blood_hex("#FB7185")
+                alert_pill: pill("#310D19", "#9F1239", "#FDA4AF", "#FB7185")
+            }
+        } else {
+            PaletteHarmony {
+                id: .CobaltBlue
+                name: "Cobalt Blue"
+                primary: blood_hex("#2563EB")
+                primary_pill: pill("#EFF6FF", "#BFDBFE", "#1D4ED8", "#2563EB")
+                secondary: blood_hex("#059669")
+                secondary_pill: pill("#ECFDF5", "#A7F3D0", "#065F46", "#059669")
+                alert: blood_hex("#E11D48")
+                alert_pill: pill("#FFF1F2", "#FECDD3", "#9F1239", "#E11D48")
+            }
+        }
+        .ForestGreen => if dark {
+            PaletteHarmony {
+                id: .ForestGreen
+                name: "Forest Green"
+                primary: blood_hex("#10B981")
+                primary_pill: pill("#062A20", "#047857", "#6EE7B7", "#10B981")
+                secondary: blood_hex("#38BDF8")
+                secondary_pill: pill("#0A2536", "#0369A1", "#7DD3FC", "#38BDF8")
+                alert: blood_hex("#F87171")
+                alert_pill: pill("#2E1010", "#991B1B", "#FCA5A5", "#F87171")
+            }
+        } else {
+            PaletteHarmony {
+                id: .ForestGreen
+                name: "Forest Green"
+                primary: blood_hex("#059669")
+                primary_pill: pill("#ECFDF5", "#A7F3D0", "#065F46", "#059669")
+                secondary: blood_hex("#0284C7")
+                secondary_pill: pill("#F0F9FF", "#BAE6FD", "#075985", "#0284C7")
+                alert: blood_hex("#DC2626")
+                alert_pill: pill("#FEF2F2", "#FECACA", "#991B1B", "#DC2626")
+            }
+        }
+        .AmberCopper => if dark {
+            PaletteHarmony {
+                id: .AmberCopper
+                name: "Amber Copper"
+                primary: blood_hex("#F59E0B")
+                primary_pill: pill("#332106", "#B45309", "#FCD34D", "#F59E0B")
+                secondary: blood_hex("#2DD4BF")
+                secondary_pill: pill("#092B29", "#0F766E", "#5EEAD4", "#2DD4BF")
+                alert: blood_hex("#F87171")
+                alert_pill: pill("#2E1010", "#991B1B", "#FCA5A5", "#F87171")
+            }
+        } else {
+            PaletteHarmony {
+                id: .AmberCopper
+                name: "Amber Copper"
+                primary: blood_hex("#D97706")
+                primary_pill: pill("#FFFBEB", "#FDE68A", "#92400E", "#D97706")
+                secondary: blood_hex("#0D9488")
+                secondary_pill: pill("#F0FDFA", "#99F6E4", "#115E59", "#0D9488")
+                alert: blood_hex("#B91C1C")
+                alert_pill: pill("#FEF2F2", "#FECACA", "#991B1B", "#B91C1C")
+            }
+        }
+        .RoyalViolet => if dark {
+            PaletteHarmony {
+                id: .RoyalViolet
+                name: "Royal Violet"
+                primary: blood_hex("#8B5CF6")
+                primary_pill: pill("#1E123B", "#5B21B6", "#C4B5FD", "#8B5CF6")
+                secondary: blood_hex("#22D3EE")
+                secondary_pill: pill("#082933", "#0E7490", "#67E8F9", "#22D3EE")
+                alert: blood_hex("#FB7185")
+                alert_pill: pill("#310D19", "#9F1239", "#FDA4AF", "#FB7185")
+            }
+        } else {
+            PaletteHarmony {
+                id: .RoyalViolet
+                name: "Royal Violet"
+                primary: blood_hex("#7C3AED")
+                primary_pill: pill("#F5F3FF", "#DDD6FE", "#5B21B6", "#7C3AED")
+                secondary: blood_hex("#0891B2")
+                secondary_pill: pill("#ECFEFF", "#A5F3FC", "#155E75", "#0891B2")
+                alert: blood_hex("#E11D48")
+                alert_pill: pill("#FFF1F2", "#FECDD3", "#9F1239", "#E11D48")
+            }
+        }
+        .OceanTeal => if dark {
+            PaletteHarmony {
+                id: .OceanTeal
+                name: "Ocean Teal"
+                primary: blood_hex("#06B6D4")
+                primary_pill: pill("#082933", "#0E7490", "#67E8F9", "#06B6D4")
+                secondary: blood_hex("#34D399")
+                secondary_pill: pill("#072B21", "#047857", "#6EE7B7", "#34D399")
+                alert: blood_hex("#FB7185")
+                alert_pill: pill("#310D19", "#9F1239", "#FDA4AF", "#FB7185")
+            }
+        } else {
+            PaletteHarmony {
+                id: .OceanTeal
+                name: "Ocean Teal"
+                primary: blood_hex("#0891B2")
+                primary_pill: pill("#ECFEFF", "#A5F3FC", "#155E75", "#0891B2")
+                secondary: blood_hex("#10B981")
+                secondary_pill: pill("#ECFDF5", "#A7F3D0", "#065F46", "#10B981")
+                alert: blood_hex("#E11D48")
+                alert_pill: pill("#FFF1F2", "#FECDD3", "#9F1239", "#E11D48")
+            }
+        }
+    }
+}
+
+pub fn preset_palette_id(c: hero.core.PickerColor) -> Option<PaletteId> {
+    let packed = c.linear().packed()
+    if packed == blood_hex("#DC2626").packed() || packed == blood_hex("#EF4444").packed() { return .Some(.BloodRed) }
+    if packed == blood_hex("#2563EB").packed() || packed == blood_hex("#3B82F6").packed() { return .Some(.CobaltBlue) }
+    if packed == blood_hex("#059669").packed() || packed == blood_hex("#10B981").packed() { return .Some(.ForestGreen) }
+    if packed == blood_hex("#D97706").packed() || packed == blood_hex("#F59E0B").packed() { return .Some(.AmberCopper) }
+    if packed == blood_hex("#7C3AED").packed() || packed == blood_hex("#8B5CF6").packed() { return .Some(.RoyalViolet) }
+    if packed == blood_hex("#0891B2").packed() || packed == blood_hex("#06B6D4").packed() { return .Some(.OceanTeal) }
+    .None
+}
+
+pub fn match_hue_palette_id(c: hero.core.PickerColor) -> PaletteId {
+    let coords = c.coordinates()
+    if coords.saturation < 0.08 {
+        return .CobaltBlue
+    }
+    let h = coords.hue
+    if h < 20.0 || h >= 335.0 {
+        .BloodRed
+    } else if h < 75.0 {
+        .AmberCopper
+    } else if h < 175.0 {
+        .ForestGreen
+    } else if h < 208.0 {
+        .OceanTeal
+    } else if h < 248.0 {
+        .CobaltBlue
+    } else {
+        .RoyalViolet
+    }
+}
+
+/// Resolve the full harmonized palette for either a preset or custom accent color.
+pub fn palette_for_color(c: hero.core.PickerColor, dark: bool) -> PaletteHarmony {
+    if preset_palette_id(c) is .Some(id) {
+        return palette_by_id(id, dark)
+    }
+    let base = palette_by_id(match_hue_palette_id(c), dark)
+    let custom = c.linear()
+    let surface_bg = if dark { blood_hex("#171717") } else { blood_hex("#FFFFFF") }
+    let pill_bg = hero.core.mix_oklab(surface_bg, custom, if dark { 0.18 } else { 0.10 })
+    let pill_border = hero.core.mix_oklab(surface_bg, custom, if dark { 0.45 } else { 0.30 })
+    let pill_fg = if dark {
+        hero.core.mix_oklab(custom, blood_hex("#FFFFFF"), 0.55)
+    } else {
+        hero.core.mix_oklab(custom, blood_hex("#000000"), 0.25)
+    }
+    PaletteHarmony {
+        id: base.id
+        name: "Custom"
+        primary: custom
+        primary_pill: PillPalette { bg: pill_bg, border: pill_border, fg: pill_fg, dot: custom }
+        secondary: base.secondary
+        secondary_pill: base.secondary_pill
+        alert: base.alert
+        alert_pill: base.alert_pill
+    }
+}
+
+pub fn blood_gold_spark(dark: bool) -> hero.core.RgbaColor {
+    palette_by_id(.BloodRed, dark).secondary
+}
+
+pub fn blood_oxblood_danger(dark: bool) -> hero.core.RgbaColor {
+    palette_by_id(.BloodRed, dark).alert
 }
 
 pub fn blood_crimson_ink(dark: bool) -> hero.core.RgbaColor {
-    if dark { blood_hex("#EF4444") } else { blood_hex("#DC2626") }
+    palette_by_id(.BloodRed, dark).primary
 }
 
-pub fn blood_badge_colors(tone: BloodBadgeTone, dark: bool) -> (hero.core.RgbaColor, hero.core.RgbaColor, hero.core.RgbaColor, hero.core.RgbaColor) {
+pub fn blood_badge_colors_for(tone: BloodBadgeTone, dark: bool, accent: hero.core.PickerColor) -> (hero.core.RgbaColor, hero.core.RgbaColor, hero.core.RgbaColor, hero.core.RgbaColor) {
+    let h = palette_for_color(accent, dark)
     match tone {
         .Neutral => if dark {
             (blood_hex("#292524"), blood_hex("#44403C"), blood_hex("#E7E5E4"), blood_hex("#A8A29E"))
         } else {
             (blood_hex("#F5F5F4"), blood_hex("#E7E5E4"), blood_hex("#44403C"), blood_hex("#78716C"))
         }
-        .Gold => if dark {
-            (blood_hex("#2E2307"), blood_hex("#854D0E"), blood_hex("#EAB308"), blood_hex("#EAB308"))
-        } else {
-            (blood_hex("#FEFCE8"), blood_hex("#FDE047"), blood_hex("#854D0E"), blood_hex("#CA8A04"))
-        }
-        .Crimson => if dark {
-            (blood_hex("#3A1112"), blood_hex("#7F1D1D"), blood_hex("#FCA5A5"), blood_hex("#DC2626"))
-        } else {
-            (blood_hex("#FEF2F2"), blood_hex("#FECACA"), blood_hex("#B91C1C"), blood_hex("#DC2626"))
-        }
-        .Danger => if dark {
-            (blood_hex("#2A0A0A"), blood_hex("#7F1D1D"), blood_hex("#FCA5A5"), blood_hex("#EF4444"))
-        } else {
-            (blood_hex("#FEF2F2"), blood_hex("#FCA5A5"), blood_hex("#7F1D1D"), blood_hex("#991B1B"))
-        }
+        .Gold => (h.secondary_pill.bg, h.secondary_pill.border, h.secondary_pill.fg, h.secondary_pill.dot)
+        .Crimson => (h.primary_pill.bg, h.primary_pill.border, h.primary_pill.fg, h.primary_pill.dot)
+        .Danger => (h.alert_pill.bg, h.alert_pill.border, h.alert_pill.fg, h.alert_pill.dot)
     }
+}
+
+pub fn blood_badge_colors(tone: BloodBadgeTone, t: hero.theme.Theme) -> (hero.core.RgbaColor, hero.core.RgbaColor, hero.core.RgbaColor, hero.core.RgbaColor) {
+    blood_badge_colors_for(tone, t.is_dark(), hero.core.PickerColor.from_linear(t.accent))
 }
 
 pub fn draw_blood_badge<M: std.Storable>(
@@ -213,7 +589,7 @@ pub fn draw_blood_badge<M: std.Storable>(
     dot: bool,
     t: hero.theme.Theme,
 ) {
-    let (bg, border, fg, dot_c) = blood_badge_colors(tone, t.is_dark())
+    let (bg, border, fg, dot_c) = blood_badge_colors(tone, t)
     let height: f32 = match size { .Sm => 20.0, .Md => 24.0, .Lg => 28.0 }
     let pad_x: f32 = match size { .Sm => 8.0, .Md => 10.0, .Lg => 12.0 }
     let font_size: f32 = if size == .Lg { t.font_sm } else { t.font_xs }

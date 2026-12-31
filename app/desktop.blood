@@ -33,7 +33,7 @@ priv fn draw_kpi_card(
 ) {
     hero.card(mut v, spec.key, t, hero.Card { padding: 16.0, gap: 10.0 }) { mut v =>
         v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-            hero.card_description(mut v, spec.title, t)
+            hero.text(mut v, "description", spec.title, t, hero.Text { muted: true })
             draw_blood_badge(mut v, "chip", spec.subtitle, spec.chip_tone, .Sm, .None, spec.chip_tone == .Gold, t)
         }
         v.row("val_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>

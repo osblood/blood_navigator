@@ -99,6 +99,11 @@ pub struct HappWin {
     pub open_settings_pending: bool = false
     pub dock_back_pending: bool = false
     pub should_quit: bool = false
+    pub theme_mode: ThemeMode = .Dark
+    pub system_dark: bool = false
+    pub theme_menu_open: bool = false
+    pub system_theme_refresh_pending: bool = false
+    pub theme_save_pending: bool = false
 }
 
 pub enum HappWinMsg {
@@ -111,6 +116,9 @@ pub enum HappWinMsg {
     Ai { msg: AiMsg }
     /// Light or dark, for all windows of this person.
     Shade
+    ToggleThemeMenu
+    CloseThemeMenu
+    SetThemeMode { mode: ThemeMode }
 }
 
 pub fn happ_win_inside_id() -> ui.Id {
@@ -118,6 +126,7 @@ pub fn happ_win_inside_id() -> ui.Id {
 }
 
 pub fn HappWin.new(hero_name: str, move app: happ.App, start_fullscreen: bool) -> HappWin {
+    let init_dark = app.rt.dark
     app.inside = .Some(happ_win_inside_id())
     app.framed = true
     let h = if std.text.trim(hero_name).is_empty() { "local" } else { std.text.trim(hero_name) }
@@ -126,6 +135,7 @@ pub fn HappWin.new(hero_name: str, move app: happ.App, start_fullscreen: bool) -
         app: move app
         ai: AiState { active_hero_node: h }
         os_fullscreen: start_fullscreen
+        theme_mode: if init_dark { .Dark } else { .Light }
     }
 }
 
@@ -150,11 +160,11 @@ pub fn HappWin.load_openrouter(mut s: HappWin) needs { std.sys.Env, std.sys.Fs, 
     s.ai.openrouter_configured = is_provider_ready(cfg.provider, s.ai.openrouter_base_url, s.ai.openrouter_model, has_key, allow_http)
 }
 
-/// Clean top strip for a standalone happ window: Hero indicator, Back to Blood OS dock button, and theme toggle.
+/// Clean top strip for a standalone happ window: Hero indicator, Back to Blood OS dock button, and theme menu.
 priv fn happ_top_bar(s: HappWin, t: hero.theme.Theme, mut v: ui.View<HappWinMsg>) {
     let can_dock = !s.service.is_empty() && !s.happ_name.is_empty()
     hero_bar(s.hero_name, 34.0, t, mut v) { mut v =>
-        v.row("right_actions", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        v.row("right_actions", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
             if can_dock {
                 hero.button(
                     mut v,
@@ -165,7 +175,7 @@ priv fn happ_top_bar(s: HappWin, t: hero.theme.Theme, mut v: ui.View<HappWinMsg>
                     .DockBack,
                 )
             }
-            hero.button(mut v, "shade", if t.is_dark() { "Light mode" } else { "Dark mode" }, t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(if t.is_dark() { .Sun } else { .Moon }), icon_only: true }, .Shade)
+            draw_theme_trigger(mut v, "theme_menu_btn", s.theme_mode, s.theme_menu_open, t, .ToggleThemeMenu)
         }
     }
 }
@@ -205,8 +215,13 @@ pub fn draw_happ_win(s: HappWin, mut v: ui.View<HappWinMsg>) {
         if !s.ai_open && s.app.rt.overs.is_empty() {
             draw_ask_ai_bubble(s.ai, s.app.theme, mut v, .OpenAskDrawer, wrap_happ_ai)
         }
+        if s.theme_menu_open {
+            draw_theme_menu_overlay(mut v, s.theme_mode, s.system_dark, 34.0, 14.0, s.app.theme, .CloseThemeMenu) { mode => .SetThemeMode { mode } }
+        }
         v.key(.F { n: 11u8 }, ui.Mods {}, .ToggleOsFullscreen)
-        if s.ai_open {
+        if s.theme_menu_open {
+            v.key(.Escape, ui.Mods {}, .CloseThemeMenu)
+        } else if s.ai_open {
             v.key(.Escape, ui.Mods {}, .CloseAskDrawer)
         }
         for i in 0..2 {
@@ -237,7 +252,24 @@ pub fn happ_win_on(mut s: HappWin, move msg: HappWinMsg, mut cmds: ui.Cmds<HappW
                 cmds.push(move e)
             }
         }
-        .Shade => s.shade_to(!s.app.rt.dark)
+        .Shade => {
+            let next = !s.app.rt.dark
+            s.theme_mode = if next { .Dark } else { .Light }
+            s.theme_menu_open = false
+            s.shade_to(next)
+            s.theme_save_pending = true
+        }
+        .ToggleThemeMenu => s.theme_menu_open = !s.theme_menu_open
+        .CloseThemeMenu => s.theme_menu_open = false
+        .SetThemeMode { mode } => {
+            s.theme_mode = mode
+            s.theme_menu_open = false
+            s.shade_to(mode.resolve_dark(s.system_dark))
+            s.theme_save_pending = true
+            if mode == .System {
+                s.system_theme_refresh_pending = true
+            }
+        }
         .ToggleAskDrawer => {
             s.ai_open = !s.ai_open
             if s.ai_open {
@@ -306,6 +338,14 @@ pub fn handle_happ_win_launch(mut s: HappWin, address: str, root: str, door: rou
 pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, move shade: command_line.Shade, accent: hero.core.PickerColor, start_fullscreen: bool, watch: std.sys.SignalWatcher) -> u8
     needs { ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
+    let sys_dark = shade.dark
+    let init_mode: ThemeMode = if sys_dark { .Dark } else { .Light }
+    run_happ_with_mode(door, dir, root, address, move shade, init_mode, sys_dark, accent, start_fullscreen, watch)
+}
+
+pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address: str, move shade: command_line.Shade, initial_mode: ThemeMode, system_dark: bool, accent: hero.core.PickerColor, start_fullscreen: bool, watch: std.sys.SignalWatcher) -> u8
+    needs { ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
+{
     let dark = shade.dark
     let at = places()
     at.hero = door.hero.clone()
@@ -350,11 +390,14 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, mov
     app.rt.offset = ahead_of_utc()
     app.rt.service = if root == "" { carrier(resolved_dir) } else { "" }
     let win = HappWin.new(door.hero, move app, start_fullscreen)
+    win.theme_mode = initial_mode
+    win.system_dark = system_dark
     win.service = win.app.rt.service.clone()
     win.happ_name = happ_name.clone()
     win.ai.active_context_label = canonical_app_context_name(title, win.app.rt.service, happ_name)
     win.ai.active_context_detail = "Standalone happ window: ${win.ai.active_context_label}"
     win.load_openrouter()
+    let theme_path = if shade.kept() { theme_env_path() } else { "" }
     let or_path = openrouter_env_path()
     let or_fallback = read_openrouter_env_fallback()
     let socket = router_client.router_socket()
@@ -363,6 +406,7 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, mov
     let allow_test_http = test_http_allowed()
     let voice_bin_ov = std.sys.Env.var("HERO_VOICE_BIN") ?? ""
     let voice_models_ov = std.sys.Env.var("HERO_VOICE_MODELS_DIR") ?? ""
+    let gtk_theme = std.sys.Env.var("GTK_THEME") ?? ""
     let jobs = std.sync.Channel.unbounded<Job>()
     let follows = std.sync.Channel.unbounded<Job>()
     let news = std.sync.Channel.unbounded<Came>()
@@ -397,7 +441,26 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, mov
                 let heard = false
                 while news.try_recv() is .Ok(c) { heard = true; take(mut s.app, c) }
                 let was = shade.dark
-                if shade.turn(s.app.rt.dark) is .Some(d) { s.shade_to(d); heard = true }
+                if shade.turn(s.app.rt.dark) is .Some(d) {
+                    s.theme_mode = if d { .Dark } else { .Light }
+                    s.shade_to(d)
+                    heard = true
+                }
+                if std.mem.replace(mut s.system_theme_refresh_pending, false) {
+                    let fresh_sys = detect_system_dark_with(gtk_theme)
+                    if fresh_sys != s.system_dark {
+                        s.system_dark = fresh_sys
+                        if s.theme_mode == .System && s.app.rt.dark != fresh_sys {
+                            s.shade_to(fresh_sys)
+                            s.theme_save_pending = true
+                            heard = true
+                        }
+                    }
+                }
+                if std.mem.replace(mut s.theme_save_pending, false) && theme_path != "" {
+                    let acc = hero.core.PickerColor.from_linear(s.app.theme.accent)
+                    let _ = save_theme_settings_with_mode(theme_path, s.theme_mode, s.app.rt.dark, acc)
+                }
                 let changed = s.app.tick(millis())
                 if heard && s.app.rt.dirty { s.app.renew(); changed = true }
                 for w in move std.mem.take(mut s.app.rt.want) {
@@ -628,12 +691,16 @@ pub fn happ_from_args(args: [str]) -> Option<u8> needs { ui.WindowHost, std.sys.
     let door = router_client.door_to(hero_name)
     if known_hero(door) is .Err(why) { std.sys.Stdio.eprintln("hnav: $why"); return .Some(1) }
     let saved = load_theme_settings(theme_env_path())
-    let (_, accent) = resolve_startup_theme(args, saved)
+    let sys_dark = detect_system_dark()
+    let (mode, dark, accent) = resolve_startup_theme_mode(args, saved, sys_dark)
     let start_fullscreen = has_flag(args, "--fullscreen")
     let shade = command_line.Shade.of(args.to_vec())
+    if !has_flag(args, "--light") && !has_flag(args, "--dark") {
+        shade.dark = dark
+    }
     // Before the first task: one that was made earlier is ended by a signal, and all with it.
     let watch = rpcbin.stop_signals() catch { e => { std.sys.Stdio.eprintln("signals: ${e.kind}"); return .Some(1) } }
-    let code = run_happ(door, dir, root, page, move shade, accent, start_fullscreen, watch)
+    let code = run_happ_with_mode(door, dir, root, page, move shade, mode, sys_dark, accent, start_fullscreen, watch)
     std.sys.Signals.close(move watch) ?? ()
     .Some(code)
 }

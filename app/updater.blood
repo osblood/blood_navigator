@@ -1,0 +1,316 @@
+/// In-app Blood OS version check, semver comparison, and self-update runner.
+namespace navigator
+
+pub const DEFAULT_UPDATE_API_URL: str = "https://api.github.com/repos/osblood/blood_release/releases/latest"
+
+@derive(Copy, Eq)
+pub struct Semver {
+    pub major: u64
+    pub minor: u64
+    pub patch: u64
+}
+
+priv fn is_ascii_digits(s: str) -> bool {
+    if s.is_empty() {
+        return false
+    }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' {
+            return false
+        }
+    }
+    true
+}
+
+pub fn parse_semver(raw: str) -> Option<Semver> {
+    let trimmed = std.text.trim(raw)
+    if trimmed.is_empty() {
+        return .None
+    }
+    let clean = if trimmed.starts_with("v") || trimmed.starts_with("V") {
+        trimmed[1..trimmed.len()].clone()
+    } else {
+        trimmed.clone()
+    }
+    if clean.is_empty() {
+        return .None
+    }
+    let parts: Vec<str> = []
+    for p in clean.split(".") {
+        parts.push(p.clone())
+    }
+    if parts.len() != 3u64 {
+        return .None
+    }
+    if !is_ascii_digits(parts[0]) || !is_ascii_digits(parts[1]) || !is_ascii_digits(parts[2]) {
+        return .None
+    }
+    let major = std.num.parse_u64(parts[0]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    let minor = std.num.parse_u64(parts[1]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    let patch = std.num.parse_u64(parts[2]) catch {
+        std.Malformed { .. } => return .None
+        std.Overflow { .. } => return .None
+    }
+    .Some(Semver { major: major, minor: minor, patch: patch })
+}
+
+pub fn is_newer_version(current: str, latest: str) -> bool {
+    let .Some(c) = parse_semver(current) else { return false }
+    let .Some(l) = parse_semver(latest) else { return false }
+    if l.major != c.major {
+        return l.major > c.major
+    }
+    if l.minor != c.minor {
+        return l.minor > c.minor
+    }
+    l.patch > c.patch
+}
+
+pub fn normalize_version_tag(raw: str) -> str {
+    match parse_semver(raw) {
+        .Some(v) => "${v.major}.${v.minor}.${v.patch}"
+        .None => ""
+    }
+}
+
+pub fn default_update_api_url() -> str needs { std.sys.Env } {
+    if std.sys.Env.var("BLOOD_UPDATE_API_URL") is .Some(u) {
+        let trimmed = std.text.trim(u)
+        if !trimmed.is_empty() {
+            return trimmed
+        }
+    }
+    DEFAULT_UPDATE_API_URL.clone()
+}
+
+pub fn parse_release_tag_from_json(body: str) -> Option<str> {
+    let parsed = std.json.Value.parse(body) catch {
+        std.json.Bad { .. } => return .None
+    }
+    if parsed.get_view("tag_name") is .Some(tv) {
+        if tv.as_str() is .Some(raw_tag) {
+            let norm = normalize_version_tag(raw_tag)
+            if !norm.is_empty() {
+                return .Some(norm)
+            }
+        }
+    }
+    .None
+}
+
+@derive(Copy, Eq)
+pub enum CoreUpdateState {
+    Idle
+    Checking
+    UpToDate
+    Available
+    CheckFailed
+    Updating
+    Applied
+    UpdateFailed
+}
+
+pub enum UpdateAsk {
+    Check { manual: bool }
+    RunSelfUpdate
+}
+
+pub enum UpdateAnswer {
+    Checked { manual: bool, ok: bool, latest: str, note: str }
+    UpdateFinished { ok: bool, version: str, error: str }
+}
+
+pub fn resolve_launcher_binary_with(
+    home: str,
+    own_exe: str,
+    hero_bin: str,
+    path_env: str,
+) -> Option<str> needs { std.sys.Fs } {
+    let dirs: Vec<str> = []
+    let clean_own = std.text.trim(own_exe)
+    if !clean_own.is_empty() {
+        if (try std.path.parent(clean_own)) is .Ok(sib_dir) {
+            let clean_sib = std.text.trim(sib_dir)
+            if !clean_sib.is_empty() {
+                dirs.push(clean_sib.clone())
+                if (try std.path.parent(clean_sib)) is .Ok(parent_dir) {
+                    let clean_par = std.text.trim(parent_dir)
+                    if !clean_par.is_empty() && !dirs.contains(clean_par) {
+                        dirs.push(clean_par)
+                    }
+                }
+            }
+        }
+    }
+    let clean_home = std.text.trim(home)
+    if !clean_home.is_empty() {
+        let local_opt = std.path.join(clean_home, ".local/opt/hero-blood")
+        if !dirs.contains(local_opt) { dirs.push(local_opt) }
+        let local_bin = std.path.join(clean_home, ".local/bin")
+        if !dirs.contains(local_bin) { dirs.push(local_bin) }
+        let hero_user_bin = std.path.join(clean_home, "hero/bin")
+        if !dirs.contains(hero_user_bin) { dirs.push(hero_user_bin) }
+    }
+    let clean_hero_bin = std.text.trim(hero_bin)
+    if !clean_hero_bin.is_empty() && !dirs.contains(clean_hero_bin) {
+        dirs.push(clean_hero_bin)
+    }
+    if !dirs.contains(OPT_HERO_BIN) {
+        dirs.push(OPT_HERO_BIN.clone())
+    }
+    for seg in path_env.split(":") {
+        let clean_seg = std.text.trim(seg)
+        if !clean_seg.is_empty() && !dirs.contains(clean_seg) {
+            dirs.push(clean_seg)
+        }
+    }
+    for dir in dirs {
+        let cand = std.path.join(dir, "hero-blood-launch")
+        if file_exists(cand) {
+            return .Some(cand)
+        }
+    }
+    .None
+}
+
+priv fn check_update_answer(current_version: str, api_url: str, manual: bool) -> UpdateAnswer needs { std.sys.Process } {
+    let clean_url = std.text.trim(api_url)
+    if clean_url.is_empty() {
+        return .Checked { manual: manual, ok: false, latest: "", note: "Offline / could not check" }
+    }
+    let proto = if clean_url.starts_with("http://") { "=http,https" } else { "=https" }
+    let cmd = std.sys.Command {
+        args: [
+            "-q",
+            "-sS",
+            "--proto", proto,
+            "--max-redirs", "5",
+            "--connect-timeout", "5",
+            "--max-time", "5",
+            "-H", "Accept: application/vnd.github+json",
+            "-H", "User-Agent: BloodNavigator/$current_version",
+            clean_url,
+        ]
+        timeout_ns: 7_000_000_000
+        ..std.sys.command("curl")
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        std.sys.IoError { .. } => return .Checked { manual: manual, ok: false, latest: "", note: "Offline / could not check" }
+    }
+    let exit_ok = !out.timed_out && match out.status { .Code { code } => code == 0u8, _ => false }
+    if !exit_ok {
+        return .Checked { manual: manual, ok: false, latest: "", note: "Offline / could not check" }
+    }
+    let .Some(latest) = parse_release_tag_from_json(out.stdout) else {
+        return .Checked { manual: manual, ok: false, latest: "", note: "Offline / could not check" }
+    }
+    if is_newer_version(current_version, latest) {
+        return .Checked { manual: manual, ok: true, latest: latest.clone(), note: "Update available: v$latest" }
+    }
+    .Checked { manual: manual, ok: true, latest: latest, note: "Up to date (v$current_version)" }
+}
+
+priv fn parse_version_from_output(raw: str) -> str {
+    for tok in raw.split(" ") {
+        let clean = std.text.trim(tok)
+        if normalize_version_tag(clean) != "" {
+            return normalize_version_tag(clean)
+        }
+    }
+    ""
+}
+
+pub fn execute_self_update(
+    target_version: str,
+    own_exe: str,
+    home: str,
+    hero_bin: str,
+    path_env: str,
+) -> UpdateAnswer needs { std.sys.Fs, std.sys.Process } {
+    let .Some(launcher) = resolve_launcher_binary_with(home, own_exe, hero_bin, path_env) else {
+        return .UpdateFinished { ok: false, version: "", error: "Could not locate hero-blood-launch." }
+    }
+    let cmd = std.sys.Command {
+        args: ["self-update"]
+        timeout_ns: 600_000_000_000
+        ..std.sys.command(launcher.clone())
+    }
+    let out = std.sys.Process.run_status(cmd) catch {
+        e => return .UpdateFinished { ok: false, version: "", error: "Failed to run self-update: ${e.kind}" }
+    }
+    let exit_ok = !out.timed_out && match out.status { .Code { code } => code == 0u8, _ => false }
+    if !exit_ok {
+        if out.timed_out {
+            return .UpdateFinished { ok: false, version: "", error: "Update timed out." }
+        }
+        let err_txt = std.text.trim(out.stderr)
+        let out_txt = std.text.trim(out.stdout)
+        let detail = if !err_txt.is_empty() { err_txt } else if !out_txt.is_empty() { out_txt } else { "Update process failed." }
+        return .UpdateFinished { ok: false, version: "", error: truncate_text(detail, 180) }
+    }
+    let ver = if !std.text.trim(target_version).is_empty() {
+        normalize_version_tag(target_version)
+    } else {
+        parse_version_from_output(out.stdout)
+    }
+    .UpdateFinished { ok: true, version: ver, error: "" }
+}
+
+pub fn spawn_relaunch_launcher(at: Places) -> std.Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+    let .Some(launcher) = resolve_launcher_binary_with(at.home, at.own, at.hero_bin, at.path_env) else {
+        return .Err("Could not locate hero-blood-launch to relaunch.")
+    }
+    let cmd = std.sys.command(launcher)
+    let opts = std.sys.SpawnOptions {
+        stdin: .Null
+        stdout: .Null
+        stderr: .Null
+        own_group: true
+        reset_sigpipe: false
+        detached: true
+    }
+    try {
+        let child = std.sys.spawn_io(cmd, opts)?
+        match std.sys.IoChild.detach(move child) {
+            .Ok(_) => .Ok(())
+            .Err(std.sys.IoDetachError { child: rem, error }) => {
+                std.sys.IoChild.abort(move rem)
+                .Err("Failed to detach relaunched Blood OS: $error")
+            }
+        }
+    } catch {
+        err => .Err("Failed to relaunch Blood OS: $err")
+    }
+}
+
+pub fn serve_updater(
+    asks: std.sync.Channel<UpdateAsk>,
+    answers: std.sync.Channel<UpdateAnswer>,
+    api_url: str,
+    home: str,
+    own_exe: str,
+    path_env: str,
+) needs { std.sys.Fs, std.sys.Process } {
+    let last_latest = ""
+    while (try asks.recv()) is .Ok(ask) {
+        match move ask {
+            .Check { manual } => {
+                let ans = check_update_answer(BLOOD_OS_VERSION, api_url, manual)
+                if ans is .Checked { ok: true, latest, .. } && !latest.is_empty() {
+                    last_latest = latest.clone()
+                }
+                let _ = answers.send(move ans)
+            }
+            .RunSelfUpdate => {
+                let _ = answers.send(execute_self_update(last_latest.clone(), own_exe, home, "", path_env))
+            }
+        }
+    }
+}

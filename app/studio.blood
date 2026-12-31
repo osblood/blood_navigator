@@ -23,7 +23,7 @@ priv fn draw_playground(s: Model, mut v: ui.View<Msg>) {
         hero.surface(mut v, "presets_bar", t, .Secondary, ui.Box { w: .Fill, gap: 8.0, pad: ui.Insets.xy(14.0, 10.0) }) { mut v =>
             v.row("presets_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
                 v.row("preset_btns", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
-                    hero.card_description(mut v, "Presets:", t)
+                    hero.text(mut v, "presets_lbl", "Presets:", t, hero.Text { muted: true })
                     hero.button(mut v, "preset_business", "Business", t, hero.Button { variant: .Secondary, size: .Sm }, .LaunchHflowApp { name: "Blood Business", source: sample_business_hflow() })
                     hero.button(mut v, "preset_planner", "Planner", t, hero.Button { variant: .Secondary, size: .Sm }, .LaunchHflowApp { name: "Blood Planner", source: sample_planner_hflow() })
                     hero.button(mut v, "preset_metrics", "Metrics", t, hero.Button { variant: .Secondary, size: .Sm }, .LaunchHflowApp { name: "System Metrics", source: hflow_ui.sample_metrics() })

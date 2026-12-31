@@ -55,6 +55,32 @@ priv fn draw_card_hdr_chip<M: std.Storable>(
     }
 }
 
+priv fn draw_palette_dot_item<M: std.Storable>(
+    mut v: ui.View<M>,
+    key: str,
+    label: str,
+    color: hero.core.RgbaColor,
+    t: hero.theme.Theme,
+) {
+    v.row(key, ui.Box { w: .Hug, align: .Center, gap: 5.0 }) { mut v =>
+        let dot_st = v.style(ui.Style { bg: .Some(hero.ink(color)), corners: .Circle })
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: dot_st })
+        hero.text(mut v, "lbl", label, t, hero.Text { size: t.font_xs, muted: true })
+    }
+}
+
+priv fn draw_palette_preview_dots<M: std.Storable>(
+    mut v: ui.View<M>,
+    harmony: PaletteHarmony,
+    t: hero.theme.Theme,
+) {
+    v.row("set_cur_dots", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
+        draw_palette_dot_item(mut v, "dot_primary", "Primary", harmony.primary, t)
+        draw_palette_dot_item(mut v, "dot_secondary", "Secondary", harmony.secondary, t)
+        draw_palette_dot_item(mut v, "dot_alert", "Alert", harmony.alert, t)
+    }
+}
+
 pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let palette = default_palette()
@@ -81,15 +107,59 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                     avail,
                     t,
                 )
-                hero.switch(
-                    mut v,
-                    "set_dark",
-                    "Dark mode",
-                    s.dark,
-                    t,
-                    hero.Choice { color: .Accent },
-                    .ToggleTheme,
-                )
+                v.col("set_theme_mode_section", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                    v.row("set_theme_mode_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                        hero.text(mut v, "set_theme_mode_lbl", "Appearance", t, hero.Text { size: t.font_sm, face: ui.FACE_MEDIUM })
+                        if s.theme_mode == .System {
+                            let sys_lbl = if s.system_dark { "Following system (Dark)" } else { "Following system (Light)" }
+                            hero.text(mut v, "set_theme_mode_hint", sys_lbl, t, hero.Text { size: t.font_xs, muted: true })
+                        }
+                    }
+                    hero.button_group(mut v, "set_theme_mode_group", .Horizontal) { mut v =>
+                        hero.button(
+                            mut v,
+                            "set_theme_light",
+                            "Light",
+                            t,
+                            hero.Button {
+                                edge: .First
+                                variant: if s.theme_mode == .Light { .Primary } else { .Secondary }
+                                size: .Sm
+                                radius: .Md
+                                icon: .Some(.Sun)
+                            },
+                            .SetThemeMode { mode: .Light },
+                        )
+                        hero.button(
+                            mut v,
+                            "set_theme_dark",
+                            "Dark",
+                            t,
+                            hero.Button {
+                                edge: .Middle
+                                variant: if s.theme_mode == .Dark { .Primary } else { .Secondary }
+                                size: .Sm
+                                radius: .Md
+                                icon: .Some(.Moon)
+                            },
+                            .SetThemeMode { mode: .Dark },
+                        )
+                        hero.button(
+                            mut v,
+                            "set_theme_system",
+                            "System",
+                            t,
+                            hero.Button {
+                                edge: .Last
+                                variant: if s.theme_mode == .System { .Primary } else { .Secondary }
+                                size: .Sm
+                                radius: .Md
+                                icon: .Some(.Monitor)
+                            },
+                            .SetThemeMode { mode: .System },
+                        )
+                    }
+                }
                 hero.switch(
                     mut v,
                     "set_skin",
@@ -149,18 +219,30 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
             }
 
             hero.card(mut v, "settings_palette", t, hero.Card { padding: 18.0, gap: 14.0 }) { mut v =>
+                let harmony = palette_for_color(s.accent_color, s.dark)
                 hero.card_title(mut v, "Accent Color", t)
-                hero.card_description(mut v, "Choose the live accent color across buttons, active navigation, toggles, and spawned apps.", t)
+                v.col("palette_desc_wrap", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
+                    hero.text(mut v, "palette_desc", "Choose the live accent color across buttons, active navigation, toggles, and spawned apps.", t, hero.Text { size: t.font_xs, muted: true, width: .Fill })
+                }
                 hero.color_swatch_picker(mut v, "set_swatches", palette.view_of(), s.accent_color, t) { move ev => .SettingsAccentEvent { event: move ev } }
-                v.row("set_swatch_row", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
-                    hero.color_swatch(mut v, "set_cur_swatch", s.accent_color, 30.0, t)
+                v.row("set_swatch_row", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 10.0 }) { mut v =>
+                    hero.color_swatch(mut v, "set_cur_swatch", hero.core.PickerColor.from_linear(harmony.primary), 28.0, t)
+                    hero.text(mut v, "set_cur_name", harmony.name.clone(), t, hero.Text { size: t.font_sm, face: ui.FACE_MEDIUM })
                     hero.code(mut v, "set_cur_hex", s.accent_color.to_hex(), t)
+                    if avail >= 760.0 {
+                        draw_palette_preview_dots(mut v, harmony.clone(), t)
+                    }
+                }
+                if avail < 760.0 {
+                    v.row("set_swatch_dots_row", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 10.0 }) { mut v =>
+                        draw_palette_preview_dots(mut v, harmony, t)
+                    }
                 }
             }
         }
 
         if s.in_browser { draw_settings_roles(s, mut v) } else { draw_settings_ai(s, avail, mut v) }
-        draw_settings_about(avail, t, mut v)
+        draw_settings_about(s, avail, t, mut v)
     }
 }
 
@@ -655,15 +737,15 @@ priv fn draw_settings_ai(s: Model, avail: f32, mut v: ui.View<Msg>) {
 
 }
 
-priv fn draw_settings_about(avail: f32, t: hero.theme.Theme, mut v: ui.View<Msg>) {
-        hero.card(mut v, "settings_about", t, hero.Card { padding: 18.0, gap: 10.0 }) { mut v =>
+priv fn draw_settings_about(s: Model, avail: f32, t: hero.theme.Theme, mut v: ui.View<Msg>) {
+        hero.card(mut v, "settings_about", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
             draw_card_hdr_chip(
                 mut v,
                 CardHdrChip {
                     key: "about_hdr"
                     title: "About Blood Navigator"
                     chip_key: "about_ver"
-                    chip_label: "Blood 0.0.28 · BloodHeroUI v0.2.0"
+                    chip_label: "Blood OS v$BLOOD_OS_VERSION · Blood 0.0.28"
                     chip_tone: .Neutral
                 },
                 avail,
@@ -675,6 +757,83 @@ priv fn draw_settings_about(avail: f32, t: hero.theme.Theme, mut v: ui.View<Msg>
                 "Pure native Blood desktop shell unifying declarative .hflow apps, Books handbook reader, Hero Browser, and external Rust hero_router / hero_proc inspection.",
                 t,
             )
+            if !s.in_browser {
+                v.row("about_update_row", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 10.0 }) { mut v =>
+                    let checking = s.core_update_state == .Checking
+                    hero.button(
+                        mut v,
+                        "about_check_updates_btn",
+                        if checking { "Checking..." } else { "Check for Updates" },
+                        t,
+                        hero.Button {
+                            variant: .Secondary
+                            size: .Sm
+                            icon: .Some(.RefreshCw)
+                            pending: checking
+                            disabled: checking || s.core_update_busy
+                        },
+                        .CheckForUpdates,
+                    )
+                    let status_txt = match s.core_update_state {
+                        .Checking => "Checking..."
+                        .UpToDate => "Up to date (v$BLOOD_OS_VERSION)"
+                        .Available => "Update available: v${s.core_update_latest}"
+                        .CheckFailed => if !s.core_update_note.is_empty() { s.core_update_note.clone() } else { "Offline / could not check" }
+                        .Updating => "Updating to v${s.core_update_latest}..."
+                        .Applied => "Updated to v${s.core_update_applied_version} - Relaunch to apply"
+                        .UpdateFailed => if !s.core_update_error.is_empty() { s.core_update_error.clone() } else { "Update failed" }
+                        .Idle => ""
+                    }
+                    if !status_txt.is_empty() {
+                        let tone_color: Option<hero.core.RgbaColor> = if s.core_update_state == .UpdateFailed {
+                            .Some(t.danger)
+                        } else if s.core_update_state == .Available || s.core_update_state == .Applied {
+                            .Some(t.success)
+                        } else {
+                            .None
+                        }
+                        hero.text(mut v, "about_update_status", status_txt, t, hero.Text { size: t.font_xs, muted: tone_color is .None, color: tone_color, width: .Fill })
+                    }
+                }
+                if s.core_update_applied {
+                    hero.surface(mut v, "about_update_strip", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(12.0), gap: 10.0 }) { mut v =>
+                        v.row("about_update_strip_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                            v.row("about_update_strip_left", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                                draw_blood_badge(mut v, "about_updated_badge", "Updated to v${s.core_update_applied_version}", .Gold, .Sm, .Some(.CircleCheck), false, t)
+                                hero.text(mut v, "about_relaunch_hint", "Relaunch to apply Blood OS v${s.core_update_applied_version}.", t, hero.Text { size: t.font_xs, muted: true })
+                            }
+                            hero.button(
+                                mut v,
+                                "about_relaunch_btn",
+                                "Relaunch Now",
+                                t,
+                                hero.Button { variant: .Primary, size: .Sm, icon: .Some(.RefreshCw) },
+                                .RelaunchBloodOs,
+                            )
+                        }
+                    }
+                } else if (s.core_update_available && !s.core_update_latest.is_empty()) || s.core_update_busy {
+                    hero.surface(mut v, "about_update_strip", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(12.0), gap: 10.0 }) { mut v =>
+                        v.row("about_update_strip_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                            draw_blood_badge(mut v, "about_avail_badge", "Update available (v${s.core_update_latest})", .Gold, .Sm, .None, true, t)
+                            hero.button(
+                                mut v,
+                                "about_update_btn",
+                                if s.core_update_busy { "Updating to v${s.core_update_latest}..." } else { "Update Blood OS" },
+                                t,
+                                hero.Button {
+                                    variant: .Primary
+                                    size: .Sm
+                                    icon: .Some(.Download)
+                                    pending: s.core_update_busy
+                                    disabled: s.core_update_busy
+                                },
+                                .StartBloodOsUpdate,
+                            )
+                        }
+                    }
+                }
+            }
             if avail < 480.0 {
                 v.col("about_chips", ui.Box { gap: 8.0 }) { mut v =>
                     v.row("about_chips_1", ui.Box { gap: 8.0 }) { mut v =>

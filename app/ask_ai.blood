@@ -456,7 +456,7 @@ priv fn draw_turn<M: std.Clone + std.Storable>(
                     CardHdrChip {
                         key: "hdr"
                         title: "Hero AI"
-                        title_color: .Some(blood_crimson_ink(t.is_dark()))
+                        title_color: .Some(t.accent)
                         chip_key: "model"
                         chip_label: badge_label.clone()
                         chip_tone: .Neutral

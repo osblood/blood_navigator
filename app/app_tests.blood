@@ -43,11 +43,15 @@ test "toggle dark/light theme and blood_red/default skin" {
     assert h.model.theme.is_dark()
     assert h.model.blood_red
 
-    // Toggle theme from left rail
-    assert h.click("root/shell/nav_rail/rail_theme")
+    // Switch to Light theme from top-right Theme menu
+    assert h.click("root/shell/workspace/topbar/topbar_row/topbar_right/topbar_theme/action")
+    h.redraw()
+    assert h.model.theme_menu_open
+    assert h.click("root/theme_menu_overlay/place/panel/opt_light/action")
     h.redraw()
     assert !h.model.dark
     assert !h.model.theme.is_dark()
+    assert !h.model.theme_menu_open
 
     // Navigate to Settings and toggle BloodRed skin off
     assert h.click("root/shell/nav_rail/nav_settings")
@@ -956,34 +960,28 @@ test "left-rail footer items align icons and labels across light and dark themes
         assert h.settle(480)
 
         let rail = "root/shell/nav_rail"
+        assert h.find("$rail/rail_theme").is_none()
         let .Some(nav_row) = h.find("$rail/nav_desktop") else { assert false; return }
         let .Some(cmd_row) = h.find("$rail/rail_palette") else { assert false; return }
         let .Some(notif_row) = h.find("$rail/rail_notifs") else { assert false; return }
-        let .Some(theme_row) = h.find("$rail/rail_theme") else { assert false; return }
 
         assert abs_diff(cmd_row.x, nav_row.x) <= 1.0
         assert abs_diff(notif_row.x, cmd_row.x) <= 1.0
-        assert abs_diff(theme_row.x, cmd_row.x) <= 1.0
         assert abs_diff(notif_row.w, cmd_row.w) <= 1.0
-        assert abs_diff(theme_row.w, cmd_row.w) <= 1.0
 
         let .Some(nav_icon) = h.find("$rail/nav_desktop/content/icon") else { assert false; return }
         let .Some(cmd_icon) = h.find("$rail/rail_palette/content/icon") else { assert false; return }
         let .Some(notif_icon) = h.find("$rail/rail_notifs/content/icon") else { assert false; return }
-        let .Some(theme_icon) = h.find("$rail/rail_theme/content/icon") else { assert false; return }
 
         assert abs_diff(cmd_icon.x, nav_icon.x) <= 1.0
         assert abs_diff(notif_icon.x, cmd_icon.x) <= 1.0
-        assert abs_diff(theme_icon.x, cmd_icon.x) <= 1.0
 
         let .Some(nav_lbl) = h.find("$rail/nav_desktop/content/label") else { assert false; return }
         let .Some(cmd_lbl) = h.find("$rail/rail_palette/content/label") else { assert false; return }
         let .Some(notif_lbl) = h.find("$rail/rail_notifs/content/label") else { assert false; return }
-        let .Some(theme_lbl) = h.find("$rail/rail_theme/content/label") else { assert false; return }
 
         assert abs_diff(cmd_lbl.x, nav_lbl.x) <= 1.0
         assert abs_diff(notif_lbl.x, cmd_lbl.x) <= 1.0
-        assert abs_diff(theme_lbl.x, cmd_lbl.x) <= 1.0
 
         let .Some(badge_box) = h.find("$rail/rail_notifs/content/badge") else { assert false; return }
         assert badge_box.x > notif_lbl.x + notif_lbl.w
@@ -994,8 +992,6 @@ test "left-rail footer items align icons and labels across light and dark themes
 
 test "clicking accent swatch applies live theme in dark and light modes and syncs BloodRed switch" {
     let green = hero.core.PickerColor.from_hex("#059669") ?? hero.core.PickerColor.hsb(161.0, 0.96, 0.59)
-    let red = default_accent_for_skin(true)
-    let blue = default_accent_for_skin(false)
 
     for dark in [true, false] {
         let router = router_client.standalone_snapshot("/tmp/hero-test-sockets")
@@ -1006,33 +1002,36 @@ test "clicking accent swatch applies live theme in dark and light modes and sync
         assert h.click("root/shell/nav_rail/nav_settings")
         h.redraw()
 
+        let expected_red = blood_hex(if dark { "#EF4444" } else { "#DC2626" })
+        let expected_blue = blood_hex(if dark { "#3B82F6" } else { "#2563EB" })
+        let expected_green = blood_hex(if dark { "#10B981" } else { "#059669" })
         let old_accent = h.model.theme.accent.packed()
-        assert old_accent == red.linear().packed()
+        assert old_accent == expected_red.packed()
 
-        // Swatch index 2 is #059669 green
+        // Swatch index 2 is #059669 Forest Green
         assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_palette/set_swatches/#2")
         h.redraw()
 
-        assert h.model.accent_color.to_hex() == "#059669"
+        assert h.model.accent_color.to_hex() == green.to_hex()
         assert !h.model.blood_red
         assert h.model.theme_save_pending
-        assert h.model.theme.accent.packed() == green.linear().packed()
-        assert h.model.theme.focus.packed() == green.linear().packed()
+        assert h.model.theme.accent.packed() == expected_green.packed()
+        assert h.model.theme.focus.packed() == expected_green.packed()
         assert h.model.theme.accent.packed() != old_accent
         assert h.speak("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_palette/set_swatches/#2").contains("#059669")
 
-        // Toggling BloodRed switch syncs back to #DC2626 and #2563EB cleanly
+        // Toggling BloodRed switch syncs back to Blood Red and Cobalt Blue cleanly
         assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_appearance/set_skin")
         h.redraw()
         assert h.model.blood_red
-        assert h.model.accent_color.to_hex() == red.to_hex()
-        assert h.model.theme.accent.packed() == red.linear().packed()
+        assert h.model.accent_color.to_hex() == default_accent_for_skin(true).to_hex()
+        assert h.model.theme.accent.packed() == expected_red.packed()
 
         assert h.click("root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_appearance/set_skin")
         h.redraw()
         assert !h.model.blood_red
-        assert h.model.accent_color.to_hex() == blue.to_hex()
-        assert h.model.theme.accent.packed() == blue.linear().packed()
+        assert h.model.accent_color.to_hex() == default_accent_for_skin(false).to_hex()
+        assert h.model.theme.accent.packed() == expected_blue.packed()
     }
 }
 
@@ -1068,12 +1067,12 @@ test "the button in the bar of an app makes it light and dark, in its own color"
         happ.Text { path: "views/main.hview", text: "view main \"X\"\nText \"hello\"\n" }
     ])
     let win = HappWin.new("local", happ.App.new_themed(move folder, "", 0, true, resolve_theme(true, false, parse_accent_color("#059669") ?? default_accent_for_skin(true))), false)
-    let accent = win.app.theme.accent
+    assert win.app.theme.accent.packed() == blood_hex("#10B981").packed()
     let none = ui.Cmds.new<HappWinMsg>()
     happ_win_on(mut win, .Shade, mut none)
-    assert !win.app.rt.dark && !win.app.theme.is_dark() && win.app.theme.accent == accent
+    assert !win.app.rt.dark && !win.app.theme.is_dark() && win.app.theme.accent.packed() == blood_hex("#059669").packed()
     happ_win_on(mut win, .Shade, mut none)
-    assert win.app.rt.dark && win.app.theme.is_dark() && win.app.theme.accent == accent
+    assert win.app.rt.dark && win.app.theme.is_dark() && win.app.theme.accent.packed() == blood_hex("#10B981").packed()
 }
 
 test "launch_happ forwards --accent and happ applies inherited accent" {
@@ -2721,13 +2720,13 @@ test "official Blood OS palette uses Warm Gold, Crimson, Stone Neutral, and Deep
     for dark in [false, true] {
         let m = Model.new(dark, true, connected_router)
         let expected_gold = if dark { blood_hex("#EAB308") } else { blood_hex("#CA8A04") }
-        let expected_oxblood = blood_hex("#991B1B")
-        let expected_crimson = blood_hex("#DC2626")
+        let expected_blaze = if dark { blood_hex("#FB923C") } else { blood_hex("#EA580C") }
+        let expected_crimson = if dark { blood_hex("#EF4444") } else { blood_hex("#DC2626") }
         assert m.theme.accent.packed() == expected_crimson.packed()
         assert m.theme.success.packed() == expected_gold.packed()
-        assert m.theme.danger.packed() == expected_oxblood.packed()
+        assert m.theme.danger.packed() == expected_blaze.packed()
 
-        let (gold_bg, gold_border, _, gold_dot) = blood_badge_colors(.Gold, dark)
+        let (gold_bg, gold_border, _, gold_dot) = blood_badge_colors(.Gold, m.theme)
         assert gold_bg.packed() == blood_hex(if dark { "#2E2307" } else { "#FEFCE8" }).packed()
         assert gold_border.packed() == blood_hex(if dark { "#854D0E" } else { "#FDE047" }).packed()
         assert gold_dot.packed() == expected_gold.packed()
@@ -4308,4 +4307,362 @@ test "desktop Installed and Happs rows left-align buttons next to labels without
         assert happs_first.x >= happs_lbl.right() && happs_first.x - happs_lbl.right() <= 20.0
         assert happs_all.right() <= happs_row.right()
     }
+}
+
+test "harmonized 6-color palettes update Primary, Secondary, and Alert in light and dark modes with zero Blood Red gold leakage" {
+    let cases: Vec<(str, str, str, str, str, str, str, str, str)> = [
+        ("#DC2626", "Blood Red", "#DC2626", "#CA8A04", "#EA580C", "#EF4444", "#EAB308", "#FB923C", "#FEFCE8")
+        ("#2563EB", "Cobalt Blue", "#2563EB", "#059669", "#E11D48", "#3B82F6", "#10B981", "#FB7185", "#ECFDF5")
+        ("#059669", "Forest Green", "#059669", "#0284C7", "#DC2626", "#10B981", "#38BDF8", "#F87171", "#F0F9FF")
+        ("#D97706", "Amber Copper", "#D97706", "#0D9488", "#B91C1C", "#F59E0B", "#2DD4BF", "#F87171", "#F0FDFA")
+        ("#7C3AED", "Royal Violet", "#7C3AED", "#0891B2", "#E11D48", "#8B5CF6", "#22D3EE", "#FB7185", "#ECFEFF")
+        ("#0891B2", "Ocean Teal", "#0891B2", "#10B981", "#E11D48", "#06B6D4", "#34D399", "#FB7185", "#ECFDF5")
+    ]
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let blood_gold_light = blood_hex("#CA8A04").packed()
+    let blood_gold_dark = blood_hex("#EAB308").packed()
+    let old_oxblood = blood_hex("#991B1B").packed()
+
+    for (pick_hex, pname, lp, ls, la, dp, ds, da, lsec_bg) in cases {
+        let picker = parse_accent_color(pick_hex) ?? default_accent_for_skin(true)
+        for dark in [false, true] {
+            let m = Model.new_with_accent(dark, picker, router)
+            let h = palette_for_color(picker, dark)
+            assert h.name == pname
+            let exp_p = blood_hex(if dark { dp } else { lp }).packed()
+            let exp_s = blood_hex(if dark { ds } else { ls }).packed()
+            let exp_a = blood_hex(if dark { da } else { la }).packed()
+            assert m.theme.accent.packed() == exp_p
+            assert m.theme.success.packed() == exp_s
+            assert m.theme.danger.packed() == exp_a
+
+            if pname == "Blood Red" {
+                assert m.theme.danger.packed() != blood_hex("#DC2626").packed()
+                assert m.theme.danger.packed() != old_oxblood
+            } else {
+                assert m.theme.success.packed() != blood_gold_light
+                assert m.theme.success.packed() != blood_gold_dark
+            }
+
+            let (sec_bg, _, _, sec_dot) = blood_badge_colors(.Gold, m.theme)
+            assert sec_dot.packed() == exp_s
+            if !dark {
+                assert sec_bg.packed() == blood_hex(lsec_bg).packed()
+            }
+            let (_, _, _, alert_dot) = blood_badge_colors(.Danger, m.theme)
+            assert alert_dot.packed() == exp_a
+        }
+    }
+
+    // Custom cool colors match nearest cool harmony and never inherit Blood Red gold
+    let cool_cyan = parse_accent_color("#14B8A6") ?? default_accent_for_skin(false)
+    let cool_h = palette_for_color(cool_cyan, false)
+    assert cool_h.name == "Custom"
+    assert cool_h.primary.packed() == cool_cyan.linear().packed()
+    assert cool_h.secondary.packed() != blood_gold_light
+}
+
+test "settings Accent Color card keeps 6 swatches clean, shows palette name + preview dots, and wraps description without clipping" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    for w in [1280.0f32, 1024.0, 900.0] {
+        let model = Model.new(true, true, router)
+        model.screen = .Settings
+        let h = hero.scene.Harness.open<Model, Msg>(move model, w, 820.0, true)
+        h.redraw()
+
+        let pal = "root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_palette"
+        let .Some(card) = h.find(pal) else { assert false; return }
+        let .Some(desc) = h.find("$pal/palette_desc_wrap/palette_desc") else { assert false; return }
+        assert desc.w > 0.0 && desc.h > 0.0
+        assert desc.x >= card.x + 16.0
+        assert desc.x + desc.w <= card.x + card.w - 16.0
+
+        // Swatch row stays clean with exactly 6 swatches (#0..#5)
+        for i in 0..6u64 {
+            assert h.find("$pal/set_swatches/#$i").is_some()
+        }
+        assert h.find("$pal/set_swatches/#6").is_none()
+
+        // Active palette name + hex + Primary/Secondary/Alert preview dots
+        assert h.speak("$pal/set_swatch_row/set_cur_name").contains("Blood Red")
+        assert h.speak("$pal/set_swatch_row/set_cur_hex/code").contains("#DC2626")
+        let dots_path = if h.find("$pal/set_swatch_row/set_cur_dots").is_some() {
+            "$pal/set_swatch_row/set_cur_dots"
+        } else {
+            "$pal/set_swatch_dots_row/set_cur_dots"
+        }
+        assert h.speak("$dots_path/dot_primary/lbl").contains("Primary")
+        assert h.speak("$dots_path/dot_secondary/lbl").contains("Secondary")
+        assert h.speak("$dots_path/dot_alert/lbl").contains("Alert")
+
+        // Switch to Cobalt Blue (#1) and confirm label + dots update
+        assert h.click("$pal/set_swatches/#1")
+        h.redraw()
+        assert h.speak("$pal/set_swatch_row/set_cur_name").contains("Cobalt Blue")
+        assert h.speak("$pal/set_swatch_row/set_cur_hex/code").contains("#2563EB")
+    }
+}
+
+test "parse_semver and is_newer_version handle v prefix, major/minor/patch, equal, downgrade, and invalid tags" {
+    assert parse_semver("0.1.17") == .Some(Semver { major: 0, minor: 1, patch: 17 })
+    assert parse_semver("v0.1.17") == .Some(Semver { major: 0, minor: 1, patch: 17 })
+    assert parse_semver(" V1.2.3 ") == .Some(Semver { major: 1, minor: 2, patch: 3 })
+    assert parse_semver("0.1") is .None
+    assert parse_semver("0.1.17.1") is .None
+    assert parse_semver("0.1.17-beta") is .None
+    assert parse_semver("invalid") is .None
+    assert parse_semver("") is .None
+
+    assert is_newer_version("0.1.17", "0.1.18")
+    assert is_newer_version("0.1.17", "v0.1.18")
+    assert is_newer_version("v0.1.17", "0.2.0")
+    assert is_newer_version("0.1.17", "1.0.0")
+    assert !is_newer_version("0.1.17", "0.1.17")
+    assert !is_newer_version("0.1.17", "v0.1.17")
+    assert !is_newer_version("0.1.17", "0.1.16")
+    assert !is_newer_version("0.2.0", "0.1.99")
+    assert !is_newer_version("0.1.17", "bad")
+    assert !is_newer_version("bad", "0.1.18")
+    assert parse_release_tag_from_json("{\"tag_name\":\"v0.1.18\",\"draft\":false}") == .Some("0.1.18")
+    assert parse_release_tag_from_json("{\"tag_name\":\"bad\"}") is .None
+}
+
+test "sidebar shows Update pill when core_update_available and clicking opens Settings > About update states" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let m = Model.new(true, true, router)
+    let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, true)
+    h.redraw()
+
+    // Initially hidden when no update is available
+    assert h.find("root/shell/nav_rail/rail_version_wrap/rail_update_pill").is_none()
+
+    // When update is available, compact pill appears beside Blood OS version and stays within rail bounds
+    h.model.core_update_available = true
+    h.model.core_update_latest = "0.1.18"
+    h.model.core_update_state = .Available
+    h.redraw()
+    let .Some(rail) = h.find("root/shell/nav_rail") else { assert false; return }
+    let .Some(pill) = h.find("root/shell/nav_rail/rail_version_wrap/rail_update_pill") else { assert false; return }
+    assert pill.x >= rail.x && pill.x + pill.w <= rail.x + rail.w + 0.5
+    assert h.speak("root/shell/nav_rail/rail_version_wrap/rail_update_pill/action").contains("Update v0.1.18")
+
+    // Clicking the sidebar pill navigates to Settings where About shows Update Blood OS
+    assert h.click("root/shell/nav_rail/rail_version_wrap/rail_update_pill/action")
+    h.redraw()
+    assert h.model.screen == .Settings
+
+    let about = "root/shell/workspace/stage_scroll/settings_root/settings_about"
+    assert h.find("$about/about_update_row/about_check_updates_btn").is_some()
+    assert h.speak("$about/about_update_row/about_update_status").contains("Update available: v0.1.18")
+    assert h.speak("$about/about_update_strip/about_update_strip_row/about_avail_badge").contains("Update available (v0.1.18)")
+    assert h.speak("$about/about_update_strip/about_update_strip_row/about_update_btn/action").contains("Update Blood OS")
+
+    // Checking state
+    h.model.core_update_state = .Checking
+    h.redraw()
+    assert h.speak("$about/about_update_row/about_check_updates_btn/action").contains("Checking...")
+
+    // Up to date state
+    h.model.core_update_available = false
+    h.model.core_update_state = .UpToDate
+    h.redraw()
+    assert h.speak("$about/about_update_row/about_update_status").contains("Up to date (v$BLOOD_OS_VERSION)")
+
+    // Offline check error state
+    h.model.core_update_state = .CheckFailed
+    h.model.core_update_note = "Offline / could not check"
+    h.redraw()
+    assert h.speak("$about/about_update_row/about_update_status").contains("Offline / could not check")
+
+    // Updating state
+    h.model.core_update_available = true
+    h.model.core_update_latest = "0.1.18"
+    h.model.core_update_busy = true
+    h.model.core_update_state = .Updating
+    h.redraw()
+    assert h.speak("$about/about_update_strip/about_update_strip_row/about_update_btn/action").contains("Updating to v0.1.18...")
+
+    // Applied state shows Relaunch Now button
+    h.model.core_update_busy = false
+    h.model.core_update_available = false
+    h.model.core_update_applied = true
+    h.model.core_update_applied_version = "0.1.18"
+    h.model.core_update_state = .Applied
+    h.redraw()
+    assert h.find("$about/about_update_strip/about_update_strip_row/about_relaunch_btn").is_some()
+    assert h.speak("$about/about_update_strip/about_update_strip_row/about_relaunch_btn/action").contains("Relaunch Now")
+}
+
+test "HappWin top bar pins Back to Blood OS and theme toggle flush against far right edge at 1240x820" {
+    let themed = resolve_theme(true, true, default_accent_for_skin(true))
+    let folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"Business\"\nentry = \"main\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"Business\"\nColumn gap=12\n    Text \"Workspace\"\n" }
+    ])
+    let app = happ.App.new_themed(move folder, "", 0, true, themed)
+    let hw = HappWin.new("local", move app, false)
+    hw.service = "blood_business"
+    hw.happ_name = "business"
+
+    let h = hero.scene.Harness.open<TestHappWin, HappWinMsg>(TestHappWin { win: move hw }, 1240.0, 820.0, true)
+    h.redraw()
+
+    let bar = "window/layout/hero_bar/row"
+    let .Some(left_box) = h.find("$bar/left") else { assert false; return }
+    let .Some(dock_back) = h.find("$bar/right_actions/dock_back") else { assert false; return }
+    let .Some(theme_btn) = h.find("$bar/right_actions/theme_menu_btn") else { assert false; return }
+
+    assert left_box.w < 300.0
+    assert dock_back.x > 900.0
+    assert theme_btn.x + theme_btn.w >= 1200.0
+    assert theme_btn.x + theme_btn.w <= 1240.0
+}
+
+test "ThemeMode persistence and resolve_startup_theme_mode handle light, dark, system, and legacy THEME_DARK" {
+    let green = parse_accent_color("#059669") ?? default_accent_for_skin(true)
+    let sys_txt = format_theme_settings_text_with_mode(.System, true, green)
+    let parsed_sys = parse_theme_settings_text(sys_txt)
+    assert parsed_sys.mode == .System
+    assert parsed_sys.accent_hex == "#059669"
+
+    let (m1, d1, _) = resolve_startup_theme_mode([], parsed_sys, false)
+    assert m1 == .System && !d1
+    let (m2, d2, _) = resolve_startup_theme_mode([], parsed_sys, true)
+    assert m2 == .System && d2
+
+    let (m3, d3, _) = resolve_startup_theme_mode(["--light"], parsed_sys, true)
+    assert m3 == .Light && !d3
+    let (m4, d4, _) = resolve_startup_theme_mode(["--dark"], parsed_sys, false)
+    assert m4 == .Dark && d4
+
+    // Legacy config without THEME_MODE preserves THEME_DARK
+    let legacy_light = parse_theme_settings_text("THEME_DARK=false\nTHEME_ACCENT=#2563EB\n")
+    assert legacy_light.mode == .Light && !legacy_light.dark && legacy_light.accent_hex == "#2563EB"
+    let legacy_dark = parse_theme_settings_text("THEME_DARK=true\n")
+    assert legacy_dark.mode == .Dark && legacy_dark.dark
+}
+
+test "Navigator top-right Theme menu opens, closes on click outside or Escape, switches Light/Dark/System, and syncs Settings selector" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let model = Model.new_with_mode(.Dark, true, true, default_accent_for_skin(true), router)
+    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, true)
+    h.redraw()
+
+    assert h.find("root/shell/nav_rail/rail_theme").is_none()
+    let trig = "root/shell/workspace/topbar/topbar_row/topbar_right/topbar_theme"
+    let .Some(trig_box) = h.find(trig) else { assert false; return }
+    assert trig_box.x + trig_box.w >= 1230.0
+    assert h.speak("$trig/action").contains("Dark")
+
+    // 1. Open dropdown -> click outside via raw pointer press -> closes immediately
+    assert h.click("$trig/action")
+    h.redraw()
+    assert h.model.theme_menu_open
+    assert h.find("root/theme_menu_overlay/place/panel/opt_light/action").is_some()
+    h.input(ui.Input.Down { x: 200.0, y: 300.0 })
+    h.input(ui.Input.Up { x: 200.0, y: 300.0 })
+    h.redraw()
+    assert !h.model.theme_menu_open
+    assert h.find("root/theme_menu_overlay").is_none()
+
+    // 2. Open dropdown -> press Escape -> closes immediately
+    assert h.click("$trig/action")
+    h.redraw()
+    assert h.model.theme_menu_open
+    h.key(.Escape)
+    h.redraw()
+    assert !h.model.theme_menu_open
+    assert h.find("root/theme_menu_overlay").is_none()
+
+    // 3. Open dropdown -> pick Light -> switches to Light mode and closes
+    assert h.click("$trig/action")
+    h.redraw()
+    assert h.click("root/theme_menu_overlay/place/panel/opt_light/action")
+    h.redraw()
+    assert h.model.theme_mode == .Light
+    assert !h.model.dark
+    assert !h.model.theme.is_dark()
+    assert !h.model.theme_menu_open
+    assert h.speak("$trig/action").contains("Light")
+
+    // 4. Open dropdown -> pick System (system_dark=true) -> switches to System (Dark) and closes
+    assert h.click("$trig/action")
+    h.redraw()
+    assert h.click("root/theme_menu_overlay/place/panel/opt_system/action")
+    h.redraw()
+    assert h.model.theme_mode == .System
+    assert h.model.dark
+    assert h.model.theme.is_dark()
+    assert !h.model.theme_menu_open
+    assert h.speak("$trig/action").contains("System")
+
+    // 5. Settings -> Appearance 3-way selector stays synced with top-right Theme trigger
+    assert h.click("root/shell/nav_rail/nav_settings")
+    h.redraw()
+    let app_card = "root/shell/workspace/stage_scroll/settings_root/settings_cols/settings_appearance/set_theme_mode_section"
+    assert h.speak("$app_card/set_theme_mode_hdr/set_theme_mode_hint").contains("Following system (Dark)")
+    assert h.click("$app_card/set_theme_mode_group/set_theme_light/action")
+    h.redraw()
+    assert h.model.theme_mode == .Light && !h.model.dark
+    assert h.speak("$trig/action").contains("Light")
+}
+
+test "HappWin top-right Theme menu opens, closes on click outside or Escape, and switches Light/Dark/System" {
+    let themed = resolve_theme(true, true, default_accent_for_skin(true))
+    let folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"Business\"\nentry = \"main\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"Business\"\nColumn gap=12\n    Text \"Workspace\"\n" }
+    ])
+    let app = happ.App.new_themed(move folder, "", 0, true, themed)
+    let hw = HappWin.new("local", move app, false)
+    hw.service = "blood_business"
+    hw.happ_name = "business"
+    hw.system_dark = true
+
+    let h = hero.scene.Harness.open<TestHappWin, HappWinMsg>(TestHappWin { win: move hw }, 1240.0, 820.0, true)
+    h.redraw()
+
+    let trig = "window/layout/hero_bar/row/right_actions/theme_menu_btn"
+    assert h.speak("$trig/action").contains("Dark")
+
+    // 1. Open -> pointer click outside -> closes
+    assert h.click("$trig/action")
+    h.redraw()
+    assert h.model.win.theme_menu_open
+    assert h.find("window/theme_menu_overlay/place/panel").is_some()
+    h.input(ui.Input.Down { x: 160.0, y: 260.0 })
+    h.input(ui.Input.Up { x: 160.0, y: 260.0 })
+    h.redraw()
+    assert !h.model.win.theme_menu_open
+    assert h.find("window/theme_menu_overlay").is_none()
+
+    // 2. Open -> Escape -> closes
+    assert h.click("$trig/action")
+    h.redraw()
+    assert h.model.win.theme_menu_open
+    h.key(.Escape)
+    h.redraw()
+    assert !h.model.win.theme_menu_open
+
+    // 3. Open -> Light -> applies Light and closes
+    assert h.click("$trig/action")
+    h.redraw()
+    assert h.click("window/theme_menu_overlay/place/panel/opt_light/action")
+    h.redraw()
+    assert h.model.win.theme_mode == .Light
+    assert !h.model.win.app.rt.dark
+    assert !h.model.win.app.theme.is_dark()
+    assert !h.model.win.theme_menu_open
+    assert h.speak("$trig/action").contains("Light")
+
+    // 4. Open -> System (system_dark=true) -> applies Dark and closes
+    assert h.click("$trig/action")
+    h.redraw()
+    assert h.click("window/theme_menu_overlay/place/panel/opt_system/action")
+    h.redraw()
+    assert h.model.win.theme_mode == .System
+    assert h.model.win.app.rt.dark
+    assert h.model.win.app.theme.is_dark()
+    assert !h.model.win.theme_menu_open
+    assert h.speak("$trig/action").contains("System")
 }

@@ -1,0 +1,158 @@
+/// Uniform top-right Theme trigger button and Light / Dark / System dropdown popover.
+namespace navigator
+
+pub fn draw_theme_trigger<M: std.Storable>(
+    mut v: ui.View<M>,
+    key: str,
+    mode: ThemeMode,
+    open: bool,
+    t: hero.theme.Theme,
+    move on_press: M,
+) {
+    let h = hero.control_height(.Sm)
+    let font_sz = t.font_xs
+    let label = mode.label()
+    let owner = v.scope_id().child(key).child("action")
+    let rest_bg = hero.for_blend(if open { t.soft(.Default, false) } else { hero.core.RgbaColor { a: 0.0 } }, t.surface)
+    let hover_bg = hero.for_blend(t.soft(.Default, true), t.surface)
+    let down_bg = hero.for_blend(t.default, t.surface)
+    let btn_st = ui.Style {
+        font: ui.Font { size_pt: font_sz, face: ui.FACE_MEDIUM, explicit_face: true }
+        color: .Some(ui.Color.clear())
+        bg: .Some(hero.ink(rest_bg))
+        hover_bg: .Some(hero.ink(hover_bg))
+        pressed_bg: .Some(hero.ink(down_bg))
+        border: .Some(hero.ink(t.border))
+        border_w: t.border_width
+        focus_for: owner
+        radius: h * 0.5
+        text_trim: .Cap
+    }
+    let txt_st = ui.Style {
+        color: .Some(hero.ink(t.default_foreground))
+        font: ui.Font { size_pt: font_sz, face: ui.FACE_MEDIUM, explicit_face: true }
+        text_trim: .Cap
+    }
+    v.stack(key, ui.Box { w: .Hug, h: .Fixed(h) }) { mut v =>
+        v.button_box("action", "Theme: $label", .Fill, .Fixed(h), v.style(btn_st), move on_press)
+        v.describe(if open { ui.EXPANDED } else { 0u8 }, "Theme: $label")
+        v.row("content", ui.Box { w: .Hug, h: .Fixed(h), align: .Center, justify: .Center, gap: 6.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            v.decorative()
+            hero.hero_icon(mut v, "icon", mode.icon(), 14.0, t.default_foreground, "")
+            v.text("label", label, v.style(txt_st))
+            hero.hero_icon(mut v, "chevron", .ChevronDown, 13.0, t.muted, "")
+        }
+    }
+}
+
+priv fn draw_theme_menu_option<M: std.Storable>(
+    mut v: ui.View<M>,
+    key: str,
+    mode: ThemeMode,
+    hint: str,
+    selected: bool,
+    t: hero.theme.Theme,
+    move on_pick: M,
+) {
+    let label = mode.label()
+    let owner = v.scope_id().child(key).child("action")
+    let rest_bg = hero.for_blend(if selected { t.soft(.Accent, false) } else { hero.core.RgbaColor { a: 0.0 } }, t.overlay)
+    let hover_bg = hero.for_blend(if selected { t.soft(.Accent, true) } else { t.hover(.Default) }, t.overlay)
+    let down_bg = hero.for_blend(t.pressed(.Default), t.overlay)
+    let fg = if selected { t.soft_foreground(.Accent) } else { t.foreground }
+    let btn_st = ui.Style {
+        font: ui.Font { size_pt: t.font_sm, face: ui.FACE_MEDIUM, explicit_face: true }
+        color: .Some(ui.Color.clear())
+        bg: .Some(hero.ink(rest_bg))
+        hover_bg: .Some(hero.ink(hover_bg))
+        pressed_bg: .Some(hero.ink(down_bg))
+        focus_for: owner
+        radius: t.corner(.Md)
+        text_trim: .Cap
+    }
+    let txt_st = ui.Style {
+        color: .Some(hero.ink(fg))
+        font: ui.Font { size_pt: t.font_sm, face: if selected { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, explicit_face: true }
+        text_trim: .Cap
+    }
+    let hint_st = ui.Style {
+        color: .Some(hero.ink(t.muted))
+        font: ui.Font { size_pt: t.font_xs, face: ui.FACE_REGULAR, explicit_face: true }
+        text_trim: .Cap
+    }
+    let a11y = if hint.is_empty() { label.clone() } else { "$label $hint" }
+    v.stack(key, ui.Box { w: .Fill, h: .Fixed(34.0) }) { mut v =>
+        v.button_box("action", a11y.clone(), .Fill, .Fixed(34.0), v.style(btn_st), move on_pick)
+        v.describe(ui.SELECTABLE | (if selected { ui.SELECTED } else { 0u8 }), a11y)
+        v.row("content", ui.Box { w: .Fill, h: .Fixed(34.0), align: .Center, gap: 8.0, pad: ui.Insets.xy(10.0, 0.0) }) { mut v =>
+            v.decorative()
+            hero.hero_icon(mut v, "icon", mode.icon(), 15.0, if selected { t.accent } else { t.muted }, "")
+            v.text("label", label, v.style(txt_st))
+            if !hint.is_empty() {
+                v.text("hint", hint, v.style(hint_st))
+            }
+            v.spacer("sp", .Fill, .Hug)
+            if selected {
+                hero.hero_icon(mut v, "check", .Check, 14.0, t.accent, "")
+            }
+        }
+    }
+}
+
+pub fn draw_theme_menu_overlay<M: std.Clone + std.Storable>(
+    mut v: ui.View<M>,
+    current_mode: ThemeMode,
+    system_dark: bool,
+    top_y: f32,
+    right_pad: f32,
+    t: hero.theme.Theme,
+    move on_dismiss: M,
+    on_pick: (ThemeMode) -> M,
+) {
+    let layer_st = v.style(ui.Style { overlay: true, blocks_input: true })
+    let transparent = ui.Color.clear()
+    let outside_st = ui.Style {
+        color: .Some(transparent)
+        bg: .Some(transparent)
+        hover_bg: .Some(transparent)
+        pressed_bg: .Some(transparent)
+        pad: ui.Insets.all(0.0)
+    }
+    let panel_r = t.capped(t.radius * 2.5)
+    let panel_st = if t.is_dark() {
+        ui.Style {
+            bg: .Some(hero.ink(t.overlay))
+            radius: panel_r
+            border: .Some(hero.ink(hero.for_blend(t.overlay_hairline, t.overlay)))
+            border_w: t.border_width
+            blocks_input: true
+            clip_children: true
+        }
+    } else {
+        ui.Style {
+            bg: .Some(hero.ink(t.overlay))
+            radius: panel_r
+            border: .Some(hero.ink(hero.for_blend(t.surface_ring(), t.overlay)))
+            border_w: t.border_width
+            shadow_blur: 16.0
+            shadow_dy: 6.0
+            shadow_alpha: 0.16
+            blocks_input: true
+            clip_children: true
+        }
+    }
+    let sys_hint = if system_dark { "(Dark)" } else { "(Light)" }
+
+    v.stack("theme_menu_overlay", ui.Box { w: .Fill, h: .Fill, style: layer_st }) { mut v =>
+        v.key(.Escape, ui.Mods {}, on_dismiss.clone())
+        v.button_box("outside", "Dismiss theme menu", .Fill, .Fill, v.style(outside_st), move on_dismiss)
+        v.col("place", ui.Box { w: .Fill, h: .Fill, align: .End, justify: .Start, pad: ui.Insets { top: top_y, right: right_pad } }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(204.0), gap: 2.0, pad: ui.Insets.all(6.0), style: v.style(panel_st) }) { mut v =>
+                v.describe_dialog()
+                draw_theme_menu_option(mut v, "opt_light", .Light, "", current_mode == .Light, t, on_pick(.Light))
+                draw_theme_menu_option(mut v, "opt_dark", .Dark, "", current_mode == .Dark, t, on_pick(.Dark))
+                draw_theme_menu_option(mut v, "opt_system", .System, sys_hint, current_mode == .System, t, on_pick(.System))
+            }
+        }
+    }
+}
