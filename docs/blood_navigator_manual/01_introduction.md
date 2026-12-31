@@ -28,11 +28,11 @@ The choice counts for **all Blood windows on your computer**: switch it in one, 
 <!-- mdbooklet:image width="100%" align="center" caption="Blood Navigator Desktop in Light mode with crisp light surfaces, BloodRed accent highlights, and the floating Ask AI bubble in the bottom-right corner." -->
 ![Blood Navigator Desktop in Light mode](img/desktop_light.png)
 
-## Desktop Program vs. Browser Edition
+## Desktop App vs. Browser Edition
 
 Blood Navigator ships from the same Blood codebase in two forms:
 
-| Feature | Native Program (`hnav`) | Browser Edition (`/local/blood_navigator/ui/`) |
+| Feature | Native App (`hnav`) | Browser Edition (`/local/blood_navigator/ui/`) |
 |---|---|---|
 | **Runtime** | Native GPU binary installed in `~/hero/bin/hnav` | WebAssembly bundle (`make install-web`) served by `hero_router` |
 | **Desktop, Marketplace, Heroes, UI Studio, System, Settings** | Full support | Full support |
