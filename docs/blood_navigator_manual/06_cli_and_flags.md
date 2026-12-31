@@ -37,7 +37,7 @@ hnav --hflow-sample metrics             # open a built-in .hflow sample full-scr
 When you pass a bare path or `--app` argument, `hnav` automatically opens the right window:
 
 ```bash
-hnav --app hero_proc/proc                       # happ from running hero_proc service
+hnav --app hero_proc/proc                       # happ from running hproc service
 hnav --app hero_proc/proc --page jobs --light   # specific page in Light mode
 hnav berlin:hero_proc/proc                      # happ from remote Hero "berlin"
 # Open a happ folder directly from disk while developing:
