@@ -246,6 +246,10 @@ pub fn handle_happ_win_launch(mut s: HappWin, address: str, root: str, door: rou
 pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dark: bool, accent: hero.core.PickerColor, start_fullscreen: bool, watch: std.sys.SignalWatcher) -> u8
     needs { ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
+    let at = places()
+    at.hero = door.hero.clone()
+    let sockets_root = router_client.resolve_socket_paths().root
+    let resolved_dir = dir.clone()
     let folder = if root != "" { folder_screen(root) } else if is_happ(dir) {
         happ.open_folder(dir) catch {
             std.sys.IoError { path, kind } => { std.sys.Stdio.eprintln("hnav: cannot read $path: $kind"); return 1 }
@@ -253,7 +257,28 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
         }
     } else {
         let .Some((service, name)) = of_program(dir) else { std.sys.Stdio.eprintln("hnav: $dir is no folder with a happ, and not <service>/<happ>"); return 1 }
-        match ask_happ(door, service, name) { .Ok(f) => f, .Err(why) => { std.sys.Stdio.eprintln("hnav: $why"); return 1 } }
+        let live_svc = if door.is_local() {
+            match ensure_live_service(sockets_root, service, at) {
+                .Ok(s) => s
+                .Err(_) => service.clone()
+            }
+        } else {
+            service.clone()
+        }
+        resolved_dir = "$live_svc/$name"
+        match ask_happ(door, live_svc, name) {
+            .Ok(f) => f
+            .Err(why) => {
+                if door.is_local() {
+                    match ask_happ_direct(sockets_root, live_svc, name) {
+                        .Ok(f) => f
+                        .Err(_) => { std.sys.Stdio.eprintln("hnav: $why"); return 1 }
+                    }
+                } else {
+                    std.sys.Stdio.eprintln("hnav: $why"); return 1
+                }
+            }
+        }
     }
     for x in folder.prog.problems { std.sys.Stdio.eprintln("${x.file}:${x.line}: ${x.text}") }
     let title = folder.about.title.clone()
@@ -261,15 +286,12 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, dar
     let theme = resolve_theme(dark, is_blood_red_color(accent), accent)
     let app = happ.App.new_themed(move folder, address, millis(), dark, theme)
     app.rt.offset = ahead_of_utc()
-    app.rt.service = if root == "" { carrier(dir) } else { "" }
+    app.rt.service = if root == "" { carrier(resolved_dir) } else { "" }
     let win = HappWin.new(door.hero, move app, start_fullscreen)
     win.load_openrouter()
-    let at = places()
-    at.hero = door.hero.clone()
     let or_path = openrouter_env_path()
     let or_fallback = read_openrouter_env_fallback()
     let socket = router_client.router_socket()
-    let sockets_root = router_client.resolve_socket_paths().root
     let voice_cache = voice_cache_dir(at.home)
     let init_accent = accent.to_hex()
     let allow_test_http = test_http_allowed()

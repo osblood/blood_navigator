@@ -60,6 +60,7 @@ pub struct TabJob {
     pub domain: str
     pub method: str
     pub params: str
+    pub sockets_root: str = ""
 }
 
 pub enum TabCame {
@@ -129,9 +130,37 @@ priv fn fallback_hflow_for_happ(service: str, happ_name: str) -> Option<str> {
     .None
 }
 
+priv fn same_tab_key_or_alias(a: AppTabMeta, key: str, service: str, happ_name: str) -> bool {
+    if a.key == key {
+        return true
+    }
+    if a.is_happ && a.happ_name == happ_name && !service.is_empty() {
+        let al_a = service_aliases_for(a.service)
+        let al_b = service_aliases_for(service)
+        return al_a.primary == al_b.primary
+    }
+    false
+}
+
 pub fn focus_app_tab_by_key(mut s: Model, key: str) -> bool {
     for tab in s.app_tabs {
         if tab.key == key {
+            if s.screen != .AppTab {
+                s.last_nav_screen = s.screen
+            }
+            s.active_tab_id = .Some(tab.id)
+            s.screen = .AppTab
+            s.active_app_name = tab.title.clone()
+            return true
+        }
+    }
+    false
+}
+
+pub fn focus_happ_tab_by_alias(mut s: Model, service: str, happ_name: str) -> bool {
+    let key = "happ:$service/$happ_name"
+    for tab in s.app_tabs {
+        if same_tab_key_or_alias(tab, key, service, happ_name) {
             if s.screen != .AppTab {
                 s.last_nav_screen = s.screen
             }
@@ -282,11 +311,13 @@ pub fn queue_happ_tab_open(
     page: str,
 ) {
     let key = "happ:$service/$happ_name"
-    if focus_app_tab_by_key(mut s, key) {
+    if focus_happ_tab_by_alias(mut s, service, happ_name) {
         return
     }
+    let al = service_aliases_for(service)
     for i in 0..s.tab_open_queue.len() {
-        if s.tab_open_queue[i].key == key {
+        let q = s.tab_open_queue[i]
+        if q.key == key || (q.happ_name == happ_name && service_aliases_for(q.service).primary == al.primary) {
             return
         }
     }
@@ -390,11 +421,22 @@ pub fn apply_pending_ai_open_apps(mut s: Model) {
     }
 }
 
-pub fn fetch_tab_open(move req: TabOpenReq, socket: str) -> TabOpenResult needs { std.sys.Net } {
+pub fn fetch_tab_open(move req: TabOpenReq, socket: str, sockets_root: str, at: Places) -> TabOpenResult needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+    if req.hero_name == "local" {
+        if ensure_live_service(sockets_root, req.service, at) is .Ok(live_svc) {
+            req.service = live_svc.clone()
+            req.key = "happ:$live_svc/${req.happ_name}"
+        }
+    }
     let door = router_client.Door { socket: socket.clone(), hero: req.hero_name.clone() }
     match ask_happ(door, req.service, req.happ_name) {
         .Ok(folder) => .OpenedHapp { req: move req, folder: move folder }
         .Err(why) => {
+            if req.hero_name == "local" {
+                if ask_happ_direct(sockets_root, req.service, req.happ_name) is .Ok(folder) {
+                    return .OpenedHapp { req: move req, folder: move folder }
+                }
+            }
             if req.fallback_hflow.clone() is .Some(src) {
                 .OpenedHflowFallback {
                     req: move req,

@@ -36,6 +36,91 @@ priv fn binary_candidates(app_name: str) -> (Vec<str>, str) {
     }
 }
 
+/// Resolve the local executable path for a bundled service daemon (`hplanner`, `hbiz`, `hfoundry`, `hcommunicator`).
+/// Checks sibling binaries next to `own_exe` first, then `HERO_BIN`, `/opt/hero-blood/bin`,
+/// `~/hero/bin`, and finally `PATH`.
+pub fn resolve_daemon_binary_with(
+    daemon_bin: str,
+    home: str,
+    own_exe: str,
+    hero_bin: str,
+    path_env: str,
+) -> Option<str> needs { std.sys.Fs } {
+    let clean_bin = daemon_bin.trim()
+    if clean_bin.is_empty() {
+        return .None
+    }
+    let dirs: Vec<str> = []
+    let clean_own = own_exe.trim()
+    if !clean_own.is_empty() {
+        if (try std.path.parent(clean_own)) is .Ok(sib_dir) {
+            let clean_sib = sib_dir.trim()
+            if !clean_sib.is_empty() && !dirs.contains(clean_sib) {
+                dirs.push(clean_sib)
+            }
+        }
+    }
+    let clean_hero_bin = hero_bin.trim()
+    if !clean_hero_bin.is_empty() && !dirs.contains(clean_hero_bin) {
+        dirs.push(clean_hero_bin)
+    }
+    if !dirs.contains(OPT_HERO_BIN) {
+        dirs.push(OPT_HERO_BIN.clone())
+    }
+    let clean_home = home.trim()
+    if !clean_home.is_empty() {
+        let user_bin = std.path.join(clean_home, "hero/bin")
+        if !dirs.contains(user_bin) {
+            dirs.push(user_bin)
+        }
+    }
+    for seg in path_env.split(":") {
+        let clean_seg = seg.trim()
+        if !clean_seg.is_empty() && !dirs.contains(clean_seg) {
+            dirs.push(clean_seg)
+        }
+    }
+    for dir in dirs {
+        let candidate = std.path.join(dir, clean_bin)
+        if path_exists(candidate) {
+            return .Some(candidate)
+        }
+    }
+    .None
+}
+
+pub fn resolve_daemon_binary(daemon_bin: str, at: Places) -> Option<str> needs { std.sys.Fs } {
+    resolve_daemon_binary_with(daemon_bin, at.home, at.own, at.hero_bin, at.path_env)
+}
+
+pub fn spawn_daemon_server(bin_path: str, child_env: Option<Vec<str>>) -> std.Result<u64, str> needs { std.sys.Process } {
+    let cmd = std.sys.command(bin_path)
+    cmd.args.push("--server")
+    if child_env is .Some(env_pairs) {
+        cmd.env = .Some(env_pairs.clone())
+    }
+    let opts = std.sys.SpawnOptions {
+        stdin: .Null
+        stdout: .Null
+        stderr: .Null
+        own_group: true
+        reset_sigpipe: false
+        detached: true
+    }
+    try {
+        let child = std.sys.spawn_io(cmd, opts)?
+        match std.sys.IoChild.detach(move child) {
+            .Ok(pid) => .Ok(pid.to_u64())
+            .Err(std.sys.IoDetachError { child: rem, error }) => {
+                std.sys.IoChild.abort(move rem)
+                .Err("Failed to detach $bin_path: $error")
+            }
+        }
+    } catch {
+        err => .Err("Failed to start $bin_path: $err")
+    }
+}
+
 /// Resolve the local executable path for an external Blood desktop app.
 /// Checks sibling binaries next to `own_exe`, then `/opt/hero-blood/bin`,
 /// then `~/hero/bin/<h-name>`, and finally repo `target/` paths.
@@ -131,7 +216,15 @@ pub fn launch_external(
 /// The home folder, this program, and the scrubbed child environment.
 /// `hero`: whose services the happs that it opens talk to.
 /// `hidden`: the name of this window when it is one for a test; what it starts is then out of sight too.
-pub struct Places { pub home: str, pub own: str, pub hidden: str = "", pub hero: str = "local", pub child_env: Option<Vec<str>> = .None }
+pub struct Places {
+    pub home: str
+    pub own: str
+    pub hidden: str = ""
+    pub hero: str = "local"
+    pub child_env: Option<Vec<str>> = .None
+    pub hero_bin: str = ""
+    pub path_env: str = ""
+}
 
 pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
     let home = user_home()
@@ -146,8 +239,10 @@ pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
         std.path.join(home, "hero/bin/hnav")
     }
     let hidden = if command_line.debug_of(args, "hnav") is .Some(d) { d.name } else { "" }
+    let hero_bin = (std.sys.Env.var("HERO_BIN") ?? std.sys.Env.var("PATH_BIN") ?? "").trim()
+    let path_env = (std.sys.Env.var("PATH") ?? "").trim()
     let child_env = Option.Some(scrubbed_child_env_pairs(std.sys.Env.vars()))
-    Places { home, own, hidden, child_env }
+    Places { home, own, hidden, child_env, hero_bin, path_env }
 }
 
 pub fn happ_launch_args(from: str, dark: bool, page: str, accent_hex: str, hidden: str) -> Vec<str> {

@@ -64,6 +64,22 @@ pub fn ask_happ(door: router_client.Door, service: str, name: str) -> std.Result
     match router_client.call(door, "hero_router", "services", "metadata_pack", happ.pack_ask(service)) { .Ok(body) => happ.open_pack(service, name, body), .Err(why) => .Err(why) }
 }
 
+/// Gets the happ `name` directly from a local service's `rpc_bin.sock` via `KIND_META` (works even without `hero_router`).
+pub fn ask_happ_direct(sockets_root: str, service: str, name: str) -> std.Result<happ.Folder, str> needs { std.sys.Net } {
+    let sock = std.path.join(sockets_root, "local/$service/rpc_bin.sock")
+    let hash_bytes = rpcbin.ask_meta(sock, rpcbin.META_HASH) catch {
+        rpcbin.Fault { text, .. } => return .Err(text)
+    }
+    let packed = rpcbin.ask_meta(sock, rpcbin.META_FILES) catch {
+        rpcbin.Fault { text, .. } => return .Err(text)
+    }
+    let hash_hex = rpcbin.hex(hash_bytes)
+    match happ_texts(packed, hash_hex, name) {
+        .Ok(texts) => .Ok(happ.open_texts(texts))
+        .Err(why) => .Err("$service: $why")
+    }
+}
+
 /// Those that fit what is looked for.
 pub fn Market.shown(m: Market) -> Vec<Offer> {
     let q = m.find.trim().lower()
