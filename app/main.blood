@@ -2651,7 +2651,7 @@ pub fn run() -> u8 needs { std.sys.Host, ui.WindowHost, std.tasks.Tasks, assets.
         "notifications",
     ]
     // A picture is made without a window, so what a window would answer is there before.
-    let shelf = docbook.sources(reading.code, reading.made)
+    let shelf = docbook.sources(reading.code, reading.made, reading.bundled)
     let book: Option<docbook.Book> = if cli_book is .Some(p) { provide { docgen_live.Services("hnav") } { try docbook.open(p, docgen.Wishes { code: reading.code.clone(), home: reading.home.clone(), names_must_differ: false }) } } else { .None }
     hero.capture.command<Model, Msg>(
         "Blood Navigator",

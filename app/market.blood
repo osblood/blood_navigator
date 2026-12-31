@@ -303,6 +303,8 @@ pub fn store_app_icon(app: StoreApp) -> hero.theme.IconName {
         "film" => .Film
         "music" => .Sparkles
         "video_director" => .Video
+        "whiteboard" => .SquarePen
+        "code" => .Code
         "db" => .Database
         "embedder" => .Cpu
         "indexer" => .Search
@@ -1411,7 +1413,7 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood Photo"
                 category: "Creative"
                 summary: "Native non-destructive raster photo editor and imaging service."
-                version: "0.1.13"
+                version: "0.1.14"
                 bins: ["hphoto", "hphoto_ui"]
                 launch_bin: "hphoto_ui"
                 bundled_in_os: false
@@ -1423,20 +1425,20 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood Vector"
                 category: "Creative"
                 summary: "Native vector graphics editor, bezier paths, and SVG studio."
-                version: "0.1.13"
+                version: "0.1.14"
                 bins: ["hvector", "hvector_ui"]
                 launch_bin: "hvector_ui"
                 bundled_in_os: false
                 size_bytes: 6_494_434u64
                 status: .Installed
-                installed_version: "0.1.13"
+                installed_version: "0.1.14"
             }
             StoreApp {
                 id: "cad"
                 name: "Blood CAD"
                 category: "Creative"
                 summary: "Parametric 2D sketching and 3D solid modeling CAD studio."
-                version: "0.1.13"
+                version: "0.1.14"
                 bins: ["hcad", "hcad_ui"]
                 launch_bin: "hcad_ui"
                 bundled_in_os: false
@@ -1448,20 +1450,20 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood Film"
                 category: "Creative"
                 summary: "Non-linear video editor with timeline, color grading, and audio mixing."
-                version: "0.1.13"
+                version: "0.1.14"
                 bins: ["hfilm", "hfilm_ui"]
                 launch_bin: "hfilm_ui"
                 bundled_in_os: false
                 size_bytes: 7_419_363u64
                 status: .UpdateAvailable
-                installed_version: "0.1.12"
+                installed_version: "0.1.13"
             }
             StoreApp {
                 id: "office"
                 name: "Blood Office"
                 category: "Core"
                 summary: "Native word processor, spreadsheet, and presentation suite."
-                version: "0.1.13"
+                version: "0.1.14"
                 bins: ["hoffice"]
                 launch_bin: "hoffice"
                 bundled_in_os: true
@@ -1473,7 +1475,7 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood DB"
                 category: "Infrastructure"
                 summary: "Encrypted keys, streams, graphs, ontologies, and vectors database service."
-                version: "0.1.13"
+                version: "0.1.14"
                 bins: ["hdb"]
                 launch_bin: "hdb"
                 bundled_in_os: false

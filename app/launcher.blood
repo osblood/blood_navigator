@@ -26,8 +26,8 @@ priv fn binary_candidates(app_name: str) -> (Vec<str>, str) {
         "hoffice" | "office" | "blood_office" => (["hoffice"], "hero/code/blood_office/target/hoffice")
         "hbiz" | "hbiz_ui" | "business" | "blood_business" => (["hbiz_ui", "hbiz"], "hero/code/blood_business/target/biz_ui")
         "hplanner" | "hplanner_ui" | "planner" | "blood_planner" => (["hplanner_ui", "hplanner"], "hero/code/blood_planner/target/planner_ui")
-        "hcode" | "hcode_ui" | "blood_code" => (["hcode_ui", "hcode"], "hero/code/blood_code/target/hcode_ui")
-        "hboard" | "hboard_ui" | "blood_whiteboard" => (["hboard_ui", "hboard"], "hero/code/blood_whiteboard/target/hboard_ui")
+        "hcode" | "hcode_ui" | "code" | "blood_code" => (["hcode_ui", "hcode"], "hero/code/blood_code/target/hcode_ui")
+        "hboard" | "hboard_ui" | "whiteboard" | "blood_whiteboard" => (["hboard_ui", "hboard"], "hero/code/blood_whiteboard/target/hboard_ui")
         "hfoundry" | "hfoundry_ui" | "foundry" | "blood_foundry" => (["hfoundry_ui", "hfoundry"], "")
         "hlab" | "hlab_ui" | "lab" | "blood_lab" => (["hlab_ui", "hlab"], "")
         "hdocs" | "hdocs_ui" | "blood_doc_generator" => (["hdocs_ui", "hdocs"], "")
@@ -206,11 +206,33 @@ pub fn with_dock_dir_env(env_opt: Option<Vec<str>>, dock_dir: str) -> Option<Vec
     .Some(move out)
 }
 
+pub fn external_shade_flag(dark: bool) -> str {
+    if dark { "--dark" } else { "--light" }
+}
+
+pub fn external_launch_args(file_arg: Option<str>, file_exists_ok: bool, is_office_bin: bool, dark: bool) -> Vec<str> {
+    let args: Vec<str> = [external_shade_flag(dark)]
+    if file_arg is .Some(f) {
+        let trimmed = f.trim()
+        if !trimmed.is_empty() && file_exists_ok {
+            if is_office_bin {
+                args.push("--window")
+            }
+            args.push(trimmed)
+        } else if is_office_bin {
+            args.push("--window")
+        }
+    } else if is_office_bin {
+        args.push("--window")
+    }
+    args
+}
+
 /// Launch a standalone native Blood desktop binary (`hoffice`, `hbiz_ui`, `hplanner_ui`,
-/// `hfoundry_ui`, `hchat`, `hmail`, `hcal`, `hcontacts`, `hlab_ui`).
+/// `hfoundry_ui`, `hchat`, `hmail`, `hcal`, `hcontacts`, `hlab_ui`, `hboard_ui`, `hcode_ui`,
+/// `hphoto_ui`, `hvector_ui`, `hcad_ui`, `hfilm_ui`, `hmusic_ui`, `hvideo_ui`).
 /// Standalone binaries open as maximized desktop windows by default (never borderless
-/// fullscreen unless explicitly requested); `hnav --app` happ windows also open maximized
-/// by default via `happ_launch_args`.
+/// fullscreen unless explicitly requested) and receive `--dark` / `--light` matching Navigator.
 pub fn launch_external(
     app_name: str,
     file_arg: Option<str>,
@@ -237,24 +259,21 @@ pub fn launch_external(
         return "Ready: $bin (use Settings -> Voice or Ask AI Voice)"
     }
 
-    let cmd = std.sys.command(bin)
     let is_office_bin = app_name == "hoffice" || app_name == "blood_office"
+    let file_ok = false
     if file_arg is .Some(f) {
         let trimmed = f.trim()
         if !trimmed.is_empty() {
             if path_exists(trimmed) {
-                if is_office_bin {
-                    cmd.args.push("--window")
-                }
-                cmd.args.push(trimmed)
+                file_ok = true
             } else {
                 return "File not found: $trimmed"
             }
-        } else if is_office_bin {
-            cmd.args.push("--window")
         }
-    } else if is_office_bin {
-        cmd.args.push("--window")
+    }
+    let cmd = std.sys.command(bin)
+    for a in external_launch_args(file_arg, file_ok, is_office_bin, dark) {
+        cmd.args.push(a.clone())
     }
 
     spawn_window(app_name, mut cmd, at.child_env)

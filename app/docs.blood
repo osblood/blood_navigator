@@ -42,13 +42,50 @@ pub fn show_in_browser(to: str) needs { std.sys.Process } {
     let _done = try std.sys.Process.run_status(std.sys.Command { args: [to.clone()], timeout_ns: 10_000_000_000, ..std.sys.command(if std.os.target() is .MacOs { "open" } else { "xdg-open" }) })
 }
 
+priv fn push_unique_dir(mut out: Vec<str>, dir: str) {
+    let clean = dir.trim()
+    while clean.len() > 1 && clean.ends_with("/") { clean = clean[0..clean.len() - 1].clone() }
+    if !clean.is_empty() && !out.contains(clean) {
+        out.push(clean)
+    }
+}
+
+/// Auto-discover bundled offline Blood OS manual roots:
+/// `HERO_BOOKS_DIR` (test override), `../share/books` and `../Resources/books` relative to `own_exe`,
+/// `/opt/hero-blood/share/books`, and `$HOME/hero/share/books`.
+pub fn bundled_books_dirs(home: str, own_exe: str, env_books: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for seg in env_books.split(":") {
+        push_unique_dir(mut out, seg)
+    }
+    let clean_own = own_exe.trim()
+    if !clean_own.is_empty() {
+        if (try std.path.parent(clean_own)) is .Ok(bin_dir) {
+            push_unique_dir(mut out, std.path.join(bin_dir, "share/books"))
+            if (try std.path.parent(bin_dir)) is .Ok(prefix_dir) {
+                push_unique_dir(mut out, std.path.join(prefix_dir, "share/books"))
+                push_unique_dir(mut out, std.path.join(prefix_dir, "Resources/books"))
+            }
+        }
+    }
+    push_unique_dir(mut out, "/opt/hero-blood/share/books")
+    let clean_home = home.trim()
+    if !clean_home.is_empty() {
+        push_unique_dir(mut out, std.path.join(clean_home, "hero/share/books"))
+    }
+    out
+}
+
 /// Where books and what was read are. `--reading FILE` is for tests: the file is the same one as that of `hdocs_ui`.
-pub fn docs_places(args: [str]) -> docs_view.Places needs { std.sys.Env } {
+pub fn docs_places(args: [str]) -> docs_view.Places needs { std.sys.Env, std.sys.Process } {
     let home = std.sys.Env.var("HOME") ?? "."
     let var = std.sys.Env.var("PATH_VAR") ?? "$home/hero/var"
     let memory = "$var/docs_view/reading.json"
     for i in 1..args.len() { if args[i - 1] == "--reading" { memory = args[i].clone() } }
-    docs_view.Places { code: "$home/hero/code", made: ["$home/Downloads"], home, memory }
+    let own = std.sys.Process.self_path() ?? ""
+    let env_books = std.sys.Env.var("HERO_BOOKS_DIR") ?? ""
+    let bundled = bundled_books_dirs(home, own, env_books)
+    docs_view.Places { code: "$home/hero/code", made: ["$home/Downloads"], home, memory, bundled }
 }
 
 /// From the root. The shell gives the folder in which it was started.

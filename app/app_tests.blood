@@ -4041,3 +4041,77 @@ test "popped-out HappWin Back to Blood OS writes dock request, quits, and main N
         assert nav.model.screen == .AppTab && nav.model.app_tabs.len() == 1 && nav.model.app_tabs[0].is_office
     }
 }
+
+test "bundled_books_dirs discovers relative share/books, macOS Resources/books, /opt, ~/hero/share/books, and HERO_BOOKS_DIR" {
+    let linux_dirs = bundled_books_dirs("/home/alice", "/opt/extracted/hero-blood/bin/hnav", "/tmp/override_books")
+    assert linux_dirs[0] == "/tmp/override_books"
+    assert linux_dirs.contains("/opt/extracted/hero-blood/share/books")
+    assert linux_dirs.contains("/opt/hero-blood/share/books")
+    assert linux_dirs.contains("/home/alice/hero/share/books")
+
+    let mac_dirs = bundled_books_dirs("/Users/alice", "/Applications/Hero Blood.app/Contents/MacOS/hnav", "")
+    assert mac_dirs.contains("/Applications/Hero Blood.app/Contents/Resources/books")
+    assert mac_dirs.contains("/opt/hero-blood/share/books")
+    assert mac_dirs.contains("/Users/alice/hero/share/books")
+}
+
+test "virgin HOME without ~/hero/code discovers bundled Blood OS manuals and opens them natively in docs_view" {
+    provide { std.sys.MemFs, docgen.Elsewhere.Nobody } {
+        let virgin = "/virgin_home"
+        let books_root = "/opt/hero-blood/share/books"
+        std.sys.Fs.make_dir_all("$virgin/.config/hero-blood")?
+        std.sys.Fs.make_dir_all("$books_root/blood_navigator/blood_navigator_manual")?
+        std.sys.Fs.make_dir_all("$books_root/blood_photo/blood_photo_manual")?
+        std.sys.write_text("$books_root/blood_navigator/.collection_docs", "blood_navigator\n")?
+        std.sys.write_text("$books_root/blood_navigator/blood_navigator_manual/booklet.toml", "title = \"Blood Navigator Manual\"\n")?
+        std.sys.write_text("$books_root/blood_navigator/blood_navigator_manual/01_overview.md", "# Blood Navigator\n\n## Desktop Shell\n\nPure Blood desktop workspace.\n")?
+        std.sys.write_text("$books_root/blood_photo/.collection_docs", "blood_photo\n")?
+        std.sys.write_text("$books_root/blood_photo/blood_photo_manual/booklet.toml", "title = \"Blood Photo Manual\"\n")?
+        std.sys.write_text("$books_root/blood_photo/blood_photo_manual/01_overview.md", "# Blood Photo\n\n## Non-destructive Layers\n\nNative raster imaging studio.\n")?
+
+        let bundled = bundled_books_dirs(virgin, "/opt/hero-blood/bin/hnav", "")
+        let shelf = docbook.sources("$virgin/hero/code", ["$virgin/Downloads"], bundled)
+        assert shelf.len() == 2
+
+        let wishes = docgen.Wishes { code: "$virgin/hero/code", home: virgin, names_must_differ: false }
+        let b1 = docbook.open(shelf[0].path, wishes)?
+        let b2 = docbook.open(shelf[1].path, wishes)?
+        assert !b1.pages.is_empty() && !b1.pages[0].heads.is_empty()
+        assert !b2.pages.is_empty() && !b2.pages[0].heads.is_empty()
+
+        let h = test_harness()
+        assert h.click("root/shell/nav_rail/nav_books")
+        h.model.docs.heard(.Shelf(shelf.clone()))
+        h.model.docs.on(.Open(shelf[0].path.clone()))
+        h.model.docs.heard(.Book { path: shelf[0].path.clone(), book: b1.clone() })
+        let room = docs_room(h.model, 1280.0, 900.0)
+        assert h.model.docs.arrange(room, .Even)
+        assert h.model.docs.book is .Some(opened1) && opened1.pages.len() >= 1 && opened1.pages[0].heads.len() >= 2
+
+        h.model.docs.on(.Open(shelf[1].path.clone()))
+        h.model.docs.heard(.Book { path: shelf[1].path.clone(), book: b2.clone() })
+        assert h.model.docs.arrange(room, .Even)
+        assert h.model.docs.book is .Some(opened2) && opened2.pages.len() >= 1 && opened2.pages[0].heads.len() >= 2
+    }
+}
+
+test "standalone launch args include active --dark or --light shade flag and resolve whiteboard/code/embedder" {
+    let dark_args = external_launch_args(.None, false, false, true)
+    assert dark_args == ["--dark"]
+    let light_args = external_launch_args(.None, false, false, false)
+    assert light_args == ["--light"]
+    let office_args = external_launch_args(.Some("/docs/report.docx"), true, true, false)
+    assert office_args == ["--light", "--window", "/docs/report.docx"]
+
+    provide { std.sys.MemFs } {
+        let home = "/home/tester"
+        let own = "/opt/hero-blood/bin/hnav"
+        std.sys.Fs.make_dir_all("$home/hero/bin")?
+        std.sys.write_text("$home/hero/bin/hboard_ui", "bin")?
+        std.sys.write_text("$home/hero/bin/hcode_ui", "bin")?
+        std.sys.write_text("$home/hero/bin/hembed", "bin")?
+        assert resolve_external_binary("whiteboard", home, own) == .Some("$home/hero/bin/hboard_ui")
+        assert resolve_external_binary("code", home, own) == .Some("$home/hero/bin/hcode_ui")
+        assert resolve_external_binary("embedder", home, own) == .Some("$home/hero/bin/hembed")
+    }
+}
