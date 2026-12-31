@@ -2541,3 +2541,51 @@ test "settings voice card renders STT + TTS controls, 1-click download on Lite, 
     assert hh.speak("$drawer/ai_composer/ai_input_row/ai_stt_btn/action").contains("Voice input")
     assert hh.speak("$drawer/ai_composer/ai_input_row/ai_send_btn/action").contains("Send")
 }
+
+test "ask ai system prompt forbids emoji and sanitize_display_text strips tofu codepoints cleanly" {
+    let sys = agent_system_prompt()
+    assert sys.contains("Never use emoji or pictographs in responses")
+
+    let clean_bullets = sanitize_display_text("- 🏢 Companies\n- 👤 People\n- ✅ Done")
+    assert clean_bullets == "- Companies\n- People\n- Done"
+
+    let clean_dot = sanitize_display_text("• 🏢 Companies")
+    assert clean_dot == "• Companies"
+
+    let clean_heading = sanitize_display_text("## 🚀 Q1 Launch\n\n* 🎯 Target: Café résumé → ↗\n- **🏢 Acme**: ⏳ In progress ✨")
+    assert clean_heading == "## Q1 Launch\n\n* Target: Café résumé → ↗\n- **Acme**: In progress"
+
+    let clean_double = sanitize_display_text("Hello 🌍  world  \n  - ⭐ Nested")
+    assert clean_double == "Hello world\n  - Nested"
+
+    for c in clean_bullets.chars() {
+        let cp: u32 = c
+        assert !(cp >= 0x1F000u32 && cp <= 0x1FFFFu32)
+        assert !(cp >= 0x2600u32 && cp <= 0x27BFu32)
+        assert !(cp >= 0x2300u32 && cp <= 0x23FFu32)
+        assert !(cp >= 0x2B00u32 && cp <= 0x2BFFu32)
+        assert !(cp >= 0xFE0Eu32 && cp <= 0xFE0Fu32)
+    }
+
+    // Verify rendered Markdown bullets in Ask AI carry sanitized text without emoji or double spaces
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let model = Model.new(true, true, router)
+    model.screen = .AskAi
+    model.openrouter_configured = true
+    model.ai_turns.push(AiTurn {
+        user_text: "Show status 🚀"
+        tools: []
+        assistant_text: "- 🏢 Companies\n- 👤 People\n- ✅ Done"
+        model: DEFAULT_OPENROUTER_MODEL.clone()
+        error: ""
+    })
+    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 900.0, true)
+    h.redraw()
+    let tl = "root/shell/workspace/stage_ask_ai/ask_ai_root/ai_timeline_scroll/ai_timeline/ai_turn_0"
+    let md_path = "$tl/assistant_box/reply_md"
+    let user_txt = h.speak("$tl/user_box/user_txt")
+    assert user_txt == "Show status, text"
+    assert h.speak("$md_path/reply_md_bul_0/reply_md_bul_r_0_0/reply_md_bul_w_0_0/reply_md_bul_t_0_0") == "Companies, text"
+    assert h.speak("$md_path/reply_md_bul_0/reply_md_bul_r_0_1/reply_md_bul_w_0_1/reply_md_bul_t_0_1") == "People, text"
+    assert h.speak("$md_path/reply_md_bul_0/reply_md_bul_r_0_2/reply_md_bul_w_0_2/reply_md_bul_t_0_2") == "Done, text"
+}

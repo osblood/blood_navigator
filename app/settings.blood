@@ -553,7 +553,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                             hero.chip(mut v, "or_chat_err_chip", "Error", t, hero.Chip { color: .Danger, size: .Sm })
                             hero.card_title(mut v, if s.ai_provider == .Custom { "AI request failed" } else { "OpenRouter request failed" }, t)
                         }
-                        hero.text(mut v, "or_chat_err_txt", s.openrouter_chat_error, t, hero.Text { width: .Fill })
+                        hero.text(mut v, "or_chat_err_txt", sanitize_display_text(s.openrouter_chat_error), t, hero.Text { width: .Fill })
                     }
                 } else if s.openrouter_chat_reply.len() > 0 {
                     let reply_model = if s.openrouter_chat_used_model.len() > 0 { s.openrouter_chat_used_model } else { active_model }
@@ -572,7 +572,7 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
                             avail - 24.0,
                             t,
                         )
-                        hero.text(mut v, "or_chat_reply_txt", s.openrouter_chat_reply, t, hero.Text { width: .Fill })
+                        hero.text(mut v, "or_chat_reply_txt", sanitize_display_text(s.openrouter_chat_reply), t, hero.Text { width: .Fill })
                     }
                 }
             }

@@ -72,6 +72,92 @@ pub struct AiState {
 
 pub const ASK_DRAWER_WIDTH: f32 = 400.0
 
+priv fn is_emoji_or_tofu_cp(cp: u32) -> bool {
+    (cp >= 0x1F000u32 && cp <= 0x1FFFFu32)
+        || (cp >= 0x2600u32 && cp <= 0x27BFu32)
+        || (cp >= 0x2300u32 && cp <= 0x23FFu32)
+        || (cp >= 0x2B00u32 && cp <= 0x2BFFu32)
+        || (cp >= 0xFE0Eu32 && cp <= 0xFE0Fu32)
+        || cp == 0x200Du32
+        || cp == 0x20E3u32
+        || (cp >= 0xE0000u32 && cp <= 0xE007Fu32)
+}
+
+priv fn ends_with_open_marker(s: str) -> bool {
+    s.ends_with("*") || s.ends_with("_") || s.ends_with("`") || s.ends_with("(") || s.ends_with("[")
+}
+
+/// Strip emoji, pictographs, and symbol codepoints that render as tofu boxes in PoraUI's embedded font,
+/// while preserving ASCII, accented Latin, punctuation, bullets, and arrows, and collapsing extra spaces.
+pub fn sanitize_display_text(s: str) -> str {
+    if s.is_empty() {
+        return ""
+    }
+    let lines = s.split("\n")
+    let out_lines: Vec<str> = []
+    let in_code = false
+    for li in 0..lines.len() {
+        let raw_line = lines[li]
+        let trimmed = raw_line.trim()
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            in_code = !in_code
+        }
+        let indent = ""
+        let rest_start: u64 = 0
+        for b in std.bytes.of_str(raw_line) {
+            if b == ' ' || b == '\t' {
+                std.text.push_byte(mut indent, b)
+                rest_start += 1
+            } else {
+                break
+            }
+        }
+        let body = raw_line[rest_start..raw_line.len()]
+        let line_out = ""
+        let stripped_here = false
+        let just_stripped = false
+        let prev_was_space = false
+        for c in body.chars() {
+            let cp: u32 = c
+            if is_emoji_or_tofu_cp(cp) {
+                stripped_here = true
+                just_stripped = true
+                continue
+            }
+            if cp == 0x20u32 {
+                if !in_code {
+                    if line_out.is_empty() && stripped_here {
+                        just_stripped = false
+                        continue
+                    }
+                    if prev_was_space {
+                        just_stripped = false
+                        continue
+                    }
+                    if just_stripped && ends_with_open_marker(line_out) {
+                        just_stripped = false
+                        continue
+                    }
+                }
+                std.text.push_scalar(mut line_out, cp)
+                prev_was_space = true
+                just_stripped = false
+            } else {
+                std.text.push_scalar(mut line_out, cp)
+                prev_was_space = false
+                just_stripped = false
+            }
+        }
+        if !in_code {
+            while line_out.ends_with(" ") {
+                line_out = line_out[0..line_out.len() - 1].clone()
+            }
+        }
+        out_lines.push("${indent}${line_out}")
+    }
+    std.text.join(out_lines, "\n")
+}
+
 /// Whether the floating bottom-right Ask AI bubble is shown.
 /// Mirrors Hero Desktop's rule: hidden while the right-side drawer is open or on the full Ask AI screen.
 pub fn ask_bubble_shown(on_full_ai: bool, drawer_open: bool) -> bool {
@@ -251,7 +337,7 @@ priv fn draw_tool_card<M: std.Clone + std.Storable>(
                 v.text_box("args", tc.args_compact.clone(), .Fill, .Hug, arg_txt_st)
             }
         }
-        hero.text(mut v, "summary", tc.summary.clone(), t, hero.Text { muted: true, width: .Fill })
+        hero.text(mut v, "summary", sanitize_display_text(tc.summary), t, hero.Text { muted: true, width: .Fill })
     }
 }
 
@@ -268,7 +354,7 @@ priv fn draw_turn<M: std.Clone + std.Storable>(
             v.row("user_hdr", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
                 hero.chip(mut v, "user_badge", "You", pill_theme(t), hero.Chip { color: .Accent, variant: .Primary, size: .Md })
             }
-            hero.text(mut v, "user_txt", turn.user_text.clone(), t, hero.Text { width: .Fill })
+            hero.text(mut v, "user_txt", sanitize_display_text(turn.user_text), t, hero.Text { width: .Fill })
         }
 
         // Structured Tool Call cards
@@ -294,7 +380,7 @@ priv fn draw_turn<M: std.Clone + std.Storable>(
                     avail - 24.0,
                     t,
                 )
-                widgets.markdown_preview(mut v, "reply_md", turn.assistant_text.clone(), t)
+                widgets.markdown_preview(mut v, "reply_md", sanitize_display_text(turn.assistant_text), t)
             }
         }
         if turn.error.len() > 0 {
@@ -303,7 +389,7 @@ priv fn draw_turn<M: std.Clone + std.Storable>(
                     hero.chip(mut v, "err_chip", "Error", t, hero.Chip { color: .Danger, size: .Sm })
                     hero.card_title(mut v, "Turn failed", t)
                 }
-                hero.text(mut v, "err_txt", turn.error.clone(), t, hero.Text { width: .Fill })
+                hero.text(mut v, "err_txt", sanitize_display_text(turn.error), t, hero.Text { width: .Fill })
             }
         }
     }
@@ -1005,7 +1091,7 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
                             )
                         }
                     }
-                    hero.text(mut v, "err_txt", st.error.clone(), t, hero.Text { width: .Fill })
+                    hero.text(mut v, "err_txt", sanitize_display_text(st.error), t, hero.Text { width: .Fill })
                 }
             }
         }

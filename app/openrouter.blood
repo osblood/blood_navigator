@@ -1659,7 +1659,7 @@ priv fn make_tool_result_msg_json(tool_call_id: str, content: str) -> str {
 }
 
 priv fn agent_system_prompt() -> str {
-    "You are Hero, the local Blood OS assistant. Use the provided Blood OS tools to inspect and update Blood Business (companies, campaigns, deals, people), Blood Planner (projects, tasks), Blood Foundry (repositories), Blood Communicator (conversations/groups), Blood Office (hoffice), and `navigator_open_app` to open any Blood OS app or Navigator screen (`business`, `planner`, `office`, `foundry`, `chat`, `mail`, `calendar`, `contacts`, `files`, `books`, `markdown`, `settings`, `marketplace`, `processes`). Be concise, accurate, and report actual tool outcomes without inventing IDs or records."
+    "You are Hero, the local Blood OS assistant. Use the provided Blood OS tools to inspect and update Blood Business (companies, campaigns, deals, people), Blood Planner (projects, tasks), Blood Foundry (repositories), Blood Communicator (conversations/groups), Blood Office (hoffice), and `navigator_open_app` to open any Blood OS app or Navigator screen (`business`, `planner`, `office`, `foundry`, `chat`, `mail`, `calendar`, `contacts`, `files`, `books`, `markdown`, `settings`, `marketplace`, `processes`). Be concise, accurate, and report actual tool outcomes without inventing IDs or records. Never use emoji or pictographs in responses; use plain text and clean Markdown headings and bullets."
 }
 
 priv fn run_agent_loop(
