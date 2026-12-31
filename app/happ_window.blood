@@ -336,7 +336,7 @@ pub fn handle_happ_win_launch(mut s: HappWin, address: str, root: str, door: rou
 
 /// Opens the window, and returns when it closes. `root`: the folder whose things are listed, "" for a happ.
 pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, move shade: command_line.Shade, accent: hero.core.PickerColor, start_fullscreen: bool, watch: std.sys.SignalWatcher) -> u8
-    needs { ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
+    needs { std.os.Libc, ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
     let sys_dark = shade.dark
     let init_mode: ThemeMode = if sys_dark { .Dark } else { .Light }
@@ -344,7 +344,7 @@ pub fn run_happ(door: router_client.Door, dir: str, root: str, address: str, mov
 }
 
 pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address: str, move shade: command_line.Shade, initial_mode: ThemeMode, system_dark: bool, accent: hero.core.PickerColor, start_fullscreen: bool, watch: std.sys.SignalWatcher) -> u8
-    needs { ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
+    needs { std.os.Libc, ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.sys.Process, std.tasks.Tasks }
 {
     let dark = shade.dark
     let at = places()
@@ -672,7 +672,7 @@ priv fn bare_path(args: [str]) -> Option<str> {
 }
 
 /// `FOLDER`, `--app FOLDER` or `--app SERVICE/HAPP`, with `--page ADDRESS`, `--dark` or `--light`, and `--accent HEX`. `.None`: the command line asks for something else.
-pub fn happ_from_args(args: [str]) -> Option<u8> needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks } {
+pub fn happ_from_args(args: [str]) -> Option<u8> needs { std.os.Libc, ui.WindowHost, std.sys.Host, std.tasks.Tasks } {
     let named = after(args, "--app")
     let .Some(dir) = (if named is .Some(_) { named } else { bare_path(args) }) else { return .None }
     let page = after(args, "--page") ?? ""

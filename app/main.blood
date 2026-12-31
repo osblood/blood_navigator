@@ -2529,7 +2529,7 @@ priv fn turned(mut s: Model) -> bool needs { std.sys.Fs, std.sys.Clock } {
 }
 
 /// The window of the Navigator. `--debug NAME` opens it out of sight, for a test.
-priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, assets.Inside } {
+priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os.Libc, ui.WindowHost, std.sys.Host, std.tasks.Tasks, assets.Inside } {
     load_openrouter_settings(mut m)
     let or_path = openrouter_env_path()
     m.shade = .Some(command_line.Shade.of(std.os.args()))
@@ -2742,7 +2742,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
 }
 
 /// Launch Blood Navigator in interactive desktop mode or headless capture mode.
-pub fn run() -> u8 needs { std.sys.Host, ui.WindowHost, std.tasks.Tasks, assets.Inside } {
+pub fn run() -> u8 needs { std.os.Libc, std.sys.Host, ui.WindowHost, std.tasks.Tasks, assets.Inside } {
     let args = std.os.args()
     if has_arg(args.view_of(), "--version") || has_arg(args.view_of(), "-v") {
         return write_cli_line("Blood OS v$BLOOD_OS_VERSION")

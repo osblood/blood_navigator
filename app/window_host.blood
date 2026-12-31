@@ -142,7 +142,7 @@ pub fn run_maximized_with_window<S, Msg: std.Clone + std.Storable>(
     draw: |S, mut ui.View<Msg>| -> () from { draw },
     on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
     turn: |mut S, move ui_debug.News| -> ui_debug.Turn from {},
-) -> u8 needs { ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } {
+) -> u8 needs { std.os.Libc, ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } {
     let args = std.os.args()
     let debug = command_line.debug_of(args, std.text.replace(title.lower(), " ", "_"))
     let mode = if debug is .Some(a) { ui_debug.surface(a) } else { ui.SurfaceMode.Standard {} }

@@ -2,6 +2,8 @@
 /// others depend on cannot be the root of a program.
 Package {
     name: "hnav"
+    // `rpcbin` takes the sockets it holds as numbers. No symbols of its own.
+    ffi: Ffi {}
     entry: "hnav.main"
     deps: [
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
