@@ -1106,6 +1106,14 @@ priv fn draw_unavailable_tab(s: Model, slot: UnavailableTabSlot, mut v: ui.View<
     }
 }
 
+/// Whether the happ in the tab that is shown has a panel, dialog or menu open.
+pub fn active_tab_covered(s: Model) -> bool {
+    if s.screen != .AppTab { return false }
+    let .Some(id) = s.active_tab_id else { return false }
+    for j in 0..s.happ_tab_slots.len() { if s.happ_tab_slots[j].id == id { return !s.happ_tab_slots[j].app.rt.overs.is_empty() } }
+    false
+}
+
 pub fn draw_active_app_tab(s: Model, mut v: ui.View<Msg>) {
     let tab_id = match s.active_tab_id {
         .Some(id) => id

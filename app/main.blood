@@ -546,7 +546,7 @@ impl ui.App<Msg> for Model {
             } else {
                 draw_shell_row(s, mut v)
             }
-            if s.overlay == .None && s.has(.AskAi) && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) {
+            if s.overlay == .None && s.has(.AskAi) && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) && !active_tab_covered(s) {
                 draw_ask_ai_bubble(s.to_ai_state(), s.theme, mut v, .OpenAskDrawer) { move am => .AiDrawer { msg: move am } }
             }
             draw_overlays(s, mut v)

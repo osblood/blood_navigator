@@ -33,7 +33,7 @@ def main():
         def picture(name):
             data = ui.picture("ui_screenshot")
             if PICTURES: open(f"{PICTURES}/hnav_{name}.png", "wb").write(data)
-        def start(*args): ui("ui_start", window=NAME, command=[HNAV, "--reading", KEPT, *args])
+        def start(*args): ui("ui_start", window=NAME, command=[HNAV, "--no-welcome", "--reading", KEPT, *args])
         start("--books", BOOK)
         try:
             until("the book did not open", lambda: "Search this book" in all())

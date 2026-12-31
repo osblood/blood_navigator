@@ -2268,6 +2268,20 @@ test "compact 48x48 circular Sparkles Ask AI orb, friendly model names, and maxi
     assert wh.find("window/layout/hero_bar/hero_bar_row/hero_bar_right/hero_toggle_fs").is_none()
 }
 
+test "the Ask AI orb is away while a panel of the happ is open" {
+    for open in [false, true] {
+        let folder = happ.open_texts([
+            happ.Text { path: "happ.otoml", text: "title = \"Business\"\nentry = \"main\"\n" }
+            happ.Text { path: "views/main.hview", text: "view main \"Business\"\nstate wide = $open\nColumn\n    Text \"Hi\"\n    Drawer \"Edit\" open=wide\n        Text \"In the panel\"\n" }
+        ])
+        let app = happ.App.new_themed(move folder, "", 0, true, resolve_theme(true, true, default_accent_for_skin(true)))
+        let h = hero.scene.Harness.open<TestHappWin, HappWinMsg>(TestHappWin { win: HappWin.new("local", move app, false) }, 1240.0, 820.0, true)
+        h.redraw()
+        assert h.model.win.app.rt.overs.is_empty() != open
+        assert h.find("window/ask_bubble_slot/ask_bubble_btn").is_some() != open
+    }
+}
+
 test "navigator_open_app tool opens business tab, settings screen, office window, and processes" {
     assert resolve_navigator_app_spec("business", "") is .Some(s1) && s1.target == "blood_business/business"
     assert resolve_navigator_app_spec("office", "") is .Some(s2) && s2.target == "hoffice" && s2.kind == "external"

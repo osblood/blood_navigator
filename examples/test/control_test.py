@@ -80,7 +80,7 @@ def deps(s):
     s.gone(button("Graph"))
     s.click(switch("As text"), find="As text")
     s.click(button("hero_router running"))
-    s.wait(r'text "(?:TCP entry point|[^"]*hero_router)', find="hero_router")
+    s.wait(r'text "(?:The door of a Hero|[^"]*hero_router)', find="hero_router")
     s.picture("graph")
 
 
@@ -120,12 +120,12 @@ def find(s):
     time.sleep(0.6)
     s.picture("found")
     s.ui("ui_key", keys=["Enter"])
-    s.wait(r'text "TCP entry point')
+    s.wait(r'text "The door of a Hero')
 
 
 def form(s):
     """A job from its form: a script of two lines, its output and its graph."""
-    fill(s, "job", FORM)
+    fill(s, "a name", FORM)
     s.click(field("[^\"]*[Ss]cript|echo"))
     s.ui("ui_type", text="echo form_said_$((40+2))")
     s.ui("ui_key", keys=["Enter"])
@@ -146,11 +146,12 @@ def run(s):
     s.wait(button("job2[^\"]*"))
     s.click(field("Script"))
     s.ui("ui_type", text="echo second")
-    s.click(field("Pick jobs of this run"))
+    s.ui("ui_scroll", x=700, y=780, dy=250)
+    s.click(field("Pick others"))
     s.click(r'^(\w+)\s+list item "" = "job1"')
     s.ui("ui_key", keys=["Escape"])
     s.picture("filled")
-    s.ui("ui_scroll", x=700, y=600, dy=900)
+    s.ui("ui_scroll", x=700, y=780, dy=-900)
     s.click(button("Create & run"), find="Create & run")
     s.wait(r'button "job1 [^"]*"', 15)
     waits = [j["spec"]["depends_on"] for r in ours()[1] for j in ask("hero_proc", "jobs", "run_jobs", {"sid": r}) if j["job"]["name"] == "job2"]
@@ -161,6 +162,8 @@ def run(s):
 
 def stats(s):
     s.wait(r'text "\d+ samples|(?:[2-9]|\d\d) samples', 20)
+    s.ui("ui_scroll", x=700, y=600, dy=900)
+    s.click(part("Memory")); s.wait(on('Memory'))
     s.click(part("CPU")); s.wait(on('CPU'))
     s.picture("charts")
 
@@ -271,7 +274,6 @@ def plan(s):
     s.click(r'^(\w+)\s+\S.*"Active from"[^\n]*size \d+x36'); s.gone(r'text "start date"')
     s.click(button("No date")); s.wait(r'text "start date"')
     s.picture("form")
-    s.ui("ui_scroll", x=980, y=600, dy=900)
     s.click(button("Create schedule"), find="Create schedule")
     s.wait(r'"disabled"')
     assert [p for p in ask("hero_proc", "jobs", "schedule_list_full") if p["name"] == PLAN and not p["enabled"]], "it was not kept as it was filled in"

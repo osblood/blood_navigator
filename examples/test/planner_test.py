@@ -52,7 +52,8 @@ class Window(native.Window):
 
 if __name__ == "__main__":
     hnav = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else f"{ROOT}/target/hnav")
-    command = [hnav, "--app", app("planner"), "--debug", NAME]
+    # The test turns the light on: it starts dark, whatever this machine likes.
+    command = [hnav, "--dark", "--app", app("planner"), "--debug", NAME]
     with native.Ui() as ui:
         ui("ui_start", window=NAME, command=command)
         w = Window(Slow(ui), sys.argv[2] if len(sys.argv) > 2 else "")
