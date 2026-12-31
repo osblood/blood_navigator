@@ -111,7 +111,9 @@ function bridge({ exports: e, handle }) {
     streamOpen: w => e.page_stream_open(handle, BigInt(w.tab), BigInt(w.id)),
     streamEvent: (w, name, data) => lend([name, data], (...t) => e.page_stream_event(handle, BigInt(w.tab), BigInt(w.id), ...t)),
     streamEnd: (w, why) => lend([why], (...t) => e.page_stream_end(handle, BigInt(w.tab), BigInt(w.id), ...t)),
-    edits: () => !!e.page_edits(handle),
+    areas: () => { const n = e.page_areas(handle) >>> 0; return n ? JSON.parse(taken(n)) : null },
+    areaFocus: id => e.page_area_focus(handle, BigInt(id)),
+    areaEdit: (id, text) => lend([text], (...t) => e.page_area_edit(handle, BigInt(id), ...t)),
     binds: (key, mods) => !!e.page_binds(handle, key, mods),
     pasted: (w, text) => lend([text], (...t) => e.page_pasted(handle, BigInt(w.tab), BigInt(w.id), ...t)),
   }
@@ -141,10 +143,11 @@ function keys(nav, send, surface) {
     // AltGr makes letters with Ctrl and Alt.
     const text = letter && (!main && !e.altKey || e.getModifierState('AltGraph'))
     let take = terminal || nav.binds(key, mods)
+    // A <textarea> has all other keys for itself: host.js does not know it.
+    if (!take && at?.tagName === 'TEXTAREA') { e.stopImmediatePropagation(); return }
     if (!take && typing) take = e.key === 'ArrowUp' || e.key === 'ArrowDown'
-    // A field of more lines has no <input>: Blood edits it itself. A button takes Enter and Space from the browser.
-    else if (!take) take = !main && e.key !== 'Tab' && !(at?.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' ') && !nav.edits())
-    if (!take && !typing && main && nav.edits() && 'acxzy'.includes(e.key.toLowerCase())) take = true
+    // A button takes Enter and Space from the browser.
+    else if (!take) take = !main && e.key !== 'Tab' && !(at?.tagName === 'BUTTON' && (e.key === 'Enter' || e.key === ' '))
     if (!take) return
     e.preventDefault()
     e.stopImmediatePropagation()
@@ -155,11 +158,58 @@ function keys(nav, send, surface) {
   }, { capture: true })
 }
 
+/** Keeps a <textarea> over each field of more lines: see web/areas.blood. */
+function areas(nav, draw, surface) {
+  const base = document.getElementById('areas'), over = document.createElement('div')
+  over.className = 'areas'
+  surface.append(over)
+  const nodes = new Map()
+  const px = l => l.map(x => `${x}px`).join(' ')
+
+  function make(id) {
+    const el = document.createElement('textarea'), was = { el, focus: false, value: '', composing: false }
+    el.spellcheck = false
+    const tell = () => { if (!was.composing && el.value !== was.value) { was.value = el.value; nav.areaEdit(id, el.value); draw() } }
+    el.addEventListener('input', tell)
+    el.addEventListener('compositionstart', () => { was.composing = true })
+    el.addEventListener('compositionend', () => { was.composing = false; tell() })
+    el.addEventListener('focus', () => { if (!was.focus) { was.focus = true; nav.areaFocus(id); draw() } })
+    // The page below is not to take the pointer, and the wheel only when there is nothing to scroll here.
+    for (const n of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'copy', 'cut', 'paste']) el.addEventListener(n, e => e.stopPropagation())
+    el.addEventListener('wheel', e => { if (el.scrollHeight > el.clientHeight + 1) e.stopPropagation() }, { passive: true })
+    return was
+  }
+
+  // host.js keeps the focus where it is when something else is pressed.
+  addEventListener('pointerdown', e => { const at = document.activeElement; if (at?.tagName === 'TEXTAREA' && e.target !== at) at.blur() }, { capture: true })
+
+  return list => {
+    const live = new Set(list.map(a => a.id))
+    for (const [id, was] of nodes) if (!live.has(id)) { nodes.delete(id); was.el.remove() }
+    for (const a of list) {
+      const was = nodes.get(a.id) ?? make(a.id), { el } = was, [x, y, w, h] = a.at, [cx, cy, cw, ch] = a.seen
+      nodes.set(a.id, was)
+      const home = a.over ? over : base
+      if (el.parentNode !== home) home.append(el)
+      const cut = [cy - y, x + w - cx - cw, y + h - cy - ch, cx - x].map(n => Math.max(0, n))
+      el.style.cssText = `transform: translate(${x}px, ${y}px); width: ${w}px; height: ${h}px; padding: ${px(a.pad)}; font-size: ${a.size}px; line-height: ${a.line > 0 ? `${a.line}px` : 1.21}; font-family: ${a.mono ? 'ui-monospace, monospace' : 'BloodInter, system-ui, sans-serif'}; clip-path: inset(${px(cut)});${a.value && a.ink.length ? ` color: rgba(${a.ink.slice(0, 3)}, ${a.ink[3] / 255})` : ' color: var(--ink)'}`
+      if (el.ariaLabel !== a.name) el.ariaLabel = a.name
+      if (el.placeholder !== a.hint) el.placeholder = a.hint
+      if (el.readOnly !== a.locked) el.readOnly = a.locked
+      was.value = a.value
+      if (!was.composing && el.value !== a.value) el.value = a.value
+      const got = a.focus && !was.focus
+      was.focus = a.focus
+      if (got && document.activeElement !== el) el.focus({ preventScroll: true })
+    }
+  }
+}
+
 async function run() {
   const surface = document.getElementById('surface'), wait = document.getElementById('wait')
   await document.fonts.load('14px BloodInter')
 
-  let ui, send, nav, busy = false, over = false
+  let ui, send, nav, lay, busy = false, over = false
   // The streams that are open, by tab and number.
   const streams = new Map()
   const draw = () => { if (!over) send() }
@@ -223,9 +273,13 @@ async function run() {
     try {
       const changed = nav.tick()
       for (const w of nav.wants()) does[w.kind]?.(w)
+      const list = nav.areas()
+      if (list) lay(list)
       const title = nav.title()
       wait.hidden = !nav.waits()
-      if (wait.hidden) document.title = `${title} · Navigator`; else wait.textContent = title
+      // A text that changes anywhere in the page ends what one undo takes back in a field: only when it is another one.
+      const [box, words] = wait.hidden ? [document.querySelector('title'), `${title} · Navigator`] : [wait, title]
+      if (box.textContent !== words) box.textContent = words
       if (changed) queueMicrotask(draw)
     } catch (err) { over = true; fail(err) } finally { busy = false }
   }
@@ -235,6 +289,7 @@ async function run() {
       ui = u; send = s
       nav = bridge(ui)
       nav.start()
+      lay = areas(nav, () => draw(), surface)
       const step = ui.step
       ui.step = (...a) => { const f = step(...a); queueMicrotask(turn); return f }
     },

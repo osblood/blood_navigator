@@ -1,0 +1,97 @@
+/// Fields of more lines. `ui.web` has an `<input>` for a field of one line only, so the page lays a `<textarea>` over the
+/// others: the browser types, breaks lines, scrolls, selects and pastes, and what stands there then comes here as a whole.
+namespace navigator_web
+
+@derive(std.Json)
+pub struct Area {
+    priv id: str
+    /// Where it is, and the part of it that is seen: x, y, width and height.
+    priv at: Vec<f32>
+    priv seen: Vec<f32>
+    /// Top, right, bottom and left.
+    priv pad: Vec<f32>
+    priv size: f32
+    /// From one line to the next; 0 is that of the font.
+    priv line: f32
+    priv mono: bool
+    priv ink: Vec<u32>
+    priv name: str
+    priv hint: str
+    priv value: str
+    priv locked: bool
+    priv over: bool
+    priv focus: bool
+}
+
+priv fn four(r: ui.Rect) -> Vec<f32> { [r.x, r.y, r.w, r.h] }
+
+/// The fields of more lines that are in view. Their text is taken out of the picture: the page shows it.
+pub fn take_areas(mut s: ui.web.Surface<navigator.Msg>) -> Vec<Area> {
+    let out: Vec<Area> = []
+    for f in s.win.slab.v.fields {
+        if !(f.kind is .MultiLine) { continue }
+        let at = f.node.to_u64()
+        let d = s.win.slab.v.decl
+        if at >= d.text_at.len() || at >= s.win.slab.shown.style.len() || at >= s.win.slab.shown.presented.len() { continue }
+        let (from, len) = (d.text_at[at], d.text_len[at])
+        let text = std.text.from_utf8_lossy(d.bytes.view_of()[from.to_u64()..(from + len).to_u64()])
+        let (size, ink): (f32, Vec<u32>) = (14.0, [])
+        let mono = false
+        let rest: Vec<ui.engine.TextRun> = []
+        for r in s.runs {
+            if len > 0u32 && r.byte_off >= from && r.byte_off + r.byte_len <= from + len {
+                size = r.size_milli.to_f32() / 64.0
+                mono = r.face == ui.FACE_MONO
+                ink = [r.rgba[0].to_u32(), r.rgba[1].to_u32(), r.rgba[2].to_u32(), r.rgba[3].to_u32()]
+            } else { rest.push(r) }
+        }
+        s.runs = move rest
+        for hit in s.mirror.hits {
+            if hit.id != f.id { continue }
+            let p = s.win.slab.shown.style[at].pad
+            let line = s.win.slab.shown.style[at].font.line_height
+            let empty = f.value_len == 0u32
+            let (name, locked) = match s.win.a11y.node(f.id) { .Some(n) => (said(s.win.a11y.curr.name_bytes()[n.label_at.to_u64()..(n.label_at + n.label_len).to_u64()]), (n.flags & ui.DISABLED) != 0u8), .None => ("", false) }
+            out.push(Area {
+                id: "${f.id.bits}", at: four(s.win.slab.shown.presented[at]), seen: four(hit.at), pad: [p.top, p.right, p.bottom, p.left], size, line, mono, ink
+                name, hint: if empty { text.clone() } else { "" }, value: if empty { "" } else { text }
+                locked: locked || f.read_only, over: hit.overlay, focus: s.win.eph.focus == f.id
+            })
+            break
+        }
+    }
+    out
+}
+
+/// Puts the fields of more lines ready as JSON, when something about them changed: else 0.
+@export("page_areas")
+pub fn page_areas(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let now = std.json.encode(s.areas)
+    if now == s.areas_told { return 0u32 }
+    s.out = std.bytes.of_str(now)
+    s.areas_told = move now
+    s.out.len().to_u32()
+}
+
+/// The field has the keys now.
+@export("page_area_focus")
+pub fn page_area_focus(handle: u64, id: u64) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.surface.win.input_with(mut s.m, .Focus { id: ui.Id { bits: id } }, draw, on)
+}
+
+/// What stands in the field now. All of it goes in place of all that was there: the browser knows where the caret is.
+@export("page_area_edit")
+pub fn page_area_edit(handle: u64, id: u64, text: [u8]) {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let field = ui.Id { bits: id }
+    if s.surface.win.focused() != field { s.surface.win.input_with(mut s.m, .Focus { id: field }, draw, on) }
+    if s.surface.win.focused() != field { return }
+    s.surface.win.input_with(mut s.m, .Key { key: .Char(97), mods: ui.Mods { ctrl: true } }, draw, on)
+    if text.len == 0 { s.surface.win.input_with(mut s.m, .Key { key: .Backspace }, draw, on) } else { s.surface.win.input_with(mut s.m, .Commit { text: said(text) }, draw, on) }
+    s.areas_told = ""
+}

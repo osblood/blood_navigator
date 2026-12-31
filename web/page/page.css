@@ -9,3 +9,6 @@ html, body { height: 100%; margin: 0 }
 #surface input { font-family: BloodInter, system-ui, sans-serif !important; color: var(--ink) !important; caret-color: var(--accent) !important }
 #wait { position: fixed; inset: 0; margin: 0; display: grid; place-items: center; background: var(--bg); color: var(--soft) }
 #wait[hidden] { display: none }
+.areas { position: absolute; inset: 0; pointer-events: none }
+.areas textarea { position: absolute; left: 0; top: 0; margin: 0; border: 0; outline: none; background: none; resize: none; pointer-events: auto; user-select: text; touch-action: auto; overflow: auto; overscroll-behavior: contain; white-space: pre-wrap; overflow-wrap: break-word; caret-color: var(--accent); scrollbar-width: thin }
+.areas textarea::placeholder { color: var(--soft); opacity: 1 }
