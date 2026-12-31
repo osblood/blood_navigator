@@ -1345,6 +1345,37 @@ pub fn build_agent_chat_request_json(model: str, messages_json: str, tools_json:
     .Ok(w.finish())
 }
 
+/// What the assistant said, clean, for the next call.
+pub fn make_assistant_msg_json(content: str, tcs: Vec<AgentToolCallReq>) -> str {
+    // Build clean assistant message JSON for the multi-turn messages array
+    let mw = std.json.Writer.new()
+    mw.begin_object()
+    mw.field_str("role", "assistant")
+    if content.len() > 0 {
+        mw.field_str("content", content)
+    } else {
+        mw.field_null("content")
+    }
+    if tcs.len() > 0 {
+        mw.key("tool_calls")
+        mw.begin_array()
+        for tc in tcs {
+            mw.begin_object()
+            mw.field_str("id", tc.id)
+            mw.field_str("type", "function")
+            mw.key("function")
+            mw.begin_object()
+            mw.field_str("name", tc.name)
+            mw.field_str("arguments", tc.args_json)
+            mw.end_object()
+            mw.end_object()
+        }
+        mw.end_array()
+    }
+    mw.end_object()
+    mw.finish()
+}
+
 pub fn parse_agent_step_redacted(body: str, fallback_model: str, api_key: str) -> AgentStepResult {
     let parsed = std.json.Value.parse(body) catch {
         std.json.Bad { .. } => return AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: "Invalid JSON response from OpenRouter." }
@@ -1395,32 +1426,7 @@ pub fn parse_agent_step_redacted(body: str, fallback_model: str, api_key: str) -
                         }
                     }
                 }
-                // Build clean assistant message JSON for the multi-turn messages array
-                let mw = std.json.Writer.new()
-                mw.begin_object()
-                mw.field_str("role", "assistant")
-                if content.len() > 0 {
-                    mw.field_str("content", content)
-                } else {
-                    mw.field_null("content")
-                }
-                if tcs.len() > 0 {
-                    mw.key("tool_calls")
-                    mw.begin_array()
-                    for tc in tcs {
-                        mw.begin_object()
-                        mw.field_str("id", tc.id)
-                        mw.field_str("type", "function")
-                        mw.key("function")
-                        mw.begin_object()
-                        mw.field_str("name", tc.name)
-                        mw.field_str("arguments", tc.args_json)
-                        mw.end_object()
-                        mw.end_object()
-                    }
-                    mw.end_array()
-                }
-                mw.end_object()
+                let assistant_json = make_assistant_msg_json(content, tcs)
                 if content.len() == 0 && tcs.len() == 0 {
                     return AgentStepResult { ok: false, model: used_model, content: "", tool_calls: [], assistant_msg_json: "", error: "OpenRouter returned an empty assistant turn." }
                 }
@@ -1429,7 +1435,7 @@ pub fn parse_agent_step_redacted(body: str, fallback_model: str, api_key: str) -
                     model: used_model
                     content: content
                     tool_calls: move tcs
-                    assistant_msg_json: mw.finish()
+                    assistant_msg_json: assistant_json
                     error: ""
                 }
             }
@@ -1719,77 +1725,96 @@ priv fn replace_or_prepend_system_msg(messages_json: str, sys_content: str) -> s
     "[$sys_msg]"
 }
 
-priv fn run_agent_loop(
-    cfg: OpenRouterConfig,
-    start_messages_json: str,
-    start_tools: Vec<ToolCallInfo>,
-    start_hop: u64,
-) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
-    let msgs_json = start_messages_json.clone()
-    let tools_used = start_tools.clone()
-    let tools_schema = agent_tools_json()
-    let last_model = cfg.model.clone()
+/// One turn of the assistant, step by step: who does the work asks `next`, and says what came of it. `run_agent_loop` waits for
+/// each answer, the page of a browser comes back when it is there.
+pub struct AgentRun {
+    pub messages_json: str
+    pub tools: Vec<ToolCallInfo> = []
+    pub left: Vec<AgentToolCallReq> = []
+    pub hop: u64 = 0
+    pub model: str
+}
 
-    for hop in start_hop..MAX_TOOL_HOPS {
-        let step = OpenRouterIo.send_agent_step(cfg, msgs_json, tools_schema)
-        if !step.ok {
-            return .Error { error: step.error, tools: move tools_used, messages_json: msgs_json }
-        }
-        if step.model.len() > 0 {
-            last_model = step.model.clone()
-        }
-        msgs_json = append_json_message(msgs_json, step.assistant_msg_json)
-        if step.tool_calls.len() == 0 {
-            return .Reply {
-                model: last_model,
-                reply: step.content,
-                tools: move tools_used,
-                messages_json: msgs_json,
-            }
-        }
-        for tc in step.tool_calls {
-            if is_destructive_tool(tc.name) {
-                let pending = PendingConfirm {
-                    tool_call_id: tc.id.clone(),
-                    name: tc.name.clone(),
-                    args_json: tc.args_json.clone(),
-                    args_compact: compact_args_preview(tc.args_json),
-                    messages_json: msgs_json.clone(),
-                    prior_tools: tools_used.clone(),
-                }
-                return .NeedsConfirm {
-                    model: last_model,
-                    pending: move pending,
-                    tools: move tools_used,
-                }
-            }
-            let out = ToolBridge.execute_tool(tc.name, tc.args_json)
-            tools_used.push(ToolCallInfo {
-                id: tc.id.clone(),
-                name: tc.name.clone(),
-                args_compact: compact_args_preview(tc.args_json),
-                ok: out.ok,
-                status: out.status,
-                summary: out.summary,
-                result_json: out.result_json.clone(),
-            })
-            msgs_json = append_json_message(msgs_json, make_tool_result_msg_json(tc.id, out.result_json))
-        }
-        let _ = hop
-    }
+pub enum AgentNext { Model { with_tools: bool }, Tool { call: AgentToolCallReq }, Done(AgentTurnOutcome) }
 
-    // Final summary hop with tools disabled after MAX_TOOL_HOPS tool rounds.
-    let final_step = OpenRouterIo.send_agent_step(cfg, msgs_json, "[]")
-    if !final_step.ok {
-        return .Error { error: final_step.error, tools: move tools_used, messages_json: msgs_json }
+pub fn AgentRun.new(model: str, prior_messages_json: str, prompt: str) -> AgentRun {
+    let msgs = if std.text.trim(prior_messages_json).len() <= 2 { "[${make_role_msg_json("system", agent_system_prompt())}]" } else { prior_messages_json.clone() }
+    AgentRun { messages_json: append_json_message(msgs, make_role_msg_json("user", prompt)), model: model.clone() }
+}
+
+pub fn AgentRun.new_with_office(
+    model: str,
+    prior_messages_json: str,
+    prompt: str,
+    active_office_file: str,
+    active_office_kind: str,
+    active_office_id: str,
+) -> AgentRun {
+    let sys_prompt = agent_system_prompt_with_office(active_office_file, active_office_kind, active_office_id)
+    let msgs = replace_or_prepend_system_msg(prior_messages_json, sys_prompt)
+    AgentRun { messages_json: append_json_message(msgs, make_role_msg_json("user", prompt)), model: model.clone() }
+}
+
+/// Goes on where a person was asked. The first call that is left is the one they decided about.
+pub fn AgentRun.resume(model: str, pending: PendingConfirm) -> AgentRun {
+    let left: Vec<AgentToolCallReq> = [AgentToolCallReq { id: pending.tool_call_id.clone(), name: pending.name.clone(), args_json: pending.args_json.clone() }]
+    for r in pending.rest { left.push(r.clone()) }
+    AgentRun { messages_json: pending.messages_json.clone(), tools: pending.prior_tools.clone(), left: move left, hop: 1, model: model.clone() }
+}
+
+pub fn AgentRun.next(r: AgentRun) -> AgentNext {
+    if r.left.is_empty() { return .Model { with_tools: r.hop < MAX_TOOL_HOPS } }
+    let tc = r.left[0].clone()
+    if !is_destructive_tool(tc.name) { return .Tool { call: move tc } }
+    .Done(.NeedsConfirm {
+        model: r.model.clone()
+        pending: PendingConfirm {
+            tool_call_id: tc.id.clone()
+            name: tc.name.clone()
+            args_json: tc.args_json.clone()
+            args_compact: compact_args_preview(tc.args_json)
+            messages_json: r.messages_json.clone()
+            prior_tools: r.tools.clone()
+            rest: r.left.slice(1, r.left.len())
+        }
+        tools: r.tools.clone()
+    })
+}
+
+/// The model answered. Gives how the turn ended, or nothing when it wants tools.
+pub fn AgentRun.answered(mut r: AgentRun, step: AgentStepResult) -> Option<AgentTurnOutcome> {
+    if !step.ok { return .Some(.Error { error: step.error.clone(), tools: r.tools.clone(), messages_json: r.messages_json.clone() }) }
+    if step.model.len() > 0 { r.model = step.model.clone() }
+    r.messages_json = append_json_message(r.messages_json, step.assistant_msg_json)
+    if step.tool_calls.is_empty() || r.hop >= MAX_TOOL_HOPS {
+        return .Some(.Reply { model: r.model.clone(), reply: step.content.clone(), tools: r.tools.clone(), messages_json: r.messages_json.clone() })
     }
-    msgs_json = append_json_message(msgs_json, final_step.assistant_msg_json)
-    .Reply {
-        model: if final_step.model.len() > 0 { final_step.model } else { last_model },
-        reply: final_step.content,
-        tools: move tools_used,
-        messages_json: msgs_json,
+    r.left = step.tool_calls.clone()
+    r.hop += 1
+    .None
+}
+
+/// The first call that is left was done.
+pub fn AgentRun.tool_done(mut r: AgentRun, out: ToolOutcome) {
+    if r.left.is_empty() { return }
+    let tc = r.left[0].clone()
+    r.left = r.left.slice(1, r.left.len())
+    r.messages_json = append_json_message(r.messages_json, make_tool_result_msg_json(tc.id, out.result_json))
+    r.tools.push(ToolCallInfo { id: tc.id.clone(), name: tc.name.clone(), args_compact: compact_args_preview(tc.args_json), ok: out.ok, status: out.status.clone(), summary: out.summary.clone(), result_json: out.result_json.clone() })
+}
+
+pub fn cancelled_outcome() -> ToolOutcome { ToolOutcome { ok: false, status: "cancelled", summary: "Cancelled by user", result_json: "{\"error\":\"Cancelled by user\"}" } }
+
+priv fn run_agent_loop(cfg: OpenRouterConfig, move run: AgentRun) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
+    let schema = agent_tools_json()
+    while true {
+        match run.next() {
+            .Done(outcome) => return outcome
+            .Tool { call } => { let out = ToolBridge.execute_tool(call.name, call.args_json); run.tool_done(out) }
+            .Model { with_tools } => if run.answered(OpenRouterIo.send_agent_step(cfg, run.messages_json, if with_tools { schema } else { "[]" })) is .Some(outcome) { return outcome }
+        }
     }
+    .Error { error: "The turn did not end.", tools: [], messages_json: run.messages_json.clone() }
 }
 
 pub fn run_agent_turn_with_office(
@@ -1804,10 +1829,7 @@ pub fn run_agent_turn_with_office(
     if clean_prompt.len() == 0 {
         return .Error { error: "Enter a prompt first.", tools: [], messages_json: prior_messages_json.clone() }
     }
-    let sys_prompt = agent_system_prompt_with_office(active_office_file, active_office_kind, active_office_id)
-    let msgs_json = replace_or_prepend_system_msg(prior_messages_json, sys_prompt)
-    msgs_json = append_json_message(msgs_json, make_role_msg_json("user", clean_prompt))
-    run_agent_loop(cfg, msgs_json, [], 0u64)
+    run_agent_loop(cfg, AgentRun.new_with_office(cfg.model, prior_messages_json, clean_prompt, active_office_file, active_office_kind, active_office_id))
 }
 
 pub fn run_agent_turn(cfg: OpenRouterConfig, prior_messages_json: str, user_prompt: str) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
@@ -1815,28 +1837,9 @@ pub fn run_agent_turn(cfg: OpenRouterConfig, prior_messages_json: str, user_prom
 }
 
 pub fn resume_agent_turn(cfg: OpenRouterConfig, pending: PendingConfirm, approved: bool) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
-    let tools_used = pending.prior_tools.clone()
-    let outcome = if approved {
-        ToolBridge.execute_tool(pending.name, pending.args_json)
-    } else {
-        ToolOutcome {
-            ok: false,
-            status: "cancelled",
-            summary: "Cancelled by user",
-            result_json: "{\"error\":\"Cancelled by user\"}",
-        }
-    }
-    tools_used.push(ToolCallInfo {
-        id: pending.tool_call_id.clone(),
-        name: pending.name.clone(),
-        args_compact: pending.args_compact.clone(),
-        ok: outcome.ok,
-        status: outcome.status,
-        summary: outcome.summary,
-        result_json: outcome.result_json.clone(),
-    })
-    let msgs_json = append_json_message(pending.messages_json, make_tool_result_msg_json(pending.tool_call_id, outcome.result_json))
-    run_agent_loop(cfg, msgs_json, tools_used, 1u64)
+    let run = AgentRun.resume(cfg.model, pending)
+    run.tool_done(if approved { ToolBridge.execute_tool(pending.name, pending.args_json) } else { cancelled_outcome() })
+    run_agent_loop(cfg, move run)
 }
 
 pub fn dispatch_openrouter_ask(move ask: OpenRouterAsk) -> OpenRouterAnswer needs { OpenRouterIo } {

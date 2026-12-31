@@ -134,6 +134,7 @@ pub enum Msg {
 
     // Browser-style app tabs & workspace preferences
     ToggleOpenAppsInTabs
+    ChooseAiRole { role: str }
     SelectDesktopTab
     SelectAppTab { id: u64 }
     CloseAppTab { id: u64 }
@@ -235,6 +236,14 @@ pub struct Model {
     pub happ_return_screen: Screen = .Desktop
     pub os_fullscreen: bool = false
     pub ai_drawer_open: bool = false
+    /// It runs in a page of a browser: no files, no other programs, and no AI yet. See `Model.has`.
+    pub in_browser: bool = false
+    /// Only the open app, without the tabs above it: what a browser shows for an app of its own.
+    pub alone: bool = false
+    /// The roles of hero_router to talk with, whether a person chose the one in `openrouter_model`, and whether to keep it.
+    pub ai_roles: Vec<str> = []
+    pub ai_role_chosen: bool = false
+    pub ai_role_save: bool = false
 
     // Browser-style app tabs (OPEN_APPS_IN_TABS default true)
     pub open_apps_in_tabs: bool = true
@@ -394,6 +403,18 @@ pub struct Model {
     pub ai_model_chip_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     pub ai_pending_open_apps: Vec<(str, str)> = []
     pub ai_pending_office_refresh: Option<str> = .None
+}
+
+/// Whether this Navigator has the screen. A page of a browser cannot do all that a program can.
+pub fn Model.has(s: Model, screen: Screen) -> bool {
+    !s.in_browser || match screen { .Files | .Markdown | .Browser => false, _ => true }
+}
+
+/// Goes to a screen. The books are a happ in a browser.
+pub fn go_to(mut s: Model, screen: Screen) {
+    if s.alone { push_toast(mut s, screen_title(screen), "This page has one app. Open the Navigator itself for this.", .Accent); return }
+    if s.in_browser && screen == .Books { queue_happ_tab_open(mut s, "blood_doc_generator", "books", "Books", ""); return }
+    if s.has(screen) { s.screen = screen } else { push_toast(mut s, screen_title(screen), "This is only in the Navigator as a program.", .Warning) }
 }
 
 pub fn screen_title(screen: Screen) -> str {
@@ -1308,12 +1329,12 @@ pub fn close_overlay(mut s: Model, mut cmds: ui.Cmds<Msg>) {
 pub fn execute_command(mut s: Model, index: u64, mut cmds: ui.Cmds<Msg>) {
     close_overlay(mut s, mut cmds)
     match index {
-        0 => s.screen = .Desktop
-        1 => s.screen = .Studio
-        2 => s.screen = .Books
-        3 => s.screen = .Browser
-        4 => s.screen = .System
-        5 => s.screen = .Settings
+        0 => go_to(mut s, .Desktop)
+        1 => go_to(mut s, .Studio)
+        2 => go_to(mut s, .Books)
+        3 => go_to(mut s, .Browser)
+        4 => go_to(mut s, .System)
+        5 => go_to(mut s, .Settings)
         6 => {
             s.dark = !s.dark
             apply_theme(mut s)
@@ -1323,11 +1344,11 @@ pub fn execute_command(mut s: Model, index: u64, mut cmds: ui.Cmds<Msg>) {
         7 => load_hflow_app(mut s, "System Metrics", hflow_ui.sample_metrics())
         8 => load_hflow_app(mut s, "Task Board", hflow_ui.sample_tasks())
         9 => load_hflow_app(mut s, "Deploy Checklist", hflow_ui.sample_deploy())
-        10 => s.screen = .Files
-        11 => s.screen = .Markdown
-        12 => s.screen = .Market
-        13 => s.screen = .AskAi
-        14 => s.screen = .Heroes
+        10 => go_to(mut s, .Files)
+        11 => go_to(mut s, .Markdown)
+        12 => go_to(mut s, .Market)
+        13 => go_to(mut s, .AskAi)
+        14 => go_to(mut s, .Heroes)
         _ => ()
     }
 }

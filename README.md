@@ -12,7 +12,7 @@ A clean-slate native GPU Hero Navigator written in **Blood (`0.0.28`)** and buil
 
 ## Workspace Layout
 
-`app` is the program. All libraries are in `lib/`; `lib.own` names those that are written here.
+`app` is the Navigator, `hnav` the program around it and `web` the page around it. All libraries are in `lib/`; `lib.own` names those that are written here.
 
 | Package | Purpose |
 |---|---|
@@ -41,14 +41,18 @@ make install-web # The Navigator as WebAssembly, served by hero_router
 
 ## In a browser
 
-`make install-web` compiles the happ engine to WebAssembly (`web/`, target `wasm32-unknown-unknown`), puts the page around it and copies it to `~/hero/var/www/blood_navigator/ui/`. hero_router serves it from there, nothing has to be restarted:
+`make install-web` compiles the Navigator itself, the same `app/` as in `hnav`, to WebAssembly (`web/`, target `wasm32-unknown-unknown`), puts the page around it and copies it to `~/hero/var/www/blood_navigator/ui/`. hero_router serves it from there, nothing has to be restarted:
 
-- `http://127.0.0.1:<port of hero_router>/local/blood_navigator/ui/` lists the happs
-- `…/ui/?app=hero_proc/proc` opens one; `&page=`, `&hero=` and `&theme=light` are optional
+- `http://127.0.0.1:<port of hero_router>/local/blood_navigator/ui/` is the Navigator: desktop, Marketplace, Heroes, apps in tabs, settings
+- `…/ui/?app=hero_proc/proc` is one app alone, what *Pop out* opens; `&page=`, `&hero=` and `&theme=dark` are optional
+
+The theme is light until you choose another. Theme, accent, tabs and the chosen Hero are kept in the browser. The module is 6.5 MB, 1.9 MB packed.
+
+Ask AI goes through the domain `aimodels` of hero_router, which has the keys: none is in the page. It asks the role `pro`, and goes on to `haiku` and `expert` when that does not answer; choose another role in Settings. What takes something away waits for your confirmation, as in `hnav`.
 
 A happ and its data come from the running service, by the calls `/local/<service>/api/<domain>/rpc` of the router that served the page. Through a door of `hproxy` it does not work yet: everybody is a stranger there, and the router gives happs only to its own Hero and its admins.
 
-Not in the browser: Ask AI, the top bar, and reading a file of the computer by its path.
+Not in the browser: voice, files and Markdown, the Hero Browser, starting other programs, and typing in a field of more lines. *Books* opens the happ of `blood_doc_generator`.
 
 ## Start from a folder
 

@@ -120,7 +120,11 @@ pub fn read_invitation(text: str) -> std.Result<Invitation, str> {
 }
 
 pub fn ask_info(door: router_client.Door) -> std.Result<(str, Profile), str> needs { std.sys.Net } {
-    let body = match router_client.call(door, "hero_router", "remoting", "info_get", "{}") { .Ok(b) => b, .Err(why) => return .Err(why) }
+    match router_client.call(door, "hero_router", "remoting", "info_get", "{}") { .Ok(b) => read_info(b), .Err(why) => .Err(why) }
+}
+
+/// The key of a Hero and how it introduces itself, in an answer of `info_get`.
+pub fn read_info(body: str) -> std.Result<(str, Profile), str> {
     let got = std.json.decode<InfoAnswer>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave an answer that cannot be read") }
     if got.error is .Some(e) { return .Err(e.message.clone()) }
     let .Some(i) = got.result else { return .Err("hero_router gave no answer") }
@@ -142,17 +146,28 @@ priv fn plain(move got: std.Result<str, str>) -> std.Result<bool, str> {
 /// invitation itself, that no other has. `name`: what the other side is advised to call this Hero.
 pub fn invite(door: router_client.Door, label: str, seconds: u64, uses: u64, name: str) -> std.Result<Invitation, str> needs { std.sys.Net } {
     let key = match ask_info(door) { .Ok((k, _)) => k, .Err(why) => return .Err(why) }
-    let body = match router_client.call(door, "hero_router", "remoting", "admin_invite_new", "{\"req\":{\"name\":${std.json.encode(label)},\"ttl_secs\":$seconds,\"max_uses\":$uses,\"note\":\"made with hnav\"}}") { .Ok(b) => b, .Err(why) => return .Err(why) }
+    match router_client.call(door, "hero_router", "remoting", "admin_invite_new", invite_ask(label, seconds, uses)) { .Ok(b) => read_invite(b, key, name), .Err(why) => .Err(why) }
+}
+
+pub fn invite_ask(label: str, seconds: u64, uses: u64) -> str { "{\"req\":{\"name\":${std.json.encode(label)},\"ttl_secs\":$seconds,\"max_uses\":$uses,\"note\":\"made with hnav\"}}" }
+
+/// The invitation to the Hero with this key, in an answer of `admin_invite_new`.
+pub fn read_invite(body: str, key: str, name: str) -> std.Result<Invitation, str> {
     let got = std.json.decode<MadeAnswer>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave an answer that cannot be read") }
     if got.error is .Some(e) { return .Err(e.message.clone()) }
     let .Some(m) = got.result else { return .Err("hero_router gave no invitation") }
-    .Ok(Invitation { key, secret: m.secret.clone(), name: name.clone() })
+    .Ok(Invitation { key: key.clone(), secret: m.secret.clone(), name: name.clone() })
 }
 
 /// Uses an invitation: our router becomes an admin over there, and knows that Hero by a name. `me`: who we say we are.
 pub fn join(door: router_client.Door, i: Invitation, me: str) -> std.Result<Far, str> needs { std.sys.Net } {
-    let ask = "{\"req\":{\"pubkey\":${std.json.encode(i.key)},\"name\":${std.json.encode(i.name)},\"secret\":${std.json.encode(i.secret)},\"device\":${std.json.encode(me)}}}"
-    let body = match router_client.call(door, "hero_router", "remoting", "pairing_connect", ask) { .Ok(b) => b, .Err(why) => return .Err(why) }
+    match router_client.call(door, "hero_router", "remoting", "pairing_connect", join_ask(i, me)) { .Ok(b) => read_joined(b), .Err(why) => .Err(why) }
+}
+
+pub fn join_ask(i: Invitation, me: str) -> str { "{\"req\":{\"pubkey\":${std.json.encode(i.key)},\"name\":${std.json.encode(i.name)},\"secret\":${std.json.encode(i.secret)},\"device\":${std.json.encode(me)}}}" }
+
+/// The Hero that let us in, in an answer of `pairing_connect`.
+pub fn read_joined(body: str) -> std.Result<Far, str> {
     let got = std.json.decode<FarOne>(body) catch { std.json.Bad { .. } => return .Err("hero_router gave an answer that cannot be read") }
     if got.error is .Some(e) { return .Err(e.message.clone()) }
     if got.result is .Some(v) { .Ok(far_of(v)) } else { .Err("hero_router gave no answer") }

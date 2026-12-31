@@ -1,46 +1,60 @@
-/// One happ in a page of a browser. The page has the network: it takes what the happ wants (`happ_wants`), asks the
-/// router with `fetch`, and gives back what came.
+/// The Navigator in a page of a browser: the same Model and pictures as the program hnav, from app/. What differs is who does
+/// the work. The page has the network: it takes what is wanted (`page_wants`), asks the router with `fetch`, and gives back
+/// what came. Tab 0 is the Navigator itself, every other number is an app in a tab.
 namespace navigator_web
 
-pub struct Model {
-    /// An empty one until `ready`.
-    pub app: happ.App
-    pub ready: bool = false
-    /// What stands in the page while there is no happ.
-    pub note: str = "Opening…"
-    pub dark: bool = true
-}
-
-pub fn Model.new() -> Model { Model { app: happ.App.new_themed(happ.open_texts([]), "", 0, true, theme_of(true)) } }
-
 pub struct State {
-    model: Model
-    surface: ui.web.Surface<happ.Msg>
-    /// What `happ_take` hands over.
+    m: navigator.Model
+    surface: ui.web.Surface<navigator.Msg>
+    /// What `page_take` hands over.
     out: Vec<u8> = []
-    width: f32
-    height: f32
+    /// What the Navigator itself asked the router, until the answer is there.
+    asked: Vec<(u64, Ask)> = []
+    next: u64 = 1
+    wishes: Vec<Wish> = []
+    /// What stands in the page of one app while it is not there.
+    note: str = "Opening…"
+    /// Seconds that the clock of the visitor is ahead of UTC.
+    ahead: i64 = 0
+    market_at: i64 = 0
+    services_at: i64 = 0
+    was_dark: bool = false
+    /// The turn of the assistant that is going on.
+    turn: Option<navigator.AgentRun> = .None
+    tried: u64 = 0
+    w: f32 = 1280.0
+    h: f32 = 800.0
 }
 
-pub fn draw(m: Model, mut v: ui.View<happ.Msg>) {
-    if m.ready { happ.draw(m.app, mut v); return }
-    let t = theme_of(m.dark)
-    hero.surface(mut v, "wait", t, .Default, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(24.0, 24.0) }) { mut v => hero.description(mut v, "note", m.note, t) }
+pub enum Ask { Offers { hero: str }, Services, Heroes, Info, InviteKey, Invite { key: str }, Join, Open { req: navigator.TabOpenReq }, Roles, Chat { role: str }, Tool { reads: navigator.ToolReads, service: str } }
+
+/// How long a list is good while somebody looks at it, in milliseconds.
+priv const FRESH: i64 = 10000
+
+pub fn new_model(dark: bool, accent: str) -> navigator.Model {
+    let m = navigator.Model.new_with_accent(dark, navigator.parse_accent_color(accent) ?? navigator.default_accent_for_skin(true), router_client.standalone_snapshot(""))
+    m.in_browser = true
+    m.control_height = 0.0
+    m.openrouter_configured = true
+    m.openrouter_model = navigator.TALK_ROLES[0].clone()
+    m
 }
 
-pub fn on(mut m: Model, move msg: happ.Msg, move cmds: ui.Cmds<happ.Msg>) -> ui.Cmds<happ.Msg> {
-    m.app.on(move msg, mut cmds)
+/// The page of one app shows a line until that is there. All else is drawn as in hnav.
+pub fn draw(m: navigator.Model, mut v: ui.View<navigator.Msg>) { ui.App.draw(m, mut v) }
+
+pub fn on(mut m: navigator.Model, move msg: navigator.Msg, move cmds: ui.Cmds<navigator.Msg>) -> ui.Cmds<navigator.Msg> {
+    ui.App.on(mut m, msg, mut cmds)
     cmds
 }
 
-/// The theme that Hero Navigator starts with.
-priv fn theme_of(dark: bool) -> hero.theme.Theme { hero.theme.Theme.skin(if dark { .Dark } else { .Light }, .BloodRed) }
-
 @derive(std.Json)
-priv struct Wish {
+pub struct Wish {
     priv kind: str
-    /// A text: JavaScript has no whole numbers of 64 bits in JSON.
+    /// Numbers of 64 bits are texts: JavaScript has none in JSON.
+    priv tab: str = "0"
     priv id: str = ""
+    priv hero: str = "local"
     priv service: str = ""
     priv domain: str = ""
     priv method: str = ""
@@ -50,92 +64,378 @@ priv struct Wish {
     priv base64: bool = false
 }
 
-priv fn wish_of(w: happ.Want) -> Wish {
-    match w {
-        .Call { id, service, domain, method, params } => Wish { kind: "call", id: "$id", service: service.clone(), domain: domain.clone(), method: method.clone(), text: params.clone() }
-        .Follow { id, service, domain, args } => Wish { kind: "follow", id: "$id", service: service.clone(), domain: domain.clone(), text: args.clone() }
-        .Leave { id } => Wish { kind: "leave", id: "$id" }
-        .Copy { text } => Wish { kind: "copy", text: text.clone() }
-        .Paste { key } => Wish { kind: "paste", id: "$key" }
-        .Save { name, text, base64 } => Wish { kind: "save", name: name.clone(), text: text.clone(), base64 }
-        .Open { address } => Wish { kind: "open", text: address.clone() }
-        .Launch { address } => Wish { kind: "launch", text: address.clone() }
-        .Read { act, path } => Wish { kind: "read", id: "$act", text: path.clone() }
-    }
-}
+/// What the page keeps for this visitor, as the files of hnav have it.
+@derive(std.Json)
+priv struct Kept { priv theme: str = "", priv prefs: str = "", priv hero: str = "", priv role: str = "" }
 
 priv fn said(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
 
-/// Does something to the happ, and has it drawn again.
-priv fn with_app(handle: u64, f: (mut happ.App) -> ()) -> bool {
+/// Does something to the Navigator, and has it drawn again.
+priv fn with_state(handle: u64, f: (mut State) -> ()) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    if !s.model.ready { return false }
-    f(mut s.model.app)
-    if s.model.app.rt.dirty { s.model.app.renew() }
+    f(mut s)
     s.surface.win.invalidate()
     true
 }
 
-/// Opens the happ `name` out of `body`, the answer of `metadata_pack` for `service`. False: `happ_take` says why not.
-@export("happ_open")
-pub fn happ_open(handle: u64, now_ms: i64, ahead_s: i64, dark: bool, service: [u8], name: [u8], page: [u8], body: [u8]) -> bool {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
-    defer { std.hot.box_put<State>(handle, move s) }
-    s.model.dark = dark
-    s.surface.win.invalidate()
-    match happ.open_pack(said(service), said(name), said(body)) {
-        .Ok(f) => {
-            let a = happ.App.new_themed(move f, said(page), now_ms, dark, theme_of(dark))
-            a.rt.offset = ahead_s
-            a.rt.service = said(service)
-            std.sync.Atomic.store(a.width, s.width.to_u32(), .Relaxed)
-            std.sync.Atomic.store(a.height, s.height.to_u32(), .Relaxed)
-            a.renew()
-            s.model.app = move a
-            s.model.ready = true
-            true
+/// Does something to the app in a tab. An answer for a tab that was closed meanwhile is for nobody.
+priv fn with_app(handle: u64, tab: u64, f: (mut happ.App) -> ()) -> bool {
+    let found = false
+    let there = with_state(handle) { mut s =>
+        for j in 0..s.m.happ_tab_slots.len() {
+            if s.m.happ_tab_slots[j].id != tab { continue }
+            f(mut s.m.happ_tab_slots[j].app)
+            if s.m.happ_tab_slots[j].app.rt.dirty { s.m.happ_tab_slots[j].app.renew() }
+            found = true
         }
-        .Err(why) => { s.model.note = why.clone(); s.out = std.bytes.of_str(why); false }
+    }
+    there && found
+}
+
+/// Begins. `theme`: 1 light, 2 dark, 0 as it was kept, else light. `kept`: what the page kept, as JSON. `app`: SERVICE/HAPP for a
+/// page of that app only, else empty. `page` and `hero` go with it.
+@export("page_start")
+pub fn page_start(handle: u64, ahead_s: i64, theme: u32, kept: [u8], app: [u8], page: [u8], hero_name: [u8]) -> bool {
+    let k = std.json.decode<Kept>(said(kept)) catch { std.json.Bad { .. } => Kept {} }
+    let (name, at, whose) = (said(app), said(page), said(hero_name))
+    with_state(handle) { mut s =>
+        let look = navigator.parse_theme_settings_text(k.theme)
+        s.ahead = ahead_s
+        s.m = new_model(theme == 2u32 || theme == 0u32 && k.theme != "" && look.dark, look.accent_hex)
+        s.was_dark = s.m.dark
+        if k.role != "" { s.m.openrouter_model = k.role.clone(); s.m.ai_role_chosen = true }
+        s.ask(.Roles, "local", "aimodels", "ai_role_list", "{}")
+        if k.prefs != "" { s.m.open_apps_in_tabs = navigator.parse_navigator_prefs_text(k.prefs).open_apps_in_tabs }
+        s.m.heroes.chosen = if router_client.good_hero(whose) { whose } else if name == "" && router_client.good_hero(k.hero) { k.hero.clone() } else { "local" }
+        if name == "" { s.m.heroes.asks.push(.List); s.ask(.Info, "local", "remoting", "info_get", "{}"); return }
+        s.m.alone = true
+        if navigator.of_program(name) is .Some((service, one)) { navigator.queue_happ_tab_open(mut s.m, service, one, "", at) } else { s.note = "$name is no SERVICE/HAPP" }
     }
 }
 
-/// Says something in the page: in the happ when there is one.
-@export("happ_note")
-pub fn happ_note(handle: u64, bad: bool, text: [u8]) {
-    let what = said(text)
-    let told = with_app(handle) { mut a => a.rt.notify(what, if bad { "danger" } else { "info" }) }
-    if told { return }
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return }
-    defer { std.hot.box_put<State>(handle, move s) }
-    s.model.note = what
-    s.surface.win.invalidate()
+/// Has the page ask hero_router something for the Navigator itself.
+priv fn State.ask(mut s: State, move what: Ask, hero_name: str, domain: str, method: str, params: str) { s.ask_service(move what, hero_name, "hero_router", domain, method, params) }
+
+priv fn State.ask_service(mut s: State, move what: Ask, hero_name: str, service: str, domain: str, method: str, params: str) {
+    let id = s.next
+    s.next = id + 1
+    s.asked.push((id, move what))
+    s.wishes.push(Wish { kind: "call", id: "$id", hero: hero_name.clone(), service: service.clone(), domain: domain.clone(), method: method.clone(), text: params.clone() })
 }
 
-/// The time passes. True when the page is to be drawn again.
-@export("happ_tick")
-pub fn happ_tick(handle: u64, now_ms: i64) -> bool {
+/// The service that has the app now: some have two names, `hero_x` and `blood_x`.
+priv fn living(m: navigator.Model, service: str, name: str) -> str {
+    let two = navigator.service_aliases_for(service)
+    for o in m.market.offers { if o.happ.name == name && (o.service == two.primary || o.service == two.fallback) { return o.service.clone() } }
+    service.clone()
+}
+
+/// What the Navigator wants from outside, as `run_window_turn` of hnav does it.
+priv fn State.look(mut s: State, now_ms: i64) -> bool {
+    let changed = false
+    for id in std.mem.take(mut s.m.tab_close_ids) { s.wishes.push(Wish { kind: "closed", tab: "$id" }) }
+    // The list says under which name a service runs, so it comes first.
+    if s.m.market.known || s.m.market.trouble != "" || s.m.alone {
+        for q in std.mem.take(mut s.m.tab_open_queue) {
+            let req = q.clone()
+            req.service = living(s.m, req.service, req.happ_name)
+            req.key = "happ:${req.service}/${req.happ_name}"
+            let (whose, params) = (req.hero_name.clone(), happ.pack_ask(req.service))
+            s.ask(.Open { req: move req }, whose, "services", "metadata_pack", params)
+        }
+    }
+    if s.apps(now_ms) { changed = true }
+    for x in std.mem.take(mut s.m.launches) {
+        if x.app.starts_with("happ:") { s.wishes.push(Wish { kind: "app", name: x.app[5..x.app.len()].clone(), hero: s.m.heroes.chosen.clone() }) }
+        else if x.app.starts_with("hflow:") {
+            let name: str = x.app[6..x.app.len()].clone()
+            if navigator.hflow_sample_by_name(name) is .Some(source) { navigator.open_or_focus_hflow_tab(mut s.m, name, source) }
+        } else { navigator.push_toast(mut s.m, "Launcher", "${x.app} is a program: a page of a browser cannot start it.", .Warning) }
+        changed = true
+    }
+    if s.think() { changed = true }
+    if navigator.take_ai_scroll_input(mut s.m, s.w, s.h) is .Some(.Wheel { x, y, .. }) { s.wishes.push(Wish { kind: "bottom", text: "$x $y" }) }
+    if std.mem.replace(mut s.m.ai_role_save, false) { s.keep("role", s.m.openrouter_model.clone()) }
+    if std.mem.replace(mut s.m.theme_save_pending, false) { s.keep("theme", navigator.format_theme_settings_text(s.m.dark, s.m.accent_color)) }
+    if std.mem.replace(mut s.m.prefs_save_pending, false) { s.keep("prefs", navigator.format_navigator_prefs_text(s.m.open_apps_in_tabs)) }
+    if std.mem.replace(mut s.m.heroes.save, false) { s.keep("hero", s.m.heroes.chosen.clone()) }
+    if std.mem.replace(mut s.m.heroes.copy, false) { s.wishes.push(Wish { kind: "copy", text: s.m.heroes.made.clone() }) }
+    if s.m.dark != s.was_dark { s.was_dark = s.m.dark; s.wishes.push(Wish { kind: "theme", text: if s.m.dark { "dark" } else { "light" } }) }
+    for a in std.mem.take(mut s.m.heroes.asks) {
+        match a {
+            .List => s.ask(.Heroes, "local", "remoting", "remote_view_list", "{}")
+            .Join { invitation, me } => s.ask(.Join, "local", "remoting", "pairing_connect", navigator.join_ask(invitation, me))
+            .Invite => s.ask(.InviteKey, "local", "remoting", "info_get", "{}")
+        }
+    }
+    // Lists that somebody looks at are kept fresh.
+    let looks = s.m.screen == .Market || s.m.screen == .Desktop
+    if s.m.market.wanted || (!s.m.alone && looks && now_ms - s.market_at > FRESH) {
+        s.m.market.wanted = false
+        s.market_at = now_ms
+        let whose = s.m.heroes.chosen.clone()
+        s.ask(.Offers { hero: whose.clone() }, whose, "services", "happ_list", "{\"req\":{\"hero\":\"\",\"kind\":\"happs2\"}}")
+    }
+    if (s.services_at == 0 || !s.m.alone &&  (s.m.screen == .System || s.m.screen == .Desktop) && now_ms - s.services_at > FRESH) {
+        s.services_at = now_ms
+        s.ask(.Services, "local", "services", "service_brief_find", "{\"filter\":{}}")
+    }
+    changed
+}
+
+priv fn State.keep(mut s: State, name: str, text: str) { s.wishes.push(Wish { kind: "keep", name: name.clone(), text: text.clone() }) }
+
+/// What a person asked the assistant, or decided about a call that takes something away.
+priv fn State.think(mut s: State) -> bool {
+    if std.mem.replace(mut s.m.ai_turn_pending, false) {
+        let prompt = std.text.trim(s.m.ai_prompt)
+        s.m.ai_prompt = ""
+        s.tried = 0
+        s.turn = .Some(navigator.AgentRun.new(s.m.openrouter_model, s.m.ai_messages_json, prompt))
+        s.go_on()
+        return true
+    }
+    let .Some(yes) = std.mem.replace(mut s.m.ai_confirm_pending, .None) else { return false }
+    let .Some(p) = std.mem.replace(mut s.m.ai_pending_confirm, .None) else { return false }
+    let run = navigator.AgentRun.resume(s.m.openrouter_model, p)
+    let call = run.left[0].clone()
+    if !yes { run.tool_done(navigator.cancelled_outcome()) }
+    s.turn = .Some(move run)
+    if yes { s.use_tool(call) } else { s.go_on() }
+    true
+}
+
+/// The next step of the turn: a question to the model, a tool, or the end.
+priv fn State.go_on(mut s: State) {
+    while true {
+        let .Some(run) = s.turn.clone() else { return }
+        match run.next() {
+            .Done(outcome) => { s.turn_ends(outcome); return }
+            .Model { with_tools } => {
+                let role = s.m.openrouter_model.clone()
+                s.ask(.Chat { role: role.clone() }, "local", "aimodels", "ai_chat", navigator.router_chat_ask(role, run.messages_json, with_tools))
+                return
+            }
+            .Tool { call } => { s.use_tool(call); return }
+        }
+    }
+}
+
+priv fn State.turn_ends(mut s: State, outcome: navigator.AgentTurnOutcome) {
+    s.turn = .None
+    let st = s.m.to_ai_state()
+    st.apply_answer(.TurnOutcome { outcome: outcome.clone() })
+    s.m.sync_ai_state(move st)
+    if s.m.alone {
+        // An app of its own has no tabs: another one gets a page too.
+        for (name, page) in std.mem.take(mut s.m.ai_pending_open_apps) {
+            if navigator.of_program(name) is .Some(_) { s.wishes.push(Wish { kind: "app", name: name.clone(), text: page.clone() }) } else { navigator.push_toast(mut s.m, name, "This page has one app. Open the Navigator itself for this.", .Accent) }
+        }
+    } else { navigator.apply_pending_ai_open_apps(mut s.m) }
+}
+
+priv fn State.tool_is(mut s: State, out: navigator.ToolOutcome) {
+    if s.turn.clone() is .Some(run) { run.tool_done(out); s.turn = .Some(move run); s.go_on() }
+}
+
+/// The service that runs under one of its two names.
+priv fn State.running(s: State, service: str) -> str {
+    let two = navigator.service_aliases_for(service)
+    for name in [two.primary.clone(), two.fallback.clone()] { for r in s.m.router.services { if r.name == name { return name.clone() } } }
+    service.clone()
+}
+
+priv fn State.use_tool(mut s: State, call: navigator.AgentToolCallReq) {
+    match navigator.plan_tool(call.name, call.args_json) {
+        .Done(out) => s.tool_is(out)
+        .Office { .. } | .OfficeRpc { .. } => s.tool_is(navigator.error_outcome("Blood Office is a program: a page of a browser cannot start it."))
+        .App { spec } => {
+            let to = spec.clone()
+            if spec.kind == "external" || spec.kind == "screen" && !s.m.has(navigator.screen_of(spec.target)) { s.tool_is(navigator.error_outcome("${spec.title} is only in the Navigator as a program, not in a browser.")); return }
+            if spec.kind == "happ" && navigator.of_program(spec.target) is .Some((service, name)) { to.target = "${s.running(service)}/$name" }
+            s.tool_is(navigator.open_app_outcome(to))
+        }
+        .Call { service, domain, method, params_json, reads } => {
+            let at = s.running(service)
+            s.ask_service(.Tool { reads: reads.clone(), service: at.clone() }, "local", at, domain, method, params_json)
+        }
+    }
+}
+
+/// The model answered. A role that nobody chose makes way for the next one when it does not.
+priv fn State.model_said(mut s: State, role: str, got: std.Result<str, str>) {
+    let step = navigator.read_router_chat(match got { .Ok(b) => b.clone(), .Err(why) => "{\"error\":{\"message\":${std.json.encode(why)}}}" }, role)
+    if !step.ok && !s.m.ai_role_chosen && s.tried + 1 < navigator.TRIED_ROLES {
+        s.tried += 1
+        s.m.openrouter_model = navigator.TALK_ROLES[s.tried].clone()
+        s.go_on()
+        return
+    }
+    let .Some(run) = s.turn.clone() else { return }
+    let end = run.answered(step)
+    s.turn = .Some(move run)
+    if end is .Some(outcome) { s.turn_ends(outcome) } else { s.go_on() }
+}
+
+/// What the time does to the apps in the tabs, and what they want.
+priv fn State.apps(mut s: State, now_ms: i64) -> bool {
+    let changed = false
+    for j in 0..s.m.happ_tab_slots.len() {
+        let (tab, whose) = ("${s.m.happ_tab_slots[j].id}", s.m.happ_tab_slots[j].hero_name.clone())
+        if s.m.happ_tab_slots[j].app.tick(now_ms) { changed = true }
+        if s.m.happ_tab_slots[j].app.rt.dirty { s.m.happ_tab_slots[j].app.renew(); changed = true }
+        for w in std.mem.take(mut s.m.happ_tab_slots[j].app.rt.want) {
+            let wish = match w {
+                .Call { id, service, domain, method, params } => Wish { kind: "call", id: "$id", service: service.clone(), domain: domain.clone(), method: method.clone(), text: params.clone() }
+                .Follow { id, service, domain, args } => Wish { kind: "follow", id: "$id", service: service.clone(), domain: domain.clone(), text: args.clone() }
+                .Leave { id } => Wish { kind: "leave", id: "$id" }
+                .Copy { text } => Wish { kind: "copy", text: text.clone() }
+                .Paste { key } => Wish { kind: "paste", id: "$key" }
+                .Save { name, text, base64 } => Wish { kind: "save", name: name.clone(), text: text.clone(), base64 }
+                .Open { address } => Wish { kind: "open", text: address.clone() }
+                .Read { act, path } => Wish { kind: "read", id: "$act", text: path.clone() }
+                .Launch { address } => { s.launch(address, whose); changed = true; continue }
+            }
+            wish.tab = tab.clone()
+            wish.hero = whose.clone()
+            s.wishes.push(move wish)
+        }
+    }
+    changed
+}
+
+/// An app opens another one, by its id.
+priv fn State.launch(mut s: State, address: str, whose: str) {
+    if navigator.is_ask_hero_address(address) { s.m.ai_drawer_open = true; return }
+    // A page of one app has no list of the others: the page asks for it.
+    if s.m.alone { s.wishes.push(Wish { kind: "launch", text: address.clone(), hero: whose.clone() }); return }
+    match navigator.resolve_open_other(address, .Ok(s.m.market.offers.clone())) {
+        .Happ { from, page } => {
+            if !s.m.open_apps_in_tabs { s.wishes.push(Wish { kind: "app", name: from.clone(), text: page.clone(), hero: whose.clone() }) }
+            else if navigator.of_program(from) is .Some((service, name)) { navigator.queue_happ_tab_open(mut s.m, service, name, "", page) }
+        }
+        _ => navigator.open_navigator_app(mut s.m, address, "")
+    }
+}
+
+@derive(std.Json)
+priv struct Running { priv service_id: str = "", priv source: str = "", priv status: str = "" }
+@derive(std.Json)
+priv struct RunningList { priv result: Option<Vec<Running>> = .None }
+
+/// The answer to something that the Navigator itself asked.
+priv fn State.heard(mut s: State, id: u64, got: std.Result<str, str>, now_ms: i64) {
+    let at: Option<u64> = .None
+    for i in 0..s.asked.len() { if s.asked[i].0 == id { at = .Some(i) } }
+    let .Some(i) = at else { return }
+    let ask = s.asked[i].1.clone()
+    let _ = try s.asked.remove(i)
+    match ask {
+        // The list of a Hero that was left meanwhile is of no use.
+        .Offers { hero: whose } => if whose == s.m.heroes.chosen { s.m.market.heard(match got { .Ok(b) => navigator.read_offers(b), .Err(why) => .Err(why.clone()) }) }
+        .Services => {
+            let r = router_client.standalone_snapshot("~/hero/var/sockets")
+            if got is .Ok(b) {
+                let all = std.json.decode<RunningList>(b) catch { std.json.Bad { .. } => RunningList {} }
+                r.mode = .Connected
+                r.router_present = true
+                r.last_note = "Connected (hero_router)"
+                for x in all.result ?? [] {
+                    let up = x.status == "healthy" || x.status == "non_rpc"
+                    if x.service_id == "hero_proc" || x.service_id == "blood_proc" { r.proc_present = up }
+                    if up { r.services.push(router_client.ServiceInfo { name: x.service_id.clone(), node: "local", has_rpc: true, has_bin: x.source.ends_with("rpc_bin.sock"), status: x.status.clone() }) }
+                }
+                r.services.sort_by() { a, b => std.text.cmp(a.name, b.name) }
+            }
+            s.m.router = move r
+        }
+        .Heroes => s.hero_answer(.List(match got { .Ok(b) => navigator.read_fars(b), .Err(why) => .Err(why.clone()) }))
+        .Info => if got is .Ok(b) && navigator.read_info(b) is .Ok((_, p)) && p.words() != "" { s.hero_answer(.Me { text: p.words() }) }
+        .InviteKey => match read_key(got) {
+            .Ok(key) => s.ask(.Invite { key }, "local", "remoting", "admin_invite_new", navigator.invite_ask("navigator-$now_ms", 3600, 1))
+            .Err(why) => s.hero_answer(.Invited(.Err(why)))
+        }
+        .Invite { key } => s.hero_answer(.Invited(match got { .Ok(b) => navigator.read_invite(b, key, "hero"), .Err(why) => .Err(why.clone()) }))
+        .Join => s.hero_answer(.Joined(match got { .Ok(b) => navigator.read_joined(b), .Err(why) => .Err(why.clone()) }))
+        .Open { req } => s.opened(req, got, now_ms)
+        .Roles => if got is .Ok(b) {
+            s.m.ai_roles = navigator.read_talk_roles(b)
+            // A role that was kept may be gone.
+            if s.m.ai_role_chosen && !s.m.ai_roles.is_empty() && !s.m.ai_roles.contains(s.m.openrouter_model) { s.m.ai_role_chosen = false; s.m.openrouter_model = s.m.ai_roles[0].clone() }
+        }
+        .Chat { role } => s.model_said(role, got)
+        .Tool { reads, service } => {
+            let read: std.Result<std.json.Value, navigator.ToolOutcome> = match got { .Ok(b) => navigator.read_service_answer(b, service, service), .Err(why) => .Err(navigator.rpc_error_outcome(service, why)) }
+            s.tool_is(match read { .Ok(v) => reads.outcome(v), .Err(out) => out })
+        }
+    }
+}
+
+priv fn read_key(got: std.Result<str, str>) -> std.Result<str, str> {
+    match got { .Err(why) => .Err(why.clone()), .Ok(b) => match navigator.read_info(b) { .Ok((key, _)) => .Ok(key), .Err(why) => .Err(why) } }
+}
+
+/// Another Hero has other happs.
+priv fn State.hero_answer(mut s: State, a: navigator.HeroAnswer) { if s.m.heroes.heard(a) { s.m.market = navigator.Market { find: s.m.market.find.clone() } } }
+
+/// The files of an app came, or why they did not.
+priv fn State.opened(mut s: State, req: navigator.TabOpenReq, got: std.Result<str, str>, now_ms: i64) {
+    let folder: std.Result<happ.Folder, str> = match got { .Ok(b) => happ.open_pack(req.service, req.happ_name, b), .Err(why) => .Err(why.clone()) }
+    let before = s.m.happ_tab_slots.len()
+    match move folder {
+        .Ok(f) => navigator.apply_tab_open_result(mut s.m, .OpenedHapp { req: req.clone(), folder: move f }, now_ms)
+        .Err(why) => { s.note = why.clone(); navigator.apply_tab_open_result(mut s.m, .Failed { req: req.clone(), error: move why }, now_ms) }
+    }
+    for j in before..s.m.happ_tab_slots.len() {
+        s.m.happ_tab_slots[j].app.rt.offset = s.ahead
+        s.m.happ_tab_slots[j].app.renew()
+    }
+}
+
+/// The time passes. True when the page is to be drawn again. After it, `page_wants` has what is wanted.
+@export("page_tick")
+pub fn page_tick(handle: u64, now_ms: i64, w: f32, h: f32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    let changed = s.model.ready && s.model.app.tick(now_ms)
+    s.w = w
+    s.h = h
+    let changed = s.look(now_ms)
     if changed { s.surface.win.invalidate() }
     changed
 }
 
-/// Puts what the happ wants ready as JSON, and says how long that is: 0 when it wants nothing.
-@export("happ_wants")
-pub fn happ_wants(handle: u64) -> u32 {
+/// Puts what is wanted ready as JSON, and says how long that is: 0 when it is nothing.
+@export("page_wants")
+pub fn page_wants(handle: u64) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
-    let all: Vec<Wish> = []
-    for w in std.mem.take(mut s.model.app.rt.want) { all.push(wish_of(w)) }
+    let all = std.mem.take(mut s.wishes)
     s.out = if all.is_empty() { [] } else { std.bytes.of_str(std.json.encode(all)) }
     s.out.len().to_u32()
 }
 
+/// Puts the title of the page ready: that of the open app.
+@export("page_title")
+pub fn page_title(handle: u64) -> u32 {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
+    defer { std.hot.box_put<State>(handle, move s) }
+    let here = if s.m.screen == .AppTab { s.m.active_app_name.clone() } else if s.m.alone { s.note.clone() } else { navigator.screen_title(s.m.screen) }
+    s.out = std.bytes.of_str(here)
+    s.out.len().to_u32()
+}
+
+/// Whether the page of one app has it. Until then the page itself says what `page_title` has.
+@export("page_waits")
+pub fn page_waits(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    s.m.alone && s.m.app_tabs.is_empty()
+}
+
 /// Copies what is ready.
-@export("happ_take")
-pub fn happ_take(handle: u64, mut out: [u8]) -> u32 {
+@export("page_take")
+pub fn page_take(handle: u64, mut out: [u8]) -> u32 {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return 0u32 }
     defer { std.hot.box_put<State>(handle, move s) }
     let n = std.num.min(out.len(), s.out.len())
@@ -143,24 +443,38 @@ pub fn happ_take(handle: u64, mut out: [u8]) -> u32 {
     s.out.len().to_u32()
 }
 
-@export("happ_reply")
-pub fn happ_reply(handle: u64, id: u64, ok: bool, body: [u8]) -> bool { let b = said(body); with_app(handle) { mut a => a.reply(id, if ok { .Ok(b.clone()) } else { .Err(b.clone()) }) } }
+/// Says something: in the app of the tab, or in the Navigator.
+@export("page_note")
+pub fn page_note(handle: u64, tab: u64, bad: bool, text: [u8]) {
+    let what = said(text)
+    let told = with_app(handle, tab) { mut a => a.rt.notify(what, if bad { "danger" } else { "info" }) }
+    if told { return }
+    let _ = with_state(handle) { mut s => navigator.push_toast(mut s.m, "Navigator", what, if bad { .Danger } else { .Accent }) }
+}
 
-@export("happ_stream_open")
-pub fn happ_stream_open(handle: u64, id: u64) -> bool { with_app(handle) { mut a => a.stream_open(id) } }
+@export("page_reply")
+pub fn page_reply(handle: u64, tab: u64, id: u64, now_ms: i64, ok: bool, body: [u8]) -> bool {
+    let b = said(body)
+    let got: std.Result<str, str> = if ok { .Ok(b) } else { .Err(b) }
+    if tab == 0 { return with_state(handle) { mut s => s.heard(id, got, now_ms) } }
+    with_app(handle, tab) { mut a => a.reply(id, got.clone()) }
+}
 
-@export("happ_stream_event")
-pub fn happ_stream_event(handle: u64, id: u64, name: [u8], data: [u8]) -> bool { let (n, d) = (said(name), said(data)); with_app(handle) { mut a => a.heard(id, n, d) } }
+@export("page_stream_open")
+pub fn page_stream_open(handle: u64, tab: u64, id: u64) -> bool { with_app(handle, tab) { mut a => a.stream_open(id) } }
 
-@export("happ_stream_end")
-pub fn happ_stream_end(handle: u64, id: u64, why: [u8]) -> bool { let w = said(why); with_app(handle) { mut a => a.stream_end(id, w) } }
+@export("page_stream_event")
+pub fn page_stream_event(handle: u64, tab: u64, id: u64, name: [u8], data: [u8]) -> bool { let (n, d) = (said(name), said(data)); with_app(handle, tab) { mut a => a.heard(id, n, d) } }
 
-@export("happ_pasted")
-pub fn happ_pasted(handle: u64, key: u64, text: [u8]) -> bool { let t = text.to_vec(); with_app(handle) { mut a => a.pasted(key, t) } }
+@export("page_stream_end")
+pub fn page_stream_end(handle: u64, tab: u64, id: u64, why: [u8]) -> bool { let w = said(why); with_app(handle, tab) { mut a => a.stream_end(id, w) } }
+
+@export("page_pasted")
+pub fn page_pasted(handle: u64, tab: u64, key: u64, text: [u8]) -> bool { let t = text.to_vec(); with_app(handle, tab) { mut a => a.pasted(key, t.clone()) } }
 
 /// The room around the text of each field, for the `<input>` that lies over it: top, right, bottom and left as four bytes in
 /// a word that `ui.web` leaves empty, and 1 in `reserved` to say so. The same as the web gallery of PoraUI does.
-pub fn room_of_fields(mut s: ui.web.Surface<happ.Msg>) {
+pub fn room_of_fields(mut s: ui.web.Surface<navigator.Msg>) {
     let role = ui.engine.Role.TextField.raw()
     for i in 0..s.controls.len() {
         let c = s.controls[i]
@@ -181,17 +495,22 @@ pub fn room_of_fields(mut s: ui.web.Surface<happ.Msg>) {
 
 priv fn byte_of(x: f32) -> u32 { if std.f32.is_finite(x) { std.f32.clamp(x + 0.5, 0.0, 255.0).to_u32() } else { 0u32 } }
 
-/// Whether the happ has a shortcut on this key now, so that the browser does not take it. `key` and `mods` as in `step_surface`.
-@export("happ_binds")
-pub fn happ_binds(handle: u64, key: u32, mods: u32) -> bool {
+/// Whether there is a shortcut on this key now, so that the browser does not take it. `key` and `mods` as in `step_surface`.
+@export("page_binds")
+pub fn page_binds(handle: u64, key: u32, mods: u32) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
-    s.model.ready && s.model.app.binds(key, (mods & 2u32) != 0u32, (mods & 4u32) != 0u32, (mods & 9u32) != 0u32)
+    let main = (mods & 9u32) != 0u32
+    if s.m.screen != .AppTab { return s.m.overlay == .None && main && (key == 107u32 || key == 47u32) }
+    for j in 0..s.m.happ_tab_slots.len() {
+        if s.m.active_tab_id == .Some(s.m.happ_tab_slots[j].id) { return s.m.happ_tab_slots[j].app.binds(key, (mods & 2u32) != 0u32, (mods & 4u32) != 0u32, main) }
+    }
+    false
 }
 
 /// Whether the keys go to a field of more lines, for which the page has no `<input>`.
-@export("happ_edits")
-pub fn happ_edits(handle: u64) -> bool {
+@export("page_edits")
+pub fn page_edits(handle: u64) -> bool {
     let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
     defer { std.hot.box_put<State>(handle, move s) }
     let focus = s.surface.win.eph.focus
