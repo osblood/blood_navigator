@@ -334,6 +334,8 @@ pub struct Model {
     pub compact_rail: bool
     pub accent_color: hero.core.PickerColor
     pub theme_save_pending: bool = false
+    /// Light or dark as all windows have it. Nothing without a window.
+    pub shade: Option<command_line.Shade> = .None
 
     // Extended widgets states
     pub dev_code: widgets.CodeEditorState

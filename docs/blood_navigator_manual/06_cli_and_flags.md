@@ -20,7 +20,7 @@ hnav --hflow-sample metrics             # open a built-in .hflow sample full-scr
 | Flag | Values / Syntax | Description |
 |---|---|---|
 | `--page <NAME>` | `desktop`, `ask-ai` (`ai`, `ask`), `market`, `heroes`, `studio`, `files`, `markdown`, `books`, `browser`, `system`, `settings` | Open directly on the specified Navigator screen. |
-| `--light` / `--dark` | Boolean flag | Override the saved appearance for the current window. |
+| `--light` / `--dark` | Boolean flag | Light or dark for this window only, and for what you open from it. The shared setting stays as it is until you use the switch in the window. |
 | `--accent <COLOR>` | Hex (`#DC2626`) or preset (`blood-red`, `default-blue`, `emerald`, `rose`, `amber`, `violet`, `cyan`) | Override the saved accent color. |
 | `--hero <NAME>` | Hero name (e.g. `local`, `berlin`) | Set the target Hero for Marketplace and happs. |
 | `--fullscreen` | Boolean flag | Start the window in OS fullscreen mode. |

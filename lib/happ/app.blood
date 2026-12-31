@@ -60,6 +60,8 @@ pub struct Held { pub key: u64, pub x: f32, pub y: f32, pub w: f32, pub lane: u6
 
 pub struct App {
     pub about: About
+    /// The window has a bar of its own on top, where the buttons of the system lie. Without it the page leaves room for them.
+    pub framed: bool = false
     pub rt: Rt
     pub theme: hero.theme.Theme
     pub looks: Vec<Look> = []

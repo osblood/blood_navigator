@@ -20,6 +20,8 @@ Blood Navigator replaces scattered browser tabs and terminal launchers with a un
 
 Blood Navigator renders every surface, chart, icon, and typography scale natively on the GPU. You can switch between **Dark** and **Light** appearance instantly from the bottom of the navigation rail, the Command Palette, or Settings, and pair either mode with six live accent colors (defaulting to BloodRed `#DC2626`).
 
+The choice counts for **all Blood windows on your computer**: switch it in one, and every open window follows within a second. See *One Setting for Light and Dark* in the chapter about Settings.
+
 <!-- mdbooklet:image width="100%" align="center" caption="Blood Navigator Desktop in Dark mode showing the navigation rail, live KPI cards, native Blood app launchers, and pinned .hflow workspaces." -->
 ![Blood Navigator Desktop in Dark mode](img/desktop_dark.png)
 

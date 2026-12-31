@@ -42,13 +42,42 @@ Open **Settings** from the navigation rail to customize appearance, window behav
 
 | Setting | Effect |
 |---|---|
-| **Dark mode** | Switches between Dark and Light palettes immediately and saves to `theme.env`. |
+| **Dark mode** | Switches between Dark and Light, here and in all other Blood windows. See below. |
 | **BloodRed accent** | Toggles between the signature BloodRed (`#DC2626`) and Default Blue (`#2563EB`) presets. |
 | **Accent Color swatches** | Picks from six live accents (BloodRed, Blue, Emerald, Amber, Violet, Cyan) propagated to buttons, active rail items, and spawned child apps. |
 | **Compact navigation rail** | Collapses the sidebar to icon-only width for smaller screens. |
 | **Open apps in tabs** | Opens happs, `.hflow` views, and Blood Office inside in-window tabs instead of separate OS windows. |
 | **Enable toast notifications** | Turns top-right status toasts on or off. |
 | **Show Welcome on startup** | Controls whether the first-run Welcome dialog appears at launch. |
+
+### One Setting for Light and Dark
+
+All Blood windows share one choice of light or dark. Change it in any of them, and every open window follows within a second. What you open later starts that way too.
+
+| Window | Where the switch is |
+|---|---|
+| Blood Navigator | Bottom of the navigation rail, Command Palette, or **Settings** |
+| A happ in a window of its own | Sun or moon at the right of the bar on top |
+| Business, Planner, Whiteboard, Mail, Calendar, Contacts | **Light** / **Dark** at the bottom left |
+| Chat, Code, Foundry, Lab, Books, Voice, CAD, Film, Photo, Vector, Music, Video Director | Sun or moon, or **Light** / **Dark**, in the window itself |
+| Office | **Light** / **Dark** on the start page and beside a PDF; **File**, **Light or dark** in a document |
+| Freeflow | No switch of its own: it follows the others |
+
+The choice is kept in one file, `~/.config/hero-blood/theme.env`:
+
+```bash
+THEME_DARK=true
+THEME_ACCENT=#DC2626
+```
+
+- Without this file, windows are dark.
+- You can change the file by hand or from a script. Open windows follow.
+- `--light` or `--dark` on the command line is for that one window. It stays as you asked until you use the switch in it, which then counts for all windows again.
+- The accent color is used by Blood Navigator and the happs it opens. Other windows keep their own colors.
+- In Office the frame goes dark. Pages, cells and slides stay as they will be printed.
+- `HERO_THEME_ENV` names another file, for example for a test.
+
+Programs that are not Blood windows, such as web pages and the browser edition of Navigator, do not read this file.
 
 ### AI Provider Configuration
 
@@ -64,7 +93,7 @@ All desktop preferences are stored under `~/.config/hero-blood/` as human-readab
 
 | File (in `~/.config/hero-blood/`) | Env Override | Contents |
 |---|---|---|
-| `theme.env` | `HERO_THEME_ENV` | `THEME_DARK` (`true`/`false`), `THEME_ACCENT` (`#RRGGBB`) |
+| `theme.env` | `HERO_THEME_ENV` | Light or dark for all Blood windows: `THEME_DARK` (`true`/`false`). Accent of Navigator and happs: `THEME_ACCENT` (`#RRGGBB`) |
 | `navigator.env` | `HERO_NAVIGATOR_ENV` | `OPEN_APPS_IN_TABS` (`true`/`false`) |
 | `welcome.env` | `HERO_WELCOME_ENV` | `SHOW_WELCOME` (`true`/`false`) |
 | `openrouter.env` | — | AI provider, base URL, model ID, API key (`chmod 600`), STT/TTS engines |

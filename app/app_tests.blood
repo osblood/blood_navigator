@@ -1062,16 +1062,33 @@ test "theme.env persistence and CLI --light --accent precedence" {
     }
 }
 
-test "launch_happ forwards --accent and --light and happ applies inherited accent" {
-    let args_light = happ_launch_args("blood_business/business", false, "", "#059669", "")
+test "the button in the bar of an app makes it light and dark, in its own color" {
+    let folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"X\"\nentry = \"main\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"X\"\nText \"hello\"\n" }
+    ])
+    let win = HappWin.new("local", happ.App.new_themed(move folder, "", 0, true, resolve_theme(true, false, parse_accent_color("#059669") ?? default_accent_for_skin(true))), false)
+    let accent = win.app.theme.accent
+    let none = ui.Cmds.new<HappWinMsg>()
+    happ_win_on(mut win, .Shade, mut none)
+    assert !win.app.rt.dark && !win.app.theme.is_dark() && win.app.theme.accent == accent
+    happ_win_on(mut win, .Shade, mut none)
+    assert win.app.rt.dark && win.app.theme.is_dark() && win.app.theme.accent == accent
+}
+
+test "launch_happ forwards --accent and happ applies inherited accent" {
+    let args_light = happ_launch_args("blood_business/business", "", "", "#059669", "")
     assert args_light.contains("--app")
     assert args_light.contains("blood_business/business")
     assert !args_light.contains("--fullscreen")
-    assert args_light.contains("--light")
+    // It reads by itself whether it is light. Only what was asked of this window goes along.
+    assert !args_light.contains("--light")
+    let at = Places { home: "/h", own: "/h/hnav" }
+    assert at.look(false) == "" && Places { pinned: true, ..at.clone() }.look(false) == "--light" && Places { pinned: true, ..at.clone() }.look(true) == "--dark"
     assert args_light.contains("--accent")
     assert args_light.contains("#059669")
 
-    let args_dark = happ_launch_args("hero_proc/proc", true, "service?name=hero_router", "#059669", "test_win")
+    let args_dark = happ_launch_args("hero_proc/proc", "--dark", "service?name=hero_router", "#059669", "test_win")
     assert !args_dark.contains("--light")
     assert !args_dark.contains("--fullscreen")
     assert args_dark.contains("--accent")
@@ -1081,11 +1098,11 @@ test "launch_happ forwards --accent and --light and happ applies inherited accen
     assert args_dark.contains("--debug")
     assert args_dark.contains("test_win_proc")
 
-    let ai_args = navigator_ai_launch_args(false, "#059669", "")
+    let ai_args = navigator_ai_launch_args("", "#059669", "")
     assert ai_args.contains("--page")
     assert ai_args.contains("ai")
     assert !ai_args.contains("settings")
-    assert ai_args.contains("--light")
+    assert !ai_args.contains("--light")
     assert ai_args.contains("--accent")
     assert ai_args.contains("#059669")
 
