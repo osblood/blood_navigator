@@ -74,7 +74,7 @@ pub fn ask_happ_direct(sockets_root: str, service: str, name: str) -> std.Result
         rpcbin.Fault { text, .. } => return .Err(text)
     }
     let hash_hex = rpcbin.hex(hash_bytes)
-    match happ_texts(packed, hash_hex, name) {
+    match happ.happ_texts(packed, hash_hex, name) {
         .Ok(texts) => .Ok(happ.open_texts(texts))
         .Err(why) => .Err("$service: $why")
     }
