@@ -399,23 +399,34 @@ test "desktop native blood app launcher buttons record launch requests" {
     let h = test_harness()
     assert h.model.screen == .Desktop
 
+    // When open_apps_in_tabs is true, Blood Office opens natively in [Office ^ x]
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_office")
     h.redraw()
-    assert h.model.last_launch == "blood_office" || h.model.last_launch.starts_with("blood_office ")
-    assert h.model.launches.len() == 1
+    assert h.model.screen == .AppTab
+    assert h.model.app_tabs.len() == 1 && h.model.app_tabs[0].is_office
+    assert h.model.launches.is_empty()
 
-    // When open_apps_in_tabs is true, Business/Planner queue in-window tabs
-    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_business")
+    assert h.click("root/shell_outer/app_tab_bar/tab_desktop_wrap/tab_desktop")
+    h.redraw()
+    assert h.model.screen == .Desktop
+
+    // Business/Planner queue in-window tabs when open_apps_in_tabs is true
+    assert h.click("root/shell_outer/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_business")
     h.redraw()
     assert h.model.tab_open_queue.len() == 1 && h.model.tab_open_queue[0].service == "blood_business"
 
-    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_planner")
+    assert h.click("root/shell_outer/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_planner")
     h.redraw()
     assert h.model.tab_open_queue.len() == 2 && h.model.tab_open_queue[1].service == "hero_planner"
 
     // When open_apps_in_tabs is false, external launches are queued directly
     h.model.open_apps_in_tabs = false
-    assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_business")
+    assert h.click("root/shell_outer/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_office")
+    h.redraw()
+    assert h.model.last_launch == "blood_office" || h.model.last_launch.starts_with("blood_office ")
+    assert h.model.launches.len() == 1
+
+    assert h.click("root/shell_outer/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_business")
     h.redraw()
     assert h.model.last_launch == "blood_business"
     assert h.model.launches.len() == 2
@@ -2264,6 +2275,12 @@ test "navigator_open_app tool opens business tab, settings screen, office window
     assert model.screen == .Settings
 
     open_navigator_app(mut model, "office", "")
+    assert model.screen == .AppTab
+    assert model.app_tabs.len() == 1 && model.app_tabs[0].is_office
+    assert model.launches.is_empty()
+
+    model.open_apps_in_tabs = false
+    open_navigator_app(mut model, "office", "")
     assert model.launches.len() == 1 && model.launches[0].app == "hoffice"
 }
 
@@ -2781,4 +2798,179 @@ test "navigator_open_app opens live happ tabs for resolved planner, business, an
     queue_happ_tab_open(mut h.model, "hero_planner", "planner", "Blood Planner", "")
     assert h.model.tab_open_queue.is_empty()
     assert h.model.app_tabs.len() == 1
+}
+
+test "native office tab opens, focuses, tracks active file, supports pop-out and ai auto-refresh" {
+    let h = test_harness()
+    open_or_focus_office_tab(mut h.model, .None)
+    assert h.model.screen == .AppTab
+    assert h.model.app_tabs.len() == 1 && h.model.app_tabs[0].is_office
+    assert h.model.office_tab.pending_asks.len() == 1
+    assert h.model.office_tab.pending_asks[0] is .RefreshHome { .. }
+    h.model.office_tab.pending_asks.clear()
+
+    h.model.office_tab.apply_answer(.DocLoaded {
+        info: office_client.document.DocumentInfo {
+            document_id: "doc_q1"
+            path: "/home/user/Documents/Q1_Plan.docx"
+            saved: true
+            version: 1
+            pages: 2
+            words: 350
+        }
+        outline: [office_client.document.DocumentHeading { level: 1, text: "Q1 Goals", block: "b1" }]
+        blocks: [office_client.document.DocumentBlock { id: "b1", kind: .Heading, text: "Q1 Goals", level: 1, align: .Left }]
+        markdown: "# Q1 Goals\n\nShip v0.1.9."
+        folder: "/home/user/Documents"
+        files: [OfficeFileEntry { name: "Q1_Plan.docx", path: "/home/user/Documents/Q1_Plan.docx", kind: .Word, size_label: "14 KB", is_open_buffer: true, buffer_id: "doc_q1", saved: true }]
+        note: "Opened Q1_Plan.docx"
+    })
+    h.redraw()
+
+    assert h.model.office_tab.active_path == "/home/user/Documents/Q1_Plan.docx"
+    let ai = h.model.to_ai_state()
+    assert ai.active_office_file == "/home/user/Documents/Q1_Plan.docx"
+    assert ai.active_office_kind == "Word"
+    assert ai.active_office_id == "doc_q1"
+
+    assert h.find("root/shell_outer/shell/app_tab_stage/office_tab_root/office_toolbar/office_tb_top/office_tb_actions/office_popout_btn").is_some()
+    let tab_id = h.model.app_tabs[0].id
+    let cmds = ui.Cmds.new<Msg>()
+    ui.App.on(mut h.model, .PopOutAppTab { id: tab_id }, mut cmds)
+    assert h.model.launches.len() == 1
+    assert h.model.launches[0].app == "hoffice"
+    assert h.model.launches[0].file == .Some("/home/user/Documents/Q1_Plan.docx")
+
+    // Re-opening Office and applying an AI edit queues ReloadActive for the active Office tab
+    open_or_focus_office_tab(mut h.model, .None)
+    h.model.office_tab.pending_asks.clear()
+    let refresh_tools: Vec<ToolCallInfo> = [
+        ToolCallInfo {
+            id: "tc_office_edit"
+            name: "office_doc_edit"
+            args_compact: "{}"
+            ok: true
+            status: "done"
+            summary: "Updated Q1_Plan.docx"
+            result_json: "{\"ok\":true,\"path\":\"/home/user/Documents/Q1_Plan.docx\"}"
+        }
+    ]
+    let refresh_target = collect_office_refresh_from_tools(refresh_tools, .None)
+    assert refresh_target == .Some("/home/user/Documents/Q1_Plan.docx")
+}
+
+test "blood_office ask ai tools register, dispatch in preview, resolve sockets, and inject active office context" {
+    let tools_json = agent_tools_json()
+    for tname in [
+        "office_doc_list",
+        "office_doc_read",
+        "office_doc_create",
+        "office_doc_edit",
+        "office_sheet_read",
+        "office_sheet_edit",
+        "office_slide_read",
+        "office_slide_edit",
+    ] {
+        assert tools_json.contains(tname)
+    }
+
+    let aliases = service_aliases_for("blood_office")
+    assert aliases.primary == "blood_office"
+    assert aliases.fallback == "hero_office"
+    assert aliases.daemon_bin == "hoffice"
+
+    let alias2 = service_aliases_for("hero_office")
+    assert alias2.primary == "blood_office" && alias2.daemon_bin == "hoffice"
+
+    provide { ToolBridge.Preview(.Ready) } {
+        let o1 = ToolBridge.execute_tool("office_doc_list", "{}")
+        let o2 = ToolBridge.execute_tool("office_doc_read", "{\"path\":\"~/Documents/Q1_Plan.docx\"}")
+        let o3 = ToolBridge.execute_tool("office_doc_create", "{\"path\":\"~/Documents/New.docx\"}")
+        let o4 = ToolBridge.execute_tool("office_doc_edit", "{\"path\":\"~/Documents/Q1_Plan.docx\",\"kind\":\"insert\",\"markdown\":\"## Summary\"}")
+        let o5 = ToolBridge.execute_tool("office_sheet_read", "{\"path\":\"~/Documents/Budget.xlsx\"}")
+        let o6 = ToolBridge.execute_tool("office_sheet_edit", "{\"path\":\"~/Documents/Budget.xlsx\",\"cell\":\"B2\",\"value\":\"4200\"}")
+        let o7 = ToolBridge.execute_tool("office_slide_read", "{\"path\":\"~/Documents/Pitch.pptx\"}")
+        let o8 = ToolBridge.execute_tool("office_slide_edit", "{\"path\":\"~/Documents/Pitch.pptx\",\"kind\":\"add_slide\",\"title\":\"Roadmap\"}")
+        assert o1.ok && o2.ok && o3.ok && o4.ok && o5.ok && o6.ok && o7.ok && o8.ok
+    }
+
+    let sys = agent_system_prompt_with_office("/home/user/Documents/Q1_Plan.docx", "Word", "doc_q1")
+    assert sys.contains("/home/user/Documents/Q1_Plan.docx")
+    assert sys.contains("Word")
+    assert sys.contains("doc_q1")
+
+    // Socket resolver finds blood_office or hero_office under local/<service>/rpc_bin.sock
+    provide { std.sys.Host } {
+        let var_dir = std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"
+        let base = "$var_dir/tmp/test_blood_nav_office_sock"
+        if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? }
+        defer { try { if (std.sys.Fs.exists(base) ?? false) { std.sys.Fs.remove_tree(base)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $base: $kind") } }
+        std.sys.Fs.make_dir_all("$base/local/blood_office")?
+        std.sys.Fs.write_atomic("$base/local/blood_office/rpc_bin.sock", std.bytes.of_str(""))?
+        assert resolve_live_service_name(base, "blood_office", "hero_office") == .Some("blood_office")
+        std.sys.Fs.remove("$base/local/blood_office/rpc_bin.sock")?
+        std.sys.Fs.make_dir_all("$base/local/hero_office")?
+        std.sys.Fs.write_atomic("$base/local/hero_office/rpc_bin.sock", std.bytes.of_str(""))?
+        assert resolve_live_service_name(base, "blood_office", "hero_office") == .Some("hero_office")
+    }
+}
+
+test "happ bar back to desktop button aligns flush right at 1280px" {
+    let h = test_harness()
+    h.model.screen = .Happ
+    h.model.active_app_name = "Flow"
+    h.redraw()
+
+    if h.find("root/happ_stage/happ_bar/happ_bar_row") is .Some(bar_box)
+        && h.find("root/happ_stage/happ_bar/happ_bar_row/happ_bar_right/happ_exit_btn") is .Some(exit_box) {
+        // Back to Desktop button sits flush right inside the 1280px top bar
+        assert exit_box.x >= 900.0
+        assert exit_box.x + exit_box.w >= bar_box.x + bar_box.w - 2.0
+        assert exit_box.x + exit_box.w >= 1255.0
+    } else {
+        assert false
+    }
+}
+
+test "ask ai 400px drawer wraps long ordered and bulleted markdown lists without horizontal overflow" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let m = Model.for_scene(hero.capture.Options { scene: "desktop_drawer", dark: false }, router)
+    let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, false)
+    h.redraw()
+
+    if h.find("root/shell/ask_ai_drawer_wrap/ai_drawer_surface") is .Some(drawer_box) {
+        let faults = ui.lint_layout(h.scene, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light, check_viewport_read: false, ..ui.LayoutLintConfig.strict() })
+        let drawer_issues: Vec<str> = []
+        for f in faults {
+            let slug = f.rule.slug()
+            let in_drawer = f.rect.x + f.rect.w > drawer_box.x + 1.0
+            if in_drawer && (slug == "content_overflow" || (slug == "clip_violation" && (f.rect.x < drawer_box.x || f.rect.x + f.rect.w > 1280.0)) || slug == "outside_window") {
+                drawer_issues.push("$slug: ${f.detail}")
+            }
+        }
+        assert drawer_issues.is_empty()
+    } else {
+        assert false
+    }
+}
+
+test "office_tab scene renders cleanly in light and dark without horizontal overflow" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    for is_dark in [false, true] {
+        let m = Model.for_scene(hero.capture.Options { scene: "office_tab", dark: is_dark }, router)
+        let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, is_dark)
+        h.redraw()
+        assert h.find("root/shell_outer/app_tab_bar/app_tab_1/select").is_some()
+        assert h.find("root/shell_outer/shell/app_tab_stage/office_tab_root/office_toolbar/office_tb_top/office_tb_actions/office_popout_btn").is_some()
+        let t = if is_dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+        let faults = ui.lint_layout(h.scene, ui.LayoutLintConfig { theme: t, check_viewport_read: false, ..ui.LayoutLintConfig.strict() })
+        let horiz_issues: Vec<str> = []
+        for f in faults {
+            let slug = f.rule.slug()
+            if slug == "content_overflow" || (slug == "clip_violation" && (f.rect.x < 0.0 || f.rect.x + f.rect.w > 1280.0)) || slug == "outside_window" {
+                horiz_issues.push("$slug: ${f.detail}")
+            }
+        }
+        assert horiz_issues.is_empty()
+    }
 }

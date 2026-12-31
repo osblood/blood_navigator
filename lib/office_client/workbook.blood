@@ -1,0 +1,751 @@
+/// oschema 7
+/// Written by `oschema` from the schema of `workbook`. Do not edit: it is written again.
+// 83a4f3a63cd89252 workbook_create
+// bfec57093746e301 workbook_open
+// 359367e26a098399 workbook_list
+// ded6e20b2b853fbd workbook_info
+// b46e8020c2c633bd workbook_save
+// 21cd45a5b0937ee1 workbook_export
+// 1e3b04f9dfa78baa workbook_show
+// fcbbb991f3f7119f workbook_close
+// 6693c99d8db8c55b workbook_read
+// d1fe76fda4696358 workbook_find
+// c42d120ef26e528f workbook_edit
+// e148e3991a453e1e workbook_undo
+// 550d020c31f58b31 workbook_flow
+// 574cc0dde1812158 workbook_build_start
+// e7cfd2527ac687ef workbook_build_part
+// 6f559ed3d897ed6e workbook_build_links
+// dd381af9a39bb8b5 workbook_build_looks
+// 7333a1f354d62648 workbook_build_sheet
+// 7a44d5d78dbdcd36 workbook_build_cells
+// fac30e9c64d336a1 workbook_build_finish
+// 1821528e1c75ebf8 workbook_build_drop
+namespace office_client.workbook
+
+/// io=file unreadable/unwritable | format=not an Excel file | not_open=unknown workbook_id | not_saved=close needs discard | conflict=file on disk moved, version moved, or path exists | not_found=no such sheet/name/text | blocked=this cell cannot change | wrong=bad request | no_window=runs without one
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum FailedKind {
+    Io,
+    Format,
+    NotOpen,
+    NotSaved,
+    Conflict,
+    NotFound,
+    Blocked,
+    Wrong,
+    NoWindow,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct Failed {
+    pub kind: FailedKind,
+    /// 0-based, of workbook_edit; nothing of the edit was kept
+    pub step: std.Option<u64> = .None,
+}
+
+/// blood_office.workbook - an open workbook
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookSheet {
+    pub name: str = "",
+    /// "A1:F14"; ""=empty
+    pub used: str = "",
+    pub hidden: bool = false,
+    /// charts and other drawings
+    pub charts: u64 = 0,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookInfo {
+    pub workbook_id: str,
+    /// ""=never saved
+    pub path: str = "",
+    /// +1 on every change, also by a person in the window
+    pub version: u64 = 0,
+    pub saved: bool = false,
+    /// in the window now
+    pub shown: bool = false,
+    /// the sheet that is on show
+    pub active: str = "",
+    /// what the person has selected there
+    pub selection: str = "",
+    pub sheets: std.Vec<WorkbookSheet> = [],
+    /// of cells and tables; usable as range
+    pub names: std.Vec<str> = [],
+}
+
+/// nothing is written before workbook_save
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookCreate {
+    /// absolute or ~/, .xlsx, must not exist; ?=given at save
+    pub path: std.Option<str> = .None,
+    /// first content; , ; or tab between the values
+    pub csv: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookSave {
+    pub workbook_id: str,
+    /// save as; ?=where it came from
+    pub path: std.Option<str> = .None,
+    /// also when the file exists or changed on disk
+    pub overwrite: std.Option<bool> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookClose {
+    pub workbook_id: str,
+    /// drop unsaved changes
+    pub discard: std.Option<bool> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookUndo {
+    pub workbook_id: str,
+    pub redo: std.Option<bool> = .None,
+}
+
+/// what an export writes
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum WorkbookFormat {
+    Pdf,
+    Png,
+    Csv,
+    Xlsx,
+}
+
+/// where and as what to write a copy
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookExport {
+    pub workbook_id: str,
+    /// absolute or ~/
+    pub path: str,
+    /// pdf=sheets on A4 pages | png=a page of one sheet, to look at it | csv=one sheet, as shown | xlsx=a copy; workbook keeps its path
+    pub format: WorkbookFormat,
+    /// for csv, png: ?=active; for pdf: ?=all
+    pub sheet: std.Option<str> = .None,
+    /// for png, from 1; ?=1
+    pub page: std.Option<u64> = .None,
+    /// for png, pixels; ?=1000
+    pub width: std.Option<u64> = .None,
+    pub overwrite: std.Option<bool> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookExported {
+    pub path: str,
+    pub bytes: u64 = 0,
+}
+
+/// one cell that is not empty
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookCell {
+    /// "B7"
+    pub cell: str = "",
+    /// as shown: "€1,200.00", "#DIV/0!"
+    pub text: str = "",
+    /// what a person would type for it: "1200", "=SUM(B1:B6)"
+    pub input: str = "",
+    /// "General", "0.00%"
+    pub format: str = "",
+}
+
+/// which cells to read
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookRead {
+    pub workbook_id: str,
+    /// ?=active
+    pub sheet: std.Option<str> = .None,
+    /// "A1:D20", "B:B", a name or a table; ?=all in use
+    pub range: std.Option<str> = .None,
+    /// cells; ?=500
+    pub limit: std.Option<u64> = .None,
+}
+
+/// a chart or picture over the cells
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookDrawing {
+    /// an edit names it by this; from 1
+    pub drawing: u64 = 0,
+    pub chart: bool = false,
+    pub title: str = "",
+    /// its top left corner
+    pub cell: str = "",
+}
+
+/// the cells that are not empty, row by row, and where to go on
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookPart {
+    pub version: u64 = 0,
+    pub sheet: str = "",
+    /// what was read
+    pub range: str = "",
+    pub cells: std.Vec<WorkbookCell> = [],
+    pub merged: std.Vec<str> = [],
+    /// on this sheet, wherever they are
+    pub drawings: std.Vec<WorkbookDrawing> = [],
+    /// range of the next read; ?=no more
+    pub next: std.Option<str> = .None,
+}
+
+/// what to look for
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookFind {
+    pub workbook_id: str,
+    pub text: str = "",
+    /// ?=all
+    pub sheet: std.Option<str> = .None,
+    /// ?=false
+    pub match_case: std.Option<bool> = .None,
+    pub limit: std.Option<u64> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookMatch {
+    pub sheet: str = "",
+    pub cell: str = "",
+    /// as shown
+    pub text: str = "",
+}
+
+/// set=rows from the first cell of range | clear=contents and looks | format=looks of range | fill=continue range up to to | insert_rows insert_columns delete_rows delete_columns=those of range | merge unmerge=range | sort=rows of range by column | replace=find→text in cells | width=columns of range | height=rows of range | hide=whole rows or columns of range, "3:5" or "B:C"; on=false shows them | filter=range, its first row are the names; with column and texts only rows that have one of them; on=false takes it off | drop_doubles=rows of range that are there twice, keeps the first; on=first row are names | total=sum, or name, below the columns of range | freeze=rows and columns before range | name=range gets name | chart=draw range, names in its first row and column; from cell to | change_chart=drawing gets chart, text as title, or cell to | delete_drawing=drawing | add_sheet rename_sheet delete_sheet copy_sheet | move_sheet=sheet to place at | hide_sheet=on
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum WorkbookStepKind {
+    Set,
+    Clear,
+    Format,
+    Fill,
+    InsertRows,
+    InsertColumns,
+    DeleteRows,
+    DeleteColumns,
+    Merge,
+    Unmerge,
+    Sort,
+    Replace,
+    Width,
+    Height,
+    Hide,
+    Filter,
+    DropDoubles,
+    Total,
+    Freeze,
+    Name,
+    Chart,
+    ChangeChart,
+    DeleteDrawing,
+    AddSheet,
+    RenameSheet,
+    DeleteSheet,
+    CopySheet,
+    MoveSheet,
+    HideSheet,
+}
+
+/// points=first column is X
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum WorkbookChart {
+    Columns,
+    Stacked,
+    Bars,
+    Lines,
+    Area,
+    Pie,
+    Ring,
+    Points,
+}
+
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum WorkbookAlign {
+    General,
+    Left,
+    Center,
+    Right,
+}
+
+/// where text is in the height of its cell
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum WorkbookUpright {
+    Top,
+    Middle,
+    Bottom,
+}
+
+/// which lines around cells
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum WorkbookBorders {
+    All,
+    Outside,
+    Inside,
+    Top,
+    Bottom,
+    Left,
+    Right,
+    None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookRow {
+    /// as typed: "12", "5%", "2026-05-01", "=A1*2", "'007"=text; ""=empty
+    pub cells: std.Vec<str> = [],
+}
+
+/// one change; each kind uses only some of the fields
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookStep {
+    pub kind: WorkbookStepKind,
+    /// ?=active
+    pub sheet: std.Option<str> = .None,
+    /// "B2", "A1:D20", "3:5", "B:C", or a name
+    pub range: std.Option<str> = .None,
+    /// set
+    pub rows: std.Option<std.Vec<WorkbookRow>> = .None,
+    /// fill: "A1:A20", with range in it; chart: its top left cell, ?=beside range
+    pub to: std.Option<str> = .None,
+    pub find: std.Option<str> = .None,
+    /// replace; chart: its title
+    pub text: std.Option<str> = .None,
+    /// ?=columns
+    pub chart: std.Option<WorkbookChart> = .None,
+    /// name, add_sheet, rename_sheet: the new name; total: SUM, AVERAGE, COUNT, MAX, MIN
+    pub name: std.Option<str> = .None,
+    /// as in workbook_read, from 1
+    pub drawing: std.Option<u64> = .None,
+    /// move_sheet: from 1
+    pub at: std.Option<u64> = .None,
+    /// ?=true
+    pub on: std.Option<bool> = .None,
+    /// sort, filter: "B"; ?=first of range
+    pub column: std.Option<str> = .None,
+    /// filter: as shown
+    pub texts: std.Option<std.Vec<str>> = .None,
+    /// sort: Z to A
+    pub down: std.Option<bool> = .None,
+    /// letters
+    pub width: std.Option<f64> = .None,
+    /// points; ?=as high as what is in it
+    pub height: std.Option<f64> = .None,
+    pub bold: std.Option<bool> = .None,
+    pub italic: std.Option<bool> = .None,
+    pub underline: std.Option<bool> = .None,
+    pub strike: std.Option<bool> = .None,
+    pub wrap: std.Option<bool> = .None,
+    pub size_pt: std.Option<f64> = .None,
+    pub font: std.Option<str> = .None,
+    /// RRGGBB; ""=automatic
+    pub color: std.Option<str> = .None,
+    /// RRGGBB; ""=none
+    pub fill: std.Option<str> = .None,
+    /// "0.00%", "yyyy-mm-dd", "#,##0"
+    pub number_format: std.Option<str> = .None,
+    pub align: std.Option<WorkbookAlign> = .None,
+    pub upright: std.Option<WorkbookUpright> = .None,
+    pub indent: std.Option<u64> = .None,
+    pub borders: std.Option<WorkbookBorders> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookEdit {
+    pub workbook_id: str,
+    pub steps: std.Vec<WorkbookStep> = [],
+    /// refuse when it has changed since; ?=do not check
+    pub version: std.Option<u64> = .None,
+}
+
+/// what came of it
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookEdited {
+    pub version: u64 = 0,
+    /// cells
+    pub replaced: u64 = 0,
+    /// cells that show an error now: "Budget!B7 #DIV/0!"; at most 20
+    pub errors: std.Vec<str> = [],
+}
+
+/// which workbook to write as a flow; without `path` the flow comes back as text
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookFlowGet {
+    pub workbook_id: str,
+    /// .hflow, absolute or ~/; ?=not written to a file
+    pub path: std.Option<str> = .None,
+    /// of the flow: a-z, 0-9 and _; ?=from the file name
+    pub name: std.Option<str> = .None,
+    /// also when the file is there
+    pub overwrite: std.Option<bool> = .None,
+}
+
+/// a flow that makes the workbook out of nothing, when hero_reflex runs it
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookFlow {
+    pub name: str = "",
+    /// ""=not written
+    pub path: str = "",
+    /// ""=in the file at path
+    pub text: str = "",
+    pub bytes: u64 = 0,
+    pub calls: u64 = 0,
+    /// parts that stand there as XML, because no field says what they hold
+    pub as_xml: std.Vec<str> = [],
+    /// what to know about it
+    pub notes: std.Vec<str> = [],
+    /// relative paths of binary assets written beside the flow
+    pub assets: std.Vec<str> = [],
+}
+
+/// a namespace that Office does not use by itself; for XML in this build
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookSpace {
+    pub prefix: str = "",
+    pub uri: str,
+}
+
+/// begin a file that is not open yet; it opens at `build_finish`
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildStart {
+    pub spaces: std.Option<std.Vec<WorkbookSpace>> = .None,
+    /// folder holding local asset files referenced by `file` in build_part
+    pub assets_dir: std.Option<str> = .None,
+}
+
+/// a file that is being made; it is gone after a day, or when the service stops
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuild {
+    pub build_id: str,
+}
+
+/// one part of the file: XML as `text`, binary assets as `file` or `base64`
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildPart {
+    pub build_id: str,
+    /// where it is in the file, as "xl/theme/theme1.xml"
+    pub name: str = "",
+    /// content type; ?=the usual one for the name
+    pub kind: std.Option<str> = .None,
+    /// XML; the usual prefixes (w a r p s c ...) need no xmlns
+    pub text: std.Option<str> = .None,
+    /// local asset file path (relative to assets_dir or absolute)
+    pub file: std.Option<str> = .None,
+    /// white space does not matter
+    pub base64: std.Option<str> = .None,
+    /// base64 that goes on with the last call: one call holds at most 16 MB
+    pub more: std.Option<bool> = .None,
+}
+
+/// how one part uses another, or an address
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildLink {
+    /// as the part says it: "rId1"
+    pub id: str,
+    /// "image", "hyperlink", "chart", "theme"; or a whole address
+    pub kind: str = "",
+    /// name of a part, or a URL
+    pub to: str = "",
+    /// to is a URL
+    pub outside: std.Option<bool> = .None,
+    /// it is no mistake that the part is not there
+    pub missing: std.Option<bool> = .None,
+}
+
+/// the links of one part
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildUses {
+    /// ""=the file itself
+    pub part: str = "",
+    pub links: std.Vec<WorkbookBuildLink> = [],
+}
+
+/// which parts use which; web links, pictures and headers are linked for you
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildLinks {
+    pub build_id: str,
+    pub parts: std.Vec<WorkbookBuildUses> = [],
+}
+
+/// check the file, open it, and save it when there is a path
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildFinish {
+    pub build_id: str,
+    /// ?=opened, not saved
+    pub path: std.Option<str> = .None,
+    /// also when the file is there; when it is open it must be saved
+    pub overwrite: std.Option<bool> = .None,
+}
+
+/// a format of numbers
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildFormat {
+    pub xml: std.Option<str> = .None,
+    /// from 164
+    pub id: std.Option<u64> = .None,
+    /// "0.00%", "yyyy-mm-dd"
+    pub code: std.Option<str> = .None,
+}
+
+/// a font; colors: RRGGBB | theme4 | theme4 0.4=lighter | auto
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildFont {
+    pub xml: std.Option<str> = .None,
+    pub name: std.Option<str> = .None,
+    pub size_pt: std.Option<f64> = .None,
+    pub bold: std.Option<bool> = .None,
+    pub italic: std.Option<bool> = .None,
+    /// "double"
+    pub underline: std.Option<str> = .None,
+    /// underlined once
+    pub one_line: std.Option<bool> = .None,
+    pub strike: std.Option<bool> = .None,
+    pub shadow: std.Option<bool> = .None,
+    pub color: std.Option<str> = .None,
+    /// "superscript"
+    pub raise: std.Option<str> = .None,
+    pub family: std.Option<u64> = .None,
+    pub charset: std.Option<u64> = .None,
+    /// "minor"
+    pub scheme: std.Option<str> = .None,
+    pub more: std.Option<str> = .None,
+}
+
+/// what is behind a cell; the first two of a workbook are "none" and "gray125"
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildFill {
+    pub xml: std.Option<str> = .None,
+    /// ?=solid
+    pub pattern: std.Option<str> = .None,
+    pub color: std.Option<str> = .None,
+    pub under: std.Option<str> = .None,
+}
+
+/// lines around a cell: "thin BFBFBF"
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildBorder {
+    pub xml: std.Option<str> = .None,
+    pub left: std.Option<str> = .None,
+    pub right: std.Option<str> = .None,
+    pub top: std.Option<str> = .None,
+    pub bottom: std.Option<str> = .None,
+    pub diagonal: std.Option<str> = .None,
+    /// not said at all
+    pub no_left: std.Option<bool> = .None,
+    pub no_right: std.Option<bool> = .None,
+    pub no_top: std.Option<bool> = .None,
+    pub no_bottom: std.Option<bool> = .None,
+    pub no_diagonal: std.Option<bool> = .None,
+}
+
+/// a look: numbers of a font, fill, border and format, counted from 0
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildLook {
+    pub xml: std.Option<str> = .None,
+    pub font: std.Option<u64> = .None,
+    pub fill: std.Option<u64> = .None,
+    pub border: std.Option<u64> = .None,
+    pub format: std.Option<u64> = .None,
+    pub base: std.Option<u64> = .None,
+    /// "font fill border format align protect"
+    pub uses: std.Option<str> = .None,
+    pub quoted: std.Option<bool> = .None,
+    /// "left", "center", "right"
+    pub align: std.Option<str> = .None,
+    /// "top", "center"
+    pub upright: std.Option<str> = .None,
+    pub wrap: std.Option<bool> = .None,
+    pub indent: std.Option<u64> = .None,
+    pub turn: std.Option<u64> = .None,
+    pub shrink: std.Option<bool> = .None,
+    pub reading: std.Option<u64> = .None,
+    pub last_line: std.Option<bool> = .None,
+    pub locked: std.Option<bool> = .None,
+    pub secret: std.Option<bool> = .None,
+    pub more: std.Option<str> = .None,
+}
+
+/// looks for cells; each call adds at the end of the lists
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildLooks {
+    pub build_id: str,
+    pub formats: std.Option<std.Vec<WorkbookBuildFormat>> = .None,
+    pub fonts: std.Option<std.Vec<WorkbookBuildFont>> = .None,
+    pub fills: std.Option<std.Vec<WorkbookBuildFill>> = .None,
+    pub borders: std.Option<std.Vec<WorkbookBuildBorder>> = .None,
+    pub looks: std.Option<std.Vec<WorkbookBuildLook>> = .None,
+    /// XML: s:cellStyles, s:dxfs for conditional formats
+    pub more: std.Option<str> = .None,
+}
+
+/// settings of columns
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildColumns {
+    pub xml: std.Option<str> = .None,
+    /// "B", "B:D"
+    pub columns: std.Option<str> = .None,
+    /// in characters
+    pub width: std.Option<f64> = .None,
+    pub own_width: std.Option<bool> = .None,
+    pub look: std.Option<u64> = .None,
+    pub hidden: std.Option<bool> = .None,
+    pub fitted: std.Option<bool> = .None,
+    pub outline: std.Option<u64> = .None,
+    pub more: std.Option<str> = .None,
+}
+
+/// settings of rows
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildRows {
+    pub rows: str = "",
+    pub height_pt: std.Option<f64> = .None,
+    pub own_height: std.Option<bool> = .None,
+    pub look: std.Option<u64> = .None,
+    pub own_look: std.Option<bool> = .None,
+    pub hidden: std.Option<bool> = .None,
+    pub outline: std.Option<u64> = .None,
+    pub folded: std.Option<bool> = .None,
+    pub more: std.Option<str> = .None,
+}
+
+/// a sheet without its cells
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildSheet {
+    pub build_id: str,
+    /// "xl/worksheets/sheet1.xml"
+    pub part: str = "",
+    pub columns: std.Option<std.Vec<WorkbookBuildColumns>> = .None,
+    pub rows: std.Option<std.Vec<WorkbookBuildRows>> = .None,
+    /// "A1:D1 B4:B6"
+    pub merged: std.Option<str> = .None,
+    /// XML: s:sheetViews, s:conditionalFormatting, s:dataValidations, s:pageSetup, s:drawing
+    pub more: std.Option<str> = .None,
+}
+
+/// which cells have a look
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildRange {
+    /// counted from 0
+    pub look: u64 = 0,
+    /// "A1:D1 A5:B6"
+    pub ranges: str = "",
+}
+
+/// what cannot be said in a line of cells
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildCell {
+    pub cell: str = "",
+    /// XML of a text with more than one look
+    pub rich: std.Option<str> = .None,
+    pub xml: std.Option<str> = .None,
+    /// range that the formula fills
+    pub fills: std.Option<str> = .None,
+    /// of a formula that this program does not know; as in a line of cells
+    pub result: std.Option<str> = .None,
+}
+
+/// cells and their looks
+@derive(rpcbin.Wire, std.Json)
+pub struct WorkbookBuildCells {
+    pub build_id: str,
+    pub part: str = "",
+    /// ?=A1
+    pub r#from: std.Option<str> = .None,
+    /// a line for each row, commas between cells: 12.5, =SUM(A1:A3), 2026-05-01, TRUE, text; '12=text; \\ before a comma, \\n=new line
+    pub text: std.Option<str> = .None,
+    pub special: std.Option<std.Vec<WorkbookBuildCell>> = .None,
+    pub looks: std.Option<std.Vec<WorkbookBuildRange>> = .None,
+}
+
+/// Create, open, read, edit, calculate, save and export Excel workbooks, live in the window or without one.
+@derive(rpcbin.Api)
+@rpcbin.Api(domain: "workbook")
+pub service WorkbookApi {
+    /// ── files ─────────────────────────────────────────────────────────────────
+    /// make a workbook, empty or from CSV; with a path it can be saved there later
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_create(request: WorkbookCreate) -> WorkbookInfo fails { rpcbin.Fault }
+    /// open a .xlsx or .csv by its absolute or ~/ path; when it is open already you join it
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_open(path: str) -> WorkbookInfo fails { rpcbin.Fault }
+    /// all open workbooks, also those of the person at the window
+    @rpcbin.Op(auth: "office.workbook", reads: true)
+    fn workbook_list() -> std.Vec<WorkbookInfo> fails { rpcbin.Fault }
+    /// its sheets, names, version, and what is selected
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn workbook_info(workbook_id: str) -> WorkbookInfo fails { rpcbin.Fault }
+    /// write it to its file, or to a new path; refused when another program changed the file
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_save(request: WorkbookSave) -> WorkbookInfo fails { rpcbin.Fault }
+    /// write a PDF, a picture of a page, a sheet as CSV, or an Excel copy; the open workbook stays as it is
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_export(request: WorkbookExport) -> WorkbookExported fails { rpcbin.Fault }
+    /// bring it to the front in the window, for the person to see
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_show(workbook_id: str) -> WorkbookInfo fails { rpcbin.Fault }
+    /// close it; refused with unsaved changes unless you discard them
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_close(request: WorkbookClose) -> bool fails { rpcbin.Fault }
+    /// ── cells ─────────────────────────────────────────────────────────────────
+    /// cells with what they show and what was typed, a sheet or a range at a time
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn workbook_read(request: WorkbookRead) -> WorkbookPart fails { rpcbin.Fault }
+    /// in which cells a text is
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn workbook_find(request: WorkbookFind) -> std.Vec<WorkbookMatch> fails { rpcbin.Fault }
+    /// do steps in order, all or nothing: values, formulas, looks, rows, columns, sheets; all is calculated again
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_edit(request: WorkbookEdit) -> WorkbookEdited fails { rpcbin.Fault }
+    /// take back the last change, also one of the person; or do it again with redo
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_undo(request: WorkbookUndo) -> WorkbookInfo fails { rpcbin.Fault }
+    /// ── flows ─────────────────────────────────────────────────────────────────
+    /// write an open workbook as an .hflow flow, that makes the same workbook out of nothing when hero_reflex runs it
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_flow(request: WorkbookFlowGet) -> WorkbookFlow fails { rpcbin.Fault }
+    /// begin a workbook that comes in many calls; nobody sees it until `build_finish`
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_build_start(request: WorkbookBuildStart) -> WorkbookBuild fails { rpcbin.Fault }
+    /// put in a part of the file: a picture, a theme, a chart
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_build_part(request: WorkbookBuildPart) -> bool fails { rpcbin.Fault }
+    /// say which parts use which
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_build_links(request: WorkbookBuildLinks) -> bool fails { rpcbin.Fault }
+    /// formats, fonts, fills, borders and looks; each call adds some
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_build_looks(request: WorkbookBuildLooks) -> bool fails { rpcbin.Fault }
+    /// a sheet: its columns, rows and what is not in cells
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_build_sheet(request: WorkbookBuildSheet) -> bool fails { rpcbin.Fault }
+    /// values, formulas and looks of cells
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_build_cells(request: WorkbookBuildCells) -> bool fails { rpcbin.Fault }
+    /// check what was made and open it as a workbook; saved when there is a path
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_build_finish(request: WorkbookBuildFinish) -> WorkbookInfo fails { rpcbin.Fault }
+    /// throw away what was made so far; false when it was not there
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.workbook", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn workbook_build_drop(build_id: str) -> bool fails { rpcbin.Fault }
+}

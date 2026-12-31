@@ -68,6 +68,10 @@ pub struct AiState {
     pub model_chip_hovered: bool = false
     pub model_chip_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     pub pending_open_apps: Vec<(str, str)> = []
+    pub active_office_file: str = ""
+    pub active_office_kind: str = ""
+    pub active_office_id: str = ""
+    pub pending_office_refresh: Option<str> = .None
 }
 
 pub const ASK_DRAWER_WIDTH: f32 = 400.0
@@ -396,7 +400,13 @@ priv fn draw_turn<M: std.Clone + std.Storable>(
                     avail - 24.0,
                     t,
                 )
-                widgets.markdown_preview(mut v, "reply_md", sanitize_display_text(turn.assistant_text), t)
+                let card_inner_w = if avail <= 420.0 {
+                    // 400px drawer minus 1px border, 24px scroll pad, 16px scrollbar gutter, 28px card pad, 4px safety
+                    std.f32.max(120.0, avail - 72.0)
+                } else {
+                    std.f32.max(180.0, avail - 44.0)
+                }
+                widgets.markdown_preview_bounded(mut v, "reply_md", sanitize_display_text(turn.assistant_text), card_inner_w, t)
             }
         }
         if turn.error.len() > 0 {
@@ -1379,6 +1389,30 @@ priv fn collect_open_apps_from_tools(tools: Vec<ToolCallInfo>, mut out: Vec<(str
     }
 }
 
+priv fn collect_office_refresh_from_tools(tools: Vec<ToolCallInfo>, initial_target: Option<str>) -> Option<str> {
+    let target_path = initial_target.clone()
+    for tc in tools {
+        if !tc.ok {
+            continue
+        }
+        if tc.name == "office_doc_create" || tc.name == "office_doc_edit" || tc.name == "office_sheet_edit" || tc.name == "office_slide_edit" || tc.name == "office_doc_read" || tc.name == "office_sheet_read" || tc.name == "office_slide_read" {
+            if (try std.json.Value.parse(tc.result_json)) is .Ok(v) {
+                if v.get_view("path") is .Some(pv) {
+                    let p = (pv.as_str() ?? "").clone()
+                    if !p.is_empty() {
+                        target_path = .Some(p)
+                        continue
+                    }
+                }
+            }
+            if target_path is .None {
+                target_path = .Some("")
+            }
+        }
+    }
+    target_path
+}
+
 pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
     match move ans {
         .TurnOutcome { outcome } => {
@@ -1391,6 +1425,7 @@ pub fn AiState.apply_answer(mut s: AiState, move ans: AiAnswer) {
                     s.error = ""
                     s.pending_confirm = .None
                     collect_open_apps_from_tools(tools, mut s.pending_open_apps)
+                    s.pending_office_refresh = collect_office_refresh_from_tools(tools, s.pending_office_refresh)
                     update_last_ai_turn(mut s, model, reply.clone(), tools, "")
                     if (s.auto_speak || s.talk_mode) && std.text.trim(reply).len() > 0 {
                         s.busy = true
@@ -1481,7 +1516,7 @@ pub fn AiState.step_with_effect(mut s: AiState, cfg: OpenRouterConfig) -> bool n
     if std.mem.replace(mut s.turn_pending, false) {
         let prompt = std.text.trim(s.prompt)
         s.prompt = ""
-        let outcome = run_agent_turn(cfg, s.messages_json, prompt)
+        let outcome = run_agent_turn_with_office(cfg, s.messages_json, prompt, s.active_office_file, s.active_office_kind, s.active_office_id)
         s.apply_answer(.TurnOutcome { outcome: move outcome })
         handled = true
     }
@@ -1525,7 +1560,14 @@ pub fn pump_ai_state(
         if model.len() > 0 { cfg.model = model }
         let prompt = std.text.trim(s.prompt)
         s.prompt = ""
-        let _ = ai_asks.send(.RunTurn { cfg: cfg, prior_messages_json: s.messages_json.clone(), prompt: prompt })
+        let _ = ai_asks.send(.RunTurnWithContext {
+            cfg: cfg,
+            prior_messages_json: s.messages_json.clone(),
+            prompt: prompt,
+            active_office_file: s.active_office_file.clone(),
+            active_office_kind: s.active_office_kind.clone(),
+            active_office_id: s.active_office_id.clone(),
+        })
         changed = true
     }
     if std.mem.replace(mut s.confirm_pending, .None) is .Some(approved) {
@@ -1603,6 +1645,10 @@ pub fn Model.to_ai_state(s: Model) -> AiState {
         model_chip_hovered: s.ai_model_chip_hovered
         model_chip_rect: s.ai_model_chip_rect
         pending_open_apps: s.ai_pending_open_apps.clone()
+        active_office_file: s.office_tab.active_path.clone()
+        active_office_kind: if s.office_tab.selected_kind != .None { s.office_tab.selected_kind.label() } else { "" }
+        active_office_id: s.office_tab.active_id.clone()
+        pending_office_refresh: s.ai_pending_office_refresh.clone()
     }
 }
 
@@ -1628,6 +1674,7 @@ pub fn Model.sync_ai_state(mut s: Model, move st: AiState) {
     s.ai_model_chip_hovered = st.model_chip_hovered
     s.ai_model_chip_rect = st.model_chip_rect
     s.ai_pending_open_apps = move st.pending_open_apps
+    s.ai_pending_office_refresh = move st.pending_office_refresh
 }
 
 pub fn step_ai_with_effect(mut s: Model, cfg: OpenRouterConfig) -> bool needs { OpenRouterIo, ToolBridge, VoiceIo } {

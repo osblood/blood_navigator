@@ -53,5 +53,6 @@ __pycache__/
 !/lib/happ/
 !/lib/hero_capture/
 !/lib/hflow_ui/
+!/lib/office_client/
 !/lib/router_client/
 !/lib/widgets/

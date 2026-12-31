@@ -8,6 +8,7 @@ pub struct AppTabMeta {
     pub title: str
     pub icon: hero.theme.IconName
     pub is_happ: bool = false
+    pub is_office: bool = false
     pub service: str = ""
     pub happ_name: str = ""
     pub hero_name: str = "local"
@@ -285,6 +286,45 @@ pub fn close_app_tab(mut s: Model, id: u64) {
     }
 }
 
+pub fn open_or_focus_office_tab(mut s: Model, file: Option<str>) {
+    let focused = focus_app_tab_by_key(mut s, "office")
+    if !focused {
+        let id = s.next_tab_id
+        s.next_tab_id = id + 1
+        if s.screen != .AppTab {
+            s.last_nav_screen = s.screen
+        }
+        s.app_tabs.push(AppTabMeta {
+            id: id
+            key: "office"
+            title: "Office"
+            icon: .FileText
+            is_happ: false
+            is_office: true
+            service: "blood_office"
+            happ_name: "office"
+            hero_name: "local"
+        })
+        s.active_tab_id = .Some(id)
+        s.screen = .AppTab
+        s.active_app_name = "Office"
+    }
+    if file is .Some(p) && !p.trim().is_empty() {
+        s.office_tab.busy = true
+        s.office_tab.pending_asks.push(.OpenFile { path: p.trim(), kind: office_kind_from_path(p) })
+    } else if s.office_tab.files.is_empty() {
+        s.office_tab.busy = true
+        s.office_tab.pending_asks.push(.RefreshHome { folder: s.office_tab.folder.clone() })
+    } else if s.office_tab.selected_kind != .None {
+        s.office_tab.pending_asks.push(.ReloadActive {
+            kind: s.office_tab.selected_kind
+            id: s.office_tab.active_id.clone()
+            path: s.office_tab.active_path.clone()
+            sheet: s.office_tab.book_active_sheet.clone()
+        })
+    }
+}
+
 pub fn pop_out_app_tab(mut s: Model, id: u64) {
     let idx_opt: Option<u64> = .None
     for i in 0..s.app_tabs.len() {
@@ -295,7 +335,10 @@ pub fn pop_out_app_tab(mut s: Model, id: u64) {
     }
     let .Some(idx) = idx_opt else { return }
     let meta = s.app_tabs[idx].clone()
-    if meta.is_happ {
+    if meta.is_office {
+        let f: Option<str> = if !s.office_tab.active_path.trim().is_empty() { .Some(s.office_tab.active_path.clone()) } else { .None }
+        s.launches.push(Launch { app: "hoffice", file: f })
+    } else if meta.is_happ {
         s.launches.push(Launch { app: "happ:${meta.service}/${meta.happ_name}", file: .None })
     } else {
         s.launches.push(Launch { app: "hflow:${meta.title}", file: .None })
@@ -337,6 +380,10 @@ pub fn queue_happ_tab_open(
 
 pub fn launch_app_request(mut s: Model, raw_app: str, file: Option<str>) {
     if raw_app == "blood_office" || raw_app == "hoffice" {
+        if s.open_apps_in_tabs {
+            open_or_focus_office_tab(mut s, file)
+            return
+        }
         let desc = if file is .Some(f) { "$raw_app $f" } else { raw_app.clone() }
         s.last_launch = desc.clone()
         push_notification(mut s, "[Launcher] $desc")
@@ -397,9 +444,16 @@ pub fn open_navigator_app(mut s: Model, raw_app: str, page: str) {
             push_toast(mut s, "Opened", "Opened ${spec.title}.", .Success)
         }
         "external" => {
-            s.last_launch = spec.target.clone()
-            s.launches.push(Launch { app: spec.target.clone(), file: .None })
-            push_notification(mut s, "[Ask AI] Opened ${spec.title}")
+            if spec.canonical == "office" && s.open_apps_in_tabs {
+                let file_opt: Option<str> = if spec.page != "" { .Some(spec.page.clone()) } else { .None }
+                open_or_focus_office_tab(mut s, file_opt)
+                push_notification(mut s, "[Ask AI] Opened ${spec.title}")
+            } else {
+                let file_opt: Option<str> = if spec.canonical == "office" && spec.page != "" { .Some(spec.page.clone()) } else { .None }
+                s.last_launch = spec.target.clone()
+                s.launches.push(Launch { app: spec.target.clone(), file: file_opt })
+                push_notification(mut s, "[Ask AI] Opened ${spec.title}")
+            }
         }
         "happ" => {
             let .Some((svc, hname)) = of_program(spec.target) else { return }
@@ -592,6 +646,12 @@ pub fn draw_active_app_tab(s: Model, mut v: ui.View<Msg>) {
     let clip_st = v.style(ui.Style { clip_children: true })
     let stage_max_w: f32 = if s.ai_drawer_open { std.f32.max(240.0, v.width() - ASK_DRAWER_WIDTH) } else { 0.0 }
     v.col("app_tab_stage", ui.Box { w: .Fill, min_w: 0.0, max_w: stage_max_w, h: .Fill, style: clip_st }) { mut v =>
+        for tab in s.app_tabs {
+            if tab.id == tab_id && tab.is_office {
+                draw_office_tab(s, mut v)
+                return
+            }
+        }
         for j in 0..s.happ_tab_slots.len() {
             if s.happ_tab_slots[j].id == tab_id {
                 v.scope("tab_happ_host", { move hm: happ.Msg => Msg.ActiveTabHapp { id: tab_id, msg: move hm } }) { mut cv =>

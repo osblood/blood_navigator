@@ -155,6 +155,113 @@ pub fn agent_tools_json() -> str {
     tool_def(mut w, "chat_group_list", "List conversations and groups in Blood Communicator.", [], [])
     tool_def(
         mut w,
+        "office_doc_list",
+        "List open Word documents, Excel workbooks, PowerPoint presentations in Blood Office and Office files in ~/Documents.",
+        [("folder", "string", "Optional folder path to list (defaults to ~/Documents).")],
+        [],
+    )
+    tool_def(
+        mut w,
+        "office_doc_read",
+        "Open (by path) and read a Word .docx document's metadata, outline headings, blocks (with block IDs for editing), and Markdown text.",
+        [
+            ("path", "string", "Path to .docx file (or omit to read the active/open document)."),
+            ("document_id", "string", "Optional open document_id from office_doc_list."),
+            ("from", "string", "Optional block id to read from."),
+            ("limit", "integer", "Max blocks to return (default 60)."),
+        ],
+        [],
+    )
+    tool_def(
+        mut w,
+        "office_doc_create",
+        "Create a new Word .docx document, optionally with initial Markdown content and saved to path.",
+        [
+            ("path", "string", "Output .docx path (e.g. ~/Documents/report.docx)."),
+            ("markdown", "string", "Initial Markdown content (headings, lists, tables, paragraphs)."),
+        ],
+        [],
+    )
+    tool_def(
+        mut w,
+        "office_doc_edit",
+        "Edit a Word .docx document using DocumentEdit steps (`insert`, `replace_text`, `set_text`, `delete`, `format`, `set_cell`, `insert_row`, etc.) and save.",
+        [
+            ("path", "string", "Path to .docx file (or omit to edit the active/open document)."),
+            ("document_id", "string", "Optional open document_id."),
+            ("steps_json", "string", "Optional JSON array of DocumentStep objects, e.g. [{\"kind\":\"insert\",\"markdown\":\"## Notes\\n- Ready\"}]."),
+            ("kind", "string", "Convenience single-step kind when steps_json is omitted (`insert`, `replace_text`, `set_text`, `delete`)."),
+            ("markdown", "string", "Markdown to insert when kind is `insert`."),
+            ("find", "string", "Exact text to find when kind is `replace_text`."),
+            ("text", "string", "Replacement text when kind is `replace_text` or `set_text`."),
+            ("block", "string", "Optional target block id (e.g. `b1`)."),
+            ("tracked", "boolean", "Optional tracked-changes flag."),
+            ("save", "boolean", "Save to disk after editing (defaults to true when document has a path)."),
+        ],
+        [],
+    )
+    tool_def(
+        mut w,
+        "office_sheet_read",
+        "Open (by path) and read an Excel .xlsx/.csv workbook's sheets and cells.",
+        [
+            ("path", "string", "Path to .xlsx or .csv file (or omit to read the active/open workbook)."),
+            ("workbook_id", "string", "Optional open workbook_id."),
+            ("sheet", "string", "Optional sheet name (defaults to active sheet)."),
+            ("range", "string", "Optional A1 range like A1:F20."),
+            ("limit", "integer", "Max cells to return (default 200)."),
+        ],
+        [],
+    )
+    tool_def(
+        mut w,
+        "office_sheet_edit",
+        "Edit an Excel .xlsx/.csv workbook using WorkbookEdit steps (`set`, `clear`, `format`, `insert_rows`, `add_sheet`, `replace`, etc.) and save.",
+        [
+            ("path", "string", "Path to .xlsx or .csv file (or omit to edit the active/open workbook)."),
+            ("workbook_id", "string", "Optional open workbook_id."),
+            ("steps_json", "string", "Optional JSON array of WorkbookStep objects."),
+            ("sheet", "string", "Optional sheet name."),
+            ("range", "string", "Cell or range (e.g. `A1` or `A1:C3`)."),
+            ("rows_json", "string", "JSON array of row string arrays for `set`, e.g. [[\"Item\",\"Q1\"],[\"Cloud\",\"1200\"]]."),
+            ("cell", "string", "Single cell ref convenience (e.g. `B2`)."),
+            ("value", "string", "Cell value or formula convenience (e.g. `=SUM(B2:B5)`)."),
+            ("save", "boolean", "Save to disk after editing (defaults to true when workbook has a path)."),
+        ],
+        [],
+    )
+    tool_def(
+        mut w,
+        "office_slide_read",
+        "Open (by path) and read a PowerPoint .pptx presentation's slides, shapes, and speaker notes.",
+        [
+            ("path", "string", "Path to .pptx file (or omit to read the active/open presentation)."),
+            ("presentation_id", "string", "Optional open presentation_id."),
+            ("slide", "integer", "1-based first slide number (default 1)."),
+            ("count", "integer", "Max slides to return (default 20)."),
+        ],
+        [],
+    )
+    tool_def(
+        mut w,
+        "office_slide_edit",
+        "Edit a PowerPoint .pptx presentation using PresentationEdit steps (`add_slide`, `text`, `replace`, `notes`, `add_text`, etc.) and save.",
+        [
+            ("path", "string", "Path to .pptx file (or omit to edit the active/open presentation)."),
+            ("presentation_id", "string", "Optional open presentation_id."),
+            ("steps_json", "string", "Optional JSON array of PresentationStep objects."),
+            ("kind", "string", "Convenience single-step kind when steps_json is omitted (`add_slide`, `text`, `replace`, `notes`)."),
+            ("slide", "integer", "Target 1-based slide number."),
+            ("shape", "integer", "Target shape number."),
+            ("title", "string", "Slide title when kind is `add_slide`."),
+            ("text", "string", "Slide body / notes / replacement text."),
+            ("find", "string", "Text to find when kind is `replace`."),
+            ("save", "boolean", "Save to disk after editing (defaults to true when presentation has a path)."),
+        ],
+        [],
+    )
+    tool_def(
+        mut w,
         "office_open",
         "Open Blood Office (hoffice), optionally opening an existing document path.",
         [("file", "string", "Optional absolute path to a document file.")],
@@ -280,6 +387,48 @@ priv fn open_app_outcome(spec: NavigatorAppSpec) -> ToolOutcome {
     }
 }
 
+priv fn json_u64_field(obj: std.json.Value, key: str) -> Option<u64> {
+    if obj.get_view(key) is .Some(v) {
+        if v.as_u64() is .Some(n) {
+            return .Some(n)
+        }
+        if v.as_i64() is .Some(ni) && ni >= 0 {
+            return .Some(ni.to_u64())
+        }
+        if v.as_str() is .Some(s) {
+            let parsed_u64: Option<u64> = try std.num.parse_u64(s.trim())
+            if parsed_u64 is .Some(n) {
+                return .Some(n)
+            }
+        }
+    }
+    .None
+}
+
+priv fn json_bool_field(obj: std.json.Value, key: str) -> Option<bool> {
+    if obj.get_view(key) is .Some(v) {
+        if v.as_bool() is .Some(b) {
+            return .Some(b)
+        }
+        if v.as_str() is .Some(s) {
+            let low = s.trim().lower()
+            if low == "true" { return .Some(true) }
+            if low == "false" { return .Some(false) }
+        }
+    }
+    .None
+}
+
+priv fn json_raw_field(obj: std.json.Value, key: str) -> str {
+    if obj.get_view(key) is .Some(v) {
+        if v.as_str() is .Some(s) {
+            return s.trim()
+        }
+        return v.encode()
+    }
+    ""
+}
+
 priv fn json_str_field(obj: std.json.Value, key: str) -> str {
     if obj.get_view(key) is .Some(v) {
         if v.as_str() is .Some(s) {
@@ -369,6 +518,12 @@ pub fn service_aliases_for(service: str) -> ServiceAliases {
             daemon_bin: "hcommunicator"
             friendly: "Blood Communicator"
         }
+        "blood_office" | "hero_office" => ServiceAliases {
+            primary: "blood_office"
+            fallback: "hero_office"
+            daemon_bin: "hoffice"
+            friendly: "Blood Office"
+        }
         _ => ServiceAliases {
             primary: service.clone()
             fallback: service.clone()
@@ -450,8 +605,12 @@ pub fn ensure_live_service(sockets_root: str, service: str, at: Places) -> std.R
     if aliases.daemon_bin.is_empty() {
         return .Err("socket_absent")
     }
-    let .Some(bin_path) = resolve_daemon_binary(aliases.daemon_bin, at) else {
-        return .Err("socket_absent")
+    let bin_path = match resolve_daemon_binary(aliases.daemon_bin, at) {
+        .Some(p) => p
+        .None => match resolve_external_binary(aliases.daemon_bin, at.home, at.own) {
+            .Some(ep) => ep
+            .None => return .Err("socket_absent")
+        }
     }
     match spawn_daemon_server(bin_path, at.child_env) {
         .Ok(_) => ()
@@ -675,6 +834,132 @@ priv fn deleted_outcome(kind: str, sid: str, deleted: bool) -> ToolOutcome {
     }
 }
 
+priv fn ensure_office_peer(env: LiveToolEnv) -> std.Result<rpcbin.Peer, ToolOutcome> needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+    let live_svc = match ensure_live_service(env.sockets_root, "blood_office", env.at) {
+        .Ok(s) => s
+        .Err(why) => return .Err(rpc_error_outcome("blood_office", why))
+    }
+    .Ok(office_client.open_peer_for(env.sockets_root, live_svc))
+}
+
+priv fn resolve_office_doc_id(peer: rpcbin.Peer, args: std.json.Value) -> std.Result<str, ToolOutcome> needs { std.sys.Net } {
+    let id = json_str_field(args, "document_id")
+    if !id.is_empty() {
+        return .Ok(id)
+    }
+    let path = json_str_field(args, "path")
+    if !path.is_empty() {
+        match office_client.doc_open(peer, path) {
+            .Ok(info) => return .Ok(info.document_id)
+            .Err(why) => return .Err(error_outcome(why))
+        }
+    }
+    let listed = match office_client.doc_list(peer) {
+        .Ok(v) => v
+        .Err(why) => return .Err(error_outcome(why))
+    }
+    if listed.is_empty() {
+        return .Err(error_outcome("No Word document is open. Provide a `path` or create one with `office_doc_create`."))
+    }
+    for d in listed {
+        if d.shown {
+            return .Ok(d.document_id.clone())
+        }
+    }
+    .Ok(listed[0].document_id.clone())
+}
+
+priv fn resolve_office_book_id(peer: rpcbin.Peer, args: std.json.Value) -> std.Result<str, ToolOutcome> needs { std.sys.Net } {
+    let id = json_str_field(args, "workbook_id")
+    if !id.is_empty() {
+        return .Ok(id)
+    }
+    let path = json_str_field(args, "path")
+    if !path.is_empty() {
+        match office_client.book_open(peer, path) {
+            .Ok(info) => return .Ok(info.workbook_id)
+            .Err(why) => return .Err(error_outcome(why))
+        }
+    }
+    let listed = match office_client.book_list(peer) {
+        .Ok(v) => v
+        .Err(why) => return .Err(error_outcome(why))
+    }
+    if listed.is_empty() {
+        return .Err(error_outcome("No Excel workbook is open. Provide a `path`."))
+    }
+    for b in listed {
+        if b.shown {
+            return .Ok(b.workbook_id.clone())
+        }
+    }
+    .Ok(listed[0].workbook_id.clone())
+}
+
+priv fn resolve_office_show_id(peer: rpcbin.Peer, args: std.json.Value) -> std.Result<str, ToolOutcome> needs { std.sys.Net } {
+    let id = json_str_field(args, "presentation_id")
+    if !id.is_empty() {
+        return .Ok(id)
+    }
+    let path = json_str_field(args, "path")
+    if !path.is_empty() {
+        match office_client.show_open(peer, path) {
+            .Ok(info) => return .Ok(info.presentation_id)
+            .Err(why) => return .Err(error_outcome(why))
+        }
+    }
+    let listed = match office_client.show_list(peer) {
+        .Ok(v) => v
+        .Err(why) => return .Err(error_outcome(why))
+    }
+    if listed.is_empty() {
+        return .Err(error_outcome("No PowerPoint presentation is open. Provide a `path`."))
+    }
+    for p in listed {
+        if p.shown {
+            return .Ok(p.presentation_id.clone())
+        }
+    }
+    .Ok(listed[0].presentation_id.clone())
+}
+
+priv fn doc_step_kind_from_str(raw: str) -> Option<office_client.document.DocumentStepKind> {
+    match raw.trim().lower() {
+        "insert" => .Some(.Insert)
+        "replace_text" => .Some(.ReplaceText)
+        "set_text" => .Some(.SetText)
+        "delete" => .Some(.Delete)
+        "format" => .Some(.Format)
+        "set_cell" => .Some(.SetCell)
+        "insert_row" => .Some(.InsertRow)
+        "delete_row" => .Some(.DeleteRow)
+        "insert_column" => .Some(.InsertColumn)
+        "delete_column" => .Some(.DeleteColumn)
+        "shade_cell" => .Some(.ShadeCell)
+        "picture" => .Some(.Picture)
+        "page" => .Some(.Page)
+        "header" => .Some(.Header)
+        "footer" => .Some(.Footer)
+        _ => .None
+    }
+}
+
+priv fn pres_step_kind_from_str(raw: str) -> Option<office_client.presentation.PresentationStepKind> {
+    match raw.trim().lower() {
+        "add_slide" => .Some(.AddSlide)
+        "copy_slide" => .Some(.CopySlide)
+        "delete_slide" => .Some(.DeleteSlide)
+        "move_slide" => .Some(.MoveSlide)
+        "hide_slide" => .Some(.HideSlide)
+        "notes" => .Some(.Notes)
+        "text" => .Some(.Text)
+        "replace" => .Some(.Replace)
+        "add_text" => .Some(.AddText)
+        "delete" => .Some(.Delete)
+        _ => .None
+    }
+}
+
 pub struct LiveToolEnv {
     pub router_sock: str
     pub sockets_root: str
@@ -863,6 +1148,443 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
                 .Err(out) => out
             }
         }
+        "office_doc_list" => {
+            let peer = match ensure_office_peer(env) {
+                .Ok(p) => p
+                .Err(out) => return out
+            }
+            let docs = match office_client.doc_list(peer) { .Ok(v) => v, .Err(_) => [] }
+            let books = match office_client.book_list(peer) { .Ok(v) => v, .Err(_) => [] }
+            let shows = match office_client.show_list(peer) { .Ok(v) => v, .Err(_) => [] }
+            let folder_arg = json_str_field(args, "folder")
+            let dir = if !folder_arg.is_empty() { folder_arg } else { office_default_folder(env.at.home) }
+            let disk_files = scan_office_folder(dir)
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_str("folder", dir)
+            w.key("open_documents")
+            w.raw(std.json.encode(docs)) catch { std.json.Bad { .. } => { w.begin_array(); w.end_array() } }
+            w.key("open_workbooks")
+            w.raw(std.json.encode(books)) catch { std.json.Bad { .. } => { w.begin_array(); w.end_array() } }
+            w.key("open_presentations")
+            w.raw(std.json.encode(shows)) catch { std.json.Bad { .. } => { w.begin_array(); w.end_array() } }
+            w.key("documents_folder_files")
+            w.begin_array()
+            for f in disk_files {
+                w.begin_object()
+                w.field_str("name", f.name)
+                w.field_str("path", f.path)
+                w.field_str("kind", f.kind.label())
+                w.end_object()
+            }
+            w.end_array()
+            w.end_object()
+            let total_open = docs.len() + books.len() + shows.len()
+            ToolOutcome {
+                ok: true
+                status: "done"
+                summary: "$total_open open in Blood Office; ${disk_files.len()} Office files in $dir"
+                result_json: truncate_text(w.finish(), 6000)
+            }
+        }
+        "office_doc_read" => {
+            let peer = match ensure_office_peer(env) {
+                .Ok(p) => p
+                .Err(out) => return out
+            }
+            let doc_id = match resolve_office_doc_id(peer, args) {
+                .Ok(id) => id
+                .Err(out) => return out
+            }
+            let info = match office_client.doc_info(peer, doc_id) {
+                .Ok(v) => v
+                .Err(why) => return error_outcome(why)
+            }
+            let outline = match office_client.doc_outline(peer, doc_id) { .Ok(v) => v, .Err(_) => [] }
+            let from_opt = json_str_field(args, "from")
+            let limit = json_u64_field(args, "limit") ?? 60u64
+            let part = match office_client.doc_read(peer, office_client.document.DocumentRead {
+                document_id: doc_id.clone()
+                from: if from_opt.is_empty() { .None } else { .Some(from_opt) }
+                limit: .Some(limit)
+            }) {
+                .Ok(p) => p
+                .Err(why) => return error_outcome(why)
+            }
+            let md = match office_client.doc_markdown(peer, doc_id) { .Ok(v) => v, .Err(_) => "" }
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_str("document_id", info.document_id)
+            w.field_str("path", info.path)
+            w.field_u64("version", info.version)
+            w.field_bool("saved", info.saved)
+            w.field_u64("pages", info.pages)
+            w.field_u64("words", info.words)
+            w.key("outline")
+            w.raw(std.json.encode(outline)) catch { std.json.Bad { .. } => { w.begin_array(); w.end_array() } }
+            w.key("blocks")
+            w.raw(std.json.encode(part.blocks)) catch { std.json.Bad { .. } => { w.begin_array(); w.end_array() } }
+            w.field_str("markdown", truncate_text(md, 3500))
+            w.end_object()
+            let label = if info.path.is_empty() { info.document_id } else { info.path }
+            ToolOutcome {
+                ok: true
+                status: "done"
+                summary: "Read $label (${info.pages} pages, ${info.words} words)"
+                result_json: truncate_text(w.finish(), 6000)
+            }
+        }
+        "office_doc_create" => {
+            let peer = match ensure_office_peer(env) {
+                .Ok(p) => p
+                .Err(out) => return out
+            }
+            let path_raw = json_str_field(args, "path")
+            let md_raw = json_str_field(args, "markdown")
+            let created = match office_client.doc_create(peer, office_client.document.DocumentCreate {
+                path: if path_raw.is_empty() { .None } else { .Some(path_raw.clone()) }
+                markdown: if md_raw.is_empty() { .None } else { .Some(md_raw) }
+            }) {
+                .Ok(i) => i
+                .Err(why) => return error_outcome(why)
+            }
+            let info = if !path_raw.is_empty() {
+                match office_client.doc_save(peer, office_client.document.DocumentSave { document_id: created.document_id.clone(), path: .Some(path_raw.clone()) }) { .Ok(v) => v, .Err(_) => created }
+            } else {
+                created
+            }
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_bool("ok", true)
+            w.field_str("document_id", info.document_id)
+            w.field_str("path", info.path)
+            w.field_u64("pages", info.pages)
+            w.field_u64("words", info.words)
+            w.field_bool("saved", info.saved)
+            w.end_object()
+            let label = if info.path.is_empty() { info.document_id } else { info.path }
+            ToolOutcome {
+                ok: true
+                status: "done"
+                summary: "Created Word document $label (${info.words} words)"
+                result_json: w.finish()
+            }
+        }
+        "office_doc_edit" => {
+            let peer = match ensure_office_peer(env) {
+                .Ok(p) => p
+                .Err(out) => return out
+            }
+            let doc_id = match resolve_office_doc_id(peer, args) {
+                .Ok(id) => id
+                .Err(out) => return out
+            }
+            let steps: Vec<office_client.document.DocumentStep> = []
+            let steps_raw = json_raw_field(args, "steps_json")
+            if !steps_raw.is_empty() {
+                steps = std.json.decode<Vec<office_client.document.DocumentStep>>(steps_raw) catch {
+                    std.json.Bad { .. } => return error_outcome("Invalid steps_json for DocumentEdit.")
+                }
+            } else {
+                let kind_raw = json_str_field(args, "kind")
+                let eff_kind = if kind_raw.is_empty() {
+                    if !json_str_field(args, "find").is_empty() {
+                        office_client.document.DocumentStepKind.ReplaceText
+                    } else {
+                        office_client.document.DocumentStepKind.Insert
+                    }
+                } else {
+                    match doc_step_kind_from_str(kind_raw) {
+                        .Some(k) => k
+                        .None => return error_outcome("Unsupported DocumentStep kind '$kind_raw'.")
+                    }
+                }
+                let md = json_str_field(args, "markdown")
+                let find_s = json_str_field(args, "find")
+                let txt = json_str_field(args, "text")
+                let blk = json_str_field(args, "block")
+                if eff_kind == .Insert && md.is_empty() && !txt.is_empty() {
+                    md = txt.clone()
+                }
+                steps.push(office_client.document.DocumentStep {
+                    kind: eff_kind
+                    block: if blk.is_empty() { .None } else { .Some(blk) }
+                    markdown: if md.is_empty() { .None } else { .Some(md) }
+                    find: if find_s.is_empty() { .None } else { .Some(find_s) }
+                    text: if txt.is_empty() { .None } else { .Some(txt) }
+                })
+            }
+            if steps.is_empty() {
+                return error_outcome("Provide steps_json or edit content (e.g. markdown or find/text).")
+            }
+            let tracked = json_bool_field(args, "tracked")
+            let edited = match office_client.doc_edit(peer, office_client.document.DocumentEdit {
+                document_id: doc_id.clone()
+                steps: move steps
+                tracked: tracked
+            }) {
+                .Ok(e) => e
+                .Err(why) => return error_outcome(why)
+            }
+            let info = match office_client.doc_info(peer, doc_id) {
+                .Ok(v) => v
+                .Err(_) => office_client.document.DocumentInfo { document_id: doc_id.clone(), version: edited.version }
+            }
+            let want_save = json_bool_field(args, "save") ?? true
+            if want_save && !info.path.is_empty() {
+                info = match office_client.doc_save(peer, office_client.document.DocumentSave { document_id: doc_id.clone() }) { .Ok(v) => v, .Err(_) => info }
+            }
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_bool("ok", true)
+            w.field_str("document_id", info.document_id)
+            w.field_str("path", info.path)
+            w.field_u64("version", edited.version)
+            w.field_u64("replaced", edited.replaced)
+            w.field_bool("saved", info.saved)
+            w.key("changed")
+            w.raw(std.json.encode(edited.changed)) catch { std.json.Bad { .. } => { w.begin_array(); w.end_array() } }
+            w.end_object()
+            let label = if info.path.is_empty() { info.document_id } else { info.path }
+            ToolOutcome {
+                ok: true
+                status: "done"
+                summary: "Edited $label (v${edited.version}, ${edited.changed.len()} changed blocks)"
+                result_json: w.finish()
+            }
+        }
+        "office_sheet_read" => {
+            let peer = match ensure_office_peer(env) {
+                .Ok(p) => p
+                .Err(out) => return out
+            }
+            let book_id = match resolve_office_book_id(peer, args) {
+                .Ok(id) => id
+                .Err(out) => return out
+            }
+            let info = match office_client.book_info(peer, book_id) {
+                .Ok(v) => v
+                .Err(why) => return error_outcome(why)
+            }
+            let sheet_s = json_str_field(args, "sheet")
+            let range_s = json_str_field(args, "range")
+            let limit = json_u64_field(args, "limit") ?? 200u64
+            let part = match office_client.book_read(peer, office_client.workbook.WorkbookRead {
+                workbook_id: book_id.clone()
+                sheet: if sheet_s.is_empty() { .None } else { .Some(sheet_s) }
+                range: if range_s.is_empty() { .None } else { .Some(range_s) }
+                limit: .Some(limit)
+            }) {
+                .Ok(p) => p
+                .Err(why) => return error_outcome(why)
+            }
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_str("workbook_id", info.workbook_id)
+            w.field_str("path", info.path)
+            w.field_str("sheet", part.sheet)
+            w.field_str("range", part.range)
+            w.field_u64("version", part.version)
+            w.key("sheets")
+            w.raw(std.json.encode(info.sheets)) catch { std.json.Bad { .. } => { w.begin_array(); w.end_array() } }
+            w.key("cells")
+            w.raw(std.json.encode(part.cells)) catch { std.json.Bad { .. } => { w.begin_array(); w.end_array() } }
+            w.end_object()
+            let label = if info.path.is_empty() { info.workbook_id } else { info.path }
+            ToolOutcome {
+                ok: true
+                status: "done"
+                summary: "Read $label [${part.sheet} ${part.range}] (${part.cells.len()} cells)"
+                result_json: truncate_text(w.finish(), 6000)
+            }
+        }
+        "office_sheet_edit" => {
+            let peer = match ensure_office_peer(env) {
+                .Ok(p) => p
+                .Err(out) => return out
+            }
+            let book_id = match resolve_office_book_id(peer, args) {
+                .Ok(id) => id
+                .Err(out) => return out
+            }
+            let steps: Vec<office_client.workbook.WorkbookStep> = []
+            let steps_raw = json_raw_field(args, "steps_json")
+            if !steps_raw.is_empty() {
+                steps = std.json.decode<Vec<office_client.workbook.WorkbookStep>>(steps_raw) catch {
+                    std.json.Bad { .. } => return error_outcome("Invalid steps_json for WorkbookEdit.")
+                }
+            } else {
+                let sheet_s = json_str_field(args, "sheet")
+                let range_s = json_str_field(args, "range")
+                let cell_s = json_str_field(args, "cell")
+                let val_s = json_str_field(args, "value")
+                let rows_raw = json_raw_field(args, "rows_json")
+                let target_range = if !range_s.is_empty() { range_s } else { cell_s }
+                let rows: Vec<office_client.workbook.WorkbookRow> = []
+                if !rows_raw.is_empty() {
+                    let parsed_rows = std.json.decode<Vec<Vec<str>>>(rows_raw) catch {
+                        std.json.Bad { .. } => return error_outcome("Invalid rows_json (expected array of string arrays).")
+                    }
+                    for r in parsed_rows {
+                        rows.push(office_client.workbook.WorkbookRow { cells: r.clone() })
+                    }
+                } else if !target_range.is_empty() {
+                    rows.push(office_client.workbook.WorkbookRow { cells: [val_s] })
+                }
+                if target_range.is_empty() || rows.is_empty() {
+                    return error_outcome("Provide steps_json or range/cell + rows_json/value.")
+                }
+                steps.push(office_client.workbook.WorkbookStep {
+                    kind: .Set
+                    sheet: if sheet_s.is_empty() { .None } else { .Some(sheet_s) }
+                    range: .Some(target_range)
+                    rows: .Some(move rows)
+                })
+            }
+            let edited = match office_client.book_edit(peer, office_client.workbook.WorkbookEdit {
+                workbook_id: book_id.clone()
+                steps: move steps
+            }) {
+                .Ok(e) => e
+                .Err(why) => return error_outcome(why)
+            }
+            let info = match office_client.book_info(peer, book_id) {
+                .Ok(v) => v
+                .Err(_) => office_client.workbook.WorkbookInfo { workbook_id: book_id.clone(), version: edited.version }
+            }
+            let want_save = json_bool_field(args, "save") ?? true
+            if want_save && !info.path.is_empty() {
+                info = match office_client.book_save(peer, office_client.workbook.WorkbookSave { workbook_id: book_id.clone() }) { .Ok(v) => v, .Err(_) => info }
+            }
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_bool("ok", true)
+            w.field_str("workbook_id", info.workbook_id)
+            w.field_str("path", info.path)
+            w.field_u64("version", edited.version)
+            w.field_bool("saved", info.saved)
+            w.key("errors")
+            w.raw(std.json.encode(edited.errors)) catch { std.json.Bad { .. } => { w.begin_array(); w.end_array() } }
+            w.end_object()
+            let label = if info.path.is_empty() { info.workbook_id } else { info.path }
+            ToolOutcome {
+                ok: true
+                status: "done"
+                summary: "Updated workbook $label (v${edited.version})"
+                result_json: w.finish()
+            }
+        }
+        "office_slide_read" => {
+            let peer = match ensure_office_peer(env) {
+                .Ok(p) => p
+                .Err(out) => return out
+            }
+            let show_id = match resolve_office_show_id(peer, args) {
+                .Ok(id) => id
+                .Err(out) => return out
+            }
+            let info = match office_client.show_info(peer, show_id) {
+                .Ok(v) => v
+                .Err(why) => return error_outcome(why)
+            }
+            let slide_n = json_u64_field(args, "slide") ?? 1u64
+            let count_n = json_u64_field(args, "count") ?? 20u64
+            let part = match office_client.show_read(peer, office_client.presentation.PresentationRead {
+                presentation_id: show_id.clone()
+                slide: .Some(slide_n)
+                count: .Some(count_n)
+            }) {
+                .Ok(p) => p
+                .Err(why) => return error_outcome(why)
+            }
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_str("presentation_id", info.presentation_id)
+            w.field_str("path", info.path)
+            w.field_u64("slides_total", info.slides)
+            w.field_u64("version", part.version)
+            w.key("slides")
+            w.raw(std.json.encode(part.slides)) catch { std.json.Bad { .. } => { w.begin_array(); w.end_array() } }
+            w.end_object()
+            let label = if info.path.is_empty() { info.presentation_id } else { info.path }
+            ToolOutcome {
+                ok: true
+                status: "done"
+                summary: "Read presentation $label (${info.slides} slides)"
+                result_json: truncate_text(w.finish(), 6000)
+            }
+        }
+        "office_slide_edit" => {
+            let peer = match ensure_office_peer(env) {
+                .Ok(p) => p
+                .Err(out) => return out
+            }
+            let show_id = match resolve_office_show_id(peer, args) {
+                .Ok(id) => id
+                .Err(out) => return out
+            }
+            let steps: Vec<office_client.presentation.PresentationStep> = []
+            let steps_raw = json_raw_field(args, "steps_json")
+            if !steps_raw.is_empty() {
+                steps = std.json.decode<Vec<office_client.presentation.PresentationStep>>(steps_raw) catch {
+                    std.json.Bad { .. } => return error_outcome("Invalid steps_json for PresentationEdit.")
+                }
+            } else {
+                let kind_raw = json_str_field(args, "kind")
+                let eff_kind = if kind_raw.is_empty() {
+                    office_client.presentation.PresentationStepKind.AddSlide
+                } else {
+                    match pres_step_kind_from_str(kind_raw) {
+                        .Some(k) => k
+                        .None => return error_outcome("Unsupported PresentationStep kind '$kind_raw'.")
+                    }
+                }
+                let slide_opt = json_u64_field(args, "slide")
+                let shape_opt = json_u64_field(args, "shape")
+                let title_s = json_str_field(args, "title")
+                let text_s = json_str_field(args, "text")
+                let find_s = json_str_field(args, "find")
+                steps.push(office_client.presentation.PresentationStep {
+                    kind: eff_kind
+                    slide: slide_opt
+                    shape: shape_opt
+                    title: if title_s.is_empty() { .None } else { .Some(title_s) }
+                    text: if text_s.is_empty() { .None } else { .Some(text_s) }
+                    find: if find_s.is_empty() { .None } else { .Some(find_s) }
+                })
+            }
+            let edited = match office_client.show_edit(peer, office_client.presentation.PresentationEdit {
+                presentation_id: show_id.clone()
+                steps: move steps
+            }) {
+                .Ok(e) => e
+                .Err(why) => return error_outcome(why)
+            }
+            let info = match office_client.show_info(peer, show_id) {
+                .Ok(v) => v
+                .Err(_) => office_client.presentation.PresentationInfo { presentation_id: show_id.clone(), version: edited.version }
+            }
+            let want_save = json_bool_field(args, "save") ?? true
+            if want_save && !info.path.is_empty() {
+                info = match office_client.show_save(peer, office_client.presentation.PresentationSave { presentation_id: show_id.clone() }) { .Ok(v) => v, .Err(_) => info }
+            }
+            let w = std.json.Writer.new()
+            w.begin_object()
+            w.field_bool("ok", true)
+            w.field_str("presentation_id", info.presentation_id)
+            w.field_str("path", info.path)
+            w.field_u64("version", edited.version)
+            w.field_u64("slides", info.slides)
+            w.field_bool("saved", info.saved)
+            w.end_object()
+            let label = if info.path.is_empty() { info.presentation_id } else { info.path }
+            ToolOutcome {
+                ok: true
+                status: "done"
+                summary: "Updated presentation $label (v${edited.version}, ${info.slides} slides)"
+                result_json: w.finish()
+            }
+        }
         "office_open" => {
             let file_raw = json_str_field(args, "file")
             let file_opt: Option<str> = if file_raw.len() > 0 { .Some(file_raw) } else { .None }
@@ -993,6 +1715,58 @@ priv fn preview_tool(scenario: ToolScenario, name: str, args_json: str) -> ToolO
             status: "done"
             summary: "1 conversation: Core Engineering"
             result_json: "{\"count\":1,\"items\":[{\"group_key\":\"grp_01\",\"title\":\"Core Engineering\"}]}"
+        }
+        "office_doc_list" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "1 open in Blood Office; 2 Office files in ~/Documents"
+            result_json: "{\"folder\":\"~/Documents\",\"open_documents\":[{\"document_id\":\"doc_1\",\"path\":\"~/Documents/Q1_Report.docx\",\"pages\":2,\"words\":340,\"saved\":true}]}"
+        }
+        "office_doc_read" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "Read ~/Documents/Q1_Report.docx (2 pages, 340 words)"
+            result_json: "{\"document_id\":\"doc_1\",\"path\":\"~/Documents/Q1_Report.docx\",\"version\":1,\"saved\":true,\"pages\":2,\"words\":340,\"markdown\":\"# Q1 Report\\n\\nRevenue grew 18% in Q1.\"}"
+        }
+        "office_doc_create" => {
+            let p = json_str_field(args, "path")
+            let label = if p.is_empty() { "~/Documents/New_Document.docx" } else { p }
+            ToolOutcome {
+                ok: true
+                status: "done"
+                summary: "Created Word document $label (12 words)"
+                result_json: "{\"ok\":true,\"document_id\":\"doc_2\",\"path\":${std.json.encode(label)},\"pages\":1,\"words\":12,\"saved\":true}"
+            }
+        }
+        "office_doc_edit" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "Edited ~/Documents/Q1_Report.docx (v2, 1 changed blocks)"
+            result_json: "{\"ok\":true,\"document_id\":\"doc_1\",\"path\":\"~/Documents/Q1_Report.docx\",\"version\":2,\"replaced\":0,\"saved\":true,\"changed\":[\"b2\"]}"
+        }
+        "office_sheet_read" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "Read ~/Documents/Budget.xlsx [Sheet1 A1:C4] (6 cells)"
+            result_json: "{\"workbook_id\":\"book_1\",\"path\":\"~/Documents/Budget.xlsx\",\"sheet\":\"Sheet1\",\"range\":\"A1:C4\",\"version\":1,\"cells\":[{\"cell\":\"A1\",\"text\":\"Item\",\"input\":\"Item\"},{\"cell\":\"B1\",\"text\":\"Q1\",\"input\":\"Q1\"}]}"
+        }
+        "office_sheet_edit" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "Updated workbook ~/Documents/Budget.xlsx (v2)"
+            result_json: "{\"ok\":true,\"workbook_id\":\"book_1\",\"path\":\"~/Documents/Budget.xlsx\",\"version\":2,\"saved\":true,\"errors\":[]}"
+        }
+        "office_slide_read" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "Read presentation ~/Documents/Deck.pptx (3 slides)"
+            result_json: "{\"presentation_id\":\"show_1\",\"path\":\"~/Documents/Deck.pptx\",\"slides_total\":3,\"version\":1,\"slides\":[{\"slide\":1,\"layout\":\"Title Slide\",\"shapes\":[]}]}"
+        }
+        "office_slide_edit" => ToolOutcome {
+            ok: true
+            status: "done"
+            summary: "Updated presentation ~/Documents/Deck.pptx (v2, 4 slides)"
+            result_json: "{\"ok\":true,\"presentation_id\":\"show_1\",\"path\":\"~/Documents/Deck.pptx\",\"version\":2,\"slides\":4,\"saved\":true}"
         }
         "office_open" => ToolOutcome {
             ok: true

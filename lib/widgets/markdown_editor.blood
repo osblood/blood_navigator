@@ -815,7 +815,7 @@ priv fn md_draw_inline<Msg: std.Storable>(
     let code_st = md_text_style(mut v, size_pt * 0.92, ui.FACE_MONO, code_color, line_h)
     let italic_st = md_text_style(mut v, size_pt, ui.FACE_REGULAR, t.muted, line_h)
 
-    let limit = if max_w > 64.0 { max_w - 4.0 } else { 480.0 }
+    let limit = if max_w > 64.0 { max_w - 10.0 } else if max_w > 0.0 { std.f32.max(32.0, max_w - 4.0) } else { 480.0 }
     let lines: Vec<Vec<MdInlineSeg>> = []
     let cur_line: Vec<MdInlineSeg> = []
     let cur_w: f32 = 0.0
@@ -959,11 +959,21 @@ priv fn md_wrap_code_lines(code: str, max_cols: u64) -> str {
     std.text.join(out, "\n")
 }
 
+priv fn md_effective_avail<Msg>(mut v: ui.View<Msg>, max_w: f32) -> f32 {
+    let measured = hero.available_width(mut v)
+    if max_w > 0.0 {
+        std.f32.min(measured, max_w)
+    } else {
+        measured
+    }
+}
+
 priv fn md_draw_block<Msg: std.Storable>(
     mut v: ui.View<Msg>,
     key: str,
     block: MdBlock,
     bi: u64,
+    max_w: f32,
     t: hero.theme.Theme,
     bold_st: ui.StyleId,
     quote_bar_st: ui.StyleId,
@@ -979,7 +989,7 @@ priv fn md_draw_block<Msg: std.Storable>(
             v.describe_heading()
         }
         .Paragraph { text } => {
-            let avail = hero.available_width(mut v)
+            let avail = md_effective_avail(mut v, max_w)
             md_draw_inline(mut v, "${key}_p_$bi", text, t, t.font_sm, body_lh, t.foreground, avail)
         }
         .Callout { kind, title, body } => {
@@ -1010,7 +1020,7 @@ priv fn md_draw_block<Msg: std.Storable>(
                         }))
                         v.describe_heading()
                         if !body.is_empty() {
-                            let avail = hero.available_width(mut v)
+                            let avail = md_effective_avail(mut v, if max_w > 0.0 { std.f32.max(64.0, max_w - 72.0) } else { 0.0 })
                             md_draw_inline(mut v, "detail", body, t, t.font_sm, t.font_sm * 1.45, t.muted, avail)
                         }
                     }
@@ -1028,14 +1038,14 @@ priv fn md_draw_block<Msg: std.Storable>(
                 v.row("${key}_bq_row_$bi", ui.Box { w: .Fill, align: .Start, gap: 10.0 }) { mut v =>
                     v.col("${key}_bq_bar_$bi", ui.Box { w: .Fixed(3.0), h: .Fixed(22.0), style: quote_bar_st }) { mut _v => }
                     v.col("${key}_bq_body_$bi", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
-                        let avail = hero.available_width(mut v)
+                        let avail = md_effective_avail(mut v, if max_w > 0.0 { std.f32.max(64.0, max_w - 37.0) } else { 0.0 })
                         md_draw_inline(mut v, "${key}_bq_txt_$bi", text, t, t.font_sm, t.font_sm * 1.5, t.muted, avail)
                     }
                 }
             }
         }
         .CodeBlock { lang, code } => {
-            let avail = hero.available_width(mut v)
+            let avail = md_effective_avail(mut v, max_w)
             let code_room = if avail > 64.0 { avail - 32.0 } else { 420.0 }
             let char_w = std.f32.max(6.5, t.font_xs * 0.65)
             let max_cols = std.num.max(20u64, (code_room / char_w).to_u64())
@@ -1063,12 +1073,17 @@ priv fn md_draw_block<Msg: std.Storable>(
             }
         }
         .BulletList { items } => {
+            let marker_font = md_inline_font(.Bold, t.font_sm, body_lh)
+            let marker_w = std.f32.max(14.0, v.measure_text("•", marker_font) + 4.0)
             v.col("${key}_bul_$bi", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                 for ii in 0..items.len() {
                     v.row("${key}_bul_r_${bi}_$ii", ui.Box { w: .Fill, align: .Start, gap: 8.0 }) { mut v =>
-                        v.text("${key}_bul_d_${bi}_$ii", "•", bold_st)
+                        v.col("${key}_bul_m_${bi}_$ii", ui.Box { w: .Fixed(marker_w), align: .Start }) { mut v =>
+                            v.text("${key}_bul_d_${bi}_$ii", "•", bold_st)
+                        }
                         v.col("${key}_bul_w_${bi}_$ii", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
-                            let avail = hero.available_width(mut v)
+                            let item_cap = if max_w > 0.0 { std.f32.max(64.0, max_w - marker_w - 8.0) } else { 0.0 }
+                            let avail = md_effective_avail(mut v, item_cap)
                             md_draw_inline(mut v, "${key}_bul_t_${bi}_$ii", items[ii], t, t.font_sm, body_lh, t.foreground, avail)
                         }
                     }
@@ -1076,13 +1091,19 @@ priv fn md_draw_block<Msg: std.Storable>(
             }
         }
         .OrderedList { items } => {
+            let marker_font = md_inline_font(.Bold, t.font_sm, body_lh)
             v.col("${key}_ord_$bi", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                 for ii in 0..items.len() {
                     let num = ii + 1
+                    let num_lbl = "${num}."
+                    let marker_w = std.f32.max(20.0, v.measure_text(num_lbl, marker_font) + 4.0)
                     v.row("${key}_ord_r_${bi}_$ii", ui.Box { w: .Fill, align: .Start, gap: 8.0 }) { mut v =>
-                        v.text("${key}_ord_n_${bi}_$ii", "${num}.", bold_st)
+                        v.col("${key}_ord_m_${bi}_$ii", ui.Box { w: .Fixed(marker_w), align: .Start }) { mut v =>
+                            v.text("${key}_ord_n_${bi}_$ii", num_lbl, bold_st)
+                        }
                         v.col("${key}_ord_w_${bi}_$ii", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
-                            let avail = hero.available_width(mut v)
+                            let item_cap = if max_w > 0.0 { std.f32.max(64.0, max_w - marker_w - 8.0) } else { 0.0 }
+                            let avail = md_effective_avail(mut v, item_cap)
                             md_draw_inline(mut v, "${key}_ord_t_${bi}_$ii", items[ii], t, t.font_sm, body_lh, t.foreground, avail)
                         }
                     }
@@ -1112,7 +1133,8 @@ priv fn md_draw_block<Msg: std.Storable>(
                             )
                         }
                         v.col("${key}_task_w_${bi}_$ii", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
-                            let avail = hero.available_width(mut v)
+                            let item_cap = if max_w > 0.0 { std.f32.max(64.0, max_w - 76.0) } else { 0.0 }
+                            let avail = md_effective_avail(mut v, item_cap)
                             md_draw_inline(mut v, "${key}_task_t_${bi}_$ii", item.text, t, t.font_sm, body_lh, t.foreground, avail)
                         }
                     }
@@ -1154,8 +1176,8 @@ priv fn md_draw_block<Msg: std.Storable>(
     }
 }
 
-/// Render Markdown source into crisp native BloodHeroUI blocks.
-pub fn markdown_preview<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, source: str, t: hero.theme.Theme) {
+/// Render Markdown source into crisp native BloodHeroUI blocks bounded by `max_w` (when > 0).
+pub fn markdown_preview_bounded<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, source: str, max_w: f32, t: hero.theme.Theme) {
     let blocks = md_parse_blocks(source)
     let bold_st = md_text_style(mut v, t.font_sm, ui.FACE_SEMIBOLD, t.foreground, t.font_sm * 1.45)
     let muted_st = md_text_style(mut v, t.font_sm, ui.FACE_REGULAR, t.muted, t.font_sm * 1.5)
@@ -1164,15 +1186,20 @@ pub fn markdown_preview<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, source
         radius: 2.0
     })
 
-    v.col(key, ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+    v.col(key, ui.Box { w: .Fill, min_w: 0.0, gap: 12.0 }) { mut v =>
         if blocks.is_empty() {
             v.text("${key}_empty", "Nothing to preview yet. Start typing Markdown...", muted_st)
         } else {
             for bi in 0..blocks.len() {
-                md_draw_block(mut v, key, blocks[bi], bi, t, bold_st, quote_bar_st)
+                md_draw_block(mut v, key, blocks[bi], bi, max_w, t, bold_st, quote_bar_st)
             }
         }
     }
+}
+
+/// Render Markdown source into crisp native BloodHeroUI blocks.
+pub fn markdown_preview<Msg: std.Storable>(mut v: ui.View<Msg>, key: str, source: str, t: hero.theme.Theme) {
+    markdown_preview_bounded(mut v, key, source, 0.0, t)
 }
 
 // ============================================================================

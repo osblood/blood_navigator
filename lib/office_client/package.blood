@@ -1,0 +1,6 @@
+Package {
+    name: "office_client"
+    deps: [
+        Dep { name: "rpcbin" }
+    ]
+}

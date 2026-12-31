@@ -199,15 +199,23 @@ pub fn launch_external(
     }
 
     let cmd = std.sys.command(bin)
+    let is_office_bin = app_name == "hoffice" || app_name == "blood_office"
     if file_arg is .Some(f) {
         let trimmed = f.trim()
         if !trimmed.is_empty() {
             if path_exists(trimmed) {
+                if is_office_bin {
+                    cmd.args.push("--window")
+                }
                 cmd.args.push(trimmed)
             } else {
                 return "File not found: $trimmed"
             }
+        } else if is_office_bin {
+            cmd.args.push("--window")
         }
+    } else if is_office_bin {
+        cmd.args.push("--window")
     }
 
     spawn_window(app_name, mut cmd, at.child_env)
