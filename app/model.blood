@@ -142,6 +142,31 @@ pub enum Msg {
     ActiveTabHapp { id: u64, msg: happ.Msg }
     ActiveTabHflow { id: u64, event: hflow_ui.Event }
 
+    // Native Blood Office tab
+    OpenOfficeTab { file: Option<str> }
+    OfficeTabRefresh
+    OfficeTabSearchChanged { value: str }
+    OfficeTabSelectFile { path: str, kind: OfficeFileKind }
+    OfficeTabSelectOpenBuffer { id: str, kind: OfficeFileKind }
+    OfficeTabSelectSheet { name: str }
+    OfficeTabPrevSlide
+    OfficeTabNextSlide
+    OfficeTabDocAppendChanged { value: str }
+    OfficeTabDocAppendSubmit
+    OfficeTabCellRefChanged { value: str }
+    OfficeTabCellValChanged { value: str }
+    OfficeTabCellSubmit
+    OfficeTabSlideTitleChanged { value: str }
+    OfficeTabSlideBodyChanged { value: str }
+    OfficeTabSlideAddSubmit
+    OfficeTabStartCreate { kind: OfficeFileKind }
+    OfficeTabCancelCreate
+    OfficeTabCreateNameChanged { value: str }
+    OfficeTabCreateContentChanged { value: str }
+    OfficeTabCreateSubmit
+    OfficeTabSaveActive
+    OfficeTabPopOut
+
     // Ask AI conversational assistant, right-side drawer, & Voice (STT/TTS/Talk Mode)
     ToggleAskDrawer
     OpenAskDrawer
@@ -237,6 +262,7 @@ pub struct Model {
     pub file_manager: widgets.FileManagerState
     pub pending_file_ops: Vec<widgets.FileManagerEffect> = []
     pub office_welcome_doc: Option<str> = .None
+    pub office_tab: OfficeTabState = OfficeTabState {}
     pub markdown_editor: widgets.MarkdownEditorState
     pub last_launch: str
     /// Programs and happs that were asked for: the window starts them, for `on` may not.
@@ -376,6 +402,7 @@ pub struct Model {
     pub ai_model_chip_hovered: bool = false
     pub ai_model_chip_rect: ui.Rect = ui.Rect.new(0.0, 0.0, 0.0, 0.0)
     pub ai_pending_open_apps: Vec<(str, str)> = []
+    pub ai_pending_office_refresh: Option<str> = .None
 }
 
 /// Whether this Navigator has the screen. A page of a browser cannot do all that a program can.
@@ -1113,10 +1140,36 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
                     summary: "Found 2 deals for Acme Corp"
                     result_json: "{\"count\":2}"
                 }]
-                assistant_text: "## Acme Corp\n\n- **Enterprise License** (`$48,000`) in `proposal`\n- Run `hbiz list --company Acme` for details."
+                assistant_text: "## Acme Corp\n\n1. **Enterprise License Expansion** (`$48,000`) is currently in `proposal` stage with executive sponsorship confirmed.\n2. **Q1 Launch Campaign** includes automated onboarding workflows and native Blood Office reporting.\n\n- Run `hbiz list --company Acme` for full CRM history."
                 model: DEFAULT_OPENROUTER_MODEL.clone()
                 error: ""
             })
+        }
+        "office_tab" => {
+            open_or_focus_office_tab(mut m, .None)
+            m.office_tab.pending_asks.clear()
+            m.office_tab.busy = false
+            m.office_tab.connected = true
+            m.office_tab.folder = "~/Documents"
+            m.office_tab.files = [
+                OfficeFileEntry { name: "Q1_Report.docx", path: "~/Documents/Q1_Report.docx", kind: .Word, size_label: "24 KB", is_open_buffer: true, buffer_id: "doc_1", saved: true }
+                OfficeFileEntry { name: "Q1_Budget.xlsx", path: "~/Documents/Q1_Budget.xlsx", kind: .Sheet, size_label: "18 KB", saved: true }
+                OfficeFileEntry { name: "Roadmap_Deck.pptx", path: "~/Documents/Roadmap_Deck.pptx", kind: .Slides, size_label: "42 KB", saved: true }
+            ]
+            m.office_tab.selected_kind = .Word
+            m.office_tab.active_id = "doc_1"
+            m.office_tab.active_path = "~/Documents/Q1_Report.docx"
+            m.office_tab.active_title = "Q1_Report.docx"
+            m.office_tab.active_saved = true
+            m.office_tab.active_version = 2
+            m.office_tab.doc_pages = 2
+            m.office_tab.doc_words = 148
+            m.office_tab.doc_outline = [
+                office_client.document.DocumentHeading { block: "b1", level: 1, text: "Q1 Executive Summary", page: 1 }
+                office_client.document.DocumentHeading { block: "b3", level: 2, text: "Key Deliverables", page: 1 }
+            ]
+            m.office_tab.doc_markdown = "# Q1 Executive Summary\n\nNative Blood Office integration is live inside Blood Navigator.\n\n## Key Deliverables\n\n1. **Live RPC Bridge**: Direct binary RPC over `local/blood_office/rpc_bin.sock`.\n2. **Ask AI Co-Editing**: Automatic document refresh after every AI edit.\n\n- Pop out anytime to full `hoffice`."
+            m.office_tab.status_note = "Connected to Blood Office · 3 files in ~/Documents"
         }
         "happ_drawer" => {
             open_or_focus_hflow_tab(mut m, "Blood Business", sample_business_hflow())

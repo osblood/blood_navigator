@@ -1,0 +1,1193 @@
+/// oschema 7
+/// Written by `oschema` from the schema of `document`. Do not edit: it is written again.
+// e4bd478e85fba7e9 document_create
+// c0fb46ed51a414ee document_open
+// 30783523f5ce4bdd document_list
+// db0af3e742459714 document_info
+// 3ae7552cb31fe630 document_save
+// fad93fd1259abc48 document_export
+// 402778bcc9108868 document_show
+// b69c5968368a61c3 document_close
+// 7d22042292dc0e2c document_outline
+// 3745bd41d6b21729 document_read
+// 9d90f02ca9522475 document_markdown
+// 1212eb5464c99814 document_find
+// b985c8684e9d4790 document_styles
+// fbd11b0c39636048 document_edit
+// 95d9511501eb5a98 document_undo
+// 61d8614e6c4b1c3e document_change_list
+// 77b7ac28d015ff2a document_change_settle
+// 87ce857c96d8bc71 document_comment_list
+// 0eca5488af301b7c document_comment_add
+// 42adf10c1e7b8342 document_comment_resolve
+// 227dd6410cd746f0 document_flow
+// 9064fbccada622c6 document_build_start
+// 487ac52b5bd0a92a document_build_part
+// 7d7775d5f31b2751 document_build_links
+// fc00f4575f0fca69 document_build_styles
+// 49c31272e099d575 document_build_lists
+// d994521b86897d79 document_build_blocks
+// e598f0b582161d4a document_build_finish
+// 8be55b96a5cb560a document_build_drop
+namespace office_client.document
+
+/// io=file unreadable/unwritable | format=not a Word file | not_open=unknown document_id | not_saved=close needs discard | conflict=version or file on disk moved, or path exists | not_found=no such block/text/change/comment | ambiguous=find matches more than once | blocked=this place cannot change (tracked) | wrong=bad request | no_window=runs without one
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum FailedKind {
+    Io,
+    Format,
+    NotOpen,
+    NotSaved,
+    Conflict,
+    NotFound,
+    Ambiguous,
+    Blocked,
+    Wrong,
+    NoWindow,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct Failed {
+    pub kind: FailedKind,
+    /// 0-based, of document_edit; nothing of the edit was kept
+    pub step: std.Option<u64> = .None,
+}
+
+/// blood_office.document - an open document
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentInfo {
+    pub document_id: str,
+    /// ""=never saved
+    pub path: str = "",
+    /// +1 on every change, also by a person in the window
+    pub version: u64 = 0,
+    pub saved: bool = false,
+    /// in the window now
+    pub shown: bool = false,
+    pub pages: u64 = 0,
+    pub blocks: u64 = 0,
+    pub words: u64 = 0,
+    /// tracked, not settled
+    pub changes: u64 = 0,
+    pub comments: u64 = 0,
+}
+
+/// nothing is written before document_save
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentCreate {
+    /// absolute or ~/, .docx, must not exist; ?=given at save
+    pub path: std.Option<str> = .None,
+    /// first content
+    pub markdown: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentSave {
+    pub document_id: str,
+    /// save as; ?=where it came from
+    pub path: std.Option<str> = .None,
+    /// also when the file exists or changed on disk
+    pub overwrite: std.Option<bool> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentClose {
+    pub document_id: str,
+    /// drop unsaved changes
+    pub discard: std.Option<bool> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentUndo {
+    pub document_id: str,
+    pub redo: std.Option<bool> = .None,
+}
+
+/// what an export writes
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum DocumentFormat {
+    Pdf,
+    Png,
+    Markdown,
+    Docx,
+}
+
+/// where and as what to write a copy
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentExport {
+    pub document_id: str,
+    /// absolute or ~/
+    pub path: str,
+    /// png=one page, to look at it | docx=a copy; document keeps its path
+    pub format: DocumentFormat,
+    /// for png, from 1; ?=1
+    pub page: std.Option<u64> = .None,
+    /// for png, pixels; ?=1000
+    pub width: std.Option<u64> = .None,
+    pub overwrite: std.Option<bool> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentExported {
+    pub path: str,
+    pub bytes: u64 = 0,
+    pub pages: u64 = 0,
+}
+
+/// text_box=floats; its text can change, nothing can be put beside it
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum DocumentBlockKind {
+    Paragraph,
+    Heading,
+    ListItem,
+    Table,
+    TextBox,
+}
+
+/// how the lines of a paragraph stand
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum DocumentAlign {
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentRow {
+    /// \n=new paragraph
+    pub cells: std.Vec<str> = [],
+}
+
+/// text that looks the same
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentRun {
+    pub text: str = "",
+    pub bold: bool = false,
+    pub italic: bool = false,
+    pub underline: bool = false,
+    pub size_pt: f64 = 0.0,
+    pub font: str = "",
+    /// RRGGBB; ""=automatic
+    pub color: str = "",
+    /// by a tracked change
+    pub inserted: bool = false,
+    /// by a tracked change; not in the block's text
+    pub deleted: bool = false,
+}
+
+/// a paragraph, heading, list item, table or text box; the id stays its own while the document is open
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBlock {
+    /// stays the same while the document is open
+    pub id: str,
+    pub kind: DocumentBlockKind,
+    /// exact, for find; \t=tab \n=line break U+FFFC=picture or other object; ""=table
+    pub text: str = "",
+    /// heading 1..9 | list_item 0..8
+    pub level: u64 = 0,
+    /// "1.2", "•"; not in text
+    pub label: str = "",
+    /// name; ""=default
+    pub style: str = "",
+    pub align: DocumentAlign,
+    /// 1-based, where it starts
+    pub page: u64 = 0,
+    /// table
+    pub rows: std.Vec<DocumentRow> = [],
+    /// when asked
+    pub runs: std.Vec<DocumentRun> = [],
+}
+
+/// which blocks to read; without `from` from the start
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentRead {
+    pub document_id: str,
+    /// block id; ?=start
+    pub r#from: std.Option<str> = .None,
+    /// blocks; ?=100
+    pub limit: std.Option<u64> = .None,
+    pub runs: std.Option<bool> = .None,
+}
+
+/// the blocks, and where to go on
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentPart {
+    pub version: u64 = 0,
+    pub total: u64 = 0,
+    pub blocks: std.Vec<DocumentBlock> = [],
+    /// from of the next read; ?=no more
+    pub next: std.Option<str> = .None,
+}
+
+/// a heading and where it is
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentHeading {
+    pub block: str = "",
+    pub level: u64 = 0,
+    /// with its number
+    pub text: str = "",
+    pub page: u64 = 0,
+}
+
+/// what to look for
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentFind {
+    pub document_id: str,
+    pub text: str = "",
+    /// ?=false
+    pub match_case: std.Option<bool> = .None,
+    pub limit: std.Option<u64> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentMatch {
+    pub block: str = "",
+    /// the text around it
+    pub context: str = "",
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentStyle {
+    pub name: str = "",
+    /// paragraphs
+    pub used: u64 = 0,
+}
+
+/// insert=markdown beside block | replace_text=find→text | set_text=whole block, only the words that differ change | delete=block..to_block | format=block..to_block or find in it | set_cell=block,row,column,text | insert_row=cells after row | delete_row=row | insert_column=beside column, before or after it | delete_column=column | shade_cell=row, column get fill | picture=path beside block | page=paper, landscape, margin, columns of the pages where block is, ?=all | header footer=text above or below all pages, ""=none
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum DocumentStepKind {
+    Insert,
+    ReplaceText,
+    SetText,
+    Delete,
+    Format,
+    SetCell,
+    InsertRow,
+    DeleteRow,
+    InsertColumn,
+    DeleteColumn,
+    ShadeCell,
+    Picture,
+    Page,
+    Header,
+    Footer,
+}
+
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum DocumentList {
+    Bullets,
+    Numbers,
+    None,
+}
+
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum DocumentPaper {
+    A4,
+    Letter,
+    Legal,
+    A3,
+    A5,
+}
+
+/// one change; each kind uses only some of the fields
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentStep {
+    pub kind: DocumentStepKind,
+    /// insert, picture: ?=end of document | replace_text: ?=anywhere
+    pub block: std.Option<str> = .None,
+    /// last of a range
+    pub to_block: std.Option<str> = .None,
+    /// insert, picture, insert_column: before it, not after
+    pub before: std.Option<bool> = .None,
+    /// headings, lists, tables, **bold** *italic* ~~strike~~ `code` [links](url), > quote, --- line, \newpage; takes the look of the text beside it
+    pub markdown: std.Option<str> = .None,
+    /// exact, within one paragraph
+    pub find: std.Option<str> = .None,
+    /// header, footer: {page} and {pages} become numbers
+    pub text: std.Option<str> = .None,
+    /// every match; ?=must match once
+    pub r#all: std.Option<bool> = .None,
+    /// 0-based; insert_row ?=last
+    pub row: std.Option<u64> = .None,
+    /// 0-based; insert_column ?=last
+    pub column: std.Option<u64> = .None,
+    pub cells: std.Option<std.Vec<str>> = .None,
+    /// .png .jpg
+    pub path: std.Option<str> = .None,
+    /// ?=own size, at most the text width
+    pub width_pt: std.Option<f64> = .None,
+    /// says what is in the picture
+    pub alt: std.Option<str> = .None,
+    pub bold: std.Option<bool> = .None,
+    pub italic: std.Option<bool> = .None,
+    pub underline: std.Option<bool> = .None,
+    pub size_pt: std.Option<f64> = .None,
+    pub font: std.Option<str> = .None,
+    /// RRGGBB
+    pub color: std.Option<str> = .None,
+    pub strike: std.Option<bool> = .None,
+    /// "yellow", "green", "cyan", "red"; ""=none
+    pub highlight: std.Option<str> = .None,
+    /// shade_cell; format: behind the paragraph. RRGGBB, ""=none
+    pub fill: std.Option<str> = .None,
+    pub align: std.Option<DocumentAlign> = .None,
+    /// between lines: 1, 1.15, 1.5, 2
+    pub lines: std.Option<f64> = .None,
+    /// room above the paragraph
+    pub before_pt: std.Option<f64> = .None,
+    /// room below it
+    pub after_pt: std.Option<f64> = .None,
+    /// further in, less than 0=out
+    pub indent_pt: std.Option<f64> = .None,
+    pub list: std.Option<DocumentList> = .None,
+    pub paper: std.Option<DocumentPaper> = .None,
+    pub landscape: std.Option<bool> = .None,
+    /// on all sides; 72=1 inch
+    pub margin_pt: std.Option<f64> = .None,
+    pub columns: std.Option<u64> = .None,
+    /// name, as in document_styles, or "Heading 1", "Title", "Quote"
+    pub style: std.Option<str> = .None,
+}
+
+/// steps that are done together, and undone together
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentEdit {
+    pub document_id: str,
+    pub steps: std.Vec<DocumentStep> = [],
+    /// text changes for a person to accept or reject; not for format, rows, tables, pictures
+    pub tracked: std.Option<bool> = .None,
+    /// of tracked changes; ?="AI"
+    pub author: std.Option<str> = .None,
+    /// refuse when the document moved on
+    pub version: std.Option<u64> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentEdited {
+    pub version: u64 = 0,
+    /// blocks that are new or different
+    pub changed: std.Vec<str> = [],
+    /// matches of replace_text
+    pub replaced: u64 = 0,
+}
+
+/// blood_office.document - tracked changes and comments
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum DocumentChangeKind {
+    Inserted,
+    Deleted,
+}
+
+/// a tracked insertion or deletion
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentChange {
+    pub id: str,
+    pub kind: DocumentChangeKind,
+    pub author: str = "",
+    pub at: std.Option<rpcbin.Time> = .None,
+    pub text: str = "",
+    pub block: str = "",
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentSettle {
+    pub document_id: str,
+    /// false=reject
+    pub accept: bool = false,
+    /// ids; ?=all
+    pub changes: std.Option<std.Vec<str>> = .None,
+}
+
+/// a comment or a reply
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentComment {
+    pub id: str,
+    pub author: str = "",
+    pub at: std.Option<rpcbin.Time> = .None,
+    pub text: str = "",
+    /// the text it is about
+    pub on: str = "",
+    /// ""=its place is gone
+    pub block: str = "",
+    /// comment id
+    pub reply_to: std.Option<str> = .None,
+    pub resolved: bool = false,
+}
+
+/// give `block` for a new comment, or `reply_to` for an answer
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentCommentAdd {
+    pub document_id: str,
+    pub text: str = "",
+    /// or reply_to
+    pub block: std.Option<str> = .None,
+    /// text in block; ?=all of it
+    pub find: std.Option<str> = .None,
+    /// comment id
+    pub reply_to: std.Option<str> = .None,
+    /// ?="AI"
+    pub author: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentCommentResolve {
+    pub document_id: str,
+    pub comment: str = "",
+    pub resolved: bool = false,
+}
+
+/// which document to write as a flow; without `path` the flow comes back as text
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentFlowGet {
+    pub document_id: str,
+    /// .hflow, absolute or ~/; ?=not written to a file
+    pub path: std.Option<str> = .None,
+    /// of the flow: a-z, 0-9 and _; ?=from the file name
+    pub name: std.Option<str> = .None,
+    /// also when the file is there
+    pub overwrite: std.Option<bool> = .None,
+}
+
+/// a flow that makes the document out of nothing, when hero_reflex runs it
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentFlow {
+    pub name: str = "",
+    /// ""=not written
+    pub path: str = "",
+    /// ""=in the file at path
+    pub text: str = "",
+    pub bytes: u64 = 0,
+    pub calls: u64 = 0,
+    /// parts that stand there as XML, because no field says what they hold
+    pub as_xml: std.Vec<str> = [],
+    /// what to know about it
+    pub notes: std.Vec<str> = [],
+    /// relative paths of binary assets written beside the flow
+    pub assets: std.Vec<str> = [],
+}
+
+/// a namespace that Office does not use by itself; for XML in this build
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentSpace {
+    pub prefix: str = "",
+    pub uri: str,
+}
+
+/// begin a file that is not open yet; it opens at `build_finish`
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildStart {
+    pub spaces: std.Option<std.Vec<DocumentSpace>> = .None,
+    /// folder holding local asset files referenced by `file` in build_part
+    pub assets_dir: std.Option<str> = .None,
+}
+
+/// a file that is being made; it is gone after a day, or when the service stops
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuild {
+    pub build_id: str,
+}
+
+/// one part of the file: XML as `text`, binary assets as `file` or `base64`
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildPart {
+    pub build_id: str,
+    /// where it is in the file, as "word/media/image1.png"
+    pub name: str = "",
+    /// content type; ?=the usual one for the name
+    pub kind: std.Option<str> = .None,
+    /// XML; the usual prefixes (w a r p s c ...) need no xmlns
+    pub text: std.Option<str> = .None,
+    /// local asset file path (relative to assets_dir or absolute)
+    pub file: std.Option<str> = .None,
+    /// white space does not matter
+    pub base64: std.Option<str> = .None,
+    /// base64 that goes on with the last call: one call holds at most 16 MB
+    pub more: std.Option<bool> = .None,
+}
+
+/// how one part uses another, or an address
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildLink {
+    /// as the part says it: "rId1"
+    pub id: str,
+    /// "image", "hyperlink", "chart", "theme"; or a whole address
+    pub kind: str = "",
+    /// name of a part, or a URL
+    pub to: str = "",
+    /// to is a URL
+    pub outside: std.Option<bool> = .None,
+    /// it is no mistake that the part is not there
+    pub missing: std.Option<bool> = .None,
+}
+
+/// the links of one part
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildUses {
+    /// ""=the file itself
+    pub part: str = "",
+    pub links: std.Vec<DocumentBuildLink> = [],
+}
+
+/// which parts use which; web links, pictures and headers are linked for you
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildLinks {
+    pub build_id: str,
+    pub parts: std.Vec<DocumentBuildUses> = [],
+}
+
+/// check the file, open it, and save it when there is a path
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildFinish {
+    pub build_id: str,
+    /// ?=opened, not saved
+    pub path: std.Option<str> = .None,
+    /// also when the file is there; when it is open it must be saved
+    pub overwrite: std.Option<bool> = .None,
+}
+
+/// how text looks; what is not given comes from the style
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildLook {
+    /// id of a character style
+    pub style: std.Option<str> = .None,
+    pub bold: std.Option<bool> = .None,
+    pub italic: std.Option<bool> = .None,
+    /// "single", "double", "dotted", "wave", "none"
+    pub underline: std.Option<str> = .None,
+    pub strike: std.Option<bool> = .None,
+    pub double_strike: std.Option<bool> = .None,
+    pub size_pt: std.Option<f64> = .None,
+    pub font: std.Option<str> = .None,
+    pub asia_font: std.Option<str> = .None,
+    /// of Arabic, Hebrew
+    pub complex_font: std.Option<str> = .None,
+    /// RRGGBB, auto
+    pub color: std.Option<str> = .None,
+    pub theme_color: std.Option<str> = .None,
+    /// "yellow", "green", "cyan"
+    pub highlight: std.Option<str> = .None,
+    /// RRGGBB behind the text
+    pub fill: std.Option<str> = .None,
+    /// "superscript", "subscript"
+    pub raise: std.Option<str> = .None,
+    pub raise_pt: std.Option<f64> = .None,
+    pub caps: std.Option<bool> = .None,
+    pub small_caps: std.Option<bool> = .None,
+    pub hidden: std.Option<bool> = .None,
+    /// between letters
+    pub spacing_pt: std.Option<f64> = .None,
+    pub kern_pt: std.Option<f64> = .None,
+    /// "en-US"
+    pub language: std.Option<str> = .None,
+    pub asia_language: std.Option<str> = .None,
+    pub complex_language: std.Option<str> = .None,
+    /// no spelling check
+    pub unchecked: std.Option<bool> = .None,
+    pub right_to_left: std.Option<bool> = .None,
+    pub theme_font: std.Option<str> = .None,
+    pub theme_asia_font: std.Option<str> = .None,
+    pub theme_complex_font: std.Option<str> = .None,
+    /// size, bold and italic also for Arabic and Hebrew
+    pub complex: std.Option<bool> = .None,
+    pub complex_bold: std.Option<bool> = .None,
+    pub complex_italic: std.Option<bool> = .None,
+    pub complex_size_pt: std.Option<f64> = .None,
+    /// XML of other settings
+    pub more: std.Option<str> = .None,
+}
+
+/// how a paragraph stands; what is not given comes from the style
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildLines {
+    /// id of a paragraph style: "Heading1"
+    pub style: std.Option<str> = .None,
+    /// "left", "center", "right", "both"
+    pub align: std.Option<str> = .None,
+    /// id of a list; "0"=none
+    pub list: std.Option<str> = .None,
+    /// in the list, 0..8
+    pub level: std.Option<u64> = .None,
+    pub before_pt: std.Option<f64> = .None,
+    pub after_pt: std.Option<f64> = .None,
+    /// between lines: 1, 1.15, 1.5
+    pub lines: std.Option<f64> = .None,
+    /// exactly
+    pub line_pt: std.Option<f64> = .None,
+    pub least_line_pt: std.Option<f64> = .None,
+    pub before_auto: std.Option<bool> = .None,
+    pub after_auto: std.Option<bool> = .None,
+    pub indent_pt: std.Option<f64> = .None,
+    pub right_pt: std.Option<f64> = .None,
+    /// first line further in
+    pub first_pt: std.Option<f64> = .None,
+    /// first line further out
+    pub hang_pt: std.Option<f64> = .None,
+    /// RRGGBB
+    pub fill: std.Option<str> = .None,
+    /// on all sides: "single 0.5 BFBFBF"
+    pub borders: std.Option<str> = .None,
+    pub keep_next: std.Option<bool> = .None,
+    pub keep_lines: std.Option<bool> = .None,
+    pub new_page: std.Option<bool> = .None,
+    pub widow: std.Option<bool> = .None,
+    /// no room between paragraphs of one style
+    pub contextual: std.Option<bool> = .None,
+    pub outline: std.Option<u64> = .None,
+    pub right_to_left: std.Option<bool> = .None,
+    pub grid: std.Option<bool> = .None,
+    pub auto_de: std.Option<bool> = .None,
+    pub auto_dn: std.Option<bool> = .None,
+    pub adjust_right: std.Option<bool> = .None,
+    pub text_align: std.Option<str> = .None,
+    /// XML of other settings
+    pub more: std.Option<str> = .None,
+}
+
+/// a piece of a paragraph: text with its look, or one of the others
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildRun {
+    /// \t=tab \n=line break \f=page break \v=column break
+    pub text: std.Option<str> = .None,
+    /// part: "word/media/image1.png"
+    pub picture: std.Option<str> = .None,
+    pub width_pt: std.Option<f64> = .None,
+    pub height_pt: std.Option<f64> = .None,
+    /// its own number in the document
+    pub picture_id: std.Option<u64> = .None,
+    /// says what is in the picture
+    pub alt: std.Option<str> = .None,
+    /// URL
+    pub link: std.Option<str> = .None,
+    /// bookmark in this document
+    pub goto: std.Option<str> = .None,
+    /// goes on in the link, field or change of the run before
+    pub same: std.Option<bool> = .None,
+    /// code of a field around the text: "PAGE", "TOC \\o \"1-3\""
+    pub computed: std.Option<str> = .None,
+    /// "begin", "separate", "end"; with `code` between them
+    pub field: std.Option<str> = .None,
+    pub code: std.Option<str> = .None,
+    /// number of the note
+    pub footnote: std.Option<str> = .None,
+    pub endnote: std.Option<str> = .None,
+    /// number of the comment
+    pub comment: std.Option<str> = .None,
+    pub comment_from: std.Option<str> = .None,
+    pub comment_to: std.Option<str> = .None,
+    /// name; begins here
+    pub bookmark: std.Option<str> = .None,
+    /// of the bookmark
+    pub id: std.Option<str> = .None,
+    /// id
+    pub bookmark_end: std.Option<str> = .None,
+    /// "footnote", "endnote", "comment", "line", "long_line", "hyphen"
+    pub sign: std.Option<str> = .None,
+    /// author of the tracked change
+    pub inserted: std.Option<str> = .None,
+    /// author of the tracked change
+    pub deleted: std.Option<str> = .None,
+    /// id of the tracked change
+    pub change: std.Option<str> = .None,
+    /// its time
+    pub at: std.Option<str> = .None,
+    /// all of it, when no field fits
+    pub xml: std.Option<str> = .None,
+    /// id of a character style
+    pub style: std.Option<str> = .None,
+    pub bold: std.Option<bool> = .None,
+    pub italic: std.Option<bool> = .None,
+    /// "single", "double", "dotted", "wave", "none"
+    pub underline: std.Option<str> = .None,
+    pub strike: std.Option<bool> = .None,
+    pub double_strike: std.Option<bool> = .None,
+    pub size_pt: std.Option<f64> = .None,
+    pub font: std.Option<str> = .None,
+    pub asia_font: std.Option<str> = .None,
+    /// of Arabic, Hebrew
+    pub complex_font: std.Option<str> = .None,
+    /// RRGGBB, auto
+    pub color: std.Option<str> = .None,
+    pub theme_color: std.Option<str> = .None,
+    /// "yellow", "green", "cyan"
+    pub highlight: std.Option<str> = .None,
+    /// RRGGBB behind the text
+    pub fill: std.Option<str> = .None,
+    /// "superscript", "subscript"
+    pub raise: std.Option<str> = .None,
+    pub raise_pt: std.Option<f64> = .None,
+    pub caps: std.Option<bool> = .None,
+    pub small_caps: std.Option<bool> = .None,
+    pub hidden: std.Option<bool> = .None,
+    /// between letters
+    pub spacing_pt: std.Option<f64> = .None,
+    pub kern_pt: std.Option<f64> = .None,
+    /// "en-US"
+    pub language: std.Option<str> = .None,
+    pub asia_language: std.Option<str> = .None,
+    pub complex_language: std.Option<str> = .None,
+    /// no spelling check
+    pub unchecked: std.Option<bool> = .None,
+    pub right_to_left: std.Option<bool> = .None,
+    pub theme_font: std.Option<str> = .None,
+    pub theme_asia_font: std.Option<str> = .None,
+    pub theme_complex_font: std.Option<str> = .None,
+    /// size, bold and italic also for Arabic and Hebrew
+    pub complex: std.Option<bool> = .None,
+    pub complex_bold: std.Option<bool> = .None,
+    pub complex_italic: std.Option<bool> = .None,
+    pub complex_size_pt: std.Option<f64> = .None,
+    /// XML of other settings
+    pub more: std.Option<str> = .None,
+}
+
+/// a header or footer of a section
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildMargin {
+    /// part: "word/header1.xml"
+    pub header: std.Option<str> = .None,
+    pub footer: std.Option<str> = .None,
+    /// "default", "first", "even"
+    pub pages: std.Option<str> = .None,
+}
+
+/// pages that have the same paper, margins, headers and footers
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildSection {
+    /// "nextPage", "continuous", "evenPage", "oddPage"
+    pub start: std.Option<str> = .None,
+    pub width_pt: std.Option<f64> = .None,
+    pub height_pt: std.Option<f64> = .None,
+    /// "landscape"
+    pub orientation: std.Option<str> = .None,
+    pub paper_code: std.Option<u64> = .None,
+    pub top_pt: std.Option<f64> = .None,
+    pub right_pt: std.Option<f64> = .None,
+    pub bottom_pt: std.Option<f64> = .None,
+    pub left_pt: std.Option<f64> = .None,
+    pub header_pt: std.Option<f64> = .None,
+    pub footer_pt: std.Option<f64> = .None,
+    pub gutter_pt: std.Option<f64> = .None,
+    pub columns: std.Option<u64> = .None,
+    pub gap_pt: std.Option<f64> = .None,
+    /// the first page has its own header and footer
+    pub first_differs: std.Option<bool> = .None,
+    pub grid_pt: std.Option<f64> = .None,
+    pub page_from: std.Option<u64> = .None,
+    pub margins: std.Option<std.Vec<DocumentBuildMargin>> = .None,
+    /// XML of other settings
+    pub more: std.Option<str> = .None,
+}
+
+/// a paragraph in a table
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildParagraph {
+    /// all of it, when no field fits
+    pub xml: std.Option<str> = .None,
+    pub id: std.Option<str> = .None,
+    /// when it all looks the same; \t=tab \n=line break \f=page break
+    pub text: std.Option<str> = .None,
+    pub runs: std.Option<std.Vec<DocumentBuildRun>> = .None,
+    /// look of the paragraph mark
+    pub mark: std.Option<DocumentBuildLook> = .None,
+    /// the section that ends here
+    pub section: std.Option<DocumentBuildSection> = .None,
+    /// id of a paragraph style: "Heading1"
+    pub style: std.Option<str> = .None,
+    /// "left", "center", "right", "both"
+    pub align: std.Option<str> = .None,
+    /// id of a list; "0"=none
+    pub list: std.Option<str> = .None,
+    /// in the list, 0..8
+    pub level: std.Option<u64> = .None,
+    pub before_pt: std.Option<f64> = .None,
+    pub after_pt: std.Option<f64> = .None,
+    /// between lines: 1, 1.15, 1.5
+    pub lines: std.Option<f64> = .None,
+    /// exactly
+    pub line_pt: std.Option<f64> = .None,
+    pub least_line_pt: std.Option<f64> = .None,
+    pub before_auto: std.Option<bool> = .None,
+    pub after_auto: std.Option<bool> = .None,
+    pub indent_pt: std.Option<f64> = .None,
+    pub right_pt: std.Option<f64> = .None,
+    /// first line further in
+    pub first_pt: std.Option<f64> = .None,
+    /// first line further out
+    pub hang_pt: std.Option<f64> = .None,
+    /// RRGGBB
+    pub fill: std.Option<str> = .None,
+    /// on all sides: "single 0.5 BFBFBF"
+    pub borders: std.Option<str> = .None,
+    pub keep_next: std.Option<bool> = .None,
+    pub keep_lines: std.Option<bool> = .None,
+    pub new_page: std.Option<bool> = .None,
+    pub widow: std.Option<bool> = .None,
+    /// no room between paragraphs of one style
+    pub contextual: std.Option<bool> = .None,
+    pub outline: std.Option<u64> = .None,
+    pub right_to_left: std.Option<bool> = .None,
+    pub grid: std.Option<bool> = .None,
+    pub auto_de: std.Option<bool> = .None,
+    pub auto_dn: std.Option<bool> = .None,
+    pub adjust_right: std.Option<bool> = .None,
+    pub text_align: std.Option<str> = .None,
+    /// XML of other settings
+    pub more: std.Option<str> = .None,
+}
+
+/// a cell of a table
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildCell {
+    pub text: std.Option<str> = .None,
+    pub paragraphs: std.Option<std.Vec<DocumentBuildParagraph>> = .None,
+    pub width_pt: std.Option<f64> = .None,
+    /// "auto", "pct"
+    pub width_kind: std.Option<str> = .None,
+    /// pct: 5000=100%
+    pub width: std.Option<u64> = .None,
+    /// columns
+    pub span: std.Option<u64> = .None,
+    /// "restart"=begins here, "more"=goes on from above
+    pub merge: std.Option<str> = .None,
+    /// RRGGBB
+    pub fill: std.Option<str> = .None,
+    /// "single 0.5 BFBFBF"
+    pub borders: std.Option<str> = .None,
+    /// "top", "center", "bottom"
+    pub upright: std.Option<str> = .None,
+    /// XML of other settings
+    pub more: std.Option<str> = .None,
+}
+
+/// a row of a table
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildRow {
+    pub xml: std.Option<str> = .None,
+    pub id: std.Option<str> = .None,
+    pub height_pt: std.Option<f64> = .None,
+    /// "exact", "atLeast"
+    pub height_rule: std.Option<str> = .None,
+    /// again on each page
+    pub header: std.Option<bool> = .None,
+    /// not over two pages
+    pub whole: std.Option<bool> = .None,
+    pub more: std.Option<str> = .None,
+    pub cells: std.Option<std.Vec<DocumentBuildCell>> = .None,
+}
+
+/// how a table looks
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildTable {
+    /// id of a table style
+    pub style: std.Option<str> = .None,
+    pub width_pt: std.Option<f64> = .None,
+    /// "auto", "pct"
+    pub width_kind: std.Option<str> = .None,
+    /// pct: 5000=100%
+    pub width: std.Option<u64> = .None,
+    pub align: std.Option<str> = .None,
+    pub indent_pt: std.Option<f64> = .None,
+    /// "fixed"
+    pub layout: std.Option<str> = .None,
+    pub look: std.Option<str> = .None,
+    /// "single 0.5 BFBFBF"
+    pub borders: std.Option<str> = .None,
+    pub columns_pt: std.Option<std.Vec<f64>> = .None,
+    /// XML of other settings
+    pub more: std.Option<str> = .None,
+}
+
+/// a paragraph, a table, or the settings of the last pages
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildBlock {
+    /// all of it, when no field fits
+    pub xml: std.Option<str> = .None,
+    pub table: std.Option<DocumentBuildTable> = .None,
+    /// without `table`: goes on with the table before it
+    pub rows: std.Option<std.Vec<DocumentBuildRow>> = .None,
+    /// at the very end
+    pub last_section: std.Option<DocumentBuildSection> = .None,
+    pub id: std.Option<str> = .None,
+    /// when it all looks the same; \t=tab \n=line break \f=page break
+    pub text: std.Option<str> = .None,
+    pub runs: std.Option<std.Vec<DocumentBuildRun>> = .None,
+    /// look of the paragraph mark
+    pub mark: std.Option<DocumentBuildLook> = .None,
+    /// the section that ends here
+    pub section: std.Option<DocumentBuildSection> = .None,
+    /// id of a paragraph style: "Heading1"
+    pub style: std.Option<str> = .None,
+    /// "left", "center", "right", "both"
+    pub align: std.Option<str> = .None,
+    /// id of a list; "0"=none
+    pub list: std.Option<str> = .None,
+    /// in the list, 0..8
+    pub level: std.Option<u64> = .None,
+    pub before_pt: std.Option<f64> = .None,
+    pub after_pt: std.Option<f64> = .None,
+    /// between lines: 1, 1.15, 1.5
+    pub lines: std.Option<f64> = .None,
+    /// exactly
+    pub line_pt: std.Option<f64> = .None,
+    pub least_line_pt: std.Option<f64> = .None,
+    pub before_auto: std.Option<bool> = .None,
+    pub after_auto: std.Option<bool> = .None,
+    pub indent_pt: std.Option<f64> = .None,
+    pub right_pt: std.Option<f64> = .None,
+    /// first line further in
+    pub first_pt: std.Option<f64> = .None,
+    /// first line further out
+    pub hang_pt: std.Option<f64> = .None,
+    /// RRGGBB
+    pub fill: std.Option<str> = .None,
+    /// on all sides: "single 0.5 BFBFBF"
+    pub borders: std.Option<str> = .None,
+    pub keep_next: std.Option<bool> = .None,
+    pub keep_lines: std.Option<bool> = .None,
+    pub new_page: std.Option<bool> = .None,
+    pub widow: std.Option<bool> = .None,
+    /// no room between paragraphs of one style
+    pub contextual: std.Option<bool> = .None,
+    pub outline: std.Option<u64> = .None,
+    pub right_to_left: std.Option<bool> = .None,
+    pub grid: std.Option<bool> = .None,
+    pub auto_de: std.Option<bool> = .None,
+    pub auto_dn: std.Option<bool> = .None,
+    pub adjust_right: std.Option<bool> = .None,
+    pub text_align: std.Option<str> = .None,
+    /// XML of other settings
+    pub more: std.Option<str> = .None,
+}
+
+/// blocks at the end of the text, of a header or footer, or as one note or comment
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildBlocks {
+    pub build_id: str,
+    /// ?=word/document.xml | word/header1.xml, word/footnotes.xml, word/comments.xml
+    pub part: std.Option<str> = .None,
+    /// number of the note or comment
+    pub note: std.Option<str> = .None,
+    /// of a note: "separator", "continuationSeparator"
+    pub kind: std.Option<str> = .None,
+    /// of a comment
+    pub author: std.Option<str> = .None,
+    /// "2026-05-01T10:00:00Z"
+    pub at: std.Option<str> = .None,
+    pub initials: std.Option<str> = .None,
+    pub blocks: std.Vec<DocumentBuildBlock> = [],
+}
+
+/// a style
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildStyle {
+    pub xml: std.Option<str> = .None,
+    pub id: std.Option<str> = .None,
+    /// "paragraph", "character", "table", "numbering"
+    pub kind: std.Option<str> = .None,
+    pub r#default: std.Option<bool> = .None,
+    pub custom: std.Option<bool> = .None,
+    pub name: std.Option<str> = .None,
+    pub other_names: std.Option<str> = .None,
+    pub based_on: std.Option<str> = .None,
+    pub next: std.Option<str> = .None,
+    pub linked: std.Option<str> = .None,
+    pub priority: std.Option<u64> = .None,
+    pub part_hidden: std.Option<bool> = .None,
+    pub hidden_until_used: std.Option<bool> = .None,
+    pub quick: std.Option<bool> = .None,
+    pub locked: std.Option<bool> = .None,
+    pub paragraph: std.Option<DocumentBuildLines> = .None,
+    pub text: std.Option<DocumentBuildLook> = .None,
+    /// XML of other settings
+    pub more: std.Option<str> = .None,
+}
+
+/// styles of the document
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildStyles {
+    pub build_id: str,
+    pub styles: std.Option<std.Vec<DocumentBuildStyle>> = .None,
+    /// XML beside the styles: w:docDefaults, w:latentStyles
+    pub more: std.Option<str> = .None,
+}
+
+/// how one level of a list looks
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildLevel {
+    pub level: u64 = 0,
+    pub r#from: std.Option<u64> = .None,
+    /// "bullet", "decimal", "lowerLetter", "upperRoman"
+    pub format: std.Option<str> = .None,
+    pub sign: std.Option<str> = .None,
+    pub align: std.Option<str> = .None,
+    pub style: std.Option<str> = .None,
+    /// "tab", "space", "nothing"
+    pub after: std.Option<str> = .None,
+    pub mark: std.Option<str> = .None,
+    pub tentative: std.Option<bool> = .None,
+    pub paragraph: std.Option<DocumentBuildLines> = .None,
+    pub text: std.Option<DocumentBuildLook> = .None,
+    pub more: std.Option<str> = .None,
+}
+
+/// a kind of list
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildListKind {
+    pub xml: std.Option<str> = .None,
+    pub id: std.Option<str> = .None,
+    pub levels: std.Option<std.Vec<DocumentBuildLevel>> = .None,
+    pub more: std.Option<str> = .None,
+}
+
+/// a list that counts by itself; paragraphs name its id
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildList {
+    pub xml: std.Option<str> = .None,
+    pub id: std.Option<str> = .None,
+    /// id of its kind
+    pub kind: std.Option<str> = .None,
+}
+
+/// lists of the document
+@derive(rpcbin.Wire, std.Json)
+pub struct DocumentBuildLists {
+    pub build_id: str,
+    pub kinds: std.Option<std.Vec<DocumentBuildListKind>> = .None,
+    pub lists: std.Option<std.Vec<DocumentBuildList>> = .None,
+    pub more: std.Option<str> = .None,
+}
+
+/// Create, open, read, edit, review, save and export Word documents, live in the window or without one.
+@derive(rpcbin.Api)
+@rpcbin.Api(domain: "document")
+pub service DocumentApi {
+    /// ── files ─────────────────────────────────────────────────────────────────
+    /// make a document, empty or from Markdown; with a path it can be saved there later
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_create(request: DocumentCreate) -> DocumentInfo fails { rpcbin.Fault }
+    /// open a .docx by its absolute or ~/ path; when it is open already you join it
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_open(path: str) -> DocumentInfo fails { rpcbin.Fault }
+    /// all open documents, also those of the person at the window
+    @rpcbin.Op(auth: "office.document", reads: true)
+    fn document_list() -> std.Vec<DocumentInfo> fails { rpcbin.Fault }
+    /// pages, words, version, and whether it is saved
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn document_info(document_id: str) -> DocumentInfo fails { rpcbin.Fault }
+    /// write it to its file, or to a new path; refused when another program changed the file
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_save(request: DocumentSave) -> DocumentInfo fails { rpcbin.Fault }
+    /// write a PDF, a picture of a page, Markdown or a Word copy; the open document stays as it is
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_export(request: DocumentExport) -> DocumentExported fails { rpcbin.Fault }
+    /// bring it to the front in the window, for the person to see
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_show(document_id: str) -> DocumentInfo fails { rpcbin.Fault }
+    /// close it; refused with unsaved changes unless you discard them
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_close(request: DocumentClose) -> bool fails { rpcbin.Fault }
+    /// ── reading ───────────────────────────────────────────────────────────────
+    /// the headings with their pages; read this first in a long document
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn document_outline(document_id: str) -> std.Vec<DocumentHeading> fails { rpcbin.Fault }
+    /// a stretch of blocks with their ids, texts and tables; the ids are what an edit needs
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn document_read(request: DocumentRead) -> DocumentPart fails { rpcbin.Fault }
+    /// the whole text as Markdown; layout is lost
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn document_markdown(document_id: str) -> str fails { rpcbin.Fault }
+    /// where a text is, with some text around it
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn document_find(request: DocumentFind) -> std.Vec<DocumentMatch> fails { rpcbin.Fault }
+    /// the paragraph styles you can use, and which are in use
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn document_styles(document_id: str) -> std.Vec<DocumentStyle> fails { rpcbin.Fault }
+    /// ── editing ───────────────────────────────────────────────────────────────
+    /// do steps in order, all or nothing: insert, replace, delete, format, tables, pictures; tracked if you ask
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_edit(request: DocumentEdit) -> DocumentEdited fails { rpcbin.Fault }
+    /// take back the last change, also one of the person; or do it again with redo
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_undo(request: DocumentUndo) -> DocumentInfo fails { rpcbin.Fault }
+    /// ── review ────────────────────────────────────────────────────────────────
+    /// the tracked changes that wait for a decision
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn document_change_list(document_id: str) -> std.Vec<DocumentChange> fails { rpcbin.Fault }
+    /// accept or reject tracked changes, all or some; how many were settled
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_change_settle(request: DocumentSettle) -> u64 fails { rpcbin.Fault }
+    /// all comments and replies, with the text they are on
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn document_comment_list(document_id: str) -> std.Vec<DocumentComment> fails { rpcbin.Fault }
+    /// comment on a block or on a text in it, or reply to a comment
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_comment_add(request: DocumentCommentAdd) -> DocumentComment fails { rpcbin.Fault }
+    /// mark a comment as done, or open it again
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_comment_resolve(request: DocumentCommentResolve) -> DocumentComment fails { rpcbin.Fault }
+    /// ── flows ─────────────────────────────────────────────────────────────────
+    /// write an open document as an .hflow flow, that makes the same document out of nothing when hero_reflex runs it
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_flow(request: DocumentFlowGet) -> DocumentFlow fails { rpcbin.Fault }
+    /// begin a document that comes in many calls; nobody sees it until `build_finish`
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_build_start(request: DocumentBuildStart) -> DocumentBuild fails { rpcbin.Fault }
+    /// put in a part of the file: a picture, a theme, a chart
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_build_part(request: DocumentBuildPart) -> bool fails { rpcbin.Fault }
+    /// say which parts use which
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_build_links(request: DocumentBuildLinks) -> bool fails { rpcbin.Fault }
+    /// styles; each call adds some
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_build_styles(request: DocumentBuildStyles) -> bool fails { rpcbin.Fault }
+    /// kinds of lists, and lists that paragraphs can name
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_build_lists(request: DocumentBuildLists) -> bool fails { rpcbin.Fault }
+    /// paragraphs and tables at the end of the text, a header, a footer, a note or a comment
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_build_blocks(request: DocumentBuildBlocks) -> bool fails { rpcbin.Fault }
+    /// check what was made and open it as a document; saved when there is a path
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_build_finish(request: DocumentBuildFinish) -> DocumentInfo fails { rpcbin.Fault }
+    /// throw away what was made so far; false when it was not there
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.document", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"ambiguous\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn document_build_drop(build_id: str) -> bool fails { rpcbin.Fault }
+}

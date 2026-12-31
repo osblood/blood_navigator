@@ -1,0 +1,265 @@
+// Typed binary RPC helpers over blood_office (document, workbook, presentation domains).
+namespace office_client
+
+pub fn version() -> str {
+    "0.1.0"
+}
+
+pub fn peer_for(sockets_root: str, service: str) -> rpcbin.Peer {
+    rpcbin.Peer {
+        service: service.clone()
+        path: std.path.join(sockets_root, "local/$service/rpc_bin.sock")
+        session: rpcbin.no_session()
+    }
+}
+
+pub fn open_peer_for(sockets_root: str, service: str) -> rpcbin.Peer needs { std.sys.Fs, std.sys.Net } {
+    let sock = std.path.join(sockets_root, "local/$service/rpc_bin.sock")
+    let router_sock = std.path.join(sockets_root, "local/hero_router/rpc_bin.sock")
+    let session: Vec<u8> = if (std.sys.Fs.exists(router_sock) ?? false) {
+        let router = rpcbin.Peer { service: "hero_router", path: router_sock, session: rpcbin.no_session() }
+        provide { rpcbin.Sessions.Remote(router) } {
+            match try rpcbin.Sessions.session_open_local(rpcbin.LocalSession { r#service: service.clone(), anonymous: false }) {
+                .Ok(opened) => opened.rpc_session.bytes
+                .Err(_) => rpcbin.no_session()
+            }
+        }
+    } else {
+        rpcbin.no_session()
+    }
+    rpcbin.Peer {
+        service: service.clone()
+        path: sock
+        session: session
+    }
+}
+
+pub fn doc_list(peer: rpcbin.Peer) -> std.Result<Vec<office_client.document.DocumentInfo>, str> needs { std.sys.Net } {
+    provide { office_client.document.DocumentApi.Remote(peer) } {
+        try {
+            .Ok(office_client.document.DocumentApi.document_list()?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn doc_open(peer: rpcbin.Peer, path: str) -> std.Result<office_client.document.DocumentInfo, str> needs { std.sys.Net } {
+    provide { office_client.document.DocumentApi.Remote(peer) } {
+        try {
+            .Ok(office_client.document.DocumentApi.document_open(path)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn doc_create(peer: rpcbin.Peer, req: office_client.document.DocumentCreate) -> std.Result<office_client.document.DocumentInfo, str> needs { std.sys.Net } {
+    provide { office_client.document.DocumentApi.Remote(peer) } {
+        try {
+            .Ok(office_client.document.DocumentApi.document_create(req)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn doc_info(peer: rpcbin.Peer, id: str) -> std.Result<office_client.document.DocumentInfo, str> needs { std.sys.Net } {
+    provide { office_client.document.DocumentApi.Remote(peer) } {
+        try {
+            .Ok(office_client.document.DocumentApi.document_info(id)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn doc_save(peer: rpcbin.Peer, req: office_client.document.DocumentSave) -> std.Result<office_client.document.DocumentInfo, str> needs { std.sys.Net } {
+    provide { office_client.document.DocumentApi.Remote(peer) } {
+        try {
+            .Ok(office_client.document.DocumentApi.document_save(req)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn doc_outline(peer: rpcbin.Peer, id: str) -> std.Result<Vec<office_client.document.DocumentHeading>, str> needs { std.sys.Net } {
+    provide { office_client.document.DocumentApi.Remote(peer) } {
+        try {
+            .Ok(office_client.document.DocumentApi.document_outline(id)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn doc_read(peer: rpcbin.Peer, req: office_client.document.DocumentRead) -> std.Result<office_client.document.DocumentPart, str> needs { std.sys.Net } {
+    provide { office_client.document.DocumentApi.Remote(peer) } {
+        try {
+            .Ok(office_client.document.DocumentApi.document_read(req)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn doc_markdown(peer: rpcbin.Peer, id: str) -> std.Result<str, str> needs { std.sys.Net } {
+    provide { office_client.document.DocumentApi.Remote(peer) } {
+        try {
+            .Ok(office_client.document.DocumentApi.document_markdown(id)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn doc_edit(peer: rpcbin.Peer, req: office_client.document.DocumentEdit) -> std.Result<office_client.document.DocumentEdited, str> needs { std.sys.Net } {
+    provide { office_client.document.DocumentApi.Remote(peer) } {
+        try {
+            .Ok(office_client.document.DocumentApi.document_edit(req)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn book_list(peer: rpcbin.Peer) -> std.Result<Vec<office_client.workbook.WorkbookInfo>, str> needs { std.sys.Net } {
+    provide { office_client.workbook.WorkbookApi.Remote(peer) } {
+        try {
+            .Ok(office_client.workbook.WorkbookApi.workbook_list()?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn book_open(peer: rpcbin.Peer, path: str) -> std.Result<office_client.workbook.WorkbookInfo, str> needs { std.sys.Net } {
+    provide { office_client.workbook.WorkbookApi.Remote(peer) } {
+        try {
+            .Ok(office_client.workbook.WorkbookApi.workbook_open(path)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn book_create(peer: rpcbin.Peer, req: office_client.workbook.WorkbookCreate) -> std.Result<office_client.workbook.WorkbookInfo, str> needs { std.sys.Net } {
+    provide { office_client.workbook.WorkbookApi.Remote(peer) } {
+        try {
+            .Ok(office_client.workbook.WorkbookApi.workbook_create(req)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn book_info(peer: rpcbin.Peer, id: str) -> std.Result<office_client.workbook.WorkbookInfo, str> needs { std.sys.Net } {
+    provide { office_client.workbook.WorkbookApi.Remote(peer) } {
+        try {
+            .Ok(office_client.workbook.WorkbookApi.workbook_info(id)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn book_save(peer: rpcbin.Peer, req: office_client.workbook.WorkbookSave) -> std.Result<office_client.workbook.WorkbookInfo, str> needs { std.sys.Net } {
+    provide { office_client.workbook.WorkbookApi.Remote(peer) } {
+        try {
+            .Ok(office_client.workbook.WorkbookApi.workbook_save(req)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn book_read(peer: rpcbin.Peer, req: office_client.workbook.WorkbookRead) -> std.Result<office_client.workbook.WorkbookPart, str> needs { std.sys.Net } {
+    provide { office_client.workbook.WorkbookApi.Remote(peer) } {
+        try {
+            .Ok(office_client.workbook.WorkbookApi.workbook_read(req)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn book_edit(peer: rpcbin.Peer, req: office_client.workbook.WorkbookEdit) -> std.Result<office_client.workbook.WorkbookEdited, str> needs { std.sys.Net } {
+    provide { office_client.workbook.WorkbookApi.Remote(peer) } {
+        try {
+            .Ok(office_client.workbook.WorkbookApi.workbook_edit(req)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn show_list(peer: rpcbin.Peer) -> std.Result<Vec<office_client.presentation.PresentationInfo>, str> needs { std.sys.Net } {
+    provide { office_client.presentation.PresentationApi.Remote(peer) } {
+        try {
+            .Ok(office_client.presentation.PresentationApi.presentation_list()?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn show_open(peer: rpcbin.Peer, path: str) -> std.Result<office_client.presentation.PresentationInfo, str> needs { std.sys.Net } {
+    provide { office_client.presentation.PresentationApi.Remote(peer) } {
+        try {
+            .Ok(office_client.presentation.PresentationApi.presentation_open(path)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn show_create(peer: rpcbin.Peer, req: office_client.presentation.PresentationCreate) -> std.Result<office_client.presentation.PresentationInfo, str> needs { std.sys.Net } {
+    provide { office_client.presentation.PresentationApi.Remote(peer) } {
+        try {
+            .Ok(office_client.presentation.PresentationApi.presentation_create(req)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn show_info(peer: rpcbin.Peer, id: str) -> std.Result<office_client.presentation.PresentationInfo, str> needs { std.sys.Net } {
+    provide { office_client.presentation.PresentationApi.Remote(peer) } {
+        try {
+            .Ok(office_client.presentation.PresentationApi.presentation_info(id)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn show_save(peer: rpcbin.Peer, req: office_client.presentation.PresentationSave) -> std.Result<office_client.presentation.PresentationInfo, str> needs { std.sys.Net } {
+    provide { office_client.presentation.PresentationApi.Remote(peer) } {
+        try {
+            .Ok(office_client.presentation.PresentationApi.presentation_save(req)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn show_read(peer: rpcbin.Peer, req: office_client.presentation.PresentationRead) -> std.Result<office_client.presentation.PresentationPart, str> needs { std.sys.Net } {
+    provide { office_client.presentation.PresentationApi.Remote(peer) } {
+        try {
+            .Ok(office_client.presentation.PresentationApi.presentation_read(req)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}
+
+pub fn show_edit(peer: rpcbin.Peer, req: office_client.presentation.PresentationEdit) -> std.Result<office_client.presentation.PresentationEdited, str> needs { std.sys.Net } {
+    provide { office_client.presentation.PresentationApi.Remote(peer) } {
+        try {
+            .Ok(office_client.presentation.PresentationApi.presentation_edit(req)?)
+        } catch {
+            rpcbin.Fault { text, .. } => .Err(text)
+        }
+    }
+}

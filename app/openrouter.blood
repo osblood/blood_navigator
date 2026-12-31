@@ -185,6 +185,14 @@ pub enum OpenRouterAnswer {
 
 pub enum AiAsk {
     RunTurn { cfg: OpenRouterConfig, prior_messages_json: str, prompt: str }
+    RunTurnWithContext {
+        cfg: OpenRouterConfig
+        prior_messages_json: str
+        prompt: str
+        active_office_file: str
+        active_office_kind: str
+        active_office_id: str
+    }
     ConfirmTool { cfg: OpenRouterConfig, pending: PendingConfirm, approved: bool }
     VoiceRecord { cfg: OpenRouterConfig, duration_secs: u64 }
     VoiceSpeak { cfg: OpenRouterConfig, text: str }
@@ -1551,6 +1559,16 @@ priv fn preview_agent_step(scenario: OpenRouterScenario, cfg: OpenRouterConfig, 
         return parse_agent_step_redacted(body, clean_model, key)
     }
     let low = last_content.lower()
+    if low.contains("summarize") || low.contains("this document") {
+        let tc = "{\"id\":\"call_doc_read_1\",\"type\":\"function\",\"function\":{\"name\":\"office_doc_read\",\"arguments\":\"{}\"}}"
+        let body = "{\"model\":${std.json.encode(clean_model)},\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[$tc]}}]}"
+        return parse_agent_step_redacted(body, clean_model, key)
+    }
+    if low.contains("budget table") || low.contains("office_doc_edit") {
+        let tc = "{\"id\":\"call_doc_edit_1\",\"type\":\"function\",\"function\":{\"name\":\"office_doc_edit\",\"arguments\":\"{\\\"kind\\\":\\\"insert\\\",\\\"markdown\\\":\\\"| Item | Q1 |\\\\n| --- | --- |\\\\n| Cloud | $1200 |\\\"}\"}}"
+        let body = "{\"model\":${std.json.encode(clean_model)},\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":null,\"tool_calls\":[$tc]}}]}"
+        return parse_agent_step_redacted(body, clean_model, key)
+    }
     if low.starts_with("open ") {
         let target = std.text.trim(low[5..low.len()])
         let args_w = std.json.Writer.new()
@@ -1665,7 +1683,46 @@ priv fn make_tool_result_msg_json(tool_call_id: str, content: str) -> str {
 }
 
 priv fn agent_system_prompt() -> str {
-    "You are Hero, the local Blood OS assistant. Use the provided Blood OS tools to inspect and update Blood Business (companies, campaigns, deals, people), Blood Planner (projects, tasks), Blood Foundry (repositories), Blood Communicator (conversations/groups), Blood Office (hoffice), and `navigator_open_app` to open any Blood OS app or Navigator screen (`business`, `planner`, `office`, `foundry`, `chat`, `mail`, `calendar`, `contacts`, `files`, `books`, `markdown`, `settings`, `marketplace`, `processes`). Be concise, accurate, and report actual tool outcomes without inventing IDs or records. Never use emoji or pictographs in responses; use plain text and clean Markdown headings and bullets."
+    "You are Hero, the local Blood OS assistant. Use the provided Blood OS tools to inspect and update Blood Business (companies, campaigns, deals, people), Blood Planner (projects, tasks), Blood Foundry (repositories), Blood Communicator (conversations/groups), Blood Office (`office_doc_list`, `office_doc_read`, `office_doc_create`, `office_doc_edit`, `office_sheet_read`, `office_sheet_edit`, `office_slide_read`, `office_slide_edit`, `office_open`), and `navigator_open_app` to open any Blood OS app or Navigator screen (`business`, `planner`, `office`, `foundry`, `chat`, `mail`, `calendar`, `contacts`, `files`, `books`, `markdown`, `settings`, `marketplace`, `processes`). When an active Office file is listed below, use it automatically when the user refers to 'this document', 'this sheet', or 'this presentation' without asking for the path. Be concise, accurate, and report actual tool outcomes without inventing IDs or records. Never use emoji or pictographs in responses; use plain text and clean Markdown headings and bullets."
+}
+
+pub fn agent_system_prompt_with_office(active_office_file: str, active_office_kind: str, active_office_id: str) -> str {
+    let base = agent_system_prompt()
+    let clean_file = std.text.trim(active_office_file)
+    let clean_id = std.text.trim(active_office_id)
+    if clean_file.is_empty() && clean_id.is_empty() {
+        return base
+    }
+    let kind_label = if std.text.trim(active_office_kind).is_empty() { "Office file" } else { std.text.trim(active_office_kind) }
+    let target = if !clean_file.is_empty() { clean_file } else { clean_id.clone() }
+    "$base\n\nActive [Office] tab context: $kind_label '$target' (id='$clean_id')."
+}
+
+priv fn replace_or_prepend_system_msg(messages_json: str, sys_content: str) -> str {
+    let sys_msg = make_role_msg_json("system", sys_content)
+    let trimmed = std.text.trim(messages_json)
+    if trimmed.len() <= 2 {
+        return "[$sys_msg]"
+    }
+    if (try std.json.Value.parse(trimmed)) is .Ok(arr) && arr.is_array() && arr.len() > 0 {
+        let w = std.json.Writer.new()
+        w.begin_array()
+        let first_is_sys = if arr.at_view(0) is .Some(m0) && m0.get_view("role") is .Some(rv) {
+            (rv.as_str() ?? "") == "system"
+        } else {
+            false
+        }
+        w.raw(sys_msg) catch { std.json.Bad { .. } => return "[$sys_msg]" }
+        let start_idx: u64 = if first_is_sys { 1u64 } else { 0u64 }
+        for i in start_idx..arr.len() {
+            if arr.at_view(i) is .Some(item) {
+                w.value(item)
+            }
+        }
+        w.end_array()
+        return w.finish()
+    }
+    "[$sys_msg]"
 }
 
 /// One turn of the assistant, step by step: who does the work asks `next`, and says what came of it. `run_agent_loop` waits for
@@ -1682,6 +1739,19 @@ pub enum AgentNext { Model { with_tools: bool }, Tool { call: AgentToolCallReq }
 
 pub fn AgentRun.new(model: str, prior_messages_json: str, prompt: str) -> AgentRun {
     let msgs = if std.text.trim(prior_messages_json).len() <= 2 { "[${make_role_msg_json("system", agent_system_prompt())}]" } else { prior_messages_json.clone() }
+    AgentRun { messages_json: append_json_message(msgs, make_role_msg_json("user", prompt)), model: model.clone() }
+}
+
+pub fn AgentRun.new_with_office(
+    model: str,
+    prior_messages_json: str,
+    prompt: str,
+    active_office_file: str,
+    active_office_kind: str,
+    active_office_id: str,
+) -> AgentRun {
+    let sys_prompt = agent_system_prompt_with_office(active_office_file, active_office_kind, active_office_id)
+    let msgs = replace_or_prepend_system_msg(prior_messages_json, sys_prompt)
     AgentRun { messages_json: append_json_message(msgs, make_role_msg_json("user", prompt)), model: model.clone() }
 }
 
@@ -1747,12 +1817,23 @@ priv fn run_agent_loop(cfg: OpenRouterConfig, move run: AgentRun) -> AgentTurnOu
     .Error { error: "The turn did not end.", tools: [], messages_json: run.messages_json.clone() }
 }
 
-pub fn run_agent_turn(cfg: OpenRouterConfig, prior_messages_json: str, user_prompt: str) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
+pub fn run_agent_turn_with_office(
+    cfg: OpenRouterConfig,
+    prior_messages_json: str,
+    user_prompt: str,
+    active_office_file: str,
+    active_office_kind: str,
+    active_office_id: str,
+) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
     let clean_prompt = std.text.trim(user_prompt)
     if clean_prompt.len() == 0 {
         return .Error { error: "Enter a prompt first.", tools: [], messages_json: prior_messages_json.clone() }
     }
-    run_agent_loop(cfg, AgentRun.new(cfg.model, prior_messages_json, clean_prompt))
+    run_agent_loop(cfg, AgentRun.new_with_office(cfg.model, prior_messages_json, clean_prompt, active_office_file, active_office_kind, active_office_id))
+}
+
+pub fn run_agent_turn(cfg: OpenRouterConfig, prior_messages_json: str, user_prompt: str) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
+    run_agent_turn_with_office(cfg, prior_messages_json, user_prompt, "", "", "")
 }
 
 pub fn resume_agent_turn(cfg: OpenRouterConfig, pending: PendingConfirm, approved: bool) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
@@ -1785,6 +1866,9 @@ pub fn dispatch_ai_ask(move ask: AiAsk) -> AiAnswer needs { OpenRouterIo, ToolBr
     match move ask {
         .RunTurn { cfg, prior_messages_json, prompt } => {
             .TurnOutcome { outcome: run_agent_turn(cfg, prior_messages_json, prompt) }
+        }
+        .RunTurnWithContext { cfg, prior_messages_json, prompt, active_office_file, active_office_kind, active_office_id } => {
+            .TurnOutcome { outcome: run_agent_turn_with_office(cfg, prior_messages_json, prompt, active_office_file, active_office_kind, active_office_id) }
         }
         .ConfirmTool { cfg, pending, approved } => {
             .TurnOutcome { outcome: resume_agent_turn(cfg, pending, approved) }

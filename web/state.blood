@@ -252,7 +252,7 @@ priv fn State.running(s: State, service: str) -> str {
 priv fn State.use_tool(mut s: State, call: navigator.AgentToolCallReq) {
     match navigator.plan_tool(call.name, call.args_json) {
         .Done(out) => s.tool_is(out)
-        .Office { .. } => s.tool_is(navigator.error_outcome("Blood Office is a program: a page of a browser cannot start it."))
+        .Office { .. } | .OfficeRpc { .. } => s.tool_is(navigator.error_outcome("Blood Office is a program: a page of a browser cannot start it."))
         .App { spec } => {
             let to = spec.clone()
             if spec.kind == "external" || spec.kind == "screen" && !s.m.has(navigator.screen_of(spec.target)) { s.tool_is(navigator.error_outcome("${spec.title} is only in the Navigator as a program, not in a browser.")); return }

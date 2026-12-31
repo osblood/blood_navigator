@@ -1,0 +1,20 @@
+namespace office_client
+
+test "office_client method IDs match blood_office oschema wire hashes" {
+    let methods = office_client.document.DocumentApi.Rpc.methods("blood_office")
+    assert methods.len() == 29
+    assert methods[0].full == "blood_office/document/document_create"
+    assert rpcbin.hex(methods[0].id) == "e4bd478e85fba7e9"
+    assert methods[1].full == "blood_office/document/document_open"
+    assert rpcbin.hex(methods[1].id) == "c0fb46ed51a414ee"
+    assert methods[2].full == "blood_office/document/document_list"
+    assert rpcbin.hex(methods[2].id) == "30783523f5ce4bdd"
+    assert methods[10].full == "blood_office/document/document_markdown"
+    assert rpcbin.hex(methods[10].id) == "9d90f02ca9522475"
+    assert methods[13].full == "blood_office/document/document_edit"
+    assert rpcbin.hex(methods[13].id) == "fbd11b0c39636048"
+
+    let p = peer_for("/hero/var/sockets", "blood_office")
+    assert p.service == "blood_office"
+    assert p.path == "/hero/var/sockets/local/blood_office/rpc_bin.sock"
+}

@@ -1,0 +1,840 @@
+/// oschema 7
+/// Written by `oschema` from the schema of `presentation`. Do not edit: it is written again.
+// c3976be110999fd4 presentation_create
+// 69d74ce6edc1db97 presentation_open
+// 0e85c1ef4ec2eed4 presentation_list
+// 8485ec4e705d6d30 presentation_info
+// 606f4eb2a1324517 presentation_save
+// 217cb5adf73ad7c8 presentation_export
+// 4b030bc82a327a49 presentation_show
+// c5b64de1da64e480 presentation_close
+// c64ee6227146dcc9 presentation_read
+// 67b74c1a60ef8585 presentation_find
+// cce854ce2b55d32d presentation_layouts
+// 44672226b56b9d21 presentation_edit
+// 622b24989b09c573 presentation_undo
+// d3896f78811845a8 presentation_flow
+// 2bc8b3680bb31191 presentation_build_start
+// 935c6286b0e271de presentation_build_part
+// f1e2eb59601c9e18 presentation_build_links
+// f32193d56d9d596b presentation_build_page
+// 11a58e09779dd4d5 presentation_build_finish
+// a2ecc223518efa70 presentation_build_drop
+namespace office_client.presentation
+
+/// io=file unreadable/unwritable | format=not a PowerPoint file | not_open=unknown presentation_id | not_saved=close needs discard | conflict=file on disk moved, version moved, or path exists | not_found=no such slide/shape/layout | blocked=this cannot change | wrong=bad request | no_window=runs without one
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum FailedKind {
+    Io,
+    Format,
+    NotOpen,
+    NotSaved,
+    Conflict,
+    NotFound,
+    Blocked,
+    Wrong,
+    NoWindow,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct Failed {
+    pub kind: FailedKind,
+    /// 0-based, of presentation_edit; nothing of the edit was kept
+    pub step: std.Option<u64> = .None,
+}
+
+/// blood_office.presentation - an open presentation; slides count from 1, sizes are points (72=1 inch)
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationInfo {
+    pub presentation_id: str,
+    /// ""=never saved
+    pub path: str = "",
+    /// +1 on every change, also by a person in the window
+    pub version: u64 = 0,
+    pub saved: bool = false,
+    /// in the window now
+    pub shown: bool = false,
+    pub slides: u64 = 0,
+    /// the one on show; 0=there is none
+    pub slide: u64 = 0,
+    /// shapes the person has selected on it
+    pub selected: std.Vec<u64> = [],
+    pub width: f64 = 0.0,
+    pub height: f64 = 0.0,
+}
+
+/// nothing is written before presentation_save
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationCreate {
+    /// absolute or ~/, .pptx, must not exist; ?=given at save
+    pub path: std.Option<str> = .None,
+    /// Markdown: "# Title" begins a slide, "- point" with "  - " below it, "Notes: ..." for the speaker
+    pub outline: std.Option<str> = .None,
+    /// Office, Slate, Forest, Ocean, ... ?=Office
+    pub theme: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationSave {
+    pub presentation_id: str,
+    /// save as; ?=where it came from
+    pub path: std.Option<str> = .None,
+    /// also when the file exists or changed on disk
+    pub overwrite: std.Option<bool> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationClose {
+    pub presentation_id: str,
+    /// drop unsaved changes
+    pub discard: std.Option<bool> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationUndo {
+    pub presentation_id: str,
+    pub redo: std.Option<bool> = .None,
+}
+
+/// what an export writes
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum PresentationFormat {
+    Pdf,
+    Png,
+    Svg,
+    Pptx,
+}
+
+/// where and as what to write a copy
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationExport {
+    pub presentation_id: str,
+    /// absolute or ~/
+    pub path: str,
+    /// png=one slide, to look at it | svg=one slide, or shapes of it | pptx=a copy; the presentation keeps its path
+    pub format: PresentationFormat,
+    /// for png and svg; ?=the one on show
+    pub slide: std.Option<u64> = .None,
+    /// for svg: only these; ?=the whole slide
+    pub shapes: std.Option<std.Vec<u64>> = .None,
+    /// for png, pixels; ?=1280
+    pub width: std.Option<u64> = .None,
+    pub overwrite: std.Option<bool> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationExported {
+    pub path: str,
+    pub bytes: u64 = 0,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationLayout {
+    /// give this to add_slide or layout
+    pub name: str = "",
+    /// what it has room for: "title", "body", "pic"
+    pub places: std.Vec<str> = [],
+}
+
+/// blood_office.presentation - reading: slides and what is on them
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationRow {
+    pub cells: std.Vec<str> = [],
+}
+
+/// one thing on a slide
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationShape {
+    /// an edit names it by this and its slide
+    pub shape: u64 = 0,
+    /// shape, line, picture, table, chart, group, other
+    pub kind: str = "",
+    /// "rect", "ellipse", "rightArrow"; ""=no outline of its own
+    pub form: str = "",
+    /// placeholder: "title", "body"; ""=a free shape
+    pub role: str = "",
+    pub name: str = "",
+    pub x: f64 = 0.0,
+    pub y: f64 = 0.0,
+    pub w: f64 = 0.0,
+    pub h: f64 = 0.0,
+    /// degrees, clockwise
+    pub turn: f64 = 0.0,
+    /// lines; a tab before a line for each level
+    pub text: str = "",
+    /// words for who cannot see it
+    pub alt: str = "",
+    /// of a table
+    pub rows: std.Vec<PresentationRow> = [],
+    /// numbers of a chart
+    pub csv: str = "",
+    /// a group; its parts follow
+    pub parent: bool = false,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationSlide {
+    pub slide: u64 = 0,
+    pub layout: str = "",
+    pub hidden: bool = false,
+    pub transition: str = "",
+    pub notes: str = "",
+    /// from the back to the front
+    pub shapes: std.Vec<PresentationShape> = [],
+}
+
+/// which slides to read
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationRead {
+    pub presentation_id: str,
+    /// the first; ?=1
+    pub slide: std.Option<u64> = .None,
+    pub count: std.Option<u64> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationPart {
+    pub version: u64 = 0,
+    pub slides: std.Vec<PresentationSlide> = [],
+    /// first slide of the next read; ?=no more
+    pub next: std.Option<u64> = .None,
+}
+
+/// what to look for
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationFind {
+    pub presentation_id: str,
+    pub text: str = "",
+    /// ?=false
+    pub match_case: std.Option<bool> = .None,
+    pub limit: std.Option<u64> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationMatch {
+    pub slide: u64 = 0,
+    /// 0=in the notes
+    pub shape: u64 = 0,
+    /// the line it is in
+    pub text: str = "",
+}
+
+/// add_slide=after slide (0=first), with layout, title, text | copy_slide delete_slide move_slide(to) hide_slide(on)=slide | layout=slide gets layout | background=slide gets fill or path | transition=slide comes in by name, goes on after seconds | notes=of slide become text | text=shape says text | replace=find→text on all slides | add_text=text at x y w h | add_shape=form, with text | add_picture=path | add_svg=svg or path as shapes that can be edited | add_table=rows | add_chart=csv drawn as chart | cell=row, column of table shape says text, or has fill | insert_row insert_column=in table shape before row or column, ?=at the end | delete_row delete_column=row or column of it | merge=cells from row, column to to_row, to_column; the same cell=apart again | table_style=table shape gets the look name, or a header(on) | chart=chart shape gets csv, chart or title | crop=picture shape without the shares left top right bottom of it | format=looks of shape, or of its find | place=shape goes to x y w h turn | order=shape goes to name: front back forward backward | group=shapes | ungroup delete=shape | link=shape opens text | theme=name | size=w h of all slides | footer=text and numbers(on) on all slides
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum PresentationStepKind {
+    AddSlide,
+    CopySlide,
+    DeleteSlide,
+    MoveSlide,
+    HideSlide,
+    Layout,
+    Background,
+    Transition,
+    Notes,
+    Text,
+    Replace,
+    AddText,
+    AddShape,
+    AddPicture,
+    AddSvg,
+    AddTable,
+    AddChart,
+    Cell,
+    InsertRow,
+    InsertColumn,
+    DeleteRow,
+    DeleteColumn,
+    Merge,
+    TableStyle,
+    Chart,
+    Crop,
+    Format,
+    Place,
+    Order,
+    Group,
+    Ungroup,
+    Delete,
+    Link,
+    Theme,
+    Size,
+    Footer,
+}
+
+/// points=first column is X
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum PresentationChart {
+    Columns,
+    Stacked,
+    Bars,
+    Lines,
+    Area,
+    Pie,
+    Ring,
+    Points,
+}
+
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum PresentationAlign {
+    Left,
+    Center,
+    Right,
+    Justify,
+}
+
+/// where text is in its box
+@derive(rpcbin.Wire, std.Json, std.Copy, std.Eq, std.Show)
+@std.Json(rename_all: "snake_case")
+pub enum PresentationUpright {
+    Top,
+    Middle,
+    Bottom,
+}
+
+/// one change; each kind uses only some of the fields
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationStep {
+    pub kind: PresentationStepKind,
+    /// from 1; ?=the last one added in this edit, else the one on show
+    pub slide: std.Option<u64> = .None,
+    /// ?=the last one added in this edit
+    pub shape: std.Option<u64> = .None,
+    /// group
+    pub shapes: std.Option<std.Vec<u64>> = .None,
+    /// move_slide
+    pub to: std.Option<u64> = .None,
+    pub layout: std.Option<str> = .None,
+    /// add_slide, add_chart, chart
+    pub title: std.Option<str> = .None,
+    /// lines; a tab before a line for each level
+    pub text: std.Option<str> = .None,
+    /// replace; format: only these words
+    pub find: std.Option<str> = .None,
+    /// "rect", "roundRect", "ellipse", "rightArrow", "line", "arrow"; other names as in the file format
+    pub form: std.Option<str> = .None,
+    /// add_picture, background: a PNG, JPEG or GIF; add_svg: an SVG
+    pub path: std.Option<str> = .None,
+    /// add_svg: the drawing itself, "<svg ..."
+    pub svg: std.Option<str> = .None,
+    /// add_table
+    pub rows: std.Option<std.Vec<PresentationRow>> = .None,
+    /// add_chart, chart: names in the first row and column
+    pub csv: std.Option<str> = .None,
+    /// ?=columns
+    pub chart: std.Option<PresentationChart> = .None,
+    /// of a table, from 1
+    pub row: std.Option<u64> = .None,
+    /// of a table, from 1
+    pub column: std.Option<u64> = .None,
+    /// merge
+    pub to_row: std.Option<u64> = .None,
+    /// merge
+    pub to_column: std.Option<u64> = .None,
+    /// crop: 0..1 of the whole picture; ?=0
+    pub left: std.Option<f64> = .None,
+    pub top: std.Option<f64> = .None,
+    pub right: std.Option<f64> = .None,
+    pub bottom: std.Option<f64> = .None,
+    pub name: std.Option<str> = .None,
+    pub seconds: std.Option<f64> = .None,
+    /// ?=true
+    pub on: std.Option<bool> = .None,
+    pub x: std.Option<f64> = .None,
+    pub y: std.Option<f64> = .None,
+    pub w: std.Option<f64> = .None,
+    pub h: std.Option<f64> = .None,
+    pub turn: std.Option<f64> = .None,
+    pub bold: std.Option<bool> = .None,
+    pub italic: std.Option<bool> = .None,
+    pub underline: std.Option<bool> = .None,
+    pub size_pt: std.Option<f64> = .None,
+    pub font: std.Option<str> = .None,
+    /// of the letters: RRGGBB, or accent1..accent6, tx1, bg1 of the theme
+    pub color: std.Option<str> = .None,
+    /// the same; "none"=no filling; "accent1>accent2"=from one to the other
+    pub fill: std.Option<str> = .None,
+    /// edge: the same, "none"=no edge
+    pub line: std.Option<str> = .None,
+    pub line_width: std.Option<f64> = .None,
+    pub align: std.Option<PresentationAlign> = .None,
+    pub upright: std.Option<PresentationUpright> = .None,
+    pub bullets: std.Option<bool> = .None,
+    pub alt: std.Option<str> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationEdit {
+    pub presentation_id: str,
+    pub steps: std.Vec<PresentationStep> = [],
+    /// refuse when it has changed since; ?=do not check
+    pub version: std.Option<u64> = .None,
+}
+
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationMade {
+    /// 0-based
+    pub step: u64 = 0,
+    pub slide: u64 = 0,
+    /// 0=a slide
+    pub shape: u64 = 0,
+}
+
+/// what came of it
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationEdited {
+    pub version: u64 = 0,
+    pub replaced: u64 = 0,
+    /// what an SVG had that could not be taken over
+    pub missed: std.Vec<str> = [],
+    /// slides and shapes that are new
+    pub made: std.Vec<PresentationMade> = [],
+}
+
+/// which presentation to write as a flow; without `path` the flow comes back as text
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationFlowGet {
+    pub presentation_id: str,
+    /// .hflow, absolute or ~/; ?=not written to a file
+    pub path: std.Option<str> = .None,
+    /// of the flow: a-z, 0-9 and _; ?=from the file name
+    pub name: std.Option<str> = .None,
+    /// also when the file is there
+    pub overwrite: std.Option<bool> = .None,
+}
+
+/// a flow that makes the presentation out of nothing, when hero_reflex runs it
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationFlow {
+    pub name: str = "",
+    /// ""=not written
+    pub path: str = "",
+    /// ""=in the file at path
+    pub text: str = "",
+    pub bytes: u64 = 0,
+    pub calls: u64 = 0,
+    /// parts that stand there as XML, because no field says what they hold
+    pub as_xml: std.Vec<str> = [],
+    /// what to know about it
+    pub notes: std.Vec<str> = [],
+    /// relative paths of binary assets written beside the flow
+    pub assets: std.Vec<str> = [],
+}
+
+/// a namespace that Office does not use by itself; for XML in this build
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationSpace {
+    pub prefix: str = "",
+    pub uri: str,
+}
+
+/// begin a file that is not open yet; it opens at `build_finish`
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildStart {
+    pub spaces: std.Option<std.Vec<PresentationSpace>> = .None,
+    /// folder holding local asset files referenced by `file` in build_part
+    pub assets_dir: std.Option<str> = .None,
+}
+
+/// a file that is being made; it is gone after a day, or when the service stops
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuild {
+    pub build_id: str,
+}
+
+/// one part of the file: XML as `text`, binary assets as `file` or `base64`
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildPart {
+    pub build_id: str,
+    /// where it is in the file, as "ppt/media/image1.png"
+    pub name: str = "",
+    /// content type; ?=the usual one for the name
+    pub kind: std.Option<str> = .None,
+    /// XML; the usual prefixes (w a r p s c ...) need no xmlns
+    pub text: std.Option<str> = .None,
+    /// local asset file path (relative to assets_dir or absolute)
+    pub file: std.Option<str> = .None,
+    /// white space does not matter
+    pub base64: std.Option<str> = .None,
+    /// base64 that goes on with the last call: one call holds at most 16 MB
+    pub more: std.Option<bool> = .None,
+}
+
+/// how one part uses another, or an address
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildLink {
+    /// as the part says it: "rId1"
+    pub id: str,
+    /// "image", "hyperlink", "chart", "theme"; or a whole address
+    pub kind: str = "",
+    /// name of a part, or a URL
+    pub to: str = "",
+    /// to is a URL
+    pub outside: std.Option<bool> = .None,
+    /// it is no mistake that the part is not there
+    pub missing: std.Option<bool> = .None,
+}
+
+/// the links of one part
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildUses {
+    /// ""=the file itself
+    pub part: str = "",
+    pub links: std.Vec<PresentationBuildLink> = [],
+}
+
+/// which parts use which; web links, pictures and headers are linked for you
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildLinks {
+    pub build_id: str,
+    pub parts: std.Vec<PresentationBuildUses> = [],
+}
+
+/// check the file, open it, and save it when there is a path
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildFinish {
+    pub build_id: str,
+    /// ?=opened, not saved
+    pub path: std.Option<str> = .None,
+    /// also when the file is there; when it is open it must be saved
+    pub overwrite: std.Option<bool> = .None,
+}
+
+/// how text looks; what is not given comes from the layout
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildLetters {
+    pub size_pt: std.Option<f64> = .None,
+    pub bold: std.Option<bool> = .None,
+    pub italic: std.Option<bool> = .None,
+    /// "sng", "dbl"
+    pub underline: std.Option<str> = .None,
+    /// "sngStrike"
+    pub strike: std.Option<str> = .None,
+    /// percent; less than 0=lower
+    pub raise: std.Option<f64> = .None,
+    pub spacing_pt: std.Option<f64> = .None,
+    /// "all", "small"
+    pub caps: std.Option<str> = .None,
+    /// RRGGBB, or of the theme: "accent1", "tx1"
+    pub color: std.Option<str> = .None,
+    pub font: std.Option<str> = .None,
+    pub asia_font: std.Option<str> = .None,
+    pub complex_font: std.Option<str> = .None,
+    pub language: std.Option<str> = .None,
+    /// XML of other settings
+    pub more: std.Option<str> = .None,
+}
+
+/// a piece of text with its look
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildRun {
+    pub xml: std.Option<str> = .None,
+    /// "\n"=line break
+    pub text: std.Option<str> = .None,
+    /// "slidenum", "datetime1"
+    pub field: std.Option<str> = .None,
+    pub field_id: std.Option<str> = .None,
+    /// says that it has no look of its own
+    pub bare: std.Option<bool> = .None,
+    pub size_pt: std.Option<f64> = .None,
+    pub bold: std.Option<bool> = .None,
+    pub italic: std.Option<bool> = .None,
+    /// "sng", "dbl"
+    pub underline: std.Option<str> = .None,
+    /// "sngStrike"
+    pub strike: std.Option<str> = .None,
+    /// percent; less than 0=lower
+    pub raise: std.Option<f64> = .None,
+    pub spacing_pt: std.Option<f64> = .None,
+    /// "all", "small"
+    pub caps: std.Option<str> = .None,
+    /// RRGGBB, or of the theme: "accent1", "tx1"
+    pub color: std.Option<str> = .None,
+    pub font: std.Option<str> = .None,
+    pub asia_font: std.Option<str> = .None,
+    pub complex_font: std.Option<str> = .None,
+    pub language: std.Option<str> = .None,
+    /// XML of other settings
+    pub more: std.Option<str> = .None,
+}
+
+/// a paragraph on a slide
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildParagraph {
+    pub xml: std.Option<str> = .None,
+    /// when it all looks the same
+    pub text: std.Option<str> = .None,
+    pub runs: std.Option<std.Vec<PresentationBuildRun>> = .None,
+    /// look of the paragraph mark
+    pub end: std.Option<PresentationBuildLetters> = .None,
+    pub bare: std.Option<bool> = .None,
+    pub level: std.Option<u64> = .None,
+    /// "l", "ctr", "r", "just"
+    pub align: std.Option<str> = .None,
+    pub left_pt: std.Option<f64> = .None,
+    pub right_pt: std.Option<f64> = .None,
+    /// first line; less than 0=out
+    pub indent_pt: std.Option<f64> = .None,
+    pub right_to_left: std.Option<bool> = .None,
+    /// percent: 90
+    pub lines: std.Option<f64> = .None,
+    pub before_pt: std.Option<f64> = .None,
+    pub after_pt: std.Option<f64> = .None,
+    pub bullet: std.Option<str> = .None,
+    pub no_bullet: std.Option<bool> = .None,
+    /// "arabicPeriod"
+    pub numbers: std.Option<str> = .None,
+    pub bullet_font: std.Option<str> = .None,
+    pub more: std.Option<str> = .None,
+}
+
+/// how text stands in a shape
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildFrame {
+    /// "t", "ctr", "b"
+    pub upright: std.Option<str> = .None,
+    /// "none", "square"
+    pub wrap: std.Option<str> = .None,
+    pub inset_left: std.Option<f64> = .None,
+    pub inset_top: std.Option<f64> = .None,
+    pub inset_right: std.Option<f64> = .None,
+    pub inset_bottom: std.Option<f64> = .None,
+    pub text_columns: std.Option<u64> = .None,
+    pub text_turn: std.Option<f64> = .None,
+    pub shrink: std.Option<bool> = .None,
+    pub grow: std.Option<bool> = .None,
+    pub more: std.Option<str> = .None,
+}
+
+/// how a cell of a table looks
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildCellLook {
+    pub upright: std.Option<str> = .None,
+    pub inset_left: std.Option<f64> = .None,
+    pub inset_top: std.Option<f64> = .None,
+    pub inset_right: std.Option<f64> = .None,
+    pub inset_bottom: std.Option<f64> = .None,
+    pub fill: std.Option<str> = .None,
+    pub no_fill: std.Option<bool> = .None,
+    /// XML: a:lnL, a:lnR, a:lnT, a:lnB
+    pub more: std.Option<str> = .None,
+}
+
+/// a cell of a table
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildCell {
+    /// columns
+    pub span: std.Option<u64> = .None,
+    pub row_span: std.Option<u64> = .None,
+    /// covered by the cell to the left
+    pub joined: std.Option<bool> = .None,
+    /// covered by the cell above
+    pub joined_up: std.Option<bool> = .None,
+    pub bare: std.Option<bool> = .None,
+    pub look: std.Option<PresentationBuildCellLook> = .None,
+    pub more: std.Option<str> = .None,
+    /// when it all looks the same
+    pub text: std.Option<str> = .None,
+    pub paragraphs: std.Option<std.Vec<PresentationBuildParagraph>> = .None,
+    pub frame: std.Option<PresentationBuildFrame> = .None,
+    /// XML of a:lstStyle
+    pub levels: std.Option<str> = .None,
+    pub no_levels: std.Option<bool> = .None,
+}
+
+/// a row of a table
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildRow {
+    pub height_pt: std.Option<f64> = .None,
+    pub cells: std.Vec<PresentationBuildCell> = [],
+}
+
+/// a shape, text box, picture, line, table or chart; or the begin or end of a group
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildShape {
+    /// all of it, when no field fits
+    pub xml: std.Option<str> = .None,
+    /// its own number on the slide
+    pub id: std.Option<u64> = .None,
+    pub name: std.Option<str> = .None,
+    pub alt: std.Option<str> = .None,
+    pub hidden: std.Option<bool> = .None,
+    pub text_box: std.Option<bool> = .None,
+    /// cannot be put in a group
+    pub alone: std.Option<bool> = .None,
+    /// place of the layout: "title", "body", "ctrTitle", "sldNum"
+    pub role: std.Option<str> = .None,
+    pub place: std.Option<u64> = .None,
+    pub place_size: std.Option<str> = .None,
+    pub place_way: std.Option<str> = .None,
+    pub body_place: std.Option<bool> = .None,
+    /// points, as all sizes
+    pub x: std.Option<f64> = .None,
+    pub y: std.Option<f64> = .None,
+    pub w: std.Option<f64> = .None,
+    pub h: std.Option<f64> = .None,
+    /// degrees
+    pub turn: std.Option<f64> = .None,
+    pub flip_x: std.Option<bool> = .None,
+    pub flip_y: std.Option<bool> = .None,
+    /// "rect", "roundRect", "ellipse", "line"
+    pub form: std.Option<str> = .None,
+    /// "adj=16667"
+    pub grips: std.Option<str> = .None,
+    /// RRGGBB, or of the theme: "accent1"
+    pub fill: std.Option<str> = .None,
+    pub no_fill: std.Option<bool> = .None,
+    pub line: std.Option<str> = .None,
+    pub line_pt: std.Option<f64> = .None,
+    pub connector: std.Option<bool> = .None,
+    /// XML of p:style
+    pub theme_look: std.Option<str> = .None,
+    /// part: "ppt/media/image1.png"
+    pub picture: std.Option<str> = .None,
+    pub picture_more: std.Option<str> = .None,
+    /// percent
+    pub crop_left: std.Option<f64> = .None,
+    pub crop_top: std.Option<f64> = .None,
+    pub crop_right: std.Option<f64> = .None,
+    pub crop_bottom: std.Option<f64> = .None,
+    pub uncropped: std.Option<bool> = .None,
+    /// part: "ppt/charts/chart1.xml"
+    pub chart: std.Option<str> = .None,
+    /// XML of a:tblPr
+    pub table: std.Option<str> = .None,
+    pub columns_pt: std.Option<std.Vec<f64>> = .None,
+    pub rows: std.Option<std.Vec<PresentationBuildRow>> = .None,
+    /// begins here; the shapes after it are in it
+    pub group: std.Option<bool> = .None,
+    pub group_end: std.Option<bool> = .None,
+    /// XML in p:cNvPr: a link
+    pub about: std.Option<str> = .None,
+    pub lock: std.Option<str> = .None,
+    pub extras: std.Option<str> = .None,
+    /// XML of other settings
+    pub more: std.Option<str> = .None,
+    /// when it all looks the same
+    pub text: std.Option<str> = .None,
+    pub paragraphs: std.Option<std.Vec<PresentationBuildParagraph>> = .None,
+    pub frame: std.Option<PresentationBuildFrame> = .None,
+    /// XML of a:lstStyle
+    pub levels: std.Option<str> = .None,
+    pub no_levels: std.Option<bool> = .None,
+}
+
+/// an attribute of the page
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildSetting {
+    /// "show", "type", "preserve"
+    pub name: str = "",
+    pub value: str = "",
+}
+
+/// a slide, layout, master or page of notes; a second call for the same part adds shapes
+@derive(rpcbin.Wire, std.Json)
+pub struct PresentationBuildPage {
+    pub build_id: str,
+    /// "ppt/slides/slide1.xml", "ppt/slideLayouts/slideLayout1.xml", "ppt/notesSlides/notesSlide1.xml"
+    pub part: str = "",
+    /// of a layout
+    pub name: std.Option<str> = .None,
+    pub settings: std.Option<std.Vec<PresentationBuildSetting>> = .None,
+    pub root: std.Option<str> = .None,
+    /// XML of p:bg
+    pub background: std.Option<str> = .None,
+    pub shapes: std.Option<std.Vec<PresentationBuildShape>> = .None,
+    pub tail: std.Option<str> = .None,
+    /// XML: p:clrMapOvr, p:transition, p:timing
+    pub more: std.Option<str> = .None,
+}
+
+/// Create, open, read, edit, save and export PowerPoint presentations, live in the window or without one.
+@derive(rpcbin.Api)
+@rpcbin.Api(domain: "presentation")
+pub service PresentationApi {
+    /// ── files ─────────────────────────────────────────────────────────────────
+    /// make a presentation, with one title slide or from an outline; with a path it can be saved there later
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_create(request: PresentationCreate) -> PresentationInfo fails { rpcbin.Fault }
+    /// open a .pptx by its absolute or ~/ path; when it is open already you join it
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_open(path: str) -> PresentationInfo fails { rpcbin.Fault }
+    /// all open presentations, also those of the person at the window
+    @rpcbin.Op(auth: "office.presentation", reads: true)
+    fn presentation_list() -> std.Vec<PresentationInfo> fails { rpcbin.Fault }
+    /// its size, version, the slide on show and what is selected
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn presentation_info(presentation_id: str) -> PresentationInfo fails { rpcbin.Fault }
+    /// write it to its file, or to a new path; refused when another program changed the file
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_save(request: PresentationSave) -> PresentationInfo fails { rpcbin.Fault }
+    /// write a PDF, a picture or SVG of one slide, or a copy; look at the picture after an edit
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_export(request: PresentationExport) -> PresentationExported fails { rpcbin.Fault }
+    /// bring it to the front in the window, for the person to see
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_show(presentation_id: str) -> PresentationInfo fails { rpcbin.Fault }
+    /// close it; refused with unsaved changes unless you discard them
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_close(request: PresentationClose) -> bool fails { rpcbin.Fault }
+    /// ── slides ────────────────────────────────────────────────────────────────
+    /// the slides with their shapes, texts, tables and notes; the shape numbers are what an edit needs
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn presentation_read(request: PresentationRead) -> PresentationPart fails { rpcbin.Fault }
+    /// on which slides a text is
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn presentation_find(request: PresentationFind) -> std.Vec<PresentationMatch> fails { rpcbin.Fault }
+    /// the layouts a slide can have
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n", reads: true)
+    fn presentation_layouts(presentation_id: str) -> std.Vec<PresentationLayout> fails { rpcbin.Fault }
+    /// do steps in order, all or nothing: slides, texts, shapes, pictures, tables, charts, looks
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_edit(request: PresentationEdit) -> PresentationEdited fails { rpcbin.Fault }
+    /// take back the last change, also one of the person; or do it again with redo
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_undo(request: PresentationUndo) -> PresentationInfo fails { rpcbin.Fault }
+    /// ── flows ─────────────────────────────────────────────────────────────────
+    /// write an open presentation as an .hflow flow, that makes the same presentation out of nothing when hero_reflex runs it
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_flow(request: PresentationFlowGet) -> PresentationFlow fails { rpcbin.Fault }
+    /// begin a presentation that comes in many calls; nobody sees it until `build_finish`
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_build_start(request: PresentationBuildStart) -> PresentationBuild fails { rpcbin.Fault }
+    /// put in a part of the file: a picture, a theme, a chart
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_build_part(request: PresentationBuildPart) -> bool fails { rpcbin.Fault }
+    /// say which parts use which
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_build_links(request: PresentationBuildLinks) -> bool fails { rpcbin.Fault }
+    /// a slide, layout, master or page of notes with its shapes
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_build_page(request: PresentationBuildPage) -> bool fails { rpcbin.Fault }
+    /// check what was made and open it as a presentation; saved when there is a path
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_build_finish(request: PresentationBuildFinish) -> PresentationInfo fails { rpcbin.Fault }
+    /// throw away what was made so far; false when it was not there
+    /// `rpcbin.declared(0, ..)`: Failed.
+    @rpcbin.Op(auth: "office.presentation", errors: "error -32000 #0{\"error\"?:#1{\"kind\":enum[\"io\", \"format\", \"not_open\", \"not_saved\", \"conflict\", \"not_found\", \"blocked\", \"wrong\", \"no_window\"],\"step\"?:u18446744073709551615,},}\n")
+    fn presentation_build_drop(build_id: str) -> bool fails { rpcbin.Fault }
+}

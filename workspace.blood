@@ -10,6 +10,7 @@ Workspace {
         "lib/happ",
         "lib/hero_capture",
         "lib/hflow_ui",
+        "lib/office_client",
         "lib/router_client",
         "lib/widgets",
         // The shared ones: `make libs` brings them.
