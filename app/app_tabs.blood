@@ -610,7 +610,7 @@ pub fn pop_out_app_tab(mut s: Model, id: u64) {
 }
 
 /// Apply the result of spawning a standalone/pop-out window: only close `source_tab_id`
-/// if the spawn succeeded cleanly; preserve the source tab and show a top-right error toast on failure.
+/// if the spawn succeeded cleanly; preserve the source tab and show a bottom-center error toast on failure.
 pub fn apply_launch_outcome(mut s: Model, launch: Launch, res: str) {
     let ok = res.starts_with("Launched ") || res.starts_with("Opened ") || res.starts_with("Started ") || res.starts_with("Ready: ")
     if ok {

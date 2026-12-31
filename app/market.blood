@@ -837,13 +837,65 @@ priv fn chmod_exec(path: str) -> std.Result<(), str> needs { std.sys.Process } {
     .Ok(())
 }
 
+priv fn install_stage_desktop_assets(stage_dir: str, install_bin: str) needs { std.sys.Env, std.sys.Fs } {
+    if !(std.os.target() is .Linux) { return }
+    let share_dir = std.path.join(stage_dir, "share")
+    if !(std.sys.Fs.exists(share_dir) ?? false) { return }
+    let xdg_data = std.sys.Env.var("XDG_DATA_HOME") ?? ""
+    if xdg_data.is_empty() {
+        let home = std.sys.Env.var("HOME") ?? ""
+        if home.is_empty() { return }
+        xdg_data = std.path.join(home, ".local/share")
+    }
+    let src_svg_dir = std.path.join(share_dir, "icons/hicolor/scalable/apps")
+    if std.sys.Fs.exists(src_svg_dir) ?? false {
+        let dst_svg_dir = std.path.join(xdg_data, "icons/hicolor/scalable/apps")
+        let _ = try std.sys.Fs.make_dir_all(dst_svg_dir)
+        if (try std.sys.Fs.list(src_svg_dir)) is .Ok(entries) {
+            for e in entries {
+                if !e.name.ends_with(".svg") { continue }
+                let src = std.path.join(src_svg_dir, e.name)
+                let dst = std.path.join(dst_svg_dir, e.name)
+                let _ = try std.sys.Fs.copy_file(src, dst)
+            }
+        }
+    }
+    let src_desk_dir = std.path.join(share_dir, "applications")
+    if std.sys.Fs.exists(src_desk_dir) ?? false {
+        let dst_desk_dir = std.path.join(xdg_data, "applications")
+        let _ = try std.sys.Fs.make_dir_all(dst_desk_dir)
+        if (try std.sys.Fs.list(src_desk_dir)) is .Ok(entries) {
+            for e in entries {
+                if !e.name.ends_with(".desktop") { continue }
+                let src = std.path.join(src_desk_dir, e.name)
+                let maybe_body: Option<str> = try std.sys.Fs.read_text(src)
+                if maybe_body is .Some(body) {
+                    let out_lines: Vec<str> = []
+                    for line in body.split("\n") {
+                        if line.starts_with("Exec=") {
+                            let val = line[5..line.len()].trim().clone()
+                            if !val.is_empty() && !val.starts_with("/") {
+                                out_lines.push("Exec=${std.path.join(install_bin, val)}")
+                                continue
+                            }
+                        }
+                        out_lines.push(line.clone())
+                    }
+                    let dst = std.path.join(dst_desk_dir, e.name)
+                    let _ = try std.sys.Fs.write_atomic(dst, std.bytes.of_str(std.text.join(out_lines, "\n")))
+                }
+            }
+        }
+    }
+}
+
 pub fn install_one_store_app(
     app: StoreApp,
     manifest_url: str,
     var_apps: str,
     install_bin: str,
     on_phase: (str) -> (),
-) -> std.Result<(), str> needs { std.sys.Fs, std.sys.Process } {
+) -> std.Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let dl_dir = std.path.join(var_apps, "downloads")
     let stage_dir = std.path.join(var_apps, "stage-${app.id}")
     std.sys.Fs.make_dir_all(dl_dir) catch { e => return .Err("Could not create downloads dir: ${e.kind}") }
@@ -929,6 +981,7 @@ pub fn install_one_store_app(
             }
         }
     }
+    install_stage_desktop_assets(stage_dir, install_bin)
     let _ = try std.sys.Fs.remove_tree(stage_dir)
 
     let inst_path = std.path.join(var_apps, "installed.json")
@@ -1413,7 +1466,7 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood Photo"
                 category: "Creative"
                 summary: "Native non-destructive raster photo editor and imaging service."
-                version: "0.1.15"
+                version: "0.1.16"
                 bins: ["hphoto", "hphoto_ui"]
                 launch_bin: "hphoto_ui"
                 bundled_in_os: false
@@ -1425,20 +1478,20 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood Vector"
                 category: "Creative"
                 summary: "Native vector graphics editor, bezier paths, and SVG studio."
-                version: "0.1.15"
+                version: "0.1.16"
                 bins: ["hvector", "hvector_ui"]
                 launch_bin: "hvector_ui"
                 bundled_in_os: false
                 size_bytes: 6_494_434u64
                 status: .Installed
-                installed_version: "0.1.15"
+                installed_version: "0.1.16"
             }
             StoreApp {
                 id: "cad"
                 name: "Blood CAD"
                 category: "Creative"
                 summary: "Parametric 2D sketching and 3D solid modeling CAD studio."
-                version: "0.1.15"
+                version: "0.1.16"
                 bins: ["hcad", "hcad_ui"]
                 launch_bin: "hcad_ui"
                 bundled_in_os: false
@@ -1450,7 +1503,7 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood Film"
                 category: "Creative"
                 summary: "Non-linear video editor with timeline, color grading, and audio mixing."
-                version: "0.1.15"
+                version: "0.1.16"
                 bins: ["hfilm", "hfilm_ui"]
                 launch_bin: "hfilm_ui"
                 bundled_in_os: false
@@ -1463,7 +1516,7 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood Office"
                 category: "Core"
                 summary: "Native word processor, spreadsheet, and presentation suite."
-                version: "0.1.15"
+                version: "0.1.16"
                 bins: ["hoffice"]
                 launch_bin: "hoffice"
                 bundled_in_os: true
@@ -1475,7 +1528,7 @@ pub fn preview_store_state() -> StoreState {
                 name: "Blood DB"
                 category: "Infrastructure"
                 summary: "Encrypted keys, streams, graphs, ontologies, and vectors database service."
-                version: "0.1.15"
+                version: "0.1.16"
                 bins: ["hdb"]
                 launch_bin: "hdb"
                 bundled_in_os: false

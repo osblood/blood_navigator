@@ -398,20 +398,17 @@ priv fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
         .MarketInstallConfirm => draw_market_install_confirm_modal(s, mut v)
         .None => ()
     }
-    let top_pad: f32 = if s.screen == .Happ {
-        46.0 + s.control_height + 10.0
-    } else if s.app_tabs.len() > 0 && !s.alone {
-        if s.screen == .AppTab {
-            42.0 + s.control_height + 14.0
-        } else {
-            42.0 + s.control_height + TOPBAR + 10.0
-        }
-    } else {
-        TOPBAR
-    }
+    let sidebar_shown = s.screen != .AppTab && s.screen != .Happ && !s.alone
+    let left_pad: f32 = if sidebar_shown { rail_width(s.compact_rail, v.width()) + 16.0 } else { 16.0 }
     let drawer_open = s.ai_drawer_open && s.screen != .AskAi
+    let orb_shown = s.overlay == .None && s.has(.AskAi) && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) && !active_tab_covered(s)
     let right_pad: f32 = if drawer_open { ASK_DRAWER_WIDTH + 16.0 } else { 16.0 }
-    draw_toast_region(mut v, s.notices.view_of(), top_pad, right_pad, t)
+    let max_w: f32 = if orb_shown && !drawer_open {
+        std.f32.min(v.width() - left_pad - right_pad, v.width() - left_pad - 144.0)
+    } else {
+        v.width() - left_pad - right_pad
+    }
+    draw_toast_region(mut v, s.notices.view_of(), left_pad, right_pad, max_w, t)
 }
 
 priv fn toast_status_icon(color: hero.core.Color) -> hero.theme.IconName {
@@ -461,17 +458,17 @@ priv fn draw_toast_item(mut v: ui.View<Msg>, notice: hero.Toast, t: hero.theme.T
     v.describe(ui.READ_ONLY, notice.title)
 }
 
-priv fn draw_toast_region(mut v: ui.View<Msg>, messages: [hero.Toast], top_pad: f32, right_pad: f32, t: hero.theme.Theme) {
-    let w = std.f32.clamp(v.width() - right_pad - 16.0, 1.0, 380.0)
+priv fn draw_toast_region(mut v: ui.View<Msg>, messages: [hero.Toast], left_pad: f32, right_pad: f32, max_w: f32, t: hero.theme.Theme) {
+    let w = std.f32.clamp(max_w, 1.0, 380.0)
     let stack_style = ui.Style { overlay: true, blocks_input: false }
     v.col(
         "toasts",
         ui.Box {
             w: .Fill
             h: .Fill
-            align: .End
-            justify: .Start
-            pad: ui.Insets { top: top_pad, right: right_pad, left: 16.0, bottom: 16.0 }
+            align: .Center
+            justify: .End
+            pad: ui.Insets { top: 16.0, right: right_pad, left: left_pad, bottom: 16.0 }
             style: v.style(stack_style)
         },
     ) { mut v =>
@@ -683,8 +680,12 @@ impl ui.App<Msg> for Model {
                     execute_command(mut s, idx, mut cmds)
                 }
             }
-            .DismissToast { key } => s.notices.retain { n => n.key != key }
-            .PushToast { title, detail, color } => push_toast(mut s, title, detail, color)
+            .DismissToast { key } => dismiss_toast(mut s, key)
+            .PushToast { title, detail, color } => {
+                push_toast(mut s, title.clone(), detail.clone(), color)
+                let entry = if detail.is_empty() { title } else { "$title: $detail" }
+                push_notification(mut s, entry)
+            }
             .ClearNotifications => s.notifications.clear()
             .ConfirmClearAction => {
                 s.notifications.clear()
@@ -1647,6 +1648,7 @@ impl ui.App<Msg> for Model {
         }
         // A dialog has the keys for itself (and let Esc pass through when drawer/palette owns focus).
         s.docs.keys = s.overlay == .None && !s.ai_drawer_open && !s.commands.overlay.open
+        schedule_toast_timers(mut s, mut cmds)
     }
 }
 
@@ -2140,6 +2142,7 @@ priv fn run_window_turn(
         } catch {
             std.sys.IoError { kind, .. } => {
                 push_toast(mut s, "Save Failed", "$md_path: $kind", .Danger)
+                push_notification(mut s, "[Markdown] Save Failed $md_path: $kind")
             }
         }
         changed = true
@@ -2251,6 +2254,7 @@ priv fn run_window_turn(
                 s.voice_dl_error = ""
                 s.voice_dl_progress = "Offline voice ready in ${result.models_dir}."
                 push_toast(mut s, "Offline Voice Ready", "Downloaded tinyasr & Phonon 31M weights.", .Success)
+                push_notification(mut s, "[Voice] Offline Voice Ready: Downloaded tinyasr & Phonon 31M weights.")
             } else {
                 s.voice_dl_progress = ""
                 s.voice_dl_error = result.error
@@ -2265,7 +2269,8 @@ priv fn run_window_turn(
         match move a {
             .SystemProbed { snap, note, ok } => {
                 s.router = move snap
-                push_toast(mut s, if ok { "System" } else { "Recovery Failed" }, note, if ok { .Success } else { .Danger })
+                push_toast(mut s, if ok { "System" } else { "Recovery Failed" }, note.clone(), if ok { .Success } else { .Danger })
+                push_notification(mut s, if ok { "[System] $note" } else { "[System Recovery Failed] $note" })
                 changed = true
             }
             .Store(ans) => {
@@ -2281,6 +2286,9 @@ priv fn run_window_turn(
     for a in std.mem.take(mut s.heroes.asks) { let _ = hero_asks.send(a.clone()) }
     if std.mem.replace(mut s.heroes.save, false) { let _ = save_chosen(p.chosen_file, s.heroes.chosen) }
     let now = millis()
+    if expire_toast_timers(mut s, now) {
+        changed = true
+    }
     let next_last = last
     if now - s.last_dock_poll_ms >= 300 || s.last_dock_poll_ms == 0 {
         s.last_dock_poll_ms = now

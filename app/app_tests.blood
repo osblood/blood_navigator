@@ -3047,23 +3047,26 @@ test "office_tab scene renders cleanly in light and dark without horizontal over
     }
 }
 
-test "top-right toasts sit below topbar and shift left of Ask AI drawer with zero overlap" {
+test "bottom-center toasts clear topbar, orb, and Ask AI drawer with zero overlap" {
     let router = router_client.standalone_snapshot("/hero/test/sockets")
 
-    // 1. Desktop with bottom-right Ask AI orb + visible toasts -> toast sits top-right (y >= 56), far above orb
+    // 1. Desktop with bottom-right Ask AI orb + visible toasts -> toast sits bottom-center, clear of topbar and orb
     for is_dark in [false, true] {
         let m = Model.new(is_dark, true, router)
         m.screen = .Desktop
-        push_toast(mut m, "Saved", "Top-right toast on Desktop", .Success)
+        push_toast(mut m, "Saved", "Bottom-center toast on Desktop", .Success)
         let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, is_dark)
         h.redraw()
 
         let .Some(toast_box) = h.find("root/toasts/messages/toast_1") else { assert false; return }
         let .Some(orb_box) = h.find("root/ask_bubble_slot/ask_bubble_btn") else { assert false; return }
-        assert toast_box.y >= 55.0
-        assert toast_box.y + toast_box.h < 240.0
-        assert toast_box.x + toast_box.w <= 1266.0
-        assert toast_box.y + toast_box.h < orb_box.y
+        let .Some(topbar_box) = h.find("root/shell/workspace/topbar") else { assert false; return }
+        assert toast_box.y >= topbar_box.bottom()
+        assert toast_box.y >= 500.0
+        assert toast_box.bottom() <= 806.0
+        assert toast_box.x >= 206.0
+        assert !rects_overlap(toast_box, orb_box)
+        assert toast_box.right() < orb_box.x
 
         let t = if is_dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
         let faults = ui.lint_layout(h.scene, ui.LayoutLintConfig { theme: t, check_viewport_read: false, ..ui.LayoutLintConfig.strict() })
@@ -3079,7 +3082,7 @@ test "top-right toasts sit below topbar and shift left of Ask AI drawer with zer
         assert std.text.join(real_faults, "; ") == ""
     }
 
-    // 2. Active Office tab + Ask AI drawer open + visible toasts -> toast shifts left of ASK_DRAWER_WIDTH
+    // 2. Active Office tab + Ask AI drawer open + visible toasts -> toast sits bottom-center left of ASK_DRAWER_WIDTH
     let m2 = Model.for_scene(hero.capture.Options { scene: "office_tab", dark: false }, router)
     m2.ai_drawer_open = true
     push_toast(mut m2, "Synced", "Toast beside drawer", .Accent)
@@ -3089,7 +3092,9 @@ test "top-right toasts sit below topbar and shift left of Ask AI drawer with zer
     let .Some(toast2) = h2.find("root/toasts/messages/toast_1") else { assert false; return }
     let .Some(drawer_box) = h2.find("root/shell_outer/shell/ask_ai_drawer_wrap") else { assert false; return }
     assert toast2.y >= 55.0
+    assert toast2.y >= 500.0
     assert toast2.x + toast2.w <= drawer_box.x + 1.0
+    assert !rects_overlap(toast2, drawer_box)
     let faults2 = ui.lint_layout(h2.scene, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light, check_viewport_read: false, ..ui.LayoutLintConfig.strict() })
     let horiz2: Vec<str> = []
     for f in faults2 {
@@ -3099,6 +3104,86 @@ test "top-right toasts sit below topbar and shift left of Ask AI drawer with zer
         }
     }
     assert horiz2.is_empty()
+}
+
+test "marketplace toast stays bottom-center and never overlaps topbar, search, Refresh, or Ask AI orb" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    for is_dark in [false, true] {
+        let m = Model.new(is_dark, true, router)
+        m.screen = .Market
+        m.store = preview_store_state()
+        m.market.heard(read_offers(LIST))
+        push_toast(mut m, "Installed Blood Photo", "Ready in ~/hero/bin/", .Success)
+        let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, is_dark)
+        h.redraw()
+
+        let .Some(toast_box) = h.find("root/toasts/messages/toast_1") else { assert false; return }
+        let .Some(topbar_box) = h.find("root/shell/workspace/topbar") else { assert false; return }
+        let .Some(search_box) = h.find("root/shell/workspace/stage_scroll/market/head/find") else { assert false; return }
+        let .Some(refresh_box) = h.find("root/shell/workspace/stage_scroll/market/head/again") else { assert false; return }
+        let .Some(orb_box) = h.find("root/ask_bubble_slot/ask_bubble_btn") else { assert false; return }
+
+        assert !rects_overlap(toast_box, topbar_box)
+        assert !rects_overlap(toast_box, search_box)
+        assert !rects_overlap(toast_box, refresh_box)
+        assert !rects_overlap(toast_box, orb_box)
+        assert toast_box.y > refresh_box.bottom()
+        assert toast_box.x >= 206.0
+        assert toast_box.right() < orb_box.x
+    }
+}
+
+test "marketplace toast auto-dismisses after 4s and preserves Notifications bell history" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let m = Model.new(false, true, router)
+    m.screen = .Market
+    m.store = preview_store_state()
+    m.market.heard(read_offers(LIST))
+    let notif_before = m.notifications.len()
+    push_toast(mut m, "Installed Blood Photo", "Ready in ~/hero/bin/", .Success)
+    push_notification(mut m, "[Store] Installed Blood Photo v0.1.16")
+
+    let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, false)
+    h.redraw()
+    assert h.model.notices.len() == 1
+    assert h.find("root/toasts/messages/toast_1").is_some()
+
+    // Trigger ui.App.on via Refresh so cmds.after(4s) is registered on the live scene timer queue.
+    assert h.click("root/shell/workspace/stage_scroll/market/head/again")
+    h.redraw()
+    assert h.model.notices.len() == 1
+
+    // Before 4s (at +2.0s), toast remains visible.
+    let _ = h.frame(2_000_000_000u64)
+    assert h.model.notices.len() == 1
+    assert h.find("root/toasts/messages/toast_1").is_some()
+
+    // After 4s (at +4.1s total), toast auto-dismisses while Notifications history remains intact.
+    let _ = h.frame(2_100_000_000u64)
+    h.redraw()
+    assert h.model.notices.is_empty()
+    assert h.find("root/toasts/messages/toast_1").is_none()
+    assert h.model.notifications.len() == notif_before + 1
+
+    // Manual X dismiss removes immediately without deleting notification history.
+    push_toast(mut h.model, "Synced", "Manual dismiss check", .Accent)
+    push_notification(mut h.model, "[Sync] Manual dismiss check")
+    h.redraw()
+    assert h.model.notices.len() == 1
+    assert h.click("root/toasts/messages/toast_2/close/action")
+    h.redraw()
+    assert h.model.notices.is_empty()
+    assert h.model.notifications.len() == notif_before + 2
+
+    // Background tick expiry also clears unscheduled toasts after 4000ms.
+    push_toast(mut h.model, "Offline Voice Ready", "Background timer check", .Success)
+    assert !expire_toast_timers(mut h.model, 10_000i64)
+    assert h.model.notices.len() == 1
+    assert !expire_toast_timers(mut h.model, 13_999i64)
+    assert h.model.notices.len() == 1
+    assert expire_toast_timers(mut h.model, 14_000i64)
+    assert h.model.notices.is_empty()
+    assert h.model.notifications.len() == notif_before + 2
 }
 
 test "active-tab context pill updates per screen/tab and injects into Ask AI system prompt" {
@@ -4197,4 +4282,30 @@ test "blood_communicator / communicator / hchat opens in top tab, refocuses, pop
     let at = Places { home: "/home/tester", own: "/home/tester/hero/bin/hnav", dock_dir: "/home/tester/hero/var/navigator/dock_requests" }
     let env_with_dock = ensure_dock_env(at)
     assert has_dock_dir_env(env_with_dock)
+}
+
+test "desktop Installed and Happs rows left-align buttons next to labels without clipping" {
+    let h = test_harness()
+    h.model.store = preview_store_state()
+    h.model.market.heard(read_offers(LIST))
+    for drawer_open in [false, true] {
+        h.model.ai_drawer_open = drawer_open
+        h.redraw()
+
+        let base = "root/shell/workspace/stage_scroll/desktop_root/native_apps_card"
+        let .Some(inst_row) = h.find("$base/installed_apps_btns") else { assert false; return }
+        let .Some(inst_lbl) = h.find("$base/installed_apps_btns/installed_lbl") else { assert false; return }
+        let .Some(inst_first) = h.find("$base/installed_apps_btns/installed_vector") else { assert false; return }
+        assert inst_lbl.w < 120.0
+        assert inst_first.x >= inst_lbl.right() && inst_first.x - inst_lbl.right() <= 20.0
+        assert inst_first.right() <= inst_row.right()
+
+        let .Some(happs_row) = h.find("$base/happs_btns") else { assert false; return }
+        let .Some(happs_lbl) = h.find("$base/happs_btns/happs_lbl") else { assert false; return }
+        let .Some(happs_first) = h.find("$base/happs_btns/happ_test_a_one") else { assert false; return }
+        let .Some(happs_all) = h.find("$base/happs_btns/happs_all") else { assert false; return }
+        assert happs_lbl.w < 100.0
+        assert happs_first.x >= happs_lbl.right() && happs_first.x - happs_lbl.right() <= 20.0
+        assert happs_all.right() <= happs_row.right()
+    }
 }
