@@ -44,7 +44,7 @@ make install-web # The Navigator as WebAssembly, served by hero_router
 `make install-web` compiles the happ engine to WebAssembly (`web/`, target `wasm32-unknown-unknown`), puts the page around it and copies it to `~/hero/var/www/blood_navigator/ui/`. hero_router serves it from there, nothing has to be restarted:
 
 - `http://127.0.0.1:<port of hero_router>/local/blood_navigator/ui/` lists the happs
-- `…/ui/?app=hero_proc/proc` opens one; `&page=`, `&hero=` and `&theme=light` are optional
+- `…/ui/?app=hero_proc/proc` opens one; `&page=`, `&hero=` and `&theme=dark` are optional. The theme is light by default
 
 A happ and its data come from the running service, by the calls `/local/<service>/api/<domain>/rpc` of the router that served the page. Through a door of `hproxy` it does not work yet: everybody is a stranger there, and the router gives happs only to its own Hero and its admins.
 

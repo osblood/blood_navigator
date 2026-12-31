@@ -1,7 +1,7 @@
 @font-face { font-family: BloodInter; src: url(inter-latin.woff2) format("woff2"); font-weight: 100 900; font-display: block }
 * { box-sizing: border-box }
-:root { color-scheme: dark; --bg: #0e0e10; --card: #19191c; --line: #2c2c31; --ink: #ededf0; --soft: #a2a2ab; --accent: #e0383e; font: 15px/1.5 BloodInter, system-ui, sans-serif; color: var(--ink); background: var(--bg) }
-:root[data-theme=light] { color-scheme: light; --bg: #fafafa; --card: #fff; --line: #e2e2e6; --ink: #18181b; --soft: #63636c; --accent: #c11f27 }
+:root { color-scheme: light; --bg: #fafafa; --card: #fff; --line: #e2e2e6; --ink: #18181b; --soft: #63636c; --accent: #c11f27; font: 15px/1.5 BloodInter, system-ui, sans-serif; color: var(--ink); background: var(--bg) }
+:root[data-theme=dark] { color-scheme: dark; --bg: #0e0e10; --card: #19191c; --line: #2c2c31; --ink: #ededf0; --soft: #a2a2ab; --accent: #e0383e }
 html, body { height: 100%; margin: 0 }
 #surface { position: fixed; inset: 0; overflow: hidden; outline: none; user-select: none; touch-action: none }
 #surface canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none }
@@ -10,7 +10,8 @@ html, body { height: 100%; margin: 0 }
 #list h1 { font-size: 24px; margin: 0 0 4px }
 #list p { color: var(--soft); margin: 0 }
 #list ul { list-style: none; padding: 0; margin: 24px 0; display: grid; gap: 12px; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)) }
-#list a { display: block; height: 100%; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: inherit; text-decoration: none }
-#list a:hover, #list a:focus-visible { border-color: var(--accent); outline: none }
+#list ul a { display: block; height: 100%; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: inherit; text-decoration: none }
+#list ul a:hover, #list ul a:focus-visible { border-color: var(--accent); outline: none }
 #list small { color: var(--soft) }
 #surface input { font-family: BloodInter, system-ui, sans-serif !important }
+#list .theme { display: inline-block; margin-top: 12px; color: var(--accent) }

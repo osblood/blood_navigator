@@ -8,10 +8,10 @@ pub struct Model {
     pub ready: bool = false
     /// What stands in the page while there is no happ.
     pub note: str = "Opening…"
-    pub dark: bool = true
+    pub dark: bool = false
 }
 
-pub fn Model.new() -> Model { Model { app: happ.App.new_themed(happ.open_texts([]), "", 0, true, theme_of(true)) } }
+pub fn Model.new() -> Model { Model { app: happ.App.new_themed(happ.open_texts([]), "", 0, false, theme_of(false)) } }
 
 pub struct State {
     model: Model

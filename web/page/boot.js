@@ -1,4 +1,4 @@
-// One happ in a page: `?app=hero_proc/proc`, with `&page=ADDRESS`, `&hero=NAME` and `&theme=light`. Without `app`: the list.
+// One happ in a page: `?app=hero_proc/proc`, with `&page=ADDRESS`, `&hero=NAME` and `&theme=dark`. Without `app`: the list.
 // The happ runs in surface.wasm and has no network. What it wants comes out as JSON, and is done here.
 import { start } from './host.js'
 import { EV } from './abi.js'
@@ -6,7 +6,7 @@ import { EV } from './abi.js'
 const query = new URLSearchParams(location.search)
 const app = query.get('app') ?? ''
 const hero = query.get('hero') ?? 'local'
-const dark = query.get('theme') !== 'light'
+const dark = query.get('theme') === 'dark'
 document.documentElement.dataset.theme = dark ? 'dark' : 'light'
 
 const encoder = new TextEncoder(), decoder = new TextDecoder()
@@ -18,7 +18,7 @@ function addressOf(name, page = '') {
   const q = new URLSearchParams({ app: name })
   if (page) q.set('page', page)
   if (hero !== 'local') q.set('hero', hero)
-  if (!dark) q.set('theme', 'light')
+  if (dark) q.set('theme', 'dark')
   return `?${q}`
 }
 
@@ -90,6 +90,11 @@ async function list() {
   const make = (tag, text, up) => { const x = document.createElement(tag); x.textContent = text; up.append(x); return x }
   make('h1', 'Hero Navigator', main)
   make('p', `${all.length} happs in the programs that run on ${hero === 'local' ? 'this Hero' : hero}.`, main)
+  const other = new URL(location.href)
+  if (dark) other.searchParams.delete('theme'); else other.searchParams.set('theme', 'dark')
+  const turn = make('a', dark ? 'Light theme' : 'Dark theme', main)
+  turn.className = 'theme'
+  turn.href = other.pathname + other.search
   const ul = make('ul', '', main)
   for (const o of [...all].sort((a, b) => `${a.service}/${a.happ.title}`.localeCompare(`${b.service}/${b.happ.title}`))) {
     const a = make('a', '', make('li', '', ul))
