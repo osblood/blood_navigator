@@ -1,0 +1,56 @@
+/// Points in space, and chance that is the same every time.
+namespace graph3d
+
+pub const TAU: f64 = 6.283185307179586
+
+@derive(Copy, Eq, Show)
+pub struct V3 { pub x: f64 = 0.0, pub y: f64 = 0.0, pub z: f64 = 0.0 }
+
+pub fn V3.new(x: f64, y: f64, z: f64) -> V3 { V3 { x, y, z } }
+pub fn V3.plus(a: V3, b: V3) -> V3 { V3 { x: a.x + b.x, y: a.y + b.y, z: a.z + b.z } }
+pub fn V3.minus(a: V3, b: V3) -> V3 { V3 { x: a.x - b.x, y: a.y - b.y, z: a.z - b.z } }
+pub fn V3.times(a: V3, k: f64) -> V3 { V3 { x: a.x * k, y: a.y * k, z: a.z * k } }
+pub fn V3.dot(a: V3, b: V3) -> f64 { a.x * b.x + a.y * b.y + a.z * b.z }
+pub fn V3.cross(a: V3, b: V3) -> V3 { V3 { x: a.y * b.z - a.z * b.y, y: a.z * b.x - a.x * b.z, z: a.x * b.y - a.y * b.x } }
+pub fn V3.length(a: V3) -> f64 { std.f64.sqrt(a.dot(a)) }
+/// Of length 1; nothing stays nothing.
+pub fn V3.unit(a: V3) -> V3 { let l = a.length(); if l > 0.000000000001 { a.times(1.0 / l) } else { V3 {} } }
+pub fn V3.finite(a: V3) -> bool { std.f64.is_finite(a.x) && std.f64.is_finite(a.y) && std.f64.is_finite(a.z) }
+/// From `a` to `b` by `t`: 0 is `a`, 1 is `b`.
+pub fn V3.toward(a: V3, b: V3, t: f64) -> V3 { a.plus(b.minus(a).times(t)) }
+
+/// FNV-1a: the same number for the same text, today and in the next version, so that a graph always lies the same way.
+@overflow(wrap)
+pub fn fnv(s: str) -> u64 {
+    let h: u64 = 0xcbf29ce484222325
+    for i in 0..s.len() { h = (h ^ s.byte(i).to_u64()) * 0x100000001b3 }
+    h
+}
+
+/// A small generator (xorshift64*) that starts from a number.
+@derive(Copy)
+pub struct Chance { priv x: u64 }
+
+pub fn Chance.new(seed: u64) -> Chance { Chance { x: std.num.max(seed, 1) } }
+
+/// From 0 up to 1.
+@overflow(wrap)
+pub fn Chance.next(mut c: Chance) -> f64 {
+    let x = c.x
+    x = x ^ (x >> 12)
+    x = x ^ (x << 25)
+    x = x ^ (x >> 27)
+    c.x = x
+    ((x * 0x2545f4914f6cdd1d) >> 11).to_f64() / 9007199254740992.0
+}
+
+/// Any direction, each as likely.
+pub fn Chance.direction(mut c: Chance) -> V3 {
+    let turn = c.next() * TAU
+    let y = c.next() * 2.0 - 1.0
+    let r = std.f64.sqrt(std.f64.max(0.0, 1.0 - y * y))
+    V3 { x: r * std.f64.cos(turn), y, z: r * std.f64.sin(turn) }
+}
+
+priv fn clamp(x: f64, lo: f64, hi: f64) -> f64 { std.f64.max(lo, std.f64.min(hi, x)) }
+priv fn abs(x: f64) -> f64 { if x < 0.0 { 0.0 - x } else { x } }

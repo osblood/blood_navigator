@@ -27,3 +27,12 @@ description  = "Clean-slate architecture, BloodHeroUI (PoraUI) framework, hflow 
 status       = "ok"
 content_type = "hero_doc"
 dependencies = []
+
+[[content]]
+name         = "blood_navigator_manual"
+path         = "docs/blood_navigator_manual"
+display      = "Blood Navigator Manual"
+description  = "Illustrated end-user manual for Blood Navigator covering Desktop, Ask AI, Voice, Happs, Books, Browser, Markdown Studio, System Explorer, and CLI reference."
+status       = "ok"
+content_type = "hero_doc"
+dependencies = []

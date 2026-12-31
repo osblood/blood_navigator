@@ -1,0 +1,153 @@
+namespace graph3d
+
+priv fn chain(n: u64) -> Graph {
+    let g = Graph {}
+    for i in 0..n { g.nodes.push(Node { id: "n$i", label: "n$i" }) }
+    for i in 1..n { g.links.push(Link { id: "l$i", a: "n${i - 1}", b: "n$i" }) }
+    g
+}
+priv fn space_of(move g: Graph) -> Space { let s = Space.new(true); s.show(move g); let _ = s.step(0.016, 800.0, 600.0); s }
+priv fn spot(s: Space, i: u64) -> Proj { s.camera.sight(800.0, 600.0).project(s.layout.at[i]) ?? Proj { x: -1.0, y: -1.0, depth: 0.0, scale: 0.0 } }
+
+test "colors" {
+    assert Rgb.parse("#3b82f6") == .Some(rgb(0x3b82f6u32)) && Rgb.parse("fff") == .Some(WHITE) && Rgb.parse("nope") is .None && Rgb.parse("") is .None
+    assert WHITE.mix(BLACK, 0.5) == rgb(0x808080u32)
+    for i in 0..50 { for j in 0..i { assert palette(i) != palette(j) } }
+}
+
+test "it comes to rest, spread out, and the same way each time" {
+    let (a, b) = (Layout {}, Layout {})
+    a.take(chain(40)); b.take(chain(40))
+    a.settle(600); b.settle(600)
+    assert a.heat < COLD
+    let widest: f64 = 0.0
+    for i in 0..40 {
+        assert a.at[i].finite() && a.at[i] == b.at[i]
+        widest = std.f64.max(widest, a.at[i].length())
+        for j in 0..i { assert a.at[i].minus(a.at[j]).length() > 1.0 }
+    }
+    assert widest > 30.0
+}
+
+test "what was there stays, and a child comes out of its parent" {
+    let l = Layout {}
+    let g = chain(5)
+    l.take(g)
+    l.settle(400)
+    let before = l.at[2]
+    g.nodes.push(Node { id: "child", label: "", kind: .Leaf, parent: "n2" })
+    l.take(g)
+    assert l.at[2] == before && l.at[5].minus(before).length() < 12.0 && l.heat > COLD
+    // The first is gone: the others move up a place, but not in space.
+    let _ = try g.nodes.remove(0)
+    let third = l.at[3]
+    l.take(g)
+    assert l.find("n3") == .Some(2) && l.at[2] == third
+}
+
+test "one without links waits beside the others" {
+    let g = Graph {}
+    for i in 0..23 { g.nodes.push(Node { id: "n$i", label: "" }) }
+    for i in 0..20 { for by in [1u64, 7u64] { g.links.push(Link { id: "$i $by", a: "n$i", b: "n${(i + by) % 20}" }) } }
+    let l = Layout {}
+    l.take(g)
+    l.settle(600)
+    let widest: f64 = 0.0
+    for i in 0..20 { widest = std.f64.max(widest, l.at[i].length()) }
+    for i in 20..23 { assert l.at[i].length() < widest * 1.1 }
+}
+
+test "what it looks at is in the middle, and nothing behind the eye" {
+    let c = Camera {}
+    let s = c.sight(800.0, 600.0)
+    let .Some(p) = s.project(c.target) else { assert false; return }
+    assert abs(p.x - 400.0) < 0.000001 && abs(p.y - 300.0) < 0.000001 && abs(p.depth - c.dist) < 0.000001
+    assert s.project(V3 { z: 1000.0 }) is .None
+    c.fly(V3.new(10.0, 20.0, 30.0), 100.0)
+    for _ in 0..400 { c.step(1.0 / 60.0) }
+    assert !c.flies() && c.dist == 100.0
+}
+
+test "the first picture has all of it in sight" {
+    let s = space_of(chain(30))
+    for i in 0..30 { let p = spot(s, i); assert p.x > 0.0 && p.x < 800.0 && p.y > 0.0 && p.y < 600.0 }
+    let f = s.frame(800.0, 600.0)
+    let (balls, edges): (u64, u64) = (0, 0)
+    for p in f.prims { match p { .Ball { .. } => balls += 1, .Edge { .. } => edges += 1, _ => {} } }
+    assert balls == 30 && edges > 20 && f.words.len() > 5
+}
+
+test "names do not lie over each other" {
+    let s = space_of(chain(80))
+    let f = s.frame(800.0, 600.0)
+    assert f.words.len() < 80
+    for i in 0..f.words.len() { for j in 0..i {
+        let (a, b) = (f.words[i].clone(), f.words[j].clone())
+        assert abs(a.x - b.x) >= a.wide + b.wide - 0.001 || abs(a.y - b.y) >= std.f64.min(a.size, b.size)
+    } }
+}
+
+test "a click picks, a second one opens, beside it picks nothing" {
+    let s = space_of(chain(6))
+    let p = spot(s, 3)
+    s.press(p.x, p.y, false, false)
+    assert s.release(p.x, p.y, 800.0, 600.0) == .Some(.Pick("n3")) && s.picked_id() == "n3"
+    // It waits for the second click before it glides there.
+    let _ = s.step(0.1, 800.0, 600.0)
+    assert !s.camera.flies()
+    let p = spot(s, 3)
+    s.press(p.x, p.y, false, false)
+    assert s.release(p.x, p.y, 800.0, 600.0) == .Some(.Open("n3")) && s.camera.flies()
+    s.press(1.0, 1.0, false, false)
+    assert s.release(1.0, 1.0, 800.0, 600.0) == .Some(.Pick("")) && s.picked is .None
+    s.press(p.x, p.y, false, true)
+    assert s.release(p.x, p.y, 800.0, 600.0) == .Some(.Open("n3"))
+}
+
+test "a click glides there, when no second one comes" {
+    let s = space_of(chain(6))
+    let p = spot(s, 3)
+    s.press(p.x, p.y, false, false)
+    let _ = s.release(p.x, p.y, 800.0, 600.0)
+    for _ in 0..6 { let _ = s.step(0.1, 800.0, 600.0) }
+    assert s.camera.flies()
+}
+
+test "a drag turns, and picks nothing" {
+    let s = space_of(chain(6))
+    let (yaw, target) = (s.camera.yaw, s.camera.target)
+    let p = spot(s, 3)
+    s.press(p.x, p.y, false, false)
+    s.move_to(p.x + 50.0, p.y, 800.0, 600.0)
+    assert s.release(p.x + 50.0, p.y, 800.0, 600.0) is .None
+    assert s.camera.yaw != yaw && s.camera.target == target && s.picked is .None
+    let yaw = s.camera.yaw
+    s.press(10.0, 10.0, true, false)
+    s.move_to(60.0, 10.0, 800.0, 600.0)
+    assert s.camera.yaw == yaw && s.camera.target != target
+}
+
+test "what is picked stays picked when the graph grows, and is gone with its node" {
+    let s = space_of(chain(4))
+    s.pick("n1")
+    assert s.camera.flies()
+    let g = chain(4)
+    g.nodes.insert(0, Node { id: "new", label: "" })?
+    s.show(move g)
+    assert s.picked_id() == "n1" && s.picked == .Some(2)
+    s.show(chain(1))
+    assert s.picked is .None
+}
+
+test "left alone it turns, and then rests" {
+    let s = space_of(chain(4))
+    let yaw = s.camera.yaw
+    for _ in 0..60 { let _ = s.step(0.1, 800.0, 600.0) }
+    assert s.camera.yaw == yaw
+    for _ in 0..60 { let _ = s.step(0.1, 800.0, 600.0) }
+    assert s.camera.yaw > yaw
+    for _ in 0..1000 { let _ = s.step(0.1, 800.0, 600.0) }
+    assert s.rests() && !s.step(0.1, 800.0, 600.0)
+    s.wake()
+    assert s.step(0.1, 800.0, 600.0)
+}

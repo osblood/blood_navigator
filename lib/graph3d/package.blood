@@ -1,0 +1,6 @@
+/// `graph3d`: a graph in space. Nodes push each other away and links pull, a camera turns around them, and what is seen comes out as a list of
+/// spheres, curves and words, far to near. It draws nothing itself. The Blood twin of the crate hero_graph3d.
+Package {
+    name: "graph3d"
+    deps: []
+}

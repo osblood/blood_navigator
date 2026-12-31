@@ -1,0 +1,30 @@
+title    = "Blood Navigator Manual"
+subtitle = "End-User Guide to the Native GPU Hero Desktop Workspace"
+author   = "Hero Engineering"
+date     = "2026"
+template = "clean-eu"
+formats  = ["pdf", "ebook"]
+
+[input]
+sort       = "alphabetical"
+recursive  = true
+headingfix = true
+
+[images]
+default_width  = "100%"
+default_align  = "center"
+caption        = true
+caption_source = "alt"
+break_inside   = "avoid"
+
+[pagination]
+h1_page_break_before        = true
+keep_headings_with_next     = true
+avoid_break_inside_tables   = true
+avoid_break_inside_figures  = true
+avoid_break_inside_callouts = true
+
+[toc]
+enabled = true
+depth   = 3
+title   = "Table of Contents"

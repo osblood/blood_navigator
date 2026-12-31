@@ -50,6 +50,7 @@ __pycache__/
 # Our own libraries: lib.own names them, and they are in Git here.
 !/lib/browser/
 !/lib/code_color/
+!/lib/graph3d/
 !/lib/happ/
 !/lib/hero_capture/
 !/lib/hflow_ui/

@@ -1,0 +1,121 @@
+/// Where the nodes lie: they push each other away, links and parents pull, and it cools down until all is at rest. Nodes that were there
+/// already keep their place when the graph changes, and a new child comes out of its parent.
+namespace graph3d
+
+/// Below this heat nothing moves any more.
+pub const COLD: f64 = 0.004
+/// About 300 turns from 1 to `COLD`.
+priv const COOLING: f64 = 0.0228
+priv const FRICTION: f64 = 0.36
+/// Farther than this (squared) two nodes do not push each other.
+priv const REACH: f64 = 176400.0
+/// The pull to the middle: of a node without links, which waits beside the others, and of one with links.
+priv const ALONE: f64 = 0.07
+priv const LINKED: f64 = 0.006
+
+/// `share`: how much of the way `b` goes, the rest is for `a`. The one with fewer links moves more.
+@derive(Copy)
+priv struct Spring { a: u64, b: u64, far: f64, pull: f64, share: f64 = 0.5 }
+
+pub struct Layout {
+    priv ids: Vec<str> = []
+    priv place: Map<str, u64> = Map.new()
+    pub at: Vec<V3> = []
+    priv speed: Vec<V3> = []
+    priv push: Vec<f64> = []
+    priv middle: Vec<f64> = []
+    priv springs: Vec<Spring> = []
+    pub heat: f64 = 0.0
+    /// The cloud is held within this.
+    priv bound: f64 = 100.0
+}
+
+pub fn Layout.find(l: Layout, id: str) -> Option<u64> { l.place.lookup(id) }
+
+/// Takes the nodes and links of `g`. `ends`: the two nodes of each link, by their place.
+pub fn Layout.take(mut l: Layout, g: Graph) {
+    let n = g.nodes.len()
+    let old = std.mem.replace(mut l.place, Map.new())
+    let (was, went) = (std.mem.take(mut l.at), std.mem.take(mut l.speed))
+    let before = l.springs.len()
+    l.bound = 80.0 + 30.0 * std.f64.sqrt(std.num.max(n, 1).to_f64())
+    l.ids.clear()
+    l.push.clear()
+    let fresh: u64 = 0
+    for i in 0..n {
+        let x = g.nodes[i]
+        l.ids.push(x.id.clone())
+        l.push.push(match x.kind { .Hub => -110.0, .Group => -50.0, .Leaf => -20.0 })
+        if old.lookup(x.id) is .Some(o) { l.at.push(was[o]); l.speed.push(went[o]); l.place.insert(x.id.clone(), i); continue }
+        fresh += 1
+        let c = Chance.new(fnv(x.id))
+        let parent: Option<V3> = if old.lookup(x.parent) is .Some(o) { .Some(was[o]) } else if l.place.lookup(x.parent) is .Some(o) { .Some(l.at[o]) } else { .None }
+        let d = c.direction()
+        l.at.push(if parent is .Some(p) { p.plus(d.times(9.0)) } else { d.times(l.bound * 0.6 * std.f64.max(0.2, std.f64.sqrt(c.next()))) })
+        l.speed.push(V3 {})
+        l.place.insert(x.id.clone(), i)
+    }
+    let ties = Vec.filled<f64>(n, 0.0)
+    l.springs.clear()
+    for k in g.links {
+        let .Some(a) = l.place.lookup(k.a) else { continue }
+        let .Some(b) = l.place.lookup(k.b) else { continue }
+        if a == b { continue }
+        l.springs.push(Spring { a, b, far: 56.0 + 18.0 * std.f64.min(3.0, std.f64.log2(1.0 + std.f64.max(1.0, k.weight))), pull: if k.dim { 0.08 } else { 0.2 } })
+    }
+    for i in 0..n {
+        let .Some(p) = l.place.lookup(g.nodes[i].parent) else { continue }
+        if p != i { l.springs.push(Spring { a: p, b: i, far: if g.nodes[i].kind == .Leaf { 13.0 } else { 20.0 }, pull: 1.0 }) }
+    }
+    for s in l.springs { ties[s.a] += 1.0; ties[s.b] += 1.0 }
+    for i in 0..l.springs.len() { let s = l.springs[i]; l.springs[i].share = ties[s.a] / std.f64.max(1.0, ties[s.a] + ties[s.b]) }
+    l.middle.clear()
+    for t in ties { l.middle.push(if t == 0.0 { ALONE } else { LINKED }) }
+    if old.len() == 0 { l.heat = 1.0 } else if fresh > 0 || old.len() != n || before != l.springs.len() { l.heat = std.f64.max(l.heat, 0.55) }
+}
+
+/// One turn. False once all is at rest.
+pub fn Layout.turn(mut l: Layout) -> bool {
+    let n = l.at.len()
+    if l.heat < COLD || n == 0 { return false }
+    let heat = l.heat
+    for s in l.springs {
+        let d = l.at[s.b].plus(l.speed[s.b]).minus(l.at[s.a].plus(l.speed[s.a]))
+        let far = std.f64.max(0.000001, d.length())
+        let d = d.times((far - s.far) / far * heat * s.pull)
+        l.speed[s.b] = l.speed[s.b].minus(d.times(s.share))
+        l.speed[s.a] = l.speed[s.a].plus(d.times(1.0 - s.share))
+    }
+    for i in 0..n {
+        let (p, own) = (l.at[i], l.push[i])
+        let v = l.speed[i]
+        for j in i + 1..n {
+            let d = l.at[j].minus(p)
+            let far = d.dot(d)
+            if far > REACH { continue }
+            // Two on one spot go apart in a direction of their own.
+            if far < 0.000001 { let c = Chance.new((i << 32) | j); d = c.direction() }
+            let w = heat / std.f64.max(4.0, far)
+            v = v.plus(d.times(l.push[j] * w))
+            l.speed[j] = l.speed[j].minus(d.times(own * w))
+        }
+        l.speed[i] = v
+    }
+    let sum = V3 {}
+    for i in 0..n {
+        let p = l.at[i]
+        let far = p.length()
+        let back = l.middle[i] * heat + (if far > l.bound { (far - l.bound) / far * 0.09 * heat } else { 0.0 })
+        let v = l.speed[i].minus(p.times(back)).times(1.0 - FRICTION)
+        let next = p.plus(v)
+        if next.finite() { l.at[i] = next; l.speed[i] = v } else { l.speed[i] = V3 {} }
+        sum = sum.plus(l.at[i])
+    }
+    let c = sum.times(1.0 / n.to_f64())
+    for i in 0..n { l.at[i] = l.at[i].minus(c) }
+    l.heat -= heat * COOLING
+    true
+}
+
+/// Up to `most` turns, or until all is at rest.
+pub fn Layout.settle(mut l: Layout, most: u64) { for _ in 0..most { if !l.turn() { return } } }

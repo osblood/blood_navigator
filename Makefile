@@ -20,7 +20,7 @@ M        ?=
 # What is written here: the app, and the libraries that lib.own names
 OWN      := hnav app web $(addprefix lib/,$(shell cat lib.own))
 
-.PHONY: help build web install-web install check lint test test-hflow test-happ test-live test-browser test-router test-app snap ui-qa run run-fg docs-check push
+.PHONY: help build web install-web install check lint test test-hflow test-happ test-live test-browser test-router test-app snap ui-qa run run-fg docs-check docs-build push
 
 help: ## Show available targets
 	@echo "$(NAME): $$(sed -n 's/^description *= *"\(.*\)"/\1/p' hero_repo.toml | head -1)"
@@ -108,8 +108,12 @@ ui-qa: build ## Capture light and dark Settings + Ask AI QA PNGs and strips and 
 	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene ask_ai_voice_talk --theme dark --size 1280x820 --frames 24 --strip target/snaps/ask_ai_voice_talk_dark_strip.png
 	@python3 -c 'import pathlib, struct; files = [f"target/snaps/{s}_{t}.png" for s in ("desktop","welcome","desktop_drawer","settings_empty","settings_loading","settings_connected","settings_error","settings_reply","settings_custom","ask_ai_empty","ask_ai_tool_call","ask_ai_voice_talk","ask_ai_error","ask_ai_markdown","happ_business","happ_drawer","office_tab") for t in ("light","dark")] + ["target/snaps/settings_loading_light_strip.png", "target/snaps/settings_loading_dark_strip.png", "target/snaps/ask_ai_voice_talk_dark_strip.png"]; bad = [f for f in files if not pathlib.Path(f).read_bytes().startswith(b"\x89PNG\r\n\x1a\n") or len(pathlib.Path(f).read_bytes()) <= 2048 or struct.unpack(">II", pathlib.Path(f).read_bytes()[16:24])[0] < 1280]; assert not bad, f"invalid pngs: {bad}"; print(f"OK: verified {len(files)} PNG captures in target/snaps/")'
 
-docs-check: ## Validate ebook specifications with hdocs
+docs-check: ## Validate ebook specifications and user manual with hdocs
 	@hdocs check docs/blood_navigator_specs
+	@hdocs check docs/blood_navigator_manual
+
+docs-build: ## Build the Blood Navigator Manual (PDF + ebook) with hdocs
+	@hdocs build docs/blood_navigator_manual --strict
 
 ##@ Run
 run: build ## Build and launch Blood Navigator

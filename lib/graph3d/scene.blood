@@ -1,0 +1,175 @@
+/// One picture of the graph: what to draw, in pixels and far to near, and the words that lie over it.
+namespace graph3d
+
+pub struct Ink { pub dark: bool, pub ground: Rgb, pub middle: Rgb, pub text: Rgb, pub sub: Rgb, pub ring: Rgb, pub star: Rgb, pub halo: Rgb }
+
+pub fn Ink.of(dark: bool) -> Ink {
+    if dark { Ink { dark, ground: rgb(0x04060cu32), middle: rgb(0x10162cu32), text: rgb(0xf1f5f9u32), sub: rgb(0xa8b5c8u32), ring: rgb(0xf8fafcu32), star: rgb(0x9fb0cfu32), halo: rgb(0x020308u32) } }
+    else { Ink { dark, ground: rgb(0xe9edf4u32), middle: WHITE, text: rgb(0x0f172au32), sub: rgb(0x475569u32), ring: rgb(0x0f172au32), star: rgb(0x94a3b8u32), halo: WHITE } }
+}
+
+/// Which names show. `Auto`: hubs always, others when they are near or few, and what is looked at with all it is linked to.
+@derive(Copy, Eq)
+pub enum Labels { Auto, All, None }
+
+@derive(Copy, Eq)
+pub struct P2 { pub x: f64, pub y: f64 }
+
+@derive(Copy)
+pub enum Prim {
+    Star { x: f64, y: f64, r: f64, alpha: f64 }
+    /// A curve from `a` over `c` to `b`; `tip`: how long its arrow is, 0 for none.
+    Edge { a: P2, c: P2, b: P2, color: Rgb, width: f64, alpha: f64, tip: f64 }
+    Spark { x: f64, y: f64, r: f64, color: Rgb, alpha: f64 }
+    /// A lit sphere. `glow`: how bright the light around it is. `ring`: how wide, 0 for none.
+    Ball { x: f64, y: f64, r: f64, color: Rgb, alpha: f64, glow: f64, ring: f64, ring_color: Rgb, marker: Option<Rgb> }
+}
+
+/// Words with their middle at `x` and their foot at `y`.
+pub struct Word { pub node: u64, pub x: f64, pub y: f64, pub text: str, pub size: f64, pub bold: bool, pub sub: bool, pub alpha: f64, pub wide: f64 }
+
+pub struct Frame { pub prims: Vec<Prim> = [], pub words: Vec<Word> = [] }
+
+/// How far the light around a sphere reaches, in spheres.
+pub const GLOW: f64 = 3.4
+
+priv fn cut(s: str, most: u64) -> str {
+    let n: u64 = 0
+    let out = ""
+    for c in s.chars() { n += 1; if n == most { out.push("…") } else if n < most { out.push_char(c) } }
+    if n <= most { s.clone() } else { out }
+}
+priv fn chars(s: str) -> u64 { let n: u64 = 0; for _ in s.chars() { n += 1 }; n }
+
+pub fn on_curve(a: P2, c: P2, b: P2, t: f64) -> P2 {
+    let u = 1.0 - t
+    P2 { x: u * u * a.x + 2.0 * u * t * c.x + t * t * b.x, y: u * u * a.y + 2.0 * u * t * c.y + t * t * b.y }
+}
+
+/// `far` pixels from `a` on the way to `b`.
+pub fn step_to(a: P2, b: P2, far: f64) -> P2 {
+    let (dx, dy) = (b.x - a.x, b.y - a.y)
+    let l = std.f64.sqrt(dx * dx + dy * dy)
+    if l < 0.000000001 { a } else { P2 { x: a.x + dx / l * far, y: a.y + dy / l * far } }
+}
+
+priv struct Line { rank: u64, depth: f64, box: (f64, f64, f64, f64), from: u64, upto: u64 }
+
+/// In half points: with more sizes than that the letters would be made anew at each step of the camera.
+priv fn half(s: f64) -> f64 { std.f64.floor(s * 2.0 + 0.5) / 2.0 }
+
+/// Half of what `n` letters of this size take.
+priv fn half_of(n: u64, size: f64) -> f64 { n.to_f64() * size * 0.29 + 2.0 }
+
+/// The graph as it lies, seen by the camera, on a box of `w` by `h`.
+pub fn Space.frame(g: Space, w: f64, h: f64) -> Frame {
+    let out = Frame {}
+    if w < 2.0 || h < 2.0 { return out }
+    let n = g.graph.nodes.len()
+    let sight = g.camera.sight(w, h)
+    g.stars_in(sight, w, h, mut out)
+    let seen: Vec<Option<Proj>> = Vec.with_capacity(n)
+    let (near, far): (f64, f64) = (std.f64.MAX, 0.0)
+    for i in 0..n {
+        let p = sight.project(g.layout.at[i])
+        if p is .Some(q) { near = std.f64.min(near, q.depth); far = std.f64.max(far, q.depth) }
+        seen.push(p)
+    }
+    // What is far away sinks into the ground.
+    let span = std.f64.max(1.0, far - near)
+    let focus = if g.hover is .Some(x) { g.hover } else { g.picked }
+    let close = Vec.filled<bool>(n, false)
+    if focus is .Some(f) { close[f] = true; for (a, b) in g.ends { if a == f { close[b] = true } else if b == f { close[a] = true } } }
+    let items: Vec<(f64, u64)> = []
+    let prims: Vec<Prim> = []
+
+    for k in 0..g.ends.len() {
+        let (a, b) = g.ends[k]
+        if a == b { continue }
+        let .Some(pa) = seen[a] else { continue }
+        let .Some(pb) = seen[b] else { continue }
+        let l = g.graph.links[g.link_of[k]]
+        let (sa, sb) = (P2 { x: pa.x, y: pa.y }, P2 { x: pb.x, y: pb.y })
+        let (dx, dy) = (sb.x - sa.x, sb.y - sa.y)
+        let long = std.f64.sqrt(dx * dx + dy * dy)
+        let (ra, rb) = (g.size[a] * pa.scale, g.size[b] * pb.scale)
+        if long < ra + rb + 1.0 { continue }
+        // Bent to the left of where it goes: there and back are two curves.
+        let c = P2 { x: (sa.x + sb.x) / 2.0 - dy * 0.16, y: (sa.y + sb.y) / 2.0 + dx * 0.16 }
+        let (from, to) = (step_to(sa, c, ra), step_to(sb, c, rb + 1.0))
+        let scale = (pa.scale + pb.scale) / 2.0
+        let many = std.f64.log2(1.0 + std.f64.max(1.0, l.weight))
+        let mine = if focus is .Some(f) { a == f || b == f } else { false }
+        let deep = std.f64.max(pa.depth, pb.depth)
+        let width = clamp((0.5 + std.f64.min(2.2, many * 0.55)) * scale * 0.55, 0.6, 5.0) * (if mine { 1.6 } else { 1.0 })
+        let alpha = if mine { 0.95 } else { (if l.dim { 0.2 } else { 0.58 }) * clamp(1.0 - 0.45 * (deep - near) / span, 0.5, 1.0) * (if focus.is_some() { 0.28 } else { 1.0 }) }
+        let tip = if l.dim { 0.0 } else { clamp((2.4 + std.f64.min(2.4, many)) * scale * 0.75, 4.0, 12.0) }
+        items.push((deep + 0.5, prims.len()))
+        prims.push(.Edge { a: from, c, b: to, color: if l.dim { l.color.mix(g.ink.ground, 0.45) } else { l.color }, width, alpha, tip })
+        if l.dim || focus.is_some() && !mine { continue }
+        let sparks = std.num.min(4, (1.0 + many + 0.5).to_u64())
+        for s in 0..sparks {
+            let t = g.time * 0.3 + g.phase[k] + s.to_f64() / sparks.to_f64()
+            let p = on_curve(from, c, to, t - std.f64.floor(t))
+            items.push((deep + 0.25, prims.len()))
+            prims.push(.Spark { x: p.x, y: p.y, r: clamp(1.1 * scale, 1.3, 3.4), color: if g.ink.dark { l.color.lighter(0.35) } else { l.color }, alpha: std.f64.min(0.95, alpha * 1.5) })
+        }
+    }
+
+    let words: Vec<Word> = []
+    let said: Vec<Line> = []
+    for i in 0..n {
+        let .Some(p) = seen[i] else { continue }
+        let x = g.graph.nodes[i]
+        let r = g.size[i] * p.scale
+        let reach = r * GLOW + 40.0
+        if r < 0.25 || p.x < 0.0 - reach || p.x > w + reach || p.y < 0.0 - reach || p.y > h + reach { continue }
+        let picked = is_it(g.picked, i)
+        let hover = is_it(g.hover, i)
+        let alpha = clamp(1.0 - 0.45 * (p.depth - near) / span, 0.5, 1.0) * (if x.muted { 0.4 } else { 1.0 }) * (if focus.is_some() && !close[i] { 0.55 } else { 1.0 })
+        let glow = if picked { 1.0 } else if hover { 0.85 } else { match x.kind { .Hub => 0.5, .Group => 0.36, .Leaf => 0.24 } }
+        items.push((p.depth, prims.len()))
+        prims.push(.Ball { x: p.x, y: p.y, r, color: x.color, alpha, glow, ring: if picked { clamp(r * 0.12, 1.5, 3.0) } else if x.ring { clamp(r * 0.08, 1.0, 2.0) } else { 0.0 }, ring_color: if picked { g.ink.ring } else { x.color.lighter(0.35) }, marker: x.marker })
+
+        let show = match g.labels { .None => false, .All => true, .Auto => close[i] || (match x.kind { .Hub => true, .Group => r > 2.6, .Leaf => r > 4.0 || g.leaves <= 120 && r > 2.2 }) }
+        if !show { continue }
+        let size = half(match x.kind { .Hub => clamp(9.5 + r * 0.3, 11.0, 17.0), .Group => clamp(8.0 + r * 0.3, 9.5, 14.0), .Leaf => clamp(7.0 + r * 0.3, 8.5, 12.0) })
+        let strong = if close[i] { std.f64.max(alpha, 0.95) } else { alpha }
+        let sub = if x.kind == .Hub || close[i] || r > 7.0 { cut(x.sub, 44) } else { "" }
+        let text = cut(x.label, 34)
+        let small = half(std.f64.max(8.0, size * 0.78))
+        let foot = p.y - r - 5.0
+        let line = if sub == "" { foot } else { foot - small - 2.0 }
+        let wide = std.f64.max(half_of(chars(text), size), half_of(chars(sub), small))
+        let from = words.len()
+        words.push(Word { node: i, x: p.x, y: line, wide: half_of(chars(text), size), text: move text, size, bold: x.kind != .Leaf, sub: false, alpha: strong })
+        if sub != "" { words.push(Word { node: i, x: p.x, y: foot, wide: half_of(chars(sub), small), text: move sub, size: small, bold: false, sub: true, alpha: strong * 0.9 }) }
+        said.push(Line { rank: if picked { 0 } else if hover { 1 } else if close[i] { 2 } else { match x.kind { .Hub => 3, .Group => 4, .Leaf => 5 } }, depth: p.depth, box: (p.x - wide, line - size, p.x + wide, foot + 3.0), from, upto: words.len() })
+    }
+    // What matters most, then what is nearest, comes first; a name that would lie over another one is left out.
+    said.sort_by { a, b => if a.rank != b.rank { a.rank.cmp(b.rank) } else { down(b.depth, a.depth) } }
+    let taken: Vec<(f64, f64, f64, f64)> = []
+    for s in said {
+        let (x0, y0, x1, y1) = s.box
+        let free = true
+        if s.rank > 2 { for (a0, b0, a1, b1) in taken { if x0 < a1 && a0 < x1 && y0 < b1 && b0 < y1 { free = false; break } } }
+        if !free { continue }
+        taken.push(s.box)
+        for k in s.from..s.upto { out.words.push(words[k].clone()) }
+    }
+    items.sort_by { a, b => if a.0 == b.0 { a.1.cmp(b.1) } else { down(a.0, b.0) } }
+    for (_, k) in items { out.prims.push(prims[k]) }
+    out
+}
+
+/// The larger one first.
+priv fn down(a: f64, b: f64) -> Ordering { if a > b { .Less } else if a < b { .Greater } else { .Equal } }
+priv fn is_it(o: Option<u64>, i: u64) -> bool { if o is .Some(x) { x == i } else { false } }
+
+/// The same stars always, without end far away: they turn with the camera, which gives the space its depth.
+priv fn Space.stars_in(g: Space, sight: Sight, w: f64, h: f64, mut out: Frame) {
+    for (d, r, bright) in g.stars {
+        let .Some((x, y)) = sight.star(d) else { continue }
+        if x >= 0.0 && x <= w && y >= 0.0 && y <= h { out.prims.push(.Star { x, y, r, alpha: bright * (if g.ink.dark { 1.0 } else { 0.45 }) }) }
+    }
+}

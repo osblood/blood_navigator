@@ -1,0 +1,179 @@
+/// The graph, where it lies and the eye on it, with what a person does to them: point, pick, open, turn, move and zoom.
+namespace graph3d
+
+/// A press that moves less than this is a click.
+priv const STILL: f64 = 4.0
+/// Two clicks on one node within this many seconds open it.
+priv const TWICE: f64 = 0.45
+/// Left alone for so long, it turns by itself; and after a while more it rests, so that a window nobody looks at costs nothing.
+priv const TURNS_AFTER: f64 = 8.0
+priv const RESTS_AFTER: f64 = 90.0
+
+/// What the page is to do. `Pick("")`: nothing is picked any more.
+@derive(Eq, Show)
+pub enum Said { Pick(str), Open(str) }
+
+@derive(Copy)
+priv struct Hold { start: P2, last: P2, moved: bool = false, pans: bool, second: bool }
+
+pub struct Space {
+    pub graph: Graph = Graph {}
+    pub layout: Layout = Layout {}
+    pub camera: Camera = Camera {}
+    pub ink: Ink
+    pub labels: Labels = .Auto
+    pub picked: Option<u64> = .None
+    pub hover: Option<u64> = .None
+    /// Where the pointer is, for what is said beside it.
+    pub pointer: P2 = P2 { x: 0.0, y: 0.0 }
+    pub time: f64 = 0.0
+    priv idle: f64 = 0.0
+    priv framed: bool = false
+    priv hold: Option<Hold> = .None
+    priv click: Option<(u64, f64)> = .None
+    /// The two nodes of each link that has both, which link that is, and where its sparks start.
+    ends: Vec<(u64, u64)> = []
+    link_of: Vec<u64> = []
+    phase: Vec<f64> = []
+    size: Vec<f64> = []
+    leaves: u64 = 0
+    stars: Vec<(V3, f64, f64)> = []
+}
+
+pub fn Space.new(dark: bool) -> Space {
+    let g = Space { ink: Ink.of(dark) }
+    let c = Chance.new(0x5eed57a2)
+    for _ in 0..650 { let d = c.direction(); let s = c.next(); g.stars.push((d, 0.35 + s * s * 1.1, 0.18 + c.next() * 0.6)) }
+    g
+}
+
+priv fn Space.id(g: Space, at: Option<u64>) -> str { if at is .Some(i) { g.graph.nodes[i].id.clone() } else { "" } }
+pub fn Space.picked_id(g: Space) -> str { g.id(g.picked) }
+
+/// Another graph. What was there keeps its place, and stays picked.
+pub fn Space.show(mut g: Space, move graph: Graph) {
+    if graph == g.graph { return }
+    let (picked, hover) = (g.id(g.picked), g.id(g.hover))
+    let clicked: Option<(str, f64)> = if g.click is .Some((i, t)) { .Some((g.graph.nodes[i].id.clone(), t)) } else { .None }
+    g.layout.take(graph)
+    g.graph = move graph
+    g.picked = g.layout.find(picked)
+    g.hover = g.layout.find(hover)
+    g.click = if clicked is .Some((id, t)) { if g.layout.find(id) is .Some(i) { .Some((i, t)) } else { .None } } else { .None }
+    g.ends.clear(); g.link_of.clear(); g.phase.clear(); g.size.clear()
+    g.leaves = 0
+    for k in 0..g.graph.links.len() {
+        let l = g.graph.links[k]
+        let .Some(a) = g.layout.find(l.a) else { continue }
+        let .Some(b) = g.layout.find(l.b) else { continue }
+        g.ends.push((a, b))
+        g.link_of.push(k)
+        g.phase.push((fnv(l.id) % 1000).to_f64() / 1000.0)
+    }
+    for x in g.graph.nodes { g.size.push(radius_of(x.kind, x.weight)); if x.kind == .Leaf { g.leaves += 1 } }
+    g.idle = std.f64.min(g.idle, TURNS_AFTER)
+}
+
+/// The time goes on by `dt` seconds. True when the picture is another one.
+pub fn Space.step(mut g: Space, dt: f64, w: f64, h: f64) -> bool {
+    if g.graph.nodes.len() == 0 || w < 2.0 || h < 2.0 { return false }
+    if !g.framed {
+        // The first picture is a finished one.
+        g.layout.settle(600)
+        g.fit(w, h)
+        g.camera.land()
+        g.framed = true
+        return true
+    }
+    if g.rests() { return false }
+    let dt = clamp(dt, 0.0, 0.1)
+    g.time += dt
+    g.idle += dt
+    let _ = g.layout.turn()
+    let _ = g.layout.turn()
+    // Not before a second click can no longer come: that one has to find the node where it was.
+    if g.click is .Some((i, t)) { if g.time - t >= TWICE { g.click = .None; g.glide(i) } }
+    g.camera.step(dt)
+    if g.idle > TURNS_AFTER && g.hold.is_none() && g.hover.is_none() { g.camera.yaw += dt * 0.11 * std.f64.min(1.0, (g.idle - TURNS_AFTER) / 2.0) }
+    true
+}
+
+/// Nothing moves: it was left alone for long, and all lies still.
+pub fn Space.rests(g: Space) -> bool { g.idle > RESTS_AFTER && g.layout.heat < COLD && !g.camera.flies() }
+
+/// Somebody is here again.
+pub fn Space.wake(mut g: Space) { g.idle = 0.0 }
+
+pub fn Space.fit(mut g: Space, w: f64, h: f64) {
+    let all: Vec<(V3, f64)> = []
+    for i in 0..g.size.len() { all.push((g.layout.at[i], g.size[i] * 1.5)) }
+    g.camera.fit(all, w, h)
+    g.idle = 0.0
+}
+
+priv fn Space.glide(mut g: Space, i: u64) { g.camera.fly(g.layout.at[i], g.size[i] * 14.0 + 70.0) }
+
+/// Picks the node with this id and glides to it; "" picks nothing.
+pub fn Space.pick(mut g: Space, id: str) {
+    g.picked = g.layout.find(id)
+    g.idle = 0.0
+    if g.picked is .Some(i) { g.glide(i) }
+}
+
+/// The node at this point of the picture: the nearest one. A small one is easier to hit than it is drawn.
+pub fn Space.at(g: Space, x: f64, y: f64, w: f64, h: f64) -> Option<u64> {
+    let sight = g.camera.sight(w, h)
+    let best: Option<u64> = .None
+    let depth = std.f64.MAX
+    for i in 0..g.size.len() {
+        let .Some(p) = sight.project(g.layout.at[i]) else { continue }
+        let r = std.f64.max(7.0, g.size[i] * p.scale) + 2.0
+        if (x - p.x) * (x - p.x) + (y - p.y) * (y - p.y) <= r * r && p.depth < depth { best = .Some(i); depth = p.depth }
+    }
+    best
+}
+
+/// `pans`: this drag moves the picture instead of turning it. `second`: the right button.
+pub fn Space.press(mut g: Space, x: f64, y: f64, pans: bool, second: bool) {
+    g.idle = 0.0
+    g.hold = .Some(Hold { start: P2 { x, y }, last: P2 { x, y }, pans: pans || second, second })
+}
+
+pub fn Space.move_to(mut g: Space, x: f64, y: f64, w: f64, h: f64) {
+    g.idle = 0.0
+    g.pointer = P2 { x, y }
+    let .Some(d) = g.hold else { g.hover = g.at(x, y, w, h); return }
+    let moved = d.moved || abs(x - d.start.x) > STILL || abs(y - d.start.y) > STILL
+    if moved { g.hover = .None; if d.pans { g.camera.pan(x - d.last.x, y - d.last.y, h) } else { g.camera.orbit(x - d.last.x, y - d.last.y) } }
+    g.hold = .Some(Hold { last: P2 { x, y }, moved, ..d })
+}
+
+/// Let go: a click picks, a second one or one of the right button opens, and a drag has only turned the picture.
+pub fn Space.release(mut g: Space, x: f64, y: f64, w: f64, h: f64) -> Option<Said> {
+    let d = g.hold.take()?
+    g.idle = 0.0
+    if d.moved { return .None }
+    let hit = g.at(x, y, w, h)
+    let .Some(i) = hit else {
+        if d.second { return .None }
+        g.picked = .None
+        g.click = .None
+        return .Some(.Pick(""))
+    }
+    let id = g.id(hit)
+    if d.second { return .Some(.Open(id)) }
+    if g.click is .Some((last, t)) { if last == i && g.time - t < TWICE { g.click = .None; g.glide(i); return .Some(.Open(id)) } }
+    g.click = .Some((i, g.time))
+    g.picked = hit
+    .Some(.Pick(id))
+}
+
+pub fn Space.leave(mut g: Space) { g.hold = .None; g.hover = .None }
+pub fn Space.held(g: Space) -> bool { if g.hold is .Some(d) { d.moved } else { false } }
+
+/// The wheel, in pixels: down is away.
+pub fn Space.wheel(mut g: Space, dy: f64) { g.zoom(std.f64.exp(dy * 0.0016)) }
+pub fn Space.zoom(mut g: Space, by: f64) { g.camera.zoom(by); g.idle = 0.0 }
+
+/// Whether all lies where it can be looked at: after the first step.
+pub fn Space.ready(g: Space) -> bool { g.framed }

@@ -1,0 +1,115 @@
+/// What is drawn: nodes and links, each with its color.
+namespace graph3d
+
+@derive(Copy, Eq, Show)
+pub struct Rgb { pub r: u8 = 148u8, pub g: u8 = 163u8, pub b: u8 = 184u8 }
+
+pub const WHITE: Rgb = Rgb { r: 255u8, g: 255u8, b: 255u8 }
+pub const BLACK: Rgb = Rgb { r: 0u8, g: 0u8, b: 0u8 }
+/// For what has no color of its own.
+pub const SLATE: Rgb = Rgb { r: 148u8, g: 163u8, b: 184u8 }
+
+pub fn rgb(hex: u32) -> Rgb { Rgb { r: ((hex >> 16) & 255u32).to_u8(), g: ((hex >> 8) & 255u32).to_u8(), b: (hex & 255u32).to_u8() } }
+
+priv fn digit(b: u8) -> Option<u32> {
+    if b >= '0' && b <= '9' { .Some((b - '0').to_u32()) } else if b >= 'a' && b <= 'f' { .Some((b - 'a').to_u32() + 10u32) } else if b >= 'A' && b <= 'F' { .Some((b - 'A').to_u32() + 10u32) } else { .None }
+}
+
+/// `#rgb` or `#rrggbb`, with or without the `#`.
+pub fn Rgb.parse(s: str) -> Option<Rgb> {
+    let at: u64 = if s.starts_with("#") { 1 } else { 0 }
+    let n = s.len() - at
+    if n != 3 && n != 6 { return .None }
+    let all: u32 = 0u32
+    for i in at..s.len() {
+        let d = digit(s.byte(i))?
+        all = all * 16u32 + d
+        if n == 3 { all = all * 16u32 + d }
+    }
+    .Some(rgb(all))
+}
+
+priv fn one(x: u8, y: u8, k: f64) -> u8 { (x.to_f64() * k + y.to_f64() * (1.0 - k) + 0.5).to_u8() }
+
+/// `t` of `a` and the rest of `b`.
+pub fn Rgb.mix(a: Rgb, b: Rgb, t: f64) -> Rgb {
+    let k = clamp(t, 0.0, 1.0)
+    Rgb { r: one(a.r, b.r, k), g: one(a.g, b.g, k), b: one(a.b, b.b, k) }
+}
+pub fn Rgb.lighter(c: Rgb, t: f64) -> Rgb { WHITE.mix(c, t) }
+pub fn Rgb.darker(c: Rgb, t: f64) -> Rgb { BLACK.mix(c, t) }
+
+priv fn hsl(hue: f64, s: f64, l: f64) -> Rgb {
+    let h = (hue - 360.0 * std.f64.floor(hue / 360.0)) / 60.0
+    let c = (1.0 - abs(2.0 * l - 1.0)) * s
+    let x = c * (1.0 - abs(h - 2.0 * std.f64.floor(h / 2.0) - 1.0))
+    let o: f64 = 0.0
+    let (r, g, b) = match h.to_u64() { 0 => (c, x, o), 1 => (x, c, o), 2 => (o, c, x), 3 => (o, x, c), 4 => (x, o, c), _ => (c, o, x) }
+    let m = l - c / 2.0
+    Rgb { r: ((r + m) * 255.0 + 0.5).to_u8(), g: ((g + m) * 255.0 + 0.5).to_u8(), b: ((b + m) * 255.0 + 0.5).to_u8() }
+}
+
+/// The color of the group with this place in the sorted names: twelve vivid ones of which neighbours differ most, then ever another hue.
+pub fn palette(i: u64) -> Rgb {
+    match i {
+        0 => rgb(0x3b82f6u32), 1 => rgb(0xf59e0bu32), 2 => rgb(0x10b981u32), 3 => rgb(0xec4899u32), 4 => rgb(0x8b5cf6u32), 5 => rgb(0x06b6d4u32)
+        6 => rgb(0xef4444u32), 7 => rgb(0x84cc16u32), 8 => rgb(0xf97316u32), 9 => rgb(0x6366f1u32), 10 => rgb(0x14b8a6u32), 11 => rgb(0xd946efu32)
+        _ => hsl(17.0 + (i - 12).to_f64() * 137.507764, 0.72, if (i / 7) % 2 == 0 { 0.58 } else { 0.66 })
+    }
+}
+
+/// The color of a kind of link, by the word the catalog has for it.
+pub fn kind_color(kind: str) -> Rgb {
+    match kind {
+        "feeds" => rgb(0x3b82f6u32), "precedes" => rgb(0x22c55eu32), "requires" => rgb(0xf59e0bu32), "undoes" => rgb(0xef4444u32)
+        "alternative" => rgb(0xa855f7u32), "affects" => rgb(0xec4899u32), _ => SLATE
+    }
+}
+
+/// The rank of a node: hubs are the large spheres, groups hang under a hub, leaves under a group.
+@derive(Copy, Eq, Show)
+pub enum Kind { Hub, Group, Leaf }
+
+pub fn Kind.parse(s: str) -> Kind { match s { "group" | "dom" | "domain" => .Group, "leaf" | "act" | "action" => .Leaf, _ => .Hub } }
+
+@derive(Eq)
+pub struct Node {
+    pub id: str
+    pub label: str
+    /// A second, smaller line: `12 domains`.
+    pub sub: str = ""
+    pub kind: Kind = .Hub
+    pub color: Rgb = SLATE
+    /// How much it holds: a hub grows with it.
+    pub weight: f64 = 0.0
+    /// The node it belongs to, which it stays near; empty for none.
+    pub parent: str = ""
+    /// A dot on the sphere.
+    pub marker: Option<Rgb> = .None
+    /// A ring around it: it is open.
+    pub ring: bool = false
+    /// Drawn faded.
+    pub muted: bool = false
+    /// More lines for who points at it.
+    pub tip: str = ""
+}
+
+@derive(Eq)
+pub struct Link {
+    pub id: str
+    pub a: str
+    pub b: str
+    pub kind: str = ""
+    pub color: Rgb = SLATE
+    /// How many relations it stands for: a thicker line.
+    pub weight: f64 = 1.0
+    pub dim: bool = false
+}
+
+@derive(Eq)
+pub struct Graph { pub nodes: Vec<Node> = [], pub links: Vec<Link> = [] }
+
+/// The size of a sphere, in space.
+pub fn radius_of(kind: Kind, weight: f64) -> f64 {
+    match kind { .Hub => 6.0 + std.f64.min(4.0, std.f64.log2(1.0 + std.f64.max(0.0, weight))) * 1.3, .Group => 3.6, .Leaf => 2.1 }
+}
