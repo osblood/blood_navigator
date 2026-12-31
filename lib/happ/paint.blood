@@ -139,7 +139,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     let n = wants(a, mut v)
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(hero.ink(t.background)) }) }) { mut v =>
         let c = a.rt.nodes[1].first
-        let top_pad: f32 = if std.os.target() is .MacOs { 28.0 } else { 0.0 }
+        let top_pad: f32 = if std.os.target() is .MacOs && !a.framed { 28.0 } else { 0.0 }
         v.col("page", ui.Box { h: .Fill, pad: ui.Insets { top: top_pad } }) { mut v => while c > 0 { one(a, n, c, v.width(), true, mut v); c = a.rt.nodes[c].next } }
         for o in a.rt.overs { over(a, n, o, mut v) }
         if a.held is .Some(h) { carried(a, n, h, mut v) }

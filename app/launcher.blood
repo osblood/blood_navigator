@@ -254,6 +254,8 @@ pub struct Places {
     pub child_env: Option<Vec<str>> = .None
     pub hero_bin: str = ""
     pub path_env: str = ""
+    /// This window was started with `--light` or `--dark`.
+    pub pinned: bool = false
 }
 
 pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
@@ -272,13 +274,17 @@ pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
     let hero_bin = (std.sys.Env.var("HERO_BIN") ?? std.sys.Env.var("PATH_BIN") ?? "").trim()
     let path_env = (std.sys.Env.var("PATH") ?? "").trim()
     let child_env = Option.Some(scrubbed_child_env_pairs(std.sys.Env.vars()))
-    Places { home, own, hidden, child_env, hero_bin, path_env }
+    Places { home, own, hidden, child_env, hero_bin, path_env, pinned: args.contains("--light") || args.contains("--dark") }
 }
 
-pub fn happ_launch_args(from: str, dark: bool, page: str, accent_hex: str, hidden: str) -> Vec<str> {
+/// Light or dark is one choice for all windows, which each reads by itself. Only a window that was asked to be otherwise, with
+/// `--light` or `--dark`, asks it of what it opens. "": nothing is asked.
+pub fn Places.look(at: Places, dark: bool) -> str { if !at.pinned { "" } else if dark { "--dark" } else { "--light" } }
+
+pub fn happ_launch_args(from: str, look: str, page: str, accent_hex: str, hidden: str) -> Vec<str> {
     let args: Vec<str> = ["--app", from.clone()]
     if page != "" { args.push("--page"); args.push(page.clone()) }
-    if !dark { args.push("--light") }
+    if look != "" { args.push(look.clone()) }
     if parse_accent_color(accent_hex) is .Some(c) {
         args.push("--accent")
         args.push(c.to_hex())
@@ -292,9 +298,9 @@ pub fn happ_launch_args(from: str, dark: bool, page: str, accent_hex: str, hidde
     args
 }
 
-pub fn hflow_sample_launch_args(sample_name: str, dark: bool, accent_hex: str, hidden: str) -> Vec<str> {
+pub fn hflow_sample_launch_args(sample_name: str, look: str, accent_hex: str, hidden: str) -> Vec<str> {
     let args: Vec<str> = ["--hflow-sample", sample_name.clone()]
-    if !dark { args.push("--light") }
+    if look != "" { args.push(look.clone()) }
     if parse_accent_color(accent_hex) is .Some(c) {
         args.push("--accent")
         args.push(c.to_hex())
@@ -309,16 +315,16 @@ pub fn hflow_sample_launch_args(sample_name: str, dark: bool, accent_hex: str, h
 
 pub fn launch_hflow_sample(sample_name: str, at: Places, dark: bool, accent_hex: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command(at.own)
-    for a in hflow_sample_launch_args(sample_name, dark, accent_hex, at.hidden) {
+    for a in hflow_sample_launch_args(sample_name, at.look(dark), accent_hex, at.hidden) {
         cmd.args.push(a.clone())
     }
     if at.hero != "local" { cmd.args.push("--hero"); cmd.args.push(at.hero.clone()) }
     spawn_window(sample_name, mut cmd, at.child_env)
 }
 
-pub fn navigator_page_launch_args(page: str, dark: bool, accent_hex: str, hidden: str, debug_suffix: str) -> Vec<str> {
+pub fn navigator_page_launch_args(page: str, look: str, accent_hex: str, hidden: str, debug_suffix: str) -> Vec<str> {
     let args: Vec<str> = ["--page", page.clone()]
-    if !dark { args.push("--light") }
+    if look != "" { args.push(look.clone()) }
     if parse_accent_color(accent_hex) is .Some(c) {
         args.push("--accent")
         args.push(c.to_hex())
@@ -330,14 +336,14 @@ pub fn navigator_page_launch_args(page: str, dark: bool, accent_hex: str, hidden
     args
 }
 
-pub fn navigator_ai_launch_args(dark: bool, accent_hex: str, hidden: str) -> Vec<str> {
-    navigator_page_launch_args("ai", dark, accent_hex, hidden, "openrouter")
+pub fn navigator_ai_launch_args(look: str, accent_hex: str, hidden: str) -> Vec<str> {
+    navigator_page_launch_args("ai", look, accent_hex, hidden, "openrouter")
 }
 
 /// Open Navigator's built-in Ask AI view as a standalone fallback when `hero.hero` is absent.
 pub fn launch_navigator_ai(at: Places, dark: bool, accent_hex: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command(at.own)
-    for a in navigator_ai_launch_args(dark, accent_hex, at.hidden) {
+    for a in navigator_ai_launch_args(at.look(dark), accent_hex, at.hidden) {
         cmd.args.push(a.clone())
     }
     let res = spawn_window("Ask AI", mut cmd, at.child_env)
@@ -351,7 +357,7 @@ pub fn launch_navigator_ai(at: Places, dark: bool, accent_hex: str) -> str needs
 /// Open Navigator Settings so the user can configure OpenRouter credentials.
 pub fn launch_navigator_settings(at: Places, dark: bool, accent_hex: str) -> str needs { std.sys.Process } {
     let cmd = std.sys.command(at.own)
-    for a in navigator_page_launch_args("settings", dark, accent_hex, at.hidden, "settings") {
+    for a in navigator_page_launch_args("settings", at.look(dark), accent_hex, at.hidden, "settings") {
         cmd.args.push(a.clone())
     }
     spawn_window("Settings", mut cmd, at.child_env)
@@ -362,7 +368,7 @@ pub fn launch_navigator_settings(at: Places, dark: bool, accent_hex: str) -> str
 pub fn launch_happ(from: str, at: Places, dark: bool, page: str, accent_hex: str) -> str needs { std.sys.Process } {
     let .Some((_, name)) = of_program(from) else { return "$from is not <service>/<happ>" }
     let cmd = std.sys.command(at.own)
-    for a in happ_launch_args(from, dark, page, accent_hex, at.hidden) {
+    for a in happ_launch_args(from, at.look(dark), page, accent_hex, at.hidden) {
         cmd.args.push(a.clone())
     }
     if at.hero != "local" { cmd.args.push("--hero"); cmd.args.push(at.hero.clone()) }
@@ -377,7 +383,7 @@ pub fn launch_path(root: str, path: str, at: Places, dark: bool) -> str needs { 
     let cmd = std.sys.command(at.own)
     cmd.args.push("--app")
     cmd.args.push(full)
-    if !dark { cmd.args.push("--light") }
+    if at.look(dark) != "" { cmd.args.push(at.look(dark)) }
     if at.hero != "local" { cmd.args.push("--hero"); cmd.args.push(at.hero.clone()) }
     if at.hidden != "" { cmd.args.push("--debug"); cmd.args.push("${at.hidden}_${name.replace(".hflow", "")}") }
     spawn_window(name, mut cmd, at.child_env)

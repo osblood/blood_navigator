@@ -89,10 +89,10 @@ pub fn Heroes.heard(mut h: Heroes, a: HeroAnswer) -> bool {
 /// The screens that work with the chosen Hero. All others are about this computer.
 pub fn hero_of(s: Model) -> str { match s.screen { .Desktop | .Market | .Heroes => s.heroes.chosen.clone(), _ => "local" } }
 
-/// The strip on top of the window of a happ, with optional trailing controls on the right.
+/// The strip on top of the window of a happ, with optional trailing controls on the right. On a Mac the three buttons of the window lie on its left.
 pub fn hero_bar<Msg: std.Storable>(hero_name: str, height: f32, t: hero.theme.Theme, mut v: ui.View<Msg>, right: (mut ui.View<Msg>) -> ()) {
     let far = hero_name != "local"
-    hero.surface(mut v, "hero_bar", t, if far { .Secondary } else { .Default }, ui.Box { w: .Fill, h: .Fixed(height), justify: .Center, pad: ui.Insets.xy(14.0, 0.0) }) { mut v =>
+    hero.surface(mut v, "hero_bar", t, if far { .Secondary } else { .Default }, ui.Box { w: .Fill, h: .Fixed(height), justify: .Center, pad: ui.Insets { left: if std.os.target() is .MacOs { 84.0 } else { 14.0 }, right: 14.0 } }) { mut v =>
         v.row("row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
             v.row("left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                 hero.hero_icon(mut v, "icon", if far { .Globe } else { .Server }, 14.0, if far { t.accent } else { t.muted }, "")

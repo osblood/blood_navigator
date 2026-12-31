@@ -2066,12 +2066,12 @@ priv fn run_window_turn(
     let asked: Vec<Launch> = std.mem.take(mut s.launches)
     let accent_hex = s.accent_color.to_hex()
     let hero_default = s.heroes.chosen.clone()
-    let base_from = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: hero_default.clone(), child_env: p.at.child_env.clone() }
+    let base_from = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: hero_default.clone(), child_env: p.at.child_env.clone(), pinned: p.at.pinned }
     for x in asked {
         if x.app.starts_with("hflow:") {
             let sub = x.app[6..x.app.len()].clone()
             let res = if !x.hero_name.is_empty() && x.hero_name != hero_default {
-                let custom = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: x.hero_name.clone(), child_env: p.at.child_env.clone() }
+                let custom = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: x.hero_name.clone(), child_env: p.at.child_env.clone(), pinned: p.at.pinned }
                 launch_hflow_sample(sub, custom, s.dark, accent_hex)
             } else {
                 launch_hflow_sample(sub, base_from, s.dark, accent_hex)
@@ -2079,7 +2079,7 @@ priv fn run_window_turn(
             apply_launch_outcome(mut s, x, res)
         } else {
             let res = if !x.hero_name.is_empty() && x.hero_name != hero_default {
-                let custom = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: x.hero_name.clone(), child_env: p.at.child_env.clone() }
+                let custom = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: x.hero_name.clone(), child_env: p.at.child_env.clone(), pinned: p.at.pinned }
                 launch_external(x.app, x.file, custom, s.dark, accent_hex)
             } else {
                 launch_external(x.app, x.file, base_from, s.dark, accent_hex)
@@ -2133,7 +2133,7 @@ priv fn run_window_turn(
         next_dark = s.dark
         wish_theme = .Some(if s.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light })
     }
-    if std.mem.replace(mut s.theme_save_pending, false) {
+    if std.mem.replace(mut s.theme_save_pending, false) && p.theme_path != "" {
         let _ = save_theme_settings(p.theme_path, s.dark, s.accent_color)
     }
     if std.mem.replace(mut s.welcome_save_pending, false) {
@@ -2283,11 +2283,22 @@ priv fn run_window_turn(
     (t, next_dark, next_last)
 }
 
+/// Goes along with the choice of light or dark that another window made, and passes on the one made here. True when it changed.
+priv fn turned(mut s: Model) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let .Some(k) = s.shade.take() else { return false }
+    let d = k.turn(s.dark)
+    s.shade = .Some(move k)
+    if d is .Some(dark) { s.dark = dark; apply_theme(mut s); return true }
+    false
+}
+
 /// The window of the Navigator. `--debug NAME` opens it out of sight, for a test.
 priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.WindowHost, std.sys.Host, std.tasks.Tasks, assets.Inside } {
     load_openrouter_settings(mut m)
     let or_path = openrouter_env_path()
-    let theme_path = theme_env_path()
+    m.shade = .Some(command_line.Shade.of(std.os.args()))
+    // A window for a test changes nothing for the others.
+    let theme_path = if m.shade is .Some(k) && k.kept() { theme_env_path() } else { "" }
     let welcome_path = welcome_env_path()
     let nav_prefs_path = navigator_env_path()
     m.open_apps_in_tabs = load_navigator_prefs(nav_prefs_path.clone()).open_apps_in_tabs
@@ -2416,6 +2427,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
             "Blood Navigator", 1280.0, 820.0, theme, watch, mut m, { s, mut v => ui.App.draw(s, mut v) },
             { mut s, move msg, move cmds => { ui.App.on(mut s, msg, mut cmds); cmds } },
             { mut s, move news =>
+                let told = turned(mut s)
                 let (t, next_dark, next_last) = run_window_turn(
                     mut s, news, run_paths, run_ch,
                     or_asks, or_answers, ai_asks, ai_answers, voice_cancel_gen, lists, hero_answers, hero_asks, asks, doc_asks, doc_answers,
@@ -2423,6 +2435,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
                 )
                 last_dark = next_dark
                 last = next_last
+                if told { t.changed = true }
                 t
             })
         // The place where the reader stopped is kept too.
