@@ -29,6 +29,9 @@ pub struct Space {
     pub time: f64 = 0.0
     priv idle: f64 = 0.0
     priv framed: bool = false
+    /// It looks at the picked node, and goes along when that moves.
+    priv follows: bool = false
+    priv inside: bool = false
     priv hold: Option<Hold> = .None
     priv click: Option<(u64, f64)> = .None
     /// The two nodes of each link that has both, which link that is, and where its sparks start.
@@ -86,15 +89,19 @@ pub fn Space.step(mut g: Space, dt: f64, w: f64, h: f64) -> bool {
         return true
     }
     if g.rests() { return false }
-    let dt = clamp(dt, 0.0, 0.1)
-    g.time += dt
-    g.idle += dt
+    let by = clamp(dt, 0.0, 0.1)
+    g.time += by
+    g.idle += by
+    let was = if g.picked is .Some(i) { g.layout.at[i] } else { V3 {} }
     let _ = g.layout.turn()
     let _ = g.layout.turn()
+    if g.follows { if g.picked is .Some(i) { g.camera.carry(g.layout.at[i].minus(was)) } }
     // Not before a second click can no longer come: that one has to find the node where it was.
     if g.click is .Some((i, t)) { if g.time - t >= TWICE { g.click = .None; g.glide(i) } }
-    g.camera.step(dt)
-    if g.idle > TURNS_AFTER && g.hold.is_none() && g.hover.is_none() { g.camera.yaw += dt * 0.11 * std.f64.min(1.0, (g.idle - TURNS_AFTER) / 2.0) }
+    g.camera.step(by)
+    // What is under the pointer may have gone from there by itself.
+    if g.inside && g.hold.is_none() { g.hover = g.at(g.pointer.x, g.pointer.y, w, h) }
+    if g.idle > TURNS_AFTER && g.hold.is_none() && g.hover.is_none() { g.camera.yaw += by * 0.11 * std.f64.min(1.0, (g.idle - TURNS_AFTER) / 2.0) }
     true
 }
 
@@ -108,10 +115,11 @@ pub fn Space.fit(mut g: Space, w: f64, h: f64) {
     let all: Vec<(V3, f64)> = []
     for i in 0..g.size.len() { all.push((g.layout.at[i], g.size[i] * 1.5)) }
     g.camera.fit(all, w, h)
+    g.follows = false
     g.idle = 0.0
 }
 
-priv fn Space.glide(mut g: Space, i: u64) { g.camera.fly(g.layout.at[i], g.size[i] * 14.0 + 70.0) }
+priv fn Space.glide(mut g: Space, i: u64) { g.follows = is_it(g.picked, i); g.camera.fly(g.layout.at[i], g.size[i] * 14.0 + 70.0) }
 
 /// Picks the node with this id and glides to it; "" picks nothing.
 pub fn Space.pick(mut g: Space, id: str) {
@@ -142,9 +150,10 @@ pub fn Space.press(mut g: Space, x: f64, y: f64, pans: bool, second: bool) {
 pub fn Space.move_to(mut g: Space, x: f64, y: f64, w: f64, h: f64) {
     g.idle = 0.0
     g.pointer = P2 { x, y }
+    g.inside = true
     let .Some(d) = g.hold else { g.hover = g.at(x, y, w, h); return }
     let moved = d.moved || abs(x - d.start.x) > STILL || abs(y - d.start.y) > STILL
-    if moved { g.hover = .None; if d.pans { g.camera.pan(x - d.last.x, y - d.last.y, h) } else { g.camera.orbit(x - d.last.x, y - d.last.y) } }
+    if moved { g.hover = .None; if d.pans { g.follows = false; g.camera.pan(x - d.last.x, y - d.last.y, h) } else { g.camera.orbit(x - d.last.x, y - d.last.y) } }
     g.hold = .Some(Hold { last: P2 { x, y }, moved, ..d })
 }
 
@@ -168,7 +177,7 @@ pub fn Space.release(mut g: Space, x: f64, y: f64, w: f64, h: f64) -> Option<Sai
     .Some(.Pick(id))
 }
 
-pub fn Space.leave(mut g: Space) { g.hold = .None; g.hover = .None }
+pub fn Space.leave(mut g: Space) { g.hold = .None; g.hover = .None; g.inside = false }
 pub fn Space.held(g: Space) -> bool { if g.hold is .Some(d) { d.moved } else { false } }
 
 /// The wheel, in pixels: down is away.

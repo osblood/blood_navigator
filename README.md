@@ -17,6 +17,7 @@ A clean-slate native GPU Hero Navigator written in **Blood (`0.0.28`)** and buil
 | Package | Purpose |
 |---|---|
 | `lib/hflow_ui` | Clean-slate hflow UI language parser, reactive runtime, and BloodHeroUI renderer |
+| `lib/graph3d` | A graph in space without a window: where all of it lies, the camera, what is seen and what the pointer hits |
 | `lib/happ` | Runs a happ (a folder with `happ.otoml` and `.hview` screens) natively: language, queries, streams, tables, boards, terminal |
 | `lib/browser` | Native Blood multi-tab Browser, HTML/Markdown cleaner, history, and bookmarks |
 | `lib/router_client` | Socket discovery and JSON-RPC client for external Rust `hero_router` & `hero_proc` |
@@ -103,6 +104,7 @@ Drawn natively here, and more than in the browser version:
 
 - `LogView`: find in the lines, wrap, follow, copy, keys and wheel.
 - `DagGraph`: zoom, drag, fit, arrows and states.
+- `Graph3D`: a graph in space that finds its own shape: lit spheres in three ranks, links with sparks along them, a card beside the pointer. Drag turns it, Shift or the right button moves it, the wheel zooms, a click picks and a double one opens. A node also takes `ring`, `tip`, `marker` and `muted`. The engine is `lib/graph3d`; `examples/test/graph3d_test.py` uses it on the map of hero_reflex.
 - `CodeEditor`: line numbers.
 - `SearchSelect`: type to find, one or many.
 - `Table` with `multi=true`: a `bulk` section says what can be done with the ticked rows.

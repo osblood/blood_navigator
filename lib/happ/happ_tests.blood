@@ -729,3 +729,18 @@ test "an open list in a dialog keeps the fields below it free" {
     let p = hero.Picker { rows: 5 }
     assert list_height(p, 0) == 62.0 && list_height(p, 3) == 142.0 && list_height(p, 90) == 222.0
 }
+
+test "a graph in space takes what the page gives, and colors by group" {
+    let rt = started("view main \"M\"\nlet ns = [{id=\"a\", label=\"A\", sub=\"2 parts\", kind=\"hub\", group=\"a\", weight=2, parent=\"\", ring=true, tip=\"one\\ntwo\"}, {id=\"b\", label=\"\", kind=\"group\", parent=\"a\"}, {id=\"c\", label=\"C\", kind=\"leaf\", parent=\"b\", muted=true, color=\"#ff0000\"}, {id=\"d\", label=\"D\"}, {id=\"a\", label=\"twice\"}]\nlet ls = [{from=\"a\", to=\"b\", kind=\"feeds\", weight=3}, {from=\"b\", to=\"c\", kind=\"\", dim=true}, {from=\"\", to=\"c\"}]\nSpace3D ns links=ls\n")
+    assert rt.troubles() == ""
+    let at: u64 = 0
+    for i in 0..rt.nodes.len() { if rt.nodes[i].el == .Space { at = i } }
+    assert at > 0
+    let (nodes, links) = (rt.get(at, "pos"), rt.get(at, "links"))
+    let g = rt.graph_of(nodes, links)
+    assert g.nodes.len() == 4 && g.links.len() == 2
+    assert g.nodes[0].ring && g.nodes[0].tip == "one\ntwo" && g.nodes[0].weight == 2.0 && g.nodes[1].label == "b" && g.nodes[2].muted
+    // What belongs to a hub has its color, unless it has one of its own.
+    assert g.nodes[1].color == g.nodes[0].color && g.nodes[3].color != g.nodes[0].color && g.nodes[2].color == graph3d.rgb(0xff0000u32)
+    assert g.links[0].color == graph3d.kind_color("feeds") && g.links[0].weight == 3.0 && g.links[1].dim
+}

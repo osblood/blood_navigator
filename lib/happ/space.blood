@@ -122,18 +122,18 @@ pub fn App.space_tick(mut a: App, now: i64) -> bool {
 
 pub fn App.space_on(mut a: App, key: u64, does: Touch, w: f32, h: f32) {
     let .Some(k) = a.room(key) else { return }
-    let (w, h) = (w.to_f64(), h.to_f64())
+    let (wide, high) = (w.to_f64(), h.to_f64())
     let said: Option<graph3d.Said> = .None
     a.rooms[k].g.wake()
     match does {
         .Press { x, y, pans, second } => a.rooms[k].g.press(x.to_f64(), y.to_f64(), pans, second)
-        .Move { x, y } => a.rooms[k].g.move_to(x.to_f64(), y.to_f64(), w, h)
-        .Release { x, y } => said = a.rooms[k].g.release(x.to_f64(), y.to_f64(), w, h)
+        .Move { x, y } => a.rooms[k].g.move_to(x.to_f64(), y.to_f64(), wide, high)
+        .Release { x, y } => said = a.rooms[k].g.release(x.to_f64(), y.to_f64(), wide, high)
         .Leave => a.rooms[k].g.leave()
         .Wheel { dy } => a.rooms[k].g.wheel(dy.to_f64())
         .Zoom { by } => a.rooms[k].g.zoom(by.to_f64())
         .Turn { dx, dy } => a.rooms[k].g.camera.orbit(dx.to_f64(), dy.to_f64())
-        .Fit => a.rooms[k].g.fit(w, h)
+        .Fit => a.rooms[k].g.fit(wide, high)
         .Open => { let id = a.rooms[k].g.picked_id(); if id != "" { said = .Some(.Open(id)) } }
         .Clear => { a.rooms[k].g.pick(""); said = .Some(.Pick("")) }
     }
@@ -301,7 +301,7 @@ priv fn mesh_of(f: graph3d.Frame, ink: graph3d.Ink, w: f32, h: f32) -> Mesh {
             }
         }
     }
-    for x in f.words { m.patch(x.x, x.y, x.wide, x.size, ink.halo, x.alpha * 0.55) }
+    for x in f.words { m.patch(x.x, x.y, x.wide, x.size, ink.halo, x.alpha * 0.38) }
     m
 }
 
@@ -354,7 +354,7 @@ priv fn in_space(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
         v.end(move place)
     }
     if a.rooms[k].g.hover is .Some(o) && !a.rooms[k].g.held() { about(a, a.rooms[k].g, o, w, h, mut v) }
-    v.row("tools", ui.Box { w: .Fixed(w - 10.0), pad: ui.Insets { left: std.f32.max(0.0, w - 146.0), top: h - 42.0 }, gap: 4.0, align: .Center, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+    v.row("tools", ui.Box { w: .Fixed(w - 10.0), pad: ui.Insets { left: std.f32.max(0.0, w - 146.0), top: 10.0 }, gap: 4.0, align: .Center, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
         hero.button(mut v, "less", "Farther", t, hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(.Minus), icon_only: true }, .Space { key, does: .Zoom { by: 1.3 }, w, h })
         hero.button(mut v, "fit", "Fit", t, hero.Button { variant: .Tertiary, size: .Sm }, .Space { key, does: .Fit, w, h })
         hero.button(mut v, "more", "Nearer", t, hero.Button { variant: .Tertiary, size: .Sm, icon: .Some(.Plus), icon_only: true }, .Space { key, does: .Zoom { by: 0.77 }, w, h })

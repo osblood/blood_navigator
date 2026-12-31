@@ -71,6 +71,8 @@ pub fn Camera.zoom(mut c: Camera, by: f64) {
 }
 
 pub fn Camera.fly(mut c: Camera, to: V3, dist: f64) { if to.finite() && std.f64.is_finite(dist) { c.goal = .Some((to, clamp(dist, NEAREST, FARTHEST))) } }
+/// What it looks at, or is on its way to, has moved this much.
+pub fn Camera.carry(mut c: Camera, by: V3) { c.target = c.target.plus(by); if c.goal is .Some((t, far)) { c.goal = .Some((t.plus(by), far)) } }
 pub fn Camera.flies(c: Camera) -> bool { c.goal.is_some() }
 /// There at once.
 pub fn Camera.land(mut c: Camera) { if c.goal is .Some((t, far)) { c.target = t; c.dist = far; c.goal = .None } }

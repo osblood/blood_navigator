@@ -139,6 +139,26 @@ test "what is picked stays picked when the graph grows, and is gone with its nod
     assert s.picked is .None
 }
 
+test "it goes along with what is picked, and forgets what is no longer under the pointer" {
+    let s = space_of(chain(6))
+    s.pick("n1")
+    for _ in 0..40 { let _ = s.step(0.1, 800.0, 600.0) }
+    s.move_to(400.0, 300.0, 800.0, 600.0)
+    assert s.hover == .Some(1)
+    let g = chain(6)
+    for i in 0..12 { g.nodes.push(Node { id: "c$i", label: "", kind: .Group, parent: "n1" }) }
+    s.show(move g)
+    let was = s.layout.at[1]
+    for _ in 0..200 { let _ = s.step(0.016, 800.0, 600.0) }
+    assert s.layout.at[1] != was && s.camera.target.minus(s.layout.at[1]).length() < 1.0
+    s.camera.orbit(1.0, 0.0)
+    s.fit(800.0, 600.0)
+    s.camera.land()
+    s.camera.pan(300.0, 0.0, 600.0)
+    let _ = s.step(0.016, 800.0, 600.0)
+    assert s.hover != .Some(1)
+}
+
 test "left alone it turns, and then rests" {
     let s = space_of(chain(4))
     let yaw = s.camera.yaw
