@@ -25,6 +25,15 @@ pub fn maximize_window_to_display(mut sh: ui.Window, fallback_w: f32, fallback_h
     ui.Size { w: fallback_w, h: fallback_h }
 }
 
+/// Of each font the first of its files or families that is there.
+priv fn take_fonts(mut sh: ui.Window, fonts: Vec<ui_debug.Font>) needs { ui.WindowHost } {
+    for f in fonts {
+        for name in f.sources {
+            if sh.font(f.face, name, f.weight) { break }
+        }
+    }
+}
+
 priv fn take_window_turns<S>(
     mut sh: ui.Window,
     w: f32,
@@ -41,11 +50,7 @@ priv fn take_window_turns<S>(
         let t = turn(mut state, ui_debug.News { w, h, scale, widths: std.mem.replace(mut widths, []), images: std.mem.replace(mut images, []) })
         if t.changed { out.changed = true }
         if t.then is .Some(e) { out.then = .Some(e.clone()) }
-        for f in t.wish.fonts {
-            for name in f.sources {
-                if sh.font(f.face, name, f.weight) { break }
-            }
-        }
+        take_fonts(mut sh, t.wish.fonts)
         for i in t.wish.release { sh.release_image(i) }
         if t.wish.copy is .Some(text) { let _ = sh.clipboard_write(text) }
         if t.wish.theme is .Some(x) { let _ = sh.set_theme(x) }
@@ -144,6 +149,8 @@ pub fn run_maximized_with_window<S, Msg: std.Clone + std.Storable>(
     let sh = ui.Window.open(w, h, title, theme, mode)
     if !sh.is_open() { std.sys.Stdio.eprintln("cannot open a window"); return 2 }
     defer sh.close()
+    // The Markdown of a happ has slanted words too, also when no book is open.
+    take_fonts(mut sh, docs_view.slanted())
     let init_size = ui.Size { w, h }
     if !(mode is ui.SurfaceMode.Headless) {
         if cli_wants_fullscreen(args) {
