@@ -2159,6 +2159,14 @@ test "in-window Business and Planner tabs preserve continuous right-side Ask AI 
         fallback_hflow: .None
     }
     apply_tab_open_result(mut h.model, .OpenedHapp { req: move biz_req, folder: move biz_folder }, 100)
+    // An open app goes along when the Navigator goes light or dark.
+    let was = h.model.dark
+    h.model.dark = !was
+    apply_theme(mut h.model)
+    assert h.model.happ_tab_slots[h.model.happ_tab_slots.len() - 1].app.theme.is_dark() == !was
+    h.model.dark = was
+    apply_theme(mut h.model)
+    assert h.model.happ_tab_slots[h.model.happ_tab_slots.len() - 1].app.theme.is_dark() == was
     h.redraw()
     assert h.model.screen == .AppTab
     assert h.model.app_tabs.len() == 1
