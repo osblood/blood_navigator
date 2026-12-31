@@ -189,6 +189,17 @@ pub fn scrubbed_child_env_pairs(vars: Vec<(str, str)>) -> Vec<str> {
     out
 }
 
+pub fn has_dock_dir_env(env_opt: Option<Vec<str>>) -> bool {
+    if env_opt is .Some(pairs) {
+        for pair in pairs {
+            if pair.starts_with("HERO_NAV_DOCK_DIR=") {
+                return true
+            }
+        }
+    }
+    false
+}
+
 pub fn with_dock_dir_env(env_opt: Option<Vec<str>>, dock_dir: str) -> Option<Vec<str>> {
     let clean = dock_dir.trim()
     if clean.is_empty() {
@@ -276,7 +287,21 @@ pub fn launch_external(
         cmd.args.push(a.clone())
     }
 
-    spawn_window(app_name, mut cmd, at.child_env)
+    spawn_window(app_name, mut cmd, ensure_dock_env(at))
+}
+
+priv fn ensure_dock_env(at: Places) -> Option<Vec<str>> {
+    if has_dock_dir_env(at.child_env.clone()) {
+        return at.child_env.clone()
+    }
+    let fallback_dock = if !at.dock_dir.trim().is_empty() {
+        at.dock_dir.trim()
+    } else if !at.home.trim().is_empty() {
+        std.path.join(at.home.trim(), "hero/var/navigator/dock_requests")
+    } else {
+        ""
+    }
+    with_dock_dir_env(at.child_env.clone(), fallback_dock)
 }
 
 /// The home folder, this program, and the scrubbed child environment.
@@ -290,6 +315,7 @@ pub struct Places {
     pub child_env: Option<Vec<str>> = .None
     pub hero_bin: str = ""
     pub path_env: str = ""
+    pub dock_dir: str = ""
     /// This window was started with `--light` or `--dark`.
     pub pinned: bool = false
 }
@@ -309,8 +335,9 @@ pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
     let hidden = if command_line.debug_of(args, "hnav") is .Some(d) { d.name } else { "" }
     let hero_bin = (std.sys.Env.var("HERO_BIN") ?? std.sys.Env.var("PATH_BIN") ?? "").trim()
     let path_env = (std.sys.Env.var("PATH") ?? "").trim()
-    let child_env = Option.Some(scrubbed_child_env_pairs(std.sys.Env.vars()))
-    Places { home, own, hidden, child_env, hero_bin, path_env, pinned: args.contains("--light") || args.contains("--dark") }
+    let dock_dir = resolve_dock_dir()
+    let child_env = with_dock_dir_env(Option.Some(scrubbed_child_env_pairs(std.sys.Env.vars())), dock_dir.clone())
+    Places { home, own, hidden, child_env, hero_bin, path_env, dock_dir, pinned: args.contains("--light") || args.contains("--dark") }
 }
 
 /// Light or dark is one choice for all windows, which each reads by itself. Only a window that was asked to be otherwise, with
@@ -408,7 +435,7 @@ pub fn launch_happ(from: str, at: Places, dark: bool, page: str, accent_hex: str
         cmd.args.push(a.clone())
     }
     if at.hero != "local" { cmd.args.push("--hero"); cmd.args.push(at.hero.clone()) }
-    spawn_window(name, mut cmd, at.child_env)
+    spawn_window(name, mut cmd, ensure_dock_env(at))
 }
 
 /// A happ or a screen of a folder, in a window of its own.

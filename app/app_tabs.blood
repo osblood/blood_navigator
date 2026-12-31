@@ -125,6 +125,7 @@ priv fn icon_for_app_name(name: str) -> hero.theme.IconName {
         "blood business" | "business" => .Wallet
         "blood planner" | "planner" | "planner sample" => .Sparkles
         "blood foundry" | "foundry" => .Code
+        "blood communicator" | "communicator" => .MessageSquare
         "blood lab" | "lab" => .Wrench
         "processes" | "proc" => .Server
         "system metrics" => .Activity
@@ -146,6 +147,7 @@ priv fn title_for_happ(service: str, happ_name: str, offers: Vec<Offer>) -> (str
         "business" => "Business"
         "planner" => "Planner"
         "foundry" => "Foundry"
+        "communicator" => "Communicator"
         "files" => "Files"
         "lab" => "Blood Lab"
         "proc" => "Processes"
@@ -694,6 +696,10 @@ pub fn launch_app_request(mut s: Model, raw_app: str, file: Option<str>) {
                 open_navigator_app(mut s, "foundry", "")
                 return
             }
+            "blood_communicator" | "hero_communicator" | "communicator" | "hcommunicator" | "hchat" => {
+                open_navigator_app(mut s, "communicator", "")
+                return
+            }
             "blood_lab" | "hlab" | "hlab_ui" => {
                 open_navigator_app(mut s, "lab", "")
                 return
@@ -833,6 +839,14 @@ pub fn process_dock_requests(mut s: Model, dock_dir: str) -> bool needs { std.sy
             open_or_focus_office_tab(mut s, if f.is_empty() { .None } else { .Some(f) })
             s.screen = .AppTab
             push_toast(mut s, "Docked Back", "Docked Blood Office back into Blood OS", .Success)
+            handled = true
+        } else if k == "focus" {
+            let from_app = std.text.trim(req.service)
+            if s.screen == .AppTab {
+                s.screen = .Desktop
+            }
+            let msg = if from_app.is_empty() { "Returned to Blood OS" } else { "Returned from $from_app" }
+            push_toast(mut s, "Blood OS", msg, .Success)
             handled = true
         }
     }
