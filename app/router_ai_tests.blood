@@ -1,0 +1,58 @@
+namespace navigator
+
+priv fn step_with(calls: Vec<AgentToolCallReq>, text: str) -> AgentStepResult {
+    AgentStepResult { ok: true, model: "m", content: text.clone(), assistant_msg_json: make_assistant_msg_json(text, calls), tool_calls: calls.clone(), error: "" }
+}
+priv fn call_of(id: str, name: str, args: str) -> AgentToolCallReq { AgentToolCallReq { id: id.clone(), name: name.clone(), args_json: args.clone() } }
+
+test "every call gets an answer, also those after one that a person decides about" {
+    let run = AgentRun.new("pro", "", "clean up")
+    assert run.next() is .Model { with_tools: true }
+    let calls = [call_of("a", "business_deal_list", "{}"), call_of("b", "business_company_delete", "{\"sid\":\"x1\"}"), call_of("c", "planner_task_list", "{}")]
+    assert run.answered(step_with(calls.to_vec(), "")) is .None
+    let .Tool { call } = run.next() else { assert false; return }
+    assert call.id == "a"
+    run.tool_done(cancelled_outcome())
+    let .Done(.NeedsConfirm { pending, .. }) = run.next() else { assert false; return }
+    assert pending.tool_call_id == "b"
+    assert pending.rest.len() == 1
+
+    let again = AgentRun.resume("pro", pending)
+    again.tool_done(cancelled_outcome())
+    let .Tool { call: last } = again.next() else { assert false; return }
+    assert last.id == "c"
+    again.tool_done(cancelled_outcome())
+    assert again.next() is .Model { with_tools: true }
+    for id in ["a", "b", "c"] { assert again.messages_json.contains("\"tool_call_id\":\"$id\"") }
+    let .Some(.Reply { reply, tools, .. }) = again.answered(step_with([], "done")) else { assert false; return }
+    assert reply == "done"
+    assert tools.len() == 3
+}
+
+test "a conversation in the shape of hero_router" {
+    let run = AgentRun.new("pro", "", "open \"it\"")
+    let _ = run.answered(step_with([call_of("t1", "navigator_open_app", "{\"app\":\"planner\"}")], ""))
+    run.tool_done(cancelled_outcome())
+    let ask = router_chat_ask("haiku", run.messages_json, false)
+    assert ask.contains("\"name\":\"haiku\"")
+    assert ask.contains("\"tool_choice\":\"none\"")
+    assert ask.contains("{\"role\":\"user\",\"content\":\"open \\\"it\\\"\",\"tool_call_id\":\"\",\"tool_calls\":[]}")
+    assert ask.contains("\"tool_calls\":[{\"id\":\"t1\",\"name\":\"navigator_open_app\",\"arguments\":\"{\\\"app\\\":\\\"planner\\\"}\"}]")
+    assert ask.contains("\"role\":\"tool\"")
+    assert ask.contains("\"tool_call_id\":\"t1\"")
+}
+
+test "answers of hero_router" {
+    let ok = read_router_chat("{\"result\":{\"text\":\"\",\"tool_calls\":[{\"id\":\"t\",\"name\":\"planner_task_list\",\"arguments\":\"\"}],\"call\":{\"model\":\"claude\"}}}", "pro")
+    assert ok.ok
+    assert ok.model == "claude"
+    assert ok.tool_calls[0].args_json == "{}"
+    let off = read_router_chat("{\"error\":{\"code\":1,\"message\":\"ai_unavailable: secret detail\"}}", "pro")
+    assert !off.ok
+    assert off.error.contains("'pro'")
+    assert !off.error.contains("secret")
+    assert !read_router_chat("{\"result\":{\"text\":\" \"}}", "pro").ok
+    assert !read_router_chat("<html>", "pro").ok
+    let roles = read_talk_roles("{\"result\":[{\"name\":\"haiku\",\"kind\":\"completion\"},{\"name\":\"embed\",\"kind\":\"embedding\"},{\"name\":\"pro\",\"kind\":\"completion\"}]}")
+    assert roles.len() == 2 && roles[0] == "pro" && roles[1] == "haiku"
+}

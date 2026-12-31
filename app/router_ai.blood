@@ -1,0 +1,111 @@
+/// Ask AI through the `aimodels` domain of hero_router, which has the keys and picks the model behind a role. A page of a
+/// browser asks this way, so that no key is ever in the page.
+namespace navigator
+
+/// The roles to talk with, best known first. What is not chosen goes on to the next when one does not answer.
+pub const TALK_ROLES: [str; 8] = ["pro", "haiku", "expert", "fast", "sonnet", "opus", "kimi", "qwen"]
+/// How many of them are tried by themselves: the others are dear, or for something special.
+pub const TRIED_ROLES: u64 = 3
+
+@derive(std.Json)
+priv struct RoleRow { priv name: str = "", priv kind: str = "" }
+@derive(std.Json)
+priv struct RoleList { priv result: Option<Vec<RoleRow>> = .None }
+
+/// The roles for a conversation in an answer of `ai_role_list`.
+pub fn read_talk_roles(body: str) -> Vec<str> {
+    let all = std.json.decode<RoleList>(body) catch { std.json.Bad { .. } => RoleList {} }
+    let rows = all.result ?? []
+    let out: Vec<str> = []
+    for want in TALK_ROLES { for r in rows { if r.name == want && r.kind == "completion" { out.push(r.name.clone()) } } }
+    out
+}
+
+priv fn str_at(v: std.json.Value, key: str) -> str { if v.get_view(key) is .Some(x) { x.as_str() ?? "" } else { "" } }
+
+/// The arguments of `ai_chat`: `messages_json` and the tools as OpenRouter has them, in the shape of the router.
+pub fn router_chat_ask(role: str, messages_json: str, with_tools: bool) -> str {
+    let w = std.json.Writer.new()
+    w.begin_object()
+    w.key("req")
+    w.begin_object()
+    w.field_str("name", role)
+    w.field_str("context_name", "navigator")
+    w.field_u64("timeout_s", 90)
+    w.key("messages")
+    w.begin_array()
+    if (try std.json.Value.parse(messages_json)) is .Ok(all) && all.is_array() {
+        for i in 0..all.len() {
+            let .Some(m) = all.at_view(i) else { continue }
+            w.begin_object()
+            w.field_str("role", str_at(m, "role"))
+            w.field_str("content", str_at(m, "content"))
+            w.field_str("tool_call_id", str_at(m, "tool_call_id"))
+            w.key("tool_calls")
+            w.begin_array()
+            if m.get_view("tool_calls") is .Some(calls) && calls.is_array() {
+                for k in 0..calls.len() {
+                    let .Some(c) = calls.at_view(k) else { continue }
+                    let .Some(f) = c.get_view("function") else { continue }
+                    w.begin_object()
+                    w.field_str("id", str_at(c, "id"))
+                    w.field_str("name", str_at(f, "name"))
+                    w.field_str("arguments", str_at(f, "arguments"))
+                    w.end_object()
+                }
+            }
+            w.end_array()
+            w.end_object()
+        }
+    }
+    w.end_array()
+    // The tools stay in the last question too: a model that used them refuses a conversation without them.
+    w.field_str("tool_choice", if with_tools { "auto" } else { "none" })
+    w.key("tools")
+    w.begin_array()
+    if (try std.json.Value.parse(agent_tools_json())) is .Ok(tools) {
+        for i in 0..tools.len() {
+            let .Some(t) = tools.at_view(i) else { continue }
+            let .Some(f) = t.get_view("function") else { continue }
+            w.begin_object()
+            w.field_str("name", str_at(f, "name"))
+            w.field_str("description", str_at(f, "description"))
+            if f.get_view("parameters") is .Some(ps) { w.field_str("parameters", ps.encode()) }
+            w.end_object()
+        }
+    }
+    w.end_array()
+    w.end_object()
+    w.end_object()
+    w.finish()
+}
+
+@derive(std.Json)
+priv struct ChatCall { priv id: str = "", priv name: str = "", priv arguments: str = "" }
+@derive(std.Json)
+priv struct ChatRecord { priv model: str = "", priv error: str = "" }
+@derive(std.Json)
+priv struct ChatResult { priv text: str = "", priv tool_calls: Vec<ChatCall> = [], priv call: ChatRecord = ChatRecord {} }
+@derive(std.Json)
+priv struct ChatError { priv message: str = "" }
+@derive(std.Json)
+priv struct ChatAnswer { priv result: Option<ChatResult> = .None, priv error: Option<ChatError> = .None }
+
+/// What the model said, in an answer of `ai_chat`.
+pub fn read_router_chat(body: str, role: str) -> AgentStepResult {
+    let bad = AgentStepResult { ok: false, model: "", content: "", tool_calls: [], assistant_msg_json: "", error: "hero_router gave no answer that can be read." }
+    let a = std.json.decode<ChatAnswer>(body) catch { std.json.Bad { .. } => return bad }
+    if a.error is .Some(e) {
+        bad.error = if e.message.contains("ai_unavailable") { "No model of the role '$role' answers now. Choose another one in Settings." } else { truncate_text(e.message, 220) }
+        return bad
+    }
+    let .Some(r) = a.result else { return bad }
+    let calls: Vec<AgentToolCallReq> = []
+    for c in r.tool_calls { calls.push(AgentToolCallReq { id: c.id.clone(), name: c.name.clone(), args_json: if c.arguments == "" { "{}" } else { c.arguments.clone() } }) }
+    let text = std.text.trim(r.text)
+    if text == "" && calls.is_empty() {
+        bad.error = if r.call.error != "" { truncate_text(r.call.error, 220) } else { "The model of the role '$role' said nothing." }
+        return bad
+    }
+    AgentStepResult { ok: true, model: r.call.model.clone(), content: text.clone(), assistant_msg_json: make_assistant_msg_json(text, calls), tool_calls: move calls, error: "" }
+}

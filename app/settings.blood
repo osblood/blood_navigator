@@ -147,8 +147,22 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
             }
         }
 
-        if s.has(.AskAi) { draw_settings_ai(s, avail, mut v) }
+        if s.in_browser { draw_settings_roles(s, mut v) } else { draw_settings_ai(s, avail, mut v) }
         draw_settings_about(avail, t, mut v)
+    }
+}
+
+/// Which role of hero_router answers. The keys and the models are the business of the router.
+priv fn draw_settings_roles(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.card(mut v, "settings_roles", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
+        hero.card_title(mut v, "Ask AI", t)
+        hero.card_description(mut v, if s.ai_roles.is_empty() { "hero_router has no role for a conversation, or did not say so." } else { "Who answers. hero_router has the keys and picks the model behind each role." }, t)
+        hero.columns(mut v, "ai_roles", hero.Columns { min_width: 110.0, gap: 8.0, most: 8 }) { mut v =>
+            for role in s.ai_roles {
+                hero.button(mut v, "ai_role_$role", friendly_model_name(role), t, hero.Button { variant: if role == s.openrouter_model { .Primary } else { .Secondary }, size: .Sm }, .ChooseAiRole { role: role.clone() })
+            }
+        }
     }
 }
 

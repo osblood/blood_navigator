@@ -100,10 +100,10 @@ function bridge({ exports: e, handle }) {
     try { e.page_take(handle, p, n); return decoder.decode(new Uint8Array(e.memory.buffer, p, n)) } finally { e.blood_free(p, n) }
   }
   return {
-    start: () => lend([JSON.stringify({ theme: kept('theme'), prefs: kept('prefs'), hero: kept('hero') }), app, query.get('page') ?? '', query.get('hero') ?? ''],
+    start: () => lend([JSON.stringify({ theme: kept('theme'), prefs: kept('prefs'), hero: kept('hero'), role: kept('role') }), app, query.get('page') ?? '', query.get('hero') ?? ''],
       (...t) => e.page_start(handle, BigInt(-60 * new Date().getTimezoneOffset()), said, ...t)),
     note: (tab, text, bad = false) => lend([text], (...t) => e.page_note(handle, BigInt(tab), bad ? 1 : 0, ...t)),
-    tick: () => !!e.page_tick(handle, BigInt(Date.now())),
+    tick: () => !!e.page_tick(handle, BigInt(Date.now()), innerWidth, innerHeight),
     wants: () => { const n = e.page_wants(handle) >>> 0; return n ? JSON.parse(taken(n)) : [] },
     title: () => { const n = e.page_title(handle) >>> 0; return n ? taken(n) : '' },
     waits: () => !!e.page_waits(handle),
@@ -208,6 +208,11 @@ async function run() {
     },
     read: w => say(w, 'A page in a browser cannot read files of this computer by their name', true),
     keep: w => keep(w.name, w.text),
+    // To the newest of the conversation, when that is drawn.
+    bottom: w => requestAnimationFrame(() => requestAnimationFrame(() => {
+      const [clientX, clientY] = w.text.split(' ').map(Number)
+      surface.dispatchEvent(new WheelEvent('wheel', { clientX, clientY, deltaY: 1e6, bubbles: true, cancelable: true }))
+    })),
     theme: w => { root.dataset.theme = w.text },
   }
 

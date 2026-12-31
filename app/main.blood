@@ -887,6 +887,11 @@ impl ui.App<Msg> for Model {
                 s.show_welcome_on_startup = !s.show_welcome_on_startup
                 s.welcome_save_pending = true
             }
+            .ChooseAiRole { role } => {
+                s.openrouter_model = role.clone()
+                s.ai_role_chosen = true
+                s.ai_role_save = true
+            }
             .ToggleOpenAppsInTabs => {
                 s.open_apps_in_tabs = !s.open_apps_in_tabs
                 s.prefs_save_pending = true
@@ -1037,7 +1042,7 @@ impl ui.App<Msg> for Model {
                     .Close => s.ai_drawer_open = false
                     .OpenSettings => {
                         s.ai_drawer_open = false
-                        s.screen = .Settings
+                        go_to(mut s, .Settings)
                     }
                     other => {
                         let st = s.to_ai_state()

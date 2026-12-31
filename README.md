@@ -46,11 +46,13 @@ make install-web # The Navigator as WebAssembly, served by hero_router
 - `http://127.0.0.1:<port of hero_router>/local/blood_navigator/ui/` is the Navigator: desktop, Marketplace, Heroes, apps in tabs, settings
 - `…/ui/?app=hero_proc/proc` is one app alone, what *Pop out* opens; `&page=`, `&hero=` and `&theme=dark` are optional
 
-The theme is light until you choose another. Theme, accent, tabs and the chosen Hero are kept in the browser. The module is 6.3 MB, 1.8 MB packed.
+The theme is light until you choose another. Theme, accent, tabs and the chosen Hero are kept in the browser. The module is 6.5 MB, 1.9 MB packed.
+
+Ask AI goes through the domain `aimodels` of hero_router, which has the keys: none is in the page. It asks the role `pro`, and goes on to `haiku` and `expert` when that does not answer; choose another role in Settings. What takes something away waits for your confirmation, as in `hnav`.
 
 A happ and its data come from the running service, by the calls `/local/<service>/api/<domain>/rpc` of the router that served the page. Through a door of `hproxy` it does not work yet: everybody is a stranger there, and the router gives happs only to its own Hero and its admins.
 
-Not in the browser: Ask AI, files and Markdown, the Hero Browser, starting other programs, and typing in a field of more lines. *Books* opens the happ of `blood_doc_generator`.
+Not in the browser: voice, files and Markdown, the Hero Browser, starting other programs, and typing in a field of more lines. *Books* opens the happ of `blood_doc_generator`.
 
 ## Start from a folder
 

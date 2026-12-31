@@ -35,6 +35,8 @@ pub enum AiMsg {
 }
 
 pub struct AiState {
+    /// Whether it can listen and speak.
+    pub voice: bool = true
     pub turns: Vec<AiTurn> = []
     pub messages_json: str = ""
     pub prompt: str = ""
@@ -665,6 +667,7 @@ priv fn draw_ai_composer_inner<M: std.Clone + std.Storable>(
     is_voice_active: bool,
     auto_speak: bool,
     talk_mode: bool,
+    voice: bool,
     stt_engine: SttEngine,
     local_stt_available: bool,
     msg_send: M,
@@ -682,14 +685,14 @@ priv fn draw_ai_composer_inner<M: std.Clone + std.Storable>(
         v.col("ai_input_wrap", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
             draw_ai_prompt_input(mut v, prompt_val.clone(), t, busy, drawer_mode, msg_send.clone(), on_prompt)
         }
-        icon_only_button(
+        if voice { icon_only_button(
             mut v,
             "ai_stt_btn",
             "Voice input",
             t,
             hero.Button { variant: .Secondary, size: .Md, radius: .Md, icon: .Some(.Mic), icon_only: true, pending: is_voice_active, disabled: busy || has_pending_confirm },
             msg_record.clone(),
-        )
+        ) }
         if compact_send {
             icon_only_button(
                 mut v,
@@ -711,6 +714,7 @@ priv fn draw_ai_composer_inner<M: std.Clone + std.Storable>(
         }
     }
 
+    if !voice { return }
     let switch_size: hero.core.Size = if drawer_mode { .Sm } else { .Md }
     v.row("ai_toggles_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 4.0 }) { mut v =>
         v.row("ai_voice_switches", ui.Box { align: .Center, gap: if drawer_mode { 8.0 } else { 10.0 } }) { mut v =>
@@ -743,6 +747,7 @@ priv fn draw_ai_composer<M: std.Clone + std.Storable>(
     is_voice_active: bool,
     auto_speak: bool,
     talk_mode: bool,
+    voice: bool,
     stt_engine: SttEngine,
     local_stt_available: bool,
     msg_send: M,
@@ -757,7 +762,7 @@ priv fn draw_ai_composer<M: std.Clone + std.Storable>(
         v.col("ai_composer", ui.Box { w: .Fill, min_w: 0.0, pad: ui.Insets { left: 12.0, right: 12.0, top: 10.0, bottom: 12.0 }, gap: 8.0, style: flat_clip }) { mut v =>
             draw_ai_composer_inner(
                 mut v, t, busy, drawer_mode, avail, prompt_val, has_pending_confirm,
-                is_thinking, is_voice_active, auto_speak, talk_mode, stt_engine, local_stt_available,
+                is_thinking, is_voice_active, auto_speak, talk_mode, voice, stt_engine, local_stt_available,
                 msg_send.clone(), msg_record.clone(), msg_tts.clone(), msg_talk.clone(), on_prompt,
             )
         }
@@ -766,7 +771,7 @@ priv fn draw_ai_composer<M: std.Clone + std.Storable>(
     hero.card(mut v, "ai_composer", t, hero.Card { padding: card_pad, gap: 10.0, clip: true }) { mut v =>
         draw_ai_composer_inner(
             mut v, t, busy, drawer_mode, avail, prompt_val, has_pending_confirm,
-            is_thinking, is_voice_active, auto_speak, talk_mode, stt_engine, local_stt_available,
+            is_thinking, is_voice_active, auto_speak, talk_mode, voice, stt_engine, local_stt_available,
             msg_send.clone(), msg_record.clone(), msg_tts.clone(), msg_talk.clone(), on_prompt,
         )
     }
@@ -807,6 +812,7 @@ priv fn draw_ai_header<M: std.Clone + std.Storable>(
     openrouter_configured: bool,
     busy: bool,
     talk_mode: bool,
+    voice: bool,
     status_label: str,
     voice_phase: VoicePhase,
     has_err: bool,
@@ -898,7 +904,7 @@ priv fn draw_ai_header<M: std.Clone + std.Storable>(
             }
         }
         if avail >= 520.0 {
-            hero.description(mut v, "ai_desc", "Blood OS tool-calling assistant & Voice.", t)
+            hero.description(mut v, "ai_desc", if voice { "Blood OS tool-calling assistant & Voice." } else { "Blood OS tool-calling assistant." }, t)
         }
         if !openrouter_configured {
             if avail < 520.0 {
@@ -995,6 +1001,7 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
             openrouter_configured,
             busy,
             talk_mode,
+            st.voice,
             status_label.clone(),
             voice_phase,
             has_err,
@@ -1123,6 +1130,7 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
             is_voice_active,
             auto_speak,
             talk_mode,
+            st.voice,
             stt_eng,
             local_stt_ok,
             msg_send,
@@ -1573,6 +1581,7 @@ pub fn pump_ai_state(
 
 pub fn Model.to_ai_state(s: Model) -> AiState {
     AiState {
+        voice: !s.in_browser
         turns: s.ai_turns.clone()
         messages_json: s.ai_messages_json.clone()
         prompt: s.ai_prompt.clone()

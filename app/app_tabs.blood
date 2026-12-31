@@ -370,6 +370,22 @@ pub fn launch_app_request(mut s: Model, raw_app: str, file: Option<str>) {
     s.launches.push(Launch { app: raw_app.clone(), file: file.clone() })
 }
 
+pub fn screen_of(target: str) -> Screen {
+    match target {
+        "ask_ai" => .AskAi
+        "studio" => .Studio
+        "files" => .Files
+        "markdown" => .Markdown
+        "books" => .Books
+        "browser" => .Browser
+        "system" => .System
+        "settings" => .Settings
+        "market" => .Market
+        "heroes" => .Heroes
+        _ => .Desktop
+    }
+}
+
 pub fn open_navigator_app(mut s: Model, raw_app: str, page: str) {
     let .Some(spec) = resolve_navigator_app_spec(raw_app, page) else {
         push_toast(mut s, "Open App", "Unknown app '$raw_app'.", .Warning)
@@ -377,19 +393,7 @@ pub fn open_navigator_app(mut s: Model, raw_app: str, page: str) {
     }
     match spec.kind {
         "screen" => {
-            let to: Screen = match spec.target {
-                "ask_ai" => .AskAi
-                "studio" => .Studio
-                "files" => .Files
-                "markdown" => .Markdown
-                "books" => .Books
-                "browser" => .Browser
-                "system" => .System
-                "settings" => .Settings
-                "market" => .Market
-                "heroes" => .Heroes
-                _ => .Desktop
-            }
+            let to = screen_of(spec.target)
             go_to(mut s, to)
             if !s.has(to) { return }
             if s.screen == .AskAi {

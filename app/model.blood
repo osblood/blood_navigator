@@ -134,6 +134,7 @@ pub enum Msg {
 
     // Browser-style app tabs & workspace preferences
     ToggleOpenAppsInTabs
+    ChooseAiRole { role: str }
     SelectDesktopTab
     SelectAppTab { id: u64 }
     CloseAppTab { id: u64 }
@@ -214,6 +215,10 @@ pub struct Model {
     pub in_browser: bool = false
     /// Only the open app, without the tabs above it: what a browser shows for an app of its own.
     pub alone: bool = false
+    /// The roles of hero_router to talk with, whether a person chose the one in `openrouter_model`, and whether to keep it.
+    pub ai_roles: Vec<str> = []
+    pub ai_role_chosen: bool = false
+    pub ai_role_save: bool = false
 
     // Browser-style app tabs (OPEN_APPS_IN_TABS default true)
     pub open_apps_in_tabs: bool = true
@@ -375,11 +380,12 @@ pub struct Model {
 
 /// Whether this Navigator has the screen. A page of a browser cannot do all that a program can.
 pub fn Model.has(s: Model, screen: Screen) -> bool {
-    !s.in_browser || match screen { .AskAi | .Files | .Markdown | .Browser => false, _ => true }
+    !s.in_browser || match screen { .Files | .Markdown | .Browser => false, _ => true }
 }
 
 /// Goes to a screen. The books are a happ in a browser.
 pub fn go_to(mut s: Model, screen: Screen) {
+    if s.alone { push_toast(mut s, screen_title(screen), "This page has one app. Open the Navigator itself for this.", .Accent); return }
     if s.in_browser && screen == .Books { queue_happ_tab_open(mut s, "blood_doc_generator", "books", "Books", ""); return }
     if s.has(screen) { s.screen = screen } else { push_toast(mut s, screen_title(screen), "This is only in the Navigator as a program.", .Warning) }
 }
