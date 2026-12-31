@@ -2167,6 +2167,7 @@ test "in-window Business and Planner tabs preserve continuous right-side Ask AI 
     h.model.dark = was
     apply_theme(mut h.model)
     assert h.model.happ_tab_slots[h.model.happ_tab_slots.len() - 1].app.theme.is_dark() == was
+    assert h.model.happ_tab_slots[h.model.happ_tab_slots.len() - 1].app.theme.success.r == h.model.theme.success.r && h.model.happ_tab_slots[h.model.happ_tab_slots.len() - 1].app.theme.success.g == h.model.theme.success.g && h.model.happ_tab_slots[h.model.happ_tab_slots.len() - 1].app.theme.success.b == h.model.theme.success.b
     h.redraw()
     assert h.model.screen == .AppTab
     assert h.model.app_tabs.len() == 1

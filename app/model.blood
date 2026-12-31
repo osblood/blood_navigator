@@ -1374,7 +1374,7 @@ pub fn apply_theme(mut s: Model) {
     // An open app goes along.
     for i in 0..s.happ_tab_slots.len() {
         s.happ_tab_slots[i].app.theme = s.theme.clone()
-        s.happ_tab_slots[i].app.rt.shade = .Some(s.dark)
+        s.happ_tab_slots[i].app.rt.dark = s.dark
         s.happ_tab_slots[i].app.renew()
     }
 }
