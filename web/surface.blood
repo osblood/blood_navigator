@@ -16,6 +16,8 @@ pub fn step_surface(handle: u64, now_ns: u64, kind: u32, mods: u32, a: i32, b: i
     s.surface.shell.core.theme = if s.m.dark { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     let h = s.surface.step_with(mut s.m, now_ns, kind, mods, a, b, draw, on)
     if h.controls > 0u32 { room_of_fields(mut s.surface) }
+    s.areas = take_areas(mut s.surface)
+    h.runs = s.surface.runs.len().to_u32()
     ui.web.write_header(h, mut header)
 }
 

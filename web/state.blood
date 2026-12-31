@@ -24,6 +24,9 @@ pub struct State {
     tried: u64 = 0
     w: f32 = 1280.0
     h: f32 = 800.0
+    /// The fields of more lines, and what the page heard of them last.
+    areas: Vec<Area> = []
+    areas_told: str = "[]"
 }
 
 pub enum Ask { Offers { hero: str }, Services, Heroes, Info, InviteKey, Invite { key: str }, Join, Open { req: navigator.TabOpenReq }, Roles, Chat { role: str }, Tool { reads: navigator.ToolReads, service: str } }
@@ -68,7 +71,7 @@ pub struct Wish {
 @derive(std.Json)
 priv struct Kept { priv theme: str = "", priv prefs: str = "", priv hero: str = "", priv role: str = "" }
 
-priv fn said(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
+pub fn said(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
 
 /// Does something to the Navigator, and has it drawn again.
 priv fn with_state(handle: u64, f: (mut State) -> ()) -> bool {
@@ -505,15 +508,5 @@ pub fn page_binds(handle: u64, key: u32, mods: u32) -> bool {
     for j in 0..s.m.happ_tab_slots.len() {
         if s.m.active_tab_id == .Some(s.m.happ_tab_slots[j].id) { return s.m.happ_tab_slots[j].app.binds(key, (mods & 2u32) != 0u32, (mods & 4u32) != 0u32, main) }
     }
-    false
-}
-
-/// Whether the keys go to a field of more lines, for which the page has no `<input>`.
-@export("page_edits")
-pub fn page_edits(handle: u64) -> bool {
-    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
-    defer { std.hot.box_put<State>(handle, move s) }
-    let focus = s.surface.win.eph.focus
-    for f in s.surface.win.slab.v.fields { if f.kind is .MultiLine && f.id == focus { return true } }
     false
 }
