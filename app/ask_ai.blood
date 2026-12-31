@@ -1367,10 +1367,13 @@ priv fn collect_open_apps_from_tools(tools: Vec<ToolCallInfo>, mut out: Vec<(str
             continue
         }
         if (try std.json.Value.parse(tc.result_json)) is .Ok(v) {
+            let kind = if v.get_view("kind") is .Some(kv) { kv.as_str() ?? "" } else { "" }
+            let target = if v.get_view("target") is .Some(tv) { tv.as_str() ?? "" } else { "" }
             let app = if v.get_view("app") is .Some(av) { av.as_str() ?? "" } else { "" }
             let page = if v.get_view("page") is .Some(pv) { pv.as_str() ?? "" } else { "" }
-            if app.len() > 0 {
-                out.push((app, page))
+            let picked = if kind == "happ" && target.len() > 0 { target } else { app }
+            if picked.len() > 0 {
+                out.push((picked, page))
             }
         }
     }

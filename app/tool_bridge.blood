@@ -191,12 +191,28 @@ pub fn resolve_navigator_app_spec(raw_app: str, raw_page: str) -> Option<Navigat
     let low = clean.lower()
     if low.starts_with("happ:") {
         let rest = clean[5..clean.len()].clone()
-        if of_program(rest) is .Some((_, hname)) {
-            return .Some(NavigatorAppSpec { canonical: rest.clone(), kind: "happ", target: rest, title: hname, page })
+        if of_program(rest) is .Some((svc, hname)) {
+            let title = match (svc, hname) {
+                ("blood_business" | "hero_business", "business") => "Blood Business"
+                ("hero_planner" | "blood_planner", "planner") => "Blood Planner"
+                ("blood_foundry" | "hero_foundry", "foundry") => "Blood Foundry"
+                ("hero_proc", "proc") => "Processes"
+                ("blood_lab", "lab") => "Blood Lab"
+                _ => hname.clone()
+            }
+            return .Some(NavigatorAppSpec { canonical: rest.clone(), kind: "happ", target: rest, title, page })
         }
     }
-    if of_program(clean) is .Some((_, hname)) {
-        return .Some(NavigatorAppSpec { canonical: clean.clone(), kind: "happ", target: clean, title: hname, page })
+    if of_program(clean) is .Some((svc, hname)) {
+        let title = match (svc, hname) {
+            ("blood_business" | "hero_business", "business") => "Blood Business"
+            ("hero_planner" | "blood_planner", "planner") => "Blood Planner"
+            ("blood_foundry" | "hero_foundry", "foundry") => "Blood Foundry"
+            ("hero_proc", "proc") => "Processes"
+            ("blood_lab", "lab") => "Blood Lab"
+            _ => hname.clone()
+        }
+        return .Some(NavigatorAppSpec { canonical: clean.clone(), kind: "happ", target: clean, title, page })
     }
     match low {
         "business" | "blood business" | "blood_business" | "hero.business" | "hbiz" | "crm" =>
@@ -320,18 +336,137 @@ priv fn validate_todo_priority(raw: str) -> str {
     }
 }
 
-priv fn service_friendly_name(service: str) -> str {
-    match service {
-        "blood_business" => "Blood Business"
-        "hero_planner" => "Blood Planner"
-        "blood_foundry" => "Blood Foundry"
-        "blood_communicator" => "Blood Communicator"
-        _ => service.clone()
+pub struct ServiceAliases {
+    pub primary: str
+    pub fallback: str
+    pub daemon_bin: str
+    pub friendly: str
+}
+
+pub fn service_aliases_for(service: str) -> ServiceAliases {
+    match std.text.trim(service) {
+        "hero_planner" | "blood_planner" => ServiceAliases {
+            primary: "hero_planner"
+            fallback: "blood_planner"
+            daemon_bin: "hplanner"
+            friendly: "Blood Planner"
+        }
+        "blood_business" | "hero_business" => ServiceAliases {
+            primary: "blood_business"
+            fallback: "hero_business"
+            daemon_bin: "hbiz"
+            friendly: "Blood Business"
+        }
+        "blood_foundry" | "hero_foundry" => ServiceAliases {
+            primary: "blood_foundry"
+            fallback: "hero_foundry"
+            daemon_bin: "hfoundry"
+            friendly: "Blood Foundry"
+        }
+        "blood_communicator" | "hero_communicator" => ServiceAliases {
+            primary: "blood_communicator"
+            fallback: "hero_communicator"
+            daemon_bin: "hcommunicator"
+            friendly: "Blood Communicator"
+        }
+        _ => ServiceAliases {
+            primary: service.clone()
+            fallback: service.clone()
+            daemon_bin: ""
+            friendly: service.clone()
+        }
     }
+}
+
+priv fn service_friendly_name(service: str) -> str {
+    service_aliases_for(service).friendly
 }
 
 priv fn path_exists_tool(path: str) -> bool needs { std.sys.Fs } {
     std.sys.Fs.exists(path) catch { std.sys.IoError { .. } => false }
+}
+
+/// Resolve which live service socket directory actually exists between `primary` and `fallback`
+/// (for example `("hero_planner", "blood_planner")` or `("blood_business", "hero_business")`).
+pub fn resolve_live_service_name(sockets_root: str, primary: str, fallback: str) -> Option<str> needs { std.sys.Fs } {
+    if !primary.is_empty() && path_exists_tool(std.path.join(sockets_root, "local/$primary/rpc_bin.sock")) {
+        return .Some(primary.clone())
+    }
+    if !fallback.is_empty() && fallback != primary && path_exists_tool(std.path.join(sockets_root, "local/$fallback/rpc_bin.sock")) {
+        return .Some(fallback.clone())
+    }
+    if !primary.is_empty() && path_exists_tool(std.path.join(sockets_root, "local/$primary/rpc.sock")) {
+        return .Some(primary.clone())
+    }
+    if !fallback.is_empty() && fallback != primary && path_exists_tool(std.path.join(sockets_root, "local/$fallback/rpc.sock")) {
+        return .Some(fallback.clone())
+    }
+    .None
+}
+
+priv fn socket_is_alive(sockets_root: str, service: str) -> bool needs { std.sys.Fs, std.sys.Net } {
+    if service.is_empty() {
+        return false
+    }
+    let svc_bin = std.path.join(sockets_root, "local/$service/rpc_bin.sock")
+    if path_exists_tool(svc_bin) {
+        if (try rpcbin.info(svc_bin)) is .Ok(_) {
+            return true
+        }
+    }
+    let svc_rpc = std.path.join(sockets_root, "local/$service/rpc.sock")
+    if path_exists_tool(svc_rpc) {
+        let ok = try {
+            let fd = provide { std.sys.Unix.Live } { std.sys.Unix.connect(svc_rpc)? }
+            std.sys.Net.close_quiet(move fd)
+            true
+        } catch {
+            std.sys.IoError { .. } => false
+        }
+        if ok {
+            return true
+        }
+    }
+    false
+}
+
+priv fn resolve_answering_service(sockets_root: str, primary: str, fallback: str) -> Option<str> needs { std.sys.Fs, std.sys.Net } {
+    if socket_is_alive(sockets_root, primary) {
+        return .Some(primary.clone())
+    }
+    if !fallback.is_empty() && fallback != primary && socket_is_alive(sockets_root, fallback) {
+        return .Some(fallback.clone())
+    }
+    .None
+}
+
+/// Resolve an answering sibling daemon across `hero_*` / `blood_*` sockets, or auto-start
+/// `<daemon_bin> --server` and poll up to 2.5s for its `rpc_bin.sock` to come alive.
+pub fn ensure_live_service(sockets_root: str, service: str, at: Places) -> std.Result<str, str> needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+    let aliases = service_aliases_for(service)
+    if resolve_answering_service(sockets_root, aliases.primary, aliases.fallback) is .Some(live) {
+        return .Ok(live)
+    }
+    if aliases.daemon_bin.is_empty() {
+        return .Err("socket_absent")
+    }
+    let .Some(bin_path) = resolve_daemon_binary(aliases.daemon_bin, at) else {
+        return .Err("socket_absent")
+    }
+    match spawn_daemon_server(bin_path, at.child_env) {
+        .Ok(_) => ()
+        .Err(why) => return .Err(why)
+    }
+    for _ in 0..25u64 {
+        let sleeping = try { std.tasks.sleep(std.time.millis(100))?; true } catch { std.tasks.Cancelled => false }
+        if !sleeping {
+            break
+        }
+        if resolve_answering_service(sockets_root, aliases.primary, aliases.fallback) is .Some(live) {
+            return .Ok(live)
+        }
+    }
+    .Err("socket_absent")
 }
 
 priv fn rpc_error_outcome(service: str, why: str) -> ToolOutcome {
@@ -373,21 +508,28 @@ priv fn rpc_error_outcome(service: str, why: str) -> ToolOutcome {
 priv struct LiveRpcTarget {
     router_sock: str
     sockets_root: str
+    at: Places
     service: str
     domain: str
     method: str
     params_json: str
 }
 
-priv fn call_live_service(req: LiveRpcTarget) -> std.Result<std.json.Value, ToolOutcome> needs { std.sys.Fs, std.sys.Net } {
-    let svc_bin = std.path.join(req.sockets_root, "local/${req.service}/rpc_bin.sock")
-    let svc_rpc = std.path.join(req.sockets_root, "local/${req.service}/rpc.sock")
-    if !path_exists_tool(svc_bin) && !path_exists_tool(svc_rpc) {
-        return .Err(rpc_error_outcome(req.service, "socket_absent"))
+priv fn is_router_missing_service_error(why: str) -> bool {
+    let low = why.lower()
+    low.contains("503") || low.contains("not found") || low.contains("unknown") || low.contains("does not answer")
+}
+
+priv fn call_live_service(req: LiveRpcTarget) -> std.Result<std.json.Value, ToolOutcome> needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+    let aliases = service_aliases_for(req.service)
+    let had_socket = resolve_answering_service(req.sockets_root, aliases.primary, aliases.fallback) is .Some(_)
+    let live_svc = match ensure_live_service(req.sockets_root, req.service, req.at) {
+        .Ok(s) => s
+        .Err(why) => return .Err(rpc_error_outcome(req.service, why))
     }
     if !path_exists_tool(req.router_sock) {
-        let label = service_friendly_name(req.service)
-        let msg = "Start hero_router first to reach $label."
+        let label = service_friendly_name(live_svc)
+        let msg = "Start hero_router first to reach $label ($live_svc is running)."
         let w = std.json.Writer.new()
         w.begin_object()
         w.field_str("error", msg)
@@ -399,22 +541,47 @@ priv fn call_live_service(req: LiveRpcTarget) -> std.Result<std.json.Value, Tool
             result_json: w.finish()
         })
     }
-    let raw = match router_client.call(router_client.Door { socket: req.router_sock.clone() }, req.service, req.domain, req.method, req.params_json) {
-        .Ok(body) => body
-        .Err(why) => return .Err(rpc_error_outcome(req.service, why))
+    let door = router_client.Door { socket: req.router_sock.clone() }
+    let raw = ""
+    let last_err = ""
+    let max_tries: u64 = if had_socket { 1u64 } else { 4u64 }
+    let got_body = for attempt in 0..max_tries {
+        if attempt > 0 {
+            let sleeping = try { std.tasks.sleep(std.time.millis(250))?; true } catch { std.tasks.Cancelled => false }
+            if !sleeping {
+                break false
+            }
+        }
+        match router_client.call(door, live_svc, req.domain, req.method, req.params_json) {
+            .Ok(body) => {
+                raw = body
+                break true
+            }
+            .Err(why) => {
+                last_err = why.clone()
+                if !is_router_missing_service_error(why) {
+                    return .Err(rpc_error_outcome(live_svc, why))
+                }
+            }
+        }
+    } else {
+        false
+    }
+    if !got_body {
+        return .Err(rpc_error_outcome(live_svc, last_err))
     }
     let parsed = std.json.Value.parse(raw) catch {
-        _ => return .Err(rpc_error_outcome(req.service, "Invalid JSON-RPC response from ${req.service}."))
+        _ => return .Err(rpc_error_outcome(live_svc, "Invalid JSON-RPC response from $live_svc."))
     }
     if parsed.get_view("error") is .Some(err_obj) {
         let emsg = json_str_field(err_obj, "message")
-        let why = if emsg.len() > 0 { emsg } else { "RPC error from ${req.service}" }
-        return .Err(rpc_error_outcome(req.service, why))
+        let why = if emsg.len() > 0 { emsg } else { "RPC error from $live_svc" }
+        return .Err(rpc_error_outcome(live_svc, why))
     }
     if parsed.get_view("result") is .Some(res_val) {
         return .Ok(res_val.to_owned())
     }
-    .Err(rpc_error_outcome(req.service, "Missing result from ${req.service}.${req.domain}.${req.method}"))
+    .Err(rpc_error_outcome(live_svc, "Missing result from $live_svc.${req.domain}.${req.method}"))
 }
 
 priv fn summarize_array_items(arr: std.json.Value, noun: str, name_key: str) -> ToolOutcome {
@@ -516,14 +683,14 @@ pub struct LiveToolEnv {
     pub accent_hex: str
 }
 
-pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> ToolOutcome needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> ToolOutcome needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
     let args = match parse_args_object(args_json) {
         .Ok(v) => move v
         .Err(why) => return error_outcome(why)
     }
     match name {
         "business_company_list" => {
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "company_list_full", params_json: "{}" }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "blood_business", domain: "crm", method: "company_list_full", params_json: "{}" }) {
                 .Ok(res) => summarize_array_items(res, "companies", "name")
                 .Err(out) => out
             }
@@ -553,7 +720,7 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
             if about.len() > 0 { pw.field_str("about", about) }
             pw.end_object()
             pw.end_object()
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "company_set", params_json: pw.finish() }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "blood_business", domain: "crm", method: "company_set", params_json: pw.finish() }) {
                 .Ok(res) => {
                     let sid = res.as_str() ?? ""
                     created_outcome("company", cname, sid)
@@ -570,13 +737,13 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
             pw.begin_object()
             pw.field_str("sid", sid)
             pw.end_object()
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "company_delete", params_json: pw.finish() }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "blood_business", domain: "crm", method: "company_delete", params_json: pw.finish() }) {
                 .Ok(res) => deleted_outcome("company", sid, res.as_bool() ?? false)
                 .Err(out) => out
             }
         }
         "business_campaign_list" => {
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "campaign_list_full", params_json: "{}" }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "blood_business", domain: "crm", method: "campaign_list_full", params_json: "{}" }) {
                 .Ok(res) => summarize_array_items(res, "campaigns", "name")
                 .Err(out) => out
             }
@@ -599,7 +766,7 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
             if desc.len() > 0 { pw.field_str("description", desc) }
             pw.end_object()
             pw.end_object()
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "campaign_set", params_json: pw.finish() }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "blood_business", domain: "crm", method: "campaign_set", params_json: pw.finish() }) {
                 .Ok(res) => {
                     let sid = res.as_str() ?? ""
                     created_outcome("campaign", cname, sid)
@@ -616,31 +783,31 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
             pw.begin_object()
             pw.field_str("sid", sid)
             pw.end_object()
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "campaign_delete", params_json: pw.finish() }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "blood_business", domain: "crm", method: "campaign_delete", params_json: pw.finish() }) {
                 .Ok(res) => deleted_outcome("campaign", sid, res.as_bool() ?? false)
                 .Err(out) => out
             }
         }
         "business_deal_list" => {
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "deals", method: "deal_list_full", params_json: "{}" }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "blood_business", domain: "deals", method: "deal_list_full", params_json: "{}" }) {
                 .Ok(res) => summarize_array_items(res, "deals", "name")
                 .Err(out) => out
             }
         }
         "business_person_list" => {
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_business", domain: "crm", method: "person_list_full", params_json: "{}" }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "blood_business", domain: "crm", method: "person_list_full", params_json: "{}" }) {
                 .Ok(res) => summarize_array_items(res, "people", "name")
                 .Err(out) => out
             }
         }
         "planner_project_list" => {
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "hero_planner", domain: "project", method: "project_list_full", params_json: "{}" }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "hero_planner", domain: "project", method: "project_list_full", params_json: "{}" }) {
                 .Ok(res) => summarize_array_items(res, "projects", "name")
                 .Err(out) => out
             }
         }
         "planner_task_list" => {
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "hero_planner", domain: "todo", method: "todo_list_full", params_json: "{}" }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "hero_planner", domain: "todo", method: "todo_list_full", params_json: "{}" }) {
                 .Ok(res) => summarize_array_items(res, "tasks", "title")
                 .Err(out) => out
             }
@@ -662,7 +829,7 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
             pw.field_str("priority", prio)
             pw.end_object()
             pw.end_object()
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "hero_planner", domain: "todo", method: "todo_set", params_json: pw.finish() }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "hero_planner", domain: "todo", method: "todo_set", params_json: pw.finish() }) {
                 .Ok(res) => {
                     let sid = res.as_str() ?? ""
                     created_outcome("task", title, sid)
@@ -679,19 +846,19 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
             pw.begin_object()
             pw.field_str("sid", sid)
             pw.end_object()
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "hero_planner", domain: "todo", method: "todo_delete", params_json: pw.finish() }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "hero_planner", domain: "todo", method: "todo_delete", params_json: pw.finish() }) {
                 .Ok(res) => deleted_outcome("task", sid, res.as_bool() ?? false)
                 .Err(out) => out
             }
         }
         "foundry_repo_list" => {
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_foundry", domain: "server", method: "server_list_repositories", params_json: "{}" }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "blood_foundry", domain: "server", method: "server_list_repositories", params_json: "{}" }) {
                 .Ok(res) => summarize_array_items(res, "repositories", "name")
                 .Err(out) => out
             }
         }
         "chat_group_list" => {
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, service: "blood_communicator", domain: "messages", method: "conversation_list_full", params_json: "{}" }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: "blood_communicator", domain: "messages", method: "conversation_list_full", params_json: "{}" }) {
                 .Ok(res) => summarize_array_items(res, "conversations", "title")
                 .Err(out) => out
             }
@@ -717,7 +884,19 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
             let app_raw = json_str_field(args, "app")
             let page_raw = json_str_field(args, "page")
             match resolve_navigator_app_spec(app_raw, page_raw) {
-                .Some(spec) => open_app_outcome(spec)
+                .Some(spec) => {
+                    let resolved = spec.clone()
+                    if spec.kind == "happ" {
+                        if of_program(spec.target) is .Some((svc, hname)) {
+                            if ensure_live_service(env.sockets_root, svc, env.at) is .Ok(live_svc) {
+                                resolved.target = "$live_svc/$hname"
+                            }
+                        }
+                    } else if spec.canonical == "chat" || spec.canonical == "mail" || spec.canonical == "calendar" || spec.canonical == "contacts" {
+                        let _ = ensure_live_service(env.sockets_root, "blood_communicator", env.at)
+                    }
+                    open_app_outcome(resolved)
+                }
                 .None => error_outcome("Unknown app '$app_raw'. Try business, planner, office, foundry, chat, mail, calendar, contacts, files, books, markdown, settings, marketplace, or processes.")
             }
         }
@@ -833,7 +1012,7 @@ priv fn preview_tool(scenario: ToolScenario, name: str, args_json: str) -> ToolO
     }
 }
 
-pub layer ToolBridge.Live(router_sock: str, sockets_root: str, at: Places, dark: bool, accent_hex: str): ToolBridge needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
+pub layer ToolBridge.Live(router_sock: str, sockets_root: str, at: Places, dark: bool, accent_hex: str): ToolBridge needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
     fn execute_tool(name: str, args_json: str) -> ToolOutcome {
         execute_live_tool(name, args_json, move LiveToolEnv {
             router_sock: router_sock.clone(),

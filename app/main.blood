@@ -1242,26 +1242,42 @@ priv fn wants_capture(args: [str]) -> bool {
 /// Another Hero was chosen: what is listed belongs to the old one.
 priv fn other_hero(mut s: Model) { s.market = Market { find: s.market.find.clone() } }
 
-priv fn tab_fetch_work(asks: std.sync.Channel<TabOpenReq>, move answers: std.sync.Sink<TabOpenResult>, socket: str) needs { std.sys.Net } {
+priv fn tab_fetch_work(
+    asks: std.sync.Channel<TabOpenReq>,
+    move answers: std.sync.Sink<TabOpenResult>,
+    socket: str,
+    sockets_root: str,
+    at: Places,
+) needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
     while (try asks.recv()) is .Ok(req) {
-        let _ = answers.send(fetch_tab_open(move req, socket))
+        let _ = answers.send(fetch_tab_open(move req, socket, sockets_root, at))
     }
     std.sync.Sink.release(move answers)
 }
 
-priv fn tab_work(jobs: std.sync.Channel<TabJob>, move news: std.sync.Sink<TabCame>) needs { std.sys.Net } {
+priv fn resolve_tab_job_service(door: router_client.Door, sockets_root: str, service: str) -> str needs { std.sys.Fs } {
+    if !door.is_local() {
+        return service.clone()
+    }
+    let al = service_aliases_for(service)
+    resolve_live_service_name(sockets_root, al.primary, al.fallback) ?? service
+}
+
+priv fn tab_work(jobs: std.sync.Channel<TabJob>, move news: std.sync.Sink<TabCame>) needs { std.sys.Fs, std.sys.Net } {
     while (try jobs.recv()) is .Ok(j) {
-        let body = router_client.call(j.door, j.service, j.domain, j.method, j.params)
+        let svc = resolve_tab_job_service(j.door, j.sockets_root, j.service)
+        let body = router_client.call(j.door, svc, j.domain, j.method, j.params)
         let _ = news.send(.Reply { tab_id: j.tab_id, id: j.id, body })
     }
     std.sync.Sink.release(move news)
 }
 
-priv fn tab_listen(follows: std.sync.Channel<TabJob>, move news: std.sync.Sink<TabCame>, left: std.sync.Mutex<Vec<(u64, u64)>>) needs { std.sys.Net, std.sys.Poll } {
+priv fn tab_listen(follows: std.sync.Channel<TabJob>, move news: std.sync.Sink<TabCame>, left: std.sync.Mutex<Vec<(u64, u64)>>) needs { std.sys.Fs, std.sys.Net, std.sys.Poll } {
     while (try follows.recv()) is .Ok(j) {
         let tid = j.tab_id
         let fid = j.id
-        router_client.follow(j.door, j.service, j.domain, j.params, { h =>
+        let svc = resolve_tab_job_service(j.door, j.sockets_root, j.service)
+        router_client.follow(j.door, svc, j.domain, j.params, { h =>
             let _ = news.send(match h {
                 .Open => .Open { tab_id: tid, id: fid }
                 .Event { name, data } => .Event { tab_id: tid, id: fid, name: name.clone(), data: data.clone() }
@@ -1330,10 +1346,10 @@ priv fn pump_app_tabs(
         for w in move pending_wants {
             match w {
                 .Call { id, service, domain, method, params } => {
-                    let _ = tab_jobs.send(TabJob { tab_id: tid, door: door.clone(), id, service, domain, method, params })
+                    let _ = tab_jobs.send(TabJob { tab_id: tid, door: door.clone(), id, service, domain, method, params, sockets_root: s.router.sockets_root.clone() })
                 }
                 .Follow { id, service, domain, args } => {
-                    let _ = tab_follows.send(TabJob { tab_id: tid, door: door.clone(), id, service, domain, method: "", params: args })
+                    let _ = tab_follows.send(TabJob { tab_id: tid, door: door.clone(), id, service, domain, method: "", params: args, sockets_root: s.router.sockets_root.clone() })
                 }
                 .Leave { id } => tab_left.with { mut l => l.push((tid, id)) }
                 .Launch { address: target } => {
@@ -1641,7 +1657,9 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         let tab_open_req_sink = tab_open_asks.sink()
         let tab_jobs_sink = tab_jobs.sink()
         let tab_follows_sink = tab_follows.sink()
-        let tab_fetch_task = fork { tab_fetch_work(tab_open_asks, move tab_open_answers.sink(), socket_fetch.clone()) }
+        let at_fetch = at.clone()
+        let root_fetch = sockets_root.clone()
+        let tab_fetch_task = fork { tab_fetch_work(tab_open_asks, move tab_open_answers.sink(), socket_fetch.clone(), root_fetch.clone(), at_fetch.clone()) }
         let tab_workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for _ in 0..4u64 {
             tab_workers.push_linear(fork { tab_work(tab_jobs, move tab_news.sink()) })

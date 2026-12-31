@@ -2656,3 +2656,129 @@ test "official Blood OS palette uses Warm Gold, Crimson, Stone Neutral, and Deep
         assert h.speak("$desk/apps_section/apps_grid/app_business/top/tag").contains(".hflow")
     }
 }
+
+test "resolve_live_service_name resolves hero_* and blood_* dual sockets for planner, business, foundry, and communicator" {
+    provide { std.sys.MemFs } {
+        let root = "/mem/sockets"
+        // None exist initially
+        assert resolve_live_service_name(root, "hero_planner", "blood_planner") == .None
+        assert resolve_live_service_name(root, "blood_business", "hero_business") == .None
+        assert resolve_live_service_name(root, "blood_foundry", "hero_foundry") == .None
+        assert resolve_live_service_name(root, "blood_communicator", "hero_communicator") == .None
+
+        // 1. Planner: blood_planner only -> picks blood_planner; hero_planner present -> picks hero_planner
+        std.sys.Fs.make_dir_all("$root/local/blood_planner")?
+        std.sys.write_text("$root/local/blood_planner/rpc_bin.sock", "")?
+        assert resolve_live_service_name(root, "hero_planner", "blood_planner") == .Some("blood_planner")
+
+        std.sys.Fs.make_dir_all("$root/local/hero_planner")?
+        std.sys.write_text("$root/local/hero_planner/rpc_bin.sock", "")?
+        assert resolve_live_service_name(root, "hero_planner", "blood_planner") == .Some("hero_planner")
+
+        // 2. Business: hero_business only -> picks hero_business; blood_business present -> picks blood_business
+        std.sys.Fs.make_dir_all("$root/local/hero_business")?
+        std.sys.write_text("$root/local/hero_business/rpc_bin.sock", "")?
+        assert resolve_live_service_name(root, "blood_business", "hero_business") == .Some("hero_business")
+
+        std.sys.Fs.make_dir_all("$root/local/blood_business")?
+        std.sys.write_text("$root/local/blood_business/rpc_bin.sock", "")?
+        assert resolve_live_service_name(root, "blood_business", "hero_business") == .Some("blood_business")
+
+        // 3. Foundry: hero_foundry only -> picks hero_foundry; blood_foundry present -> picks blood_foundry
+        std.sys.Fs.make_dir_all("$root/local/hero_foundry")?
+        std.sys.write_text("$root/local/hero_foundry/rpc_bin.sock", "")?
+        assert resolve_live_service_name(root, "blood_foundry", "hero_foundry") == .Some("hero_foundry")
+
+        std.sys.Fs.make_dir_all("$root/local/blood_foundry")?
+        std.sys.write_text("$root/local/blood_foundry/rpc_bin.sock", "")?
+        assert resolve_live_service_name(root, "blood_foundry", "hero_foundry") == .Some("blood_foundry")
+
+        // 4. Communicator: hero_communicator only -> picks hero_communicator; blood_communicator present -> picks blood_communicator
+        std.sys.Fs.make_dir_all("$root/local/hero_communicator")?
+        std.sys.write_text("$root/local/hero_communicator/rpc_bin.sock", "")?
+        assert resolve_live_service_name(root, "blood_communicator", "hero_communicator") == .Some("hero_communicator")
+
+        std.sys.Fs.make_dir_all("$root/local/blood_communicator")?
+        std.sys.write_text("$root/local/blood_communicator/rpc_bin.sock", "")?
+        assert resolve_live_service_name(root, "blood_communicator", "hero_communicator") == .Some("blood_communicator")
+    }
+}
+
+test "resolve_daemon_binary_with checks hnav sibling dir first, then HERO_BIN and PATH" {
+    provide { std.sys.MemFs } {
+        let home = "/home/tester"
+        let own = "/opt/bundle/bin/hnav"
+        std.sys.Fs.make_dir_all("/opt/bundle/bin")?
+        std.sys.Fs.make_dir_all("/custom/hero/bin")?
+        std.sys.Fs.make_dir_all("/usr/local/bin")?
+        std.sys.Fs.make_dir_all("$home/hero/bin")?
+
+        std.sys.write_text("/usr/local/bin/hplanner", "path")?
+        assert resolve_daemon_binary_with("hplanner", home, own, "/custom/hero/bin", "/usr/local/bin") == .Some("/usr/local/bin/hplanner")
+
+        std.sys.write_text("/custom/hero/bin/hplanner", "herobin")?
+        assert resolve_daemon_binary_with("hplanner", home, own, "/custom/hero/bin", "/usr/local/bin") == .Some("/custom/hero/bin/hplanner")
+
+        std.sys.write_text("/opt/bundle/bin/hplanner", "sibling")?
+        assert resolve_daemon_binary_with("hplanner", home, own, "/custom/hero/bin", "/usr/local/bin") == .Some("/opt/bundle/bin/hplanner")
+
+        std.sys.write_text("/opt/bundle/bin/hbiz", "sibling")?
+        std.sys.write_text("/opt/bundle/bin/hfoundry", "sibling")?
+        std.sys.write_text("/opt/bundle/bin/hcommunicator", "sibling")?
+        assert resolve_daemon_binary_with("hbiz", home, own, "", "") == .Some("/opt/bundle/bin/hbiz")
+        assert resolve_daemon_binary_with("hfoundry", home, own, "", "") == .Some("/opt/bundle/bin/hfoundry")
+        assert resolve_daemon_binary_with("hcommunicator", home, own, "", "") == .Some("/opt/bundle/bin/hcommunicator")
+    }
+}
+
+test "navigator_open_app opens live happ tabs for resolved planner, business, and foundry services without offline mock" {
+    assert resolve_navigator_app_spec("blood_planner/planner", "") is .Some(sp1) && sp1.kind == "happ" && sp1.title == "Blood Planner"
+    assert resolve_navigator_app_spec("hero_business/business", "") is .Some(sp2) && sp2.kind == "happ" && sp2.title == "Blood Business"
+    assert resolve_navigator_app_spec("blood_foundry/foundry", "") is .Some(sp3) && sp3.kind == "happ" && sp3.title == "Blood Foundry"
+    assert resolve_navigator_app_spec("chat", "") is .Some(sp4) && sp4.kind == "external" && sp4.target == "hchat"
+
+    let h = test_harness()
+    open_navigator_app(mut h.model, "planner", "")
+    open_navigator_app(mut h.model, "business", "")
+    open_navigator_app(mut h.model, "foundry", "")
+    assert h.model.tab_open_queue.len() == 3
+
+    let plan_folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"Blood Planner\"\nentry = \"main\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"Planner\"\nColumn\n    Text \"Live Planner Projects\"\n" }
+    ])
+    let plan_req = TabOpenReq {
+        key: "happ:blood_planner/planner"
+        service: "blood_planner"
+        happ_name: "planner"
+        title: "Blood Planner"
+        icon: .Sparkles
+        page: ""
+        hero_name: "local"
+        fallback_hflow: .None
+    }
+    h.model.tab_open_queue.clear()
+    apply_tab_open_result(mut h.model, .OpenedHapp { req: move plan_req, folder: move plan_folder }, 200)
+    h.redraw()
+    assert h.model.screen == .AppTab
+    assert h.model.app_tabs.len() == 1
+    assert h.model.app_tabs[0].is_happ
+    assert h.model.app_tabs[0].service == "blood_planner"
+    assert h.model.hflow_tab_slots.is_empty()
+    assert h.model.happ_tab_slots.len() == 1
+    assert h.model.happ_tab_slots[0].app.rt.p.problems.is_empty()
+    assert h.speak("root/shell_outer/app_tab_bar/app_tab_1/select/action").contains("Blood Planner")
+    let has_live_text = for ni in 1..h.model.happ_tab_slots[0].app.rt.nodes.len() {
+        if h.model.happ_tab_slots[0].app.rt.text(ni, "pos").contains("Live Planner Projects") {
+            break true
+        }
+    } else {
+        false
+    }
+    assert has_live_text
+
+    // Alias deduplication: queueing hero_planner focuses the already-open blood_planner tab
+    queue_happ_tab_open(mut h.model, "hero_planner", "planner", "Blood Planner", "")
+    assert h.model.tab_open_queue.is_empty()
+    assert h.model.app_tabs.len() == 1
+}
