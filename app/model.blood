@@ -41,6 +41,7 @@ pub enum OverlayKind {
     Notifications
     ConfirmClear
     StudioModal
+    ShortcutsHelp
 }
 
 pub enum Msg {
@@ -53,6 +54,13 @@ pub enum Msg {
     ToggleNotificationsEnabled
     OpenOverlay { kind: OverlayKind, owner: ui.Id }
     CloseOverlay
+    DispatchEscape
+    FocusFindOrFilter
+    FocusLocationOrFilter
+    SaveActiveMarkdown
+    ReopenLastClosedTab
+    NavBackShortcut
+    NavForwardShortcut
     CommandEvent { event: hero.PickerEvent }
     DismissToast { key: str }
     PushToast { title: str, detail: str, color: hero.core.Color }
@@ -77,11 +85,14 @@ pub enum Msg {
     MarketAsk
     MarketFind { text: str }
 
-    // System Explorer RPC builder
+    // System Explorer RPC builder & recovery
     RpcServiceChanged { value: str }
     RpcDomainChanged { value: str }
     RpcMethodChanged { value: str }
     BuildRpcPreview
+    ToggleSystemDiagnostics
+    SystemRefresh
+    SystemRecoverService { service: str }
 
     // Studio interactive widget states
     StudioSliderChanged { value: f32 }
@@ -140,6 +151,8 @@ pub enum Msg {
     CycleAppTab { reverse: bool }
     CloseAppTab { id: u64 }
     PopOutAppTab { id: u64 }
+    RetryTabOpen { id: u64 }
+    OpenTabSamplePreview { id: u64 }
     ActiveTabHapp { id: u64, msg: happ.Msg }
     ActiveTabHflow { id: u64, event: hflow_ui.Event }
 
@@ -213,7 +226,12 @@ pub enum Msg {
     IdentityStoreEvent { event: widgets.AppStoreEvent }
 }
 
-pub struct Launch { pub app: str, pub file: Option<str> }
+pub struct Launch {
+    pub app: str
+    pub file: Option<str>
+    pub source_tab_id: Option<u64> = .None
+    pub hero_name: str = ""
+}
 
 pub struct Model {
     pub theme: hero.theme.Theme
@@ -254,6 +272,8 @@ pub struct Model {
     pub app_tabs: Vec<AppTabMeta> = []
     pub happ_tab_slots: Vec<HappTabSlot> = []
     pub hflow_tab_slots: Vec<HflowTabSlot> = []
+    pub unavailable_tab_slots: Vec<UnavailableTabSlot> = []
+    pub closed_tabs: Vec<ClosedTabEntry> = []
     pub active_tab_id: Option<u64> = .None
     pub next_tab_id: u64 = 1u64
     pub last_nav_screen: Screen = .Desktop
@@ -264,6 +284,7 @@ pub struct Model {
     pub browser: browser.BrowserState
     pub file_manager: widgets.FileManagerState
     pub pending_file_ops: Vec<widgets.FileManagerEffect> = []
+    pub pending_md_save: Option<(str, str)> = .None
     pub office_welcome_doc: Option<str> = .None
     pub office_tab: OfficeTabState = OfficeTabState {}
     pub markdown_editor: widgets.MarkdownEditorState
@@ -278,6 +299,9 @@ pub struct Model {
     pub rpc_domain: str
     pub rpc_method: str
     pub rpc_preview: str
+    pub system_diagnostics_open: bool = false
+    pub system_recover_service: Option<str> = .None
+    pub system_refresh_pending: bool = false
 
     // Studio interactive states
     pub studio_slider: f32
@@ -378,6 +402,7 @@ pub struct Model {
     pub openrouter_chat_reply: str
     pub openrouter_chat_error: str
     pub openrouter_chat_used_model: str
+    pub ai_settings_dirty: bool = false
 
     // Welcome startup popup preference (~/.config/hero-blood/welcome.env)
     pub show_welcome_on_startup: bool = true
@@ -387,6 +412,7 @@ pub struct Model {
     pub ai_turns: Vec<AiTurn>
     pub ai_messages_json: str
     pub ai_prompt: str
+    pub ai_prompt_editor: hero.TextAreaState = hero.TextAreaState.new("")
     pub ai_busy: bool
     pub ai_voice_phase: VoicePhase
     pub ai_auto_speak: bool
@@ -395,6 +421,7 @@ pub struct Model {
     pub ai_pending_confirm: Option<PendingConfirm>
     pub ai_turn_pending: bool
     pub ai_confirm_pending: Option<bool>
+    pub ai_pending_retry_tool: Option<(u64, u64, str, str)> = .None
     pub ai_stt_pending: bool
     pub ai_tts_pending: Option<str>
     pub ai_tts_queue: Vec<str> = []
@@ -428,6 +455,20 @@ priv fn context_path_basename(path: str) -> str {
     }
 }
 
+/// Active Hero node for the current screen or tab.
+pub fn Model.active_hero_node(s: Model) -> str {
+    if s.screen == .AppTab {
+        if s.active_tab_id is .Some(tid) {
+            for tab in s.app_tabs {
+                if tab.id == tid {
+                    return if std.text.trim(tab.hero_name).is_empty() { "local" } else { tab.hero_name.clone() }
+                }
+            }
+        }
+    }
+    hero_of(s)
+}
+
 /// Returns `(pill_label, prompt_detail)` describing the active workspace tab or screen.
 pub fn Model.active_context(s: Model) -> (str, str) {
     if s.screen == .AppTab {
@@ -436,20 +477,28 @@ pub fn Model.active_context(s: Model) -> (str, str) {
                 if tab.id != tid {
                     continue
                 }
+                let hnode = if std.text.trim(tab.hero_name).is_empty() { "local" } else { tab.hero_name.clone() }
+                let hprefix = if hnode == "local" { "" } else { "[$hnode] " }
                 if tab.is_office {
                     let fpath = std.text.trim(s.office_tab.active_path)
                     if !fpath.is_empty() {
                         let fname = context_path_basename(fpath)
                         let kind = if s.office_tab.selected_kind != .None { s.office_tab.selected_kind.label() } else { "Office" }
-                        return ("Blood Office - $fname", "Open Blood Office $kind file: path='$fpath', id='${s.office_tab.active_id}'")
+                        return ("${hprefix}Blood Office - $fname", "Open Blood Office $kind file on Hero '$hnode': path='$fpath', id='${s.office_tab.active_id}'")
                     }
-                    return ("Blood Office", "Active Blood Office tab (folder='${s.office_tab.folder}')")
+                    return ("${hprefix}Blood Office", "Active Blood Office tab on Hero '$hnode' (folder='${s.office_tab.folder}')")
                 }
                 let display = canonical_app_context_name(tab.title, tab.service, tab.happ_name)
-                if tab.is_happ {
-                    return (display.clone(), "Active happ tab: $display (service='${tab.service}', happ='${tab.happ_name}')")
+                if tab.is_unavailable {
+                    return ("${hprefix}$display (Offline)", "Service Unavailable tab on Hero '$hnode': $display (service='${tab.service}')")
                 }
-                return (display.clone(), "Active app tab: $display")
+                if tab.is_sample_preview {
+                    return ("${hprefix}$display (Sample Preview)", "Sample preview tab (offline sample only, not live): $display")
+                }
+                if tab.is_happ {
+                    return ("${hprefix}$display", "Active happ tab on Hero '$hnode': $display (service='${tab.service}', happ='${tab.happ_name}')")
+                }
+                return ("${hprefix}$display", "Active app tab on Hero '$hnode': $display")
             }
         }
         return ("App", "Active app tab")
@@ -711,6 +760,7 @@ pub fn build_command_items() -> Vec<hero.Item> {
         hero.Item { key: "go_market", label: "Open Marketplace", detail: "The happs in the programs of the chosen Hero", icon: .Some(.Package) }
         hero.Item { key: "go_ask_ai", label: "Open Ask Hero", detail: "Ask AI assistant with Blood OS tools and Voice", icon: .Some(.Bot), hint: "A" }
         hero.Item { key: "go_heroes", label: "Open Heroes", detail: "Choose a Hero, join another one, let somebody in", icon: .Some(.Globe) }
+        hero.Item { key: "show_shortcuts", label: "Keyboard Shortcuts", detail: "Show universal desktop keyboard shortcuts", icon: .Some(.Command), hint: "?" }
     ]
 }
 
@@ -1389,6 +1439,10 @@ pub fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui.
             let target = root.child("welcome_modal").child("place").child("panel").child("title").child("close").child("action")
             s.layer.show(owner, target, mut cmds)
         }
+        .ShortcutsHelp => {
+            let target = root.child("shortcuts_modal").child("place").child("panel").child("title").child("close").child("action")
+            s.layer.show(owner, target, mut cmds)
+        }
         .None => {
             close_overlay(mut s, mut cmds)
         }
@@ -1426,6 +1480,10 @@ pub fn execute_command(mut s: Model, index: u64, mut cmds: ui.Cmds<Msg>) {
         12 => go_to(mut s, .Market)
         13 => go_to(mut s, .AskAi)
         14 => go_to(mut s, .Heroes)
+        15 => {
+            s.overlay = .ShortcutsHelp
+            s.layer.open = true
+        }
         _ => ()
     }
 }

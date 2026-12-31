@@ -2223,6 +2223,14 @@ test "in-window Business and Planner tabs preserve continuous right-side Ask AI 
     assert h.click("root/shell_outer/app_tab_bar/app_tab_2/popout")
     h.redraw()
     assert h.model.launches.len() == 1 && h.model.launches[0].app == "happ:hero_planner/planner"
+    assert h.model.launches[0].source_tab_id == .Some(2u64)
+    assert h.model.app_tabs.len() == 2
+    // Failed pop-out preserves source tab and emits danger toast
+    let fail_launch = h.model.launches[0].clone()
+    apply_launch_outcome(mut h.model, fail_launch.clone(), "Error: spawn failed")
+    assert h.model.app_tabs.len() == 2
+    // Successful pop-out closes source tab cleanly
+    apply_launch_outcome(mut h.model, fail_launch, "Launched Planner (pid 1234)")
     assert h.model.app_tabs.len() == 1
     assert h.click("root/shell_outer/app_tab_bar/app_tab_1/close")
     h.redraw()
@@ -3231,7 +3239,7 @@ test "files table columns fit with Ask AI drawer open, folders show -, Enter/Bac
         "/home/demo/Docs",
         "/home/demo/Docs",
         [
-            widgets.FileEntry { name: "projects", path: "/home/demo/Docs/projects", parent: "/home/demo/Docs", kind: .Folder, size_label: "-", modified: "2026-12-31" }
+            widgets.FileEntry { name: "projects", path: "/home/demo/Docs/projects", parent: "/home/demo/Docs", kind: .Folder, size_label: "", modified: "2026-12-31" }
             widgets.FileEntry { name: "report.docx", path: "/home/demo/Docs/report.docx", parent: "/home/demo/Docs", kind: .OfficeDoc, size_label: "24 KB", modified: "2026-12-31" }
             widgets.FileEntry { name: "notes.txt", path: "/home/demo/Docs/notes.txt", parent: "/home/demo/Docs", kind: .Other, size_label: "1 KB", modified: "2026-12-31" }
         ],
@@ -3250,7 +3258,8 @@ test "files table columns fit with Ask AI drawer open, folders show -, Enter/Bac
     let .Some(drawer_box) = h.find("root/shell/ask_ai_drawer_wrap") else { assert false; return }
     assert row0.x + row0.w <= drawer_box.x + 1.0
     assert mod0.x + mod0.w <= row0.x + row0.w
-    assert h.speak("$fm_items/fm_row_0/fm_rsize_0").contains("-")
+    assert h.model.file_manager.visible_entries()[0].size_label == ""
+    assert !h.speak("$fm_items/fm_row_0/fm_rsize_0").contains("-")
 
     let faults = ui.lint_layout(h.scene, ui.LayoutLintConfig { theme: ui.tokens.Theme.Light, check_viewport_read: false, ..ui.LayoutLintConfig.strict() })
     let files_issues: Vec<str> = []
@@ -3327,4 +3336,219 @@ test "built-in screens render cleanly with zero layout faults across themes" {
             assert std.text.join(bad, "; ") == ""
         }
     }
+}
+
+priv fn rects_overlap(a: ui.Rect, b: ui.Rect) -> bool {
+    a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y
+}
+
+test "gate_toast_never_occludes_composer" {
+    // 1. With drawer closed: 3 stacked top-right toasts must not overlap the 48x48 bottom-right Ask AI orb
+    let h = test_harness()
+    push_toast(mut h.model, "Notice 1", "First stacked toast", .Accent)
+    push_toast(mut h.model, "Notice 2", "Second stacked toast", .Warning)
+    push_toast(mut h.model, "Notice 3", "Third stacked toast", .Danger)
+    h.redraw()
+    let .Some(toasts_closed) = h.find("root/toasts/messages") else { assert false; return }
+    let .Some(orb_box) = h.find("root/ask_bubble_slot/ask_bubble_btn") else { assert false; return }
+    assert !rects_overlap(toasts_closed, orb_box)
+
+    // 2. With Ask AI drawer open and composer active (Send + Stop Speaking visible): zero overlap with composer buttons
+    h.model.ai_drawer_open = true
+    h.model.ai_prompt = "Summarize Q1 progress"
+    h.model.ai_voice_phase = .Speaking
+    h.redraw()
+    let .Some(toasts_open) = h.find("root/toasts/messages") else { assert false; return }
+    let .Some(send_box) = h.find("root/shell/ask_ai_drawer_wrap/ai_drawer_surface/ask_ai_drawer/ai_composer/ai_input_row/ai_send_btn") else { assert false; return }
+    let .Some(stop_box) = h.find("root/shell/ask_ai_drawer_wrap/ai_drawer_surface/ask_ai_drawer/ai_composer/ai_input_row/ai_stop_speaking_btn") else { assert false; return }
+    assert !rects_overlap(toasts_open, send_box)
+    assert !rects_overlap(toasts_open, stop_box)
+}
+
+test "gate_drawer_nested_markdown_and_files_fit" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let model = Model.new(true, true, router)
+    model.screen = .Files
+    model.ai_drawer_open = true
+    let entries: Vec<widgets.FileEntry> = [
+        widgets.FileEntry { name: "projects", path: "/home/demo/projects", parent: "/home/demo", kind: .Folder, size_label: "", modified: "2026-12-30" }
+        widgets.FileEntry { name: "quarterly_report.docx", path: "/home/demo/quarterly_report.docx", parent: "/home/demo", kind: .OfficeDoc, size_label: "42 KB", modified: "2026-12-30" }
+    ]
+    model.file_manager = widgets.FileManagerState.real("/home/demo", "/home/demo", move entries, "Loaded")
+    model.file_manager.real_fs = false
+    model.ai_turns = [AiTurn {
+        user_text: "Outline release readiness"
+        tools: []
+        assistant_text: "1. Core platform checks across local services\n   1. Drawer markdown formatting inside 400px panel\n      1. Third nested ordered level stays cleanly inside drawer bounds without glyph clipping\n2. Final handoff"
+        model: "qwen/qwen4-35b-a3b"
+        error: ""
+    }]
+
+    let h = hero.scene.Harness.open<Model, Msg>(move model, 1280.0, 820.0, true)
+    h.redraw()
+    let drawer_path = "root/shell/ask_ai_drawer_wrap"
+    let .Some(d_box) = h.find(drawer_path) else { assert false; return }
+    assert d_box.w >= 399.0 && d_box.w <= 401.0
+
+    // Nested 3-level ordered list renders within drawer bounds without overflow
+    let .Some(md_box) = h.find("$drawer_path/ai_drawer_surface/ask_ai_drawer/ai_timeline_scroll/ai_timeline/ai_turn_0/assistant_box/reply_md") else { assert false; return }
+    assert md_box.x >= d_box.x && md_box.x + md_box.w <= d_box.x + d_box.w + 0.5
+    let .Some(lvl3) = h.find("$drawer_path/ai_drawer_surface/ask_ai_drawer/ai_timeline_scroll/ai_timeline/ai_turn_0/assistant_box/reply_md/reply_md_nlist_0/reply_md_nlist_r_0_2") else { assert false; return }
+    assert lvl3.x >= d_box.x && lvl3.x + lvl3.w <= d_box.x + d_box.w + 0.5
+
+    // Files table: Modified column visible inside drawer-constrained width, folder Size is blank
+    let fm_items = "root/shell/workspace/stage_files/files_mgr/fm_body/fm_items"
+    let .Some(row0) = h.find("$fm_items/fm_row_0") else { assert false; return }
+    let .Some(mod0) = h.find("$fm_items/fm_row_0/fm_rmod_0") else { assert false; return }
+    assert mod0.w > 40.0 && mod0.x + mod0.w <= row0.x + row0.w && row0.x + row0.w <= d_box.x + 1.0
+    assert h.model.file_manager.visible_entries()[0].size_label == ""
+    assert !h.speak("$fm_items/fm_row_0/fm_rsize_0").contains("-")
+
+    let faults = ui.lint_layout(h.scene, ui.LayoutLintConfig { theme: ui.tokens.Theme.Dark, check_viewport_read: false, ..ui.LayoutLintConfig.strict() })
+    let bad: Vec<str> = []
+    for f in faults {
+        let slug = f.rule.slug()
+        if f.rect.x >= d_box.x && (slug == "content_overflow" || slug == "outside_window") {
+            bad.push("$slug (${f.rect.x},${f.rect.w}): ${f.detail}")
+        }
+    }
+    assert std.text.join(bad, "; ") == ""
+}
+
+test "gate_tap_intent_fuzz" {
+    let entries: Vec<widgets.FileEntry> = [
+        widgets.FileEntry { name: "docs", path: "/w/docs", parent: "/w", kind: .Folder, size_label: "", modified: "2026-12-31" }
+        widgets.FileEntry { name: "notes.md", path: "/w/notes.md", parent: "/w", kind: .Markdown, size_label: "2 KB", modified: "2026-12-31" }
+        widgets.FileEntry { name: "plan.docx", path: "/w/plan.docx", parent: "/w", kind: .OfficeDoc, size_label: "18 KB", modified: "2026-12-31" }
+    ]
+    let fm = widgets.FileManagerState.real("/w", "/w", move entries, "Loaded")
+    fm.real_fs = false
+    fm.selected_path = ""
+
+    // Single click with zero timestamp never false-opens even on same row twice
+    assert fm.apply(.ClickRow { path: "/w/docs", time_ns: 0u64 }).is_empty() && fm.selected_path == "/w/docs" && fm.cwd == "/w"
+    assert fm.apply(.ClickRow { path: "/w/docs", time_ns: 0u64 }).is_empty() && fm.cwd == "/w"
+
+    // Rapid clicks (< 150ms apart) across different rows must select only and never false-open
+    assert fm.apply(.ClickRow { path: "/w/docs", time_ns: 1_000_000_000u64 }).is_empty()
+    assert fm.apply(.ClickRow { path: "/w/notes.md", time_ns: 1_100_000_000u64 }).is_empty() && fm.selected_path == "/w/notes.md"
+    assert fm.apply(.ClickRow { path: "/w/plan.docx", time_ns: 1_200_000_000u64 }).is_empty() && fm.selected_path == "/w/plan.docx"
+    assert fm.apply(.ClickRow { path: "/w/notes.md", time_ns: 1_300_000_000u64 }).is_empty() && fm.selected_path == "/w/notes.md" && fm.cwd == "/w"
+
+    // Double-click on same row within 550ms opens once and clears click state so next click does not re-open
+    let open_effs = fm.apply(.ClickRow { path: "/w/notes.md", time_ns: 1_600_000_000u64 })
+    assert open_effs.len() == 1 && open_effs[0] == .OpenInMarkdown { path: "/w/notes.md" }
+    assert fm.apply(.ClickRow { path: "/w/notes.md", time_ns: 1_700_000_000u64 }).is_empty()
+
+    // UI Harness: clicking fm_row_0 once selects folder without entering it
+    let h = test_harness()
+    h.model.file_manager = widgets.FileManagerState.sample()
+    go_to(mut h.model, .Files)
+    h.redraw()
+    let start_cwd = h.model.file_manager.cwd.clone()
+    assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_0")
+    h.redraw()
+    assert h.model.file_manager.cwd == start_cwd
+}
+
+test "gate_escape_peels_one_layer" {
+    let h = test_harness()
+    // 1. '?' opens Keyboard Shortcuts overlay
+    h.input(.Key { key: .Char(63), mods: ui.Mods { shift: true } })
+    let _ = h.settle(10)
+    assert h.model.overlay == .ShortcutsHelp
+
+    // Build full stack: App Tab + Ask AI Drawer + Toast + ShortcutsHelp Modal
+    open_or_focus_hflow_tab(mut h.model, "Planner", sample_planner_hflow())
+    h.model.ai_drawer_open = true
+    push_toast(mut h.model, "Background Info", "Should never steal Escape", .Accent)
+    h.model.overlay = .ShortcutsHelp
+    h.redraw()
+    assert h.model.screen == .AppTab && h.model.ai_drawer_open && h.model.overlay == .ShortcutsHelp && h.model.notices.len() == 1
+
+    // Escape #1: dismisses ONLY the Modal (Drawer + Active Tab + Toast stay intact)
+    h.input(.Key { key: .Escape, mods: ui.Mods {} })
+    let _ = h.settle(10)
+    assert h.model.overlay == .None && h.model.ai_drawer_open && h.model.screen == .AppTab && h.model.notices.len() == 1
+
+    // Escape #2: dismisses ONLY the Ask AI Drawer (Active Tab stays intact; Toast did not intercept Escape)
+    h.input(.Key { key: .Escape, mods: ui.Mods {} })
+    let _ = h.settle(10)
+    assert !h.model.ai_drawer_open && h.model.screen == .AppTab && h.model.notices.len() == 1
+
+    // Escape #3: exits Active App Tab to Desktop (preserving tab in tab bar)
+    h.input(.Key { key: .Escape, mods: ui.Mods {} })
+    let _ = h.settle(10)
+    assert h.model.screen == .Desktop && h.model.app_tabs.len() == 1
+}
+
+test "gate_hero_scoped_tabs_and_typed_tool_effects" {
+    let h = test_harness()
+    // 1. Hero switch isolates canonical tab identity
+    h.model.heroes.chosen = "alpha"
+    open_or_focus_hflow_tab(mut h.model, "Planner", sample_planner_hflow())
+    assert h.model.app_tabs.len() == 1
+    assert h.model.app_tabs[0].key.starts_with("alpha::")
+    assert h.model.to_ai_state().active_hero_node == "alpha"
+
+    h.model.heroes.chosen = "beta"
+    open_or_focus_hflow_tab(mut h.model, "Planner", sample_planner_hflow())
+    assert h.model.app_tabs.len() == 2
+    assert h.model.app_tabs[1].key.starts_with("beta::")
+    assert h.model.app_tabs[0].id != h.model.app_tabs[1].id
+
+    // 2. Typed ToolEffect classification: Unknown is blocked, Delete/SendOrPublish require confirmation
+    assert tool_effect_of("completely_unknown_rpc", "{}") == .Unknown
+    assert ToolEffect.Unknown.is_blocked()
+    assert tool_effect_of("planner_task_delete", "{\"id\":1}") == .Delete
+    assert ToolEffect.Delete.requires_confirmation()
+    assert tool_effect_of("chat_message_send", "{}") == .SendOrPublish
+    assert ToolEffect.SendOrPublish.requires_confirmation()
+
+    let run_u = AgentRun {
+        messages_json: "[]"
+        left: [AgentToolCallReq { id: "u1", name: "mystery_unlisted_tool", args_json: "{}" }]
+        model: "qwen/qwen4-35b-a3b"
+    }
+    assert run_u.next() is .Blocked { .. }
+    run_u.tool_done(blocked_outcome("mystery_unlisted_tool"))
+    assert run_u.tools[0].status == "blocked" && !run_u.tools[0].ok
+
+    let run_d = AgentRun {
+        messages_json: "[]"
+        left: [AgentToolCallReq { id: "d1", name: "planner_task_delete", args_json: "{\"id\":42}" }]
+        model: "qwen/qwen4-35b-a3b"
+    }
+    assert run_d.next() is .Done(.NeedsConfirm { .. })
+
+    // 3. Safe pop-out handoff keeps source tab on failure and closes only on success
+    let src_id = h.model.app_tabs[1].id
+    pop_out_app_tab(mut h.model, src_id)
+    assert h.model.app_tabs.len() == 2
+    let l = h.model.launches[h.model.launches.len() - 1]
+    apply_launch_outcome(mut h.model, l.clone(), "Error: spawn failed")
+    assert h.model.app_tabs.len() == 2
+    apply_launch_outcome(mut h.model, l, "Launched Planner (pid 99)")
+    assert h.model.app_tabs.len() == 1
+
+    // 4. Offline service shows Service Unavailable + Retry + opt-in Try sample preview (with Sample Preview badge)
+    queue_happ_tab_open(mut h.model, "hero_planner", "planner", "Planner", "")
+    assert h.model.tab_open_queue.len() == 1
+    let req = h.model.tab_open_queue[0].clone()
+    h.model.tab_open_queue.clear()
+    apply_tab_open_result(mut h.model, .Failed { req: move req, error: "router offline" }, 100i64)
+    assert h.model.unavailable_tab_slots.len() == 1
+    let bad_tab_id = h.model.app_tabs[h.model.app_tabs.len() - 1].id
+    assert h.model.app_tabs[h.model.app_tabs.len() - 1].is_unavailable
+    h.redraw()
+    let retry_btn = "root/shell_outer/shell/app_tab_stage/tab_unavail_scroll/unavail_card/unavail_actions/unavail_retry"
+    let sample_btn = "root/shell_outer/shell/app_tab_stage/tab_unavail_scroll/unavail_card/unavail_actions/unavail_sample_preview"
+    assert h.find(retry_btn).is_some()
+    assert h.click(sample_btn)
+    h.redraw()
+    assert h.model.unavailable_tab_slots.is_empty()
+    assert h.model.app_tabs[h.model.app_tabs.len() - 1].id == bad_tab_id
+    assert h.model.app_tabs[h.model.app_tabs.len() - 1].is_sample_preview
+    assert h.find("root/shell_outer/app_tab_bar/app_tab_$bad_tab_id/tab_sample_badge").is_some()
+    assert h.find("root/shell_outer/shell/app_tab_stage/sample_preview_banner/sp_row/sp_left/sample_preview_badge").is_some()
 }

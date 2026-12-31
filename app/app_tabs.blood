@@ -2,6 +2,13 @@
 /// hosting live `.happ` sessions and `.hflow` views while keeping Ask AI continuous.
 namespace navigator
 
+pub fn canonical_tab_key(hero_node: str, app_key: str, resource: str) -> str {
+    let h = if std.text.trim(hero_node).is_empty() { "local" } else { std.text.trim(hero_node) }
+    let a = std.text.trim(app_key)
+    let r = std.text.trim(resource)
+    if r.is_empty() { "$h::$a" } else { "$h::$a::$r" }
+}
+
 pub struct AppTabMeta {
     pub id: u64
     pub key: str
@@ -9,9 +16,12 @@ pub struct AppTabMeta {
     pub icon: hero.theme.IconName
     pub is_happ: bool = false
     pub is_office: bool = false
+    pub is_unavailable: bool = false
+    pub is_sample_preview: bool = false
     pub service: str = ""
     pub happ_name: str = ""
     pub hero_name: str = "local"
+    pub resource: str = ""
 }
 
 pub struct HappTabSlot {
@@ -24,6 +34,29 @@ pub struct HflowTabSlot {
     pub id: u64
     pub source: str
     pub rt: hflow_ui.Runtime
+    pub hero_name: str = "local"
+    pub is_sample_preview: bool = false
+    pub service: str = ""
+    pub happ_name: str = ""
+    pub resource: str = ""
+}
+
+pub struct UnavailableTabSlot {
+    pub id: u64
+    pub req: TabOpenReq
+    pub error: str
+}
+
+pub enum ClosedTabKind {
+    Office { file: str }
+    Happ { service: str, happ_name: str, title: str, icon: hero.theme.IconName, page: str }
+    Hflow { title: str, source: str, is_sample_preview: bool, service: str, happ_name: str, resource: str }
+    Unavailable { req: TabOpenReq, error: str }
+}
+
+pub struct ClosedTabEntry {
+    pub hero_name: str
+    pub kind: ClosedTabKind
 }
 
 pub struct TabOpenReq {
@@ -42,13 +75,13 @@ pub enum TabOpenResult {
         req: TabOpenReq
         folder: happ.Folder
     }
-    OpenedHflowFallback {
-        req: TabOpenReq
-        source: str
-        note: str
-    }
     Failed {
         req: TabOpenReq
+        error: str
+    }
+    Recovered {
+        service: str
+        live: str
         error: str
     }
 }
@@ -131,11 +164,16 @@ priv fn fallback_hflow_for_happ(service: str, happ_name: str) -> Option<str> {
     .None
 }
 
-priv fn same_tab_key_or_alias(a: AppTabMeta, key: str, service: str, happ_name: str) -> bool {
+priv fn same_tab_key_or_alias(a: AppTabMeta, hero_node: str, key: str, service: str, happ_name: str, resource: str) -> bool {
+    let want_hero = if std.text.trim(hero_node).is_empty() { "local" } else { std.text.trim(hero_node) }
+    let tab_hero = if std.text.trim(a.hero_name).is_empty() { "local" } else { std.text.trim(a.hero_name) }
+    if tab_hero != want_hero {
+        return false
+    }
     if a.key == key {
         return true
     }
-    if a.is_happ && a.happ_name == happ_name && !service.is_empty() {
+    if (a.is_happ || a.is_unavailable) && a.happ_name == happ_name && a.resource == resource && !service.is_empty() {
         let al_a = service_aliases_for(a.service)
         let al_b = service_aliases_for(service)
         return al_a.primary == al_b.primary
@@ -158,10 +196,10 @@ pub fn focus_app_tab_by_key(mut s: Model, key: str) -> bool {
     false
 }
 
-pub fn focus_happ_tab_by_alias(mut s: Model, service: str, happ_name: str) -> bool {
-    let key = "happ:$service/$happ_name"
+pub fn focus_happ_tab_by_alias(mut s: Model, hero_node: str, service: str, happ_name: str, resource: str = "") -> bool {
+    let key = canonical_tab_key(hero_node, "happ:$service/$happ_name", resource)
     for tab in s.app_tabs {
-        if same_tab_key_or_alias(tab, key, service, happ_name) {
+        if same_tab_key_or_alias(tab, hero_node, key, service, happ_name, resource) {
             if s.screen != .AppTab {
                 s.last_nav_screen = s.screen
             }
@@ -174,8 +212,17 @@ pub fn focus_happ_tab_by_alias(mut s: Model, service: str, happ_name: str) -> bo
     false
 }
 
-pub fn open_or_focus_hflow_tab(mut s: Model, name: str, source: str) {
-    let key = "hflow:${std.text.trim(name).lower()}"
+priv fn open_or_focus_hflow_tab_with(
+    mut s: Model,
+    key: str,
+    name: str,
+    source: str,
+    hero_name: str,
+    is_sample_preview: bool,
+    service: str,
+    happ_name: str,
+    resource: str,
+) {
     if focus_app_tab_by_key(mut s, key) {
         return
     }
@@ -194,19 +241,35 @@ pub fn open_or_focus_hflow_tab(mut s: Model, name: str, source: str) {
     }
     s.app_tabs.push(AppTabMeta {
         id: id
-        key: key
+        key: key.clone()
         title: name.clone()
         icon: icon_for_app_name(name)
         is_happ: false
+        is_sample_preview: is_sample_preview
+        service: service.clone()
+        happ_name: happ_name.clone()
+        hero_name: hero_name.clone()
+        resource: resource.clone()
     })
     s.hflow_tab_slots.push(HflowTabSlot {
         id: id
         source: source.clone()
         rt: move rt
+        hero_name: hero_name.clone()
+        is_sample_preview: is_sample_preview
+        service: service.clone()
+        happ_name: happ_name.clone()
+        resource: resource.clone()
     })
     s.active_tab_id = .Some(id)
     s.screen = .AppTab
     s.active_app_name = name.clone()
+}
+
+pub fn open_or_focus_hflow_tab(mut s: Model, name: str, source: str) {
+    let hero_node = if std.text.trim(s.heroes.chosen).is_empty() { "local" } else { std.text.trim(s.heroes.chosen) }
+    let key = canonical_tab_key(hero_node, "hflow:${std.text.trim(name).lower()}", "")
+    open_or_focus_hflow_tab_with(mut s, key, name, source, hero_node, false, "", "", "")
 }
 
 pub fn open_or_focus_happ_tab(
@@ -218,8 +281,33 @@ pub fn open_or_focus_happ_tab(
     happ_name: str,
     hero_name: str,
     move app: happ.App,
+    resource: str = "",
 ) {
-    if focus_app_tab_by_key(mut s, key) {
+    let hnode = if std.text.trim(hero_name).is_empty() { "local" } else { std.text.trim(hero_name) }
+    if focus_happ_tab_by_alias(mut s, hnode, service, happ_name, resource) {
+        for j in 0..s.app_tabs.len() {
+            if same_tab_key_or_alias(s.app_tabs[j], hnode, key, service, happ_name, resource) && (s.app_tabs[j].is_unavailable || s.app_tabs[j].is_sample_preview) {
+                let tid = s.app_tabs[j].id
+                remove_unavailable_slot(mut s, tid)
+                remove_hflow_slot(mut s, tid)
+                app.inside = .Some(app_tab_inside_id())
+                s.app_tabs[j].key = key.clone()
+                s.app_tabs[j].title = title.clone()
+                s.app_tabs[j].icon = icon
+                s.app_tabs[j].is_happ = true
+                s.app_tabs[j].is_unavailable = false
+                s.app_tabs[j].is_sample_preview = false
+                s.app_tabs[j].service = service.clone()
+                s.app_tabs[j].happ_name = happ_name.clone()
+                s.app_tabs[j].hero_name = hnode.clone()
+                s.app_tabs[j].resource = resource.clone()
+                s.happ_tab_slots.push(HappTabSlot { id: tid, hero_name: hnode, app: move app })
+                s.active_tab_id = .Some(tid)
+                s.screen = .AppTab
+                s.active_app_name = title.clone()
+                return
+            }
+        }
         return
     }
     let id = s.next_tab_id
@@ -236,11 +324,12 @@ pub fn open_or_focus_happ_tab(
         is_happ: true
         service: service.clone()
         happ_name: happ_name.clone()
-        hero_name: hero_name.clone()
+        hero_name: hnode.clone()
+        resource: resource.clone()
     })
     s.happ_tab_slots.push(HappTabSlot {
         id: id
-        hero_name: hero_name.clone()
+        hero_name: hnode
         app: move app
     })
     s.active_tab_id = .Some(id)
@@ -310,7 +399,84 @@ pub fn cycle_app_tab(mut s: Model, reverse: bool) {
     s.active_app_name = s.app_tabs[next_idx].title.clone()
 }
 
-pub fn close_app_tab(mut s: Model, id: u64) {
+priv fn remove_happ_slot(mut s: Model, id: u64) {
+    for j in 0..s.happ_tab_slots.len() {
+        if s.happ_tab_slots[j].id == id {
+            let _ = try s.happ_tab_slots.remove(j)
+            break
+        }
+    }
+}
+
+priv fn remove_hflow_slot(mut s: Model, id: u64) {
+    for j in 0..s.hflow_tab_slots.len() {
+        if s.hflow_tab_slots[j].id == id {
+            let _ = try s.hflow_tab_slots.remove(j)
+            break
+        }
+    }
+}
+
+priv fn remove_unavailable_slot(mut s: Model, id: u64) {
+    for j in 0..s.unavailable_tab_slots.len() {
+        if s.unavailable_tab_slots[j].id == id {
+            let _ = try s.unavailable_tab_slots.remove(j)
+            break
+        }
+    }
+}
+
+priv fn record_closed_tab(mut s: Model, meta: AppTabMeta) {
+    if meta.is_office {
+        s.closed_tabs.push(ClosedTabEntry {
+            hero_name: meta.hero_name.clone()
+            kind: .Office { file: s.office_tab.active_path.clone() }
+        })
+        return
+    }
+    if meta.is_unavailable {
+        for slot in s.unavailable_tab_slots {
+            if slot.id == meta.id {
+                s.closed_tabs.push(ClosedTabEntry {
+                    hero_name: meta.hero_name.clone()
+                    kind: .Unavailable { req: slot.req.clone(), error: slot.error.clone() }
+                })
+                return
+            }
+        }
+    }
+    if meta.is_happ {
+        s.closed_tabs.push(ClosedTabEntry {
+            hero_name: meta.hero_name.clone()
+            kind: .Happ {
+                service: meta.service.clone()
+                happ_name: meta.happ_name.clone()
+                title: meta.title.clone()
+                icon: meta.icon
+                page: meta.resource.clone()
+            }
+        })
+        return
+    }
+    for slot in s.hflow_tab_slots {
+        if slot.id == meta.id {
+            s.closed_tabs.push(ClosedTabEntry {
+                hero_name: meta.hero_name.clone()
+                kind: .Hflow {
+                    title: meta.title.clone()
+                    source: slot.source.clone()
+                    is_sample_preview: slot.is_sample_preview
+                    service: slot.service.clone()
+                    happ_name: slot.happ_name.clone()
+                    resource: slot.resource.clone()
+                }
+            })
+            return
+        }
+    }
+}
+
+pub fn close_app_tab_internal(mut s: Model, id: u64, record_history: bool) {
     let idx_opt: Option<u64> = .None
     for i in 0..s.app_tabs.len() {
         if s.app_tabs[i].id == id {
@@ -319,20 +485,15 @@ pub fn close_app_tab(mut s: Model, id: u64) {
         }
     }
     let .Some(idx) = idx_opt else { return }
+    let meta = s.app_tabs[idx].clone()
+    if record_history {
+        record_closed_tab(mut s, meta)
+    }
     s.tab_close_ids.push(id)
     let _ = try s.app_tabs.remove(idx)
-    for j in 0..s.happ_tab_slots.len() {
-        if s.happ_tab_slots[j].id == id {
-            let _ = try s.happ_tab_slots.remove(j)
-            break
-        }
-    }
-    for j in 0..s.hflow_tab_slots.len() {
-        if s.hflow_tab_slots[j].id == id {
-            let _ = try s.hflow_tab_slots.remove(j)
-            break
-        }
-    }
+    remove_happ_slot(mut s, id)
+    remove_hflow_slot(mut s, id)
+    remove_unavailable_slot(mut s, id)
     if s.active_tab_id == .Some(id) {
         if s.app_tabs.is_empty() {
             s.active_tab_id = .None
@@ -348,8 +509,45 @@ pub fn close_app_tab(mut s: Model, id: u64) {
     }
 }
 
+pub fn close_app_tab(mut s: Model, id: u64) {
+    close_app_tab_internal(mut s, id, true)
+}
+
+pub fn reopen_last_closed_tab(mut s: Model) -> bool {
+    let popped: Option<ClosedTabEntry> = try s.closed_tabs.pop()
+    let .Some(entry) = popped else { return false }
+    let prev_hero = s.heroes.chosen.clone()
+    let target_hero = if std.text.trim(entry.hero_name).is_empty() { "local" } else { entry.hero_name.clone() }
+    match entry.kind {
+        .Office { file } => {
+            s.heroes.chosen = target_hero
+            open_or_focus_office_tab(mut s, if file.trim().is_empty() { .None } else { .Some(file) })
+            s.heroes.chosen = prev_hero
+        }
+        .Happ { service, happ_name, title, page, .. } => {
+            s.heroes.chosen = target_hero
+            queue_happ_tab_open(mut s, service, happ_name, title, page)
+            s.heroes.chosen = prev_hero
+        }
+        .Hflow { title, source, is_sample_preview, service, happ_name, resource } => {
+            let key = if is_sample_preview && !service.is_empty() {
+                canonical_tab_key(target_hero, "happ:$service/$happ_name", resource.clone())
+            } else {
+                canonical_tab_key(target_hero, "hflow:${std.text.trim(title).lower()}", resource.clone())
+            }
+            open_or_focus_hflow_tab_with(mut s, key, title, source, target_hero, is_sample_preview, service, happ_name, resource)
+        }
+        .Unavailable { req, error } => {
+            open_or_focus_unavailable_tab(mut s, req, error)
+        }
+    }
+    true
+}
+
 pub fn open_or_focus_office_tab(mut s: Model, file: Option<str>) {
-    let focused = focus_app_tab_by_key(mut s, "office")
+    let hero_node = if std.text.trim(s.heroes.chosen).is_empty() { "local" } else { std.text.trim(s.heroes.chosen) }
+    let office_key = canonical_tab_key(hero_node, "office", "")
+    let focused = focus_app_tab_by_key(mut s, office_key)
     if !focused {
         let id = s.next_tab_id
         s.next_tab_id = id + 1
@@ -358,14 +556,15 @@ pub fn open_or_focus_office_tab(mut s: Model, file: Option<str>) {
         }
         s.app_tabs.push(AppTabMeta {
             id: id
-            key: "office"
+            key: office_key
             title: "Office"
             icon: .FileText
             is_happ: false
             is_office: true
             service: "blood_office"
             happ_name: "office"
-            hero_name: "local"
+            hero_name: hero_node
+            resource: ""
         })
         s.active_tab_id = .Some(id)
         s.screen = .AppTab
@@ -397,15 +596,35 @@ pub fn pop_out_app_tab(mut s: Model, id: u64) {
     }
     let .Some(idx) = idx_opt else { return }
     let meta = s.app_tabs[idx].clone()
+    let hnode = if std.text.trim(meta.hero_name).is_empty() { "local" } else { meta.hero_name.clone() }
     if meta.is_office {
         let f: Option<str> = if !s.office_tab.active_path.trim().is_empty() { .Some(s.office_tab.active_path.clone()) } else { .None }
-        s.launches.push(Launch { app: "hoffice", file: f })
-    } else if meta.is_happ {
-        s.launches.push(Launch { app: "happ:${meta.service}/${meta.happ_name}", file: .None })
+        s.launches.push(Launch { app: "hoffice", file: f, source_tab_id: .Some(id), hero_name: hnode })
+    } else if meta.is_happ || meta.is_unavailable {
+        s.launches.push(Launch { app: "happ:${meta.service}/${meta.happ_name}", file: .None, source_tab_id: .Some(id), hero_name: hnode })
     } else {
-        s.launches.push(Launch { app: "hflow:${meta.title}", file: .None })
+        s.launches.push(Launch { app: "hflow:${meta.title}", file: .None, source_tab_id: .Some(id), hero_name: hnode })
     }
-    close_app_tab(mut s, id)
+}
+
+/// Apply the result of spawning a standalone/pop-out window: only close `source_tab_id`
+/// if the spawn succeeded cleanly; preserve the source tab and show a top-right error toast on failure.
+pub fn apply_launch_outcome(mut s: Model, launch: Launch, res: str) {
+    let ok = res.starts_with("Launched ") || res.starts_with("Opened ")
+    if ok {
+        push_toast(mut s, "Launcher", res.clone(), .Success)
+        push_notification(mut s, "[Launcher] $res")
+        if launch.source_tab_id is .Some(tid) {
+            close_app_tab_internal(mut s, tid, false)
+        }
+    } else {
+        let title = if launch.source_tab_id is .Some(_) { "Pop-out failed" } else { "Launcher" }
+        push_toast(mut s, title, res.clone(), .Danger)
+        push_notification(mut s, "[$title] $res")
+    }
+    if launch.app == "blood_office" || launch.app == "hoffice" {
+        s.file_manager.status_note = res.clone()
+    }
 }
 
 pub fn queue_happ_tab_open(
@@ -415,14 +634,16 @@ pub fn queue_happ_tab_open(
     title_override: str,
     page: str,
 ) {
-    let key = "happ:$service/$happ_name"
-    if focus_happ_tab_by_alias(mut s, service, happ_name) {
+    let hero_node = if std.text.trim(s.heroes.chosen).is_empty() { "local" } else { std.text.trim(s.heroes.chosen) }
+    let app_key = "happ:$service/$happ_name"
+    let key = canonical_tab_key(hero_node, app_key, page)
+    if focus_happ_tab_by_alias(mut s, hero_node, service, happ_name, page) {
         return
     }
     let al = service_aliases_for(service)
     for i in 0..s.tab_open_queue.len() {
         let q = s.tab_open_queue[i]
-        if q.key == key || (q.happ_name == happ_name && service_aliases_for(q.service).primary == al.primary) {
+        if q.hero_name == hero_node && (q.key == key || (q.happ_name == happ_name && q.page == page && service_aliases_for(q.service).primary == al.primary)) {
             return
         }
     }
@@ -435,7 +656,7 @@ pub fn queue_happ_tab_open(
         title: title
         icon: icon
         page: page.clone()
-        hero_name: s.heroes.chosen.clone()
+        hero_name: hero_node
         fallback_hflow: fallback_hflow_for_happ(service, happ_name)
     })
 }
@@ -544,32 +765,141 @@ pub fn apply_pending_ai_open_apps(mut s: Model) {
 }
 
 pub fn fetch_tab_open(move req: TabOpenReq, socket: str, sockets_root: str, at: Places) -> TabOpenResult needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
-    if req.hero_name == "local" {
-        if ensure_live_service(sockets_root, req.service, at) is .Ok(live_svc) {
-            req.service = live_svc.clone()
-            req.key = "happ:$live_svc/${req.happ_name}"
+    if req.key == "__recover__" {
+        let svc = req.service.clone()
+        return match ensure_live_service(sockets_root, svc.clone(), at) {
+            .Ok(live) => .Recovered { service: svc, live, error: "" }
+            .Err(why) => .Recovered { service: svc, live: "", error: why }
         }
     }
-    let door = router_client.Door { socket: socket.clone(), hero: req.hero_name.clone() }
+    let hnode = if std.text.trim(req.hero_name).is_empty() { "local" } else { std.text.trim(req.hero_name) }
+    if hnode == "local" {
+        if ensure_live_service(sockets_root, req.service, at) is .Ok(live_svc) {
+            req.service = live_svc.clone()
+            req.key = canonical_tab_key(hnode, "happ:$live_svc/${req.happ_name}", req.page)
+        }
+    }
+    let door = router_client.Door { socket: socket.clone(), hero: hnode.clone() }
     match ask_happ(door, req.service, req.happ_name) {
         .Ok(folder) => .OpenedHapp { req: move req, folder: move folder }
         .Err(why) => {
-            if req.hero_name == "local" {
+            if hnode == "local" {
                 if ask_happ_direct(sockets_root, req.service, req.happ_name) is .Ok(folder) {
                     return .OpenedHapp { req: move req, folder: move folder }
                 }
             }
-            if req.fallback_hflow.clone() is .Some(src) {
-                .OpenedHflowFallback {
-                    req: move req,
-                    source: src.clone(),
-                    note: "Opened offline preview (service not running).",
-                }
-            } else {
-                .Failed { req: move req, error: why }
-            }
+            .Failed { req: move req, error: why }
         }
     }
+}
+
+pub fn open_or_focus_unavailable_tab(mut s: Model, req: TabOpenReq, error: str) {
+    let hnode = if std.text.trim(req.hero_name).is_empty() { "local" } else { std.text.trim(req.hero_name) }
+    if focus_happ_tab_by_alias(mut s, hnode, req.service, req.happ_name, req.page) {
+        for j in 0..s.unavailable_tab_slots.len() {
+            if s.active_tab_id == .Some(s.unavailable_tab_slots[j].id) {
+                s.unavailable_tab_slots[j].req = req.clone()
+                s.unavailable_tab_slots[j].error = error.clone()
+                break
+            }
+        }
+        return
+    }
+    let id = s.next_tab_id
+    s.next_tab_id = id + 1
+    if s.screen != .AppTab {
+        s.last_nav_screen = s.screen
+    }
+    s.app_tabs.push(AppTabMeta {
+        id: id
+        key: req.key.clone()
+        title: req.title.clone()
+        icon: req.icon
+        is_happ: false
+        is_unavailable: true
+        service: req.service.clone()
+        happ_name: req.happ_name.clone()
+        hero_name: hnode
+        resource: req.page.clone()
+    })
+    s.unavailable_tab_slots.push(UnavailableTabSlot {
+        id: id
+        req: req.clone()
+        error: error.clone()
+    })
+    s.active_tab_id = .Some(id)
+    s.screen = .AppTab
+    s.active_app_name = s.app_tabs[s.app_tabs.len() - 1].title.clone()
+}
+
+pub fn retry_unavailable_tab(mut s: Model, id: u64) {
+    for slot in s.unavailable_tab_slots {
+        if slot.id == id {
+            s.tab_open_queue.push(slot.req.clone())
+            return
+        }
+    }
+    for tab in s.app_tabs {
+        if tab.id == id && tab.is_sample_preview && !tab.service.is_empty() {
+            let hnode = if std.text.trim(tab.hero_name).is_empty() { "local" } else { tab.hero_name.clone() }
+            s.tab_open_queue.push(TabOpenReq {
+                key: tab.key.clone()
+                service: tab.service.clone()
+                happ_name: tab.happ_name.clone()
+                title: tab.title.clone()
+                icon: tab.icon
+                page: tab.resource.clone()
+                hero_name: hnode
+                fallback_hflow: fallback_hflow_for_happ(tab.service, tab.happ_name)
+            })
+            return
+        }
+    }
+}
+
+pub fn open_tab_sample_preview(mut s: Model, id: u64) {
+    let slot_idx: Option<u64> = .None
+    for j in 0..s.unavailable_tab_slots.len() {
+        if s.unavailable_tab_slots[j].id == id {
+            slot_idx = .Some(j)
+            break
+        }
+    }
+    let .Some(si) = slot_idx else { return }
+    let slot = s.unavailable_tab_slots[si].clone()
+    let sample_opt = if slot.req.fallback_hflow is .Some(fb) { Option.Some(fb.clone()) } else { fallback_hflow_for_happ(slot.req.service, slot.req.happ_name) }
+    let .Some(src) = sample_opt else {
+        push_toast(mut s, slot.req.title.clone(), "No sample preview is available for this app.", .Warning)
+        return
+    }
+    let rt = match hflow_ui.Runtime.from_source(src.clone()) {
+        .Ok(r) => move r
+        .Err(err) => {
+            s.hflow_error = err.format()
+            initial_hflow_runtime("view \"Error\" {\n  text \"Parse error\"\n}\n")
+        }
+    }
+    let _ = try s.unavailable_tab_slots.remove(si)
+    for j in 0..s.app_tabs.len() {
+        if s.app_tabs[j].id == id {
+            s.app_tabs[j].is_unavailable = false
+            s.app_tabs[j].is_sample_preview = true
+            break
+        }
+    }
+    s.hflow_tab_slots.push(HflowTabSlot {
+        id: id
+        source: src
+        rt: move rt
+        hero_name: slot.req.hero_name.clone()
+        is_sample_preview: true
+        service: slot.req.service.clone()
+        happ_name: slot.req.happ_name.clone()
+        resource: slot.req.page.clone()
+    })
+    s.active_tab_id = .Some(id)
+    s.screen = .AppTab
+    s.active_app_name = "${slot.req.title} (Sample Preview)"
 }
 
 pub fn apply_tab_open_result(mut s: Model, move res: TabOpenResult, now_ms: i64) {
@@ -578,14 +908,19 @@ pub fn apply_tab_open_result(mut s: Model, move res: TabOpenResult, now_ms: i64)
             let addr = if req.page != "" { req.page.clone() } else { folder.about.entry.clone() }
             let app = happ.App.new_themed(move folder, addr, now_ms, s.dark, s.theme.clone())
             app.rt.service = req.service.clone()
-            open_or_focus_happ_tab(mut s, req.key, req.title, req.icon, req.service, req.happ_name, req.hero_name, move app)
-        }
-        .OpenedHflowFallback { req, source, note } => {
-            open_or_focus_hflow_tab(mut s, req.title, source)
-            push_toast(mut s, req.title, note, .Accent)
+            open_or_focus_happ_tab(mut s, req.key, req.title, req.icon, req.service, req.happ_name, req.hero_name, move app, req.page)
         }
         .Failed { req, error } => {
-            push_toast(mut s, req.title, error, .Warning)
+            open_or_focus_unavailable_tab(mut s, req.clone(), error.clone())
+            push_toast(mut s, "${req.title} unavailable", error, .Warning)
+        }
+        .Recovered { service, live, error } => {
+            if error.is_empty() {
+                s.system_refresh_pending = true
+                push_toast(mut s, "Service Recovered", "$live is responsive.", .Success)
+            } else {
+                push_toast(mut s, "Recovery Failed", "$service: $error", .Danger)
+            }
         }
     }
 }
@@ -652,7 +987,12 @@ pub fn draw_app_tab_bar(s: Model, mut v: ui.View<Msg>) {
                 border_w: if is_active { t.border_width } else { 0.0 }
                 radius: t.corner(.Md)
             })
-            let label = truncate_text(t_title, 22)
+            let display_title = if tab.hero_name != "local" && !tab.hero_name.is_empty() {
+                "${tab.hero_name}: $t_title"
+            } else {
+                t_title.clone()
+            }
+            let label = truncate_text(display_title, 24)
             v.row(
                 "app_tab_$tid",
                 ui.Box { w: .Hug, h: .Fixed(32.0), align: .Center, gap: 2.0, pad: ui.Insets.xy(2.0, 0.0), style: pill_st },
@@ -671,6 +1011,9 @@ pub fn draw_app_tab_bar(s: Model, mut v: ui.View<Msg>) {
                     },
                     .SelectAppTab { id: tid },
                 )
+                if tab.is_sample_preview {
+                    draw_blood_badge(mut v, "tab_sample_badge", "Sample", .Neutral, .Sm, .None, false, t)
+                }
                 icon_only_button(
                     mut v,
                     "popout",
@@ -706,6 +1049,63 @@ pub fn draw_app_tab_bar(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
+priv fn draw_unavailable_tab(s: Model, slot: UnavailableTabSlot, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let tid = slot.id
+    let has_sample = slot.req.fallback_hflow.is_some() || fallback_hflow_for_happ(slot.req.service, slot.req.happ_name).is_some()
+    v.scroll("tab_unavail_scroll", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, pad: ui.Insets.all(24.0) }) { mut v =>
+        hero.card(mut v, "unavail_card", t, hero.Card { padding: 24.0, gap: 14.0 }) { mut v =>
+            v.row("unavail_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                v.row("unavail_titles", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                    hero.hero_icon(mut v, "ico", .TriangleAlert, 22.0, t.warning, "")
+                    hero.heading(mut v, "title", "Service Unavailable", t, .H3)
+                }
+                draw_blood_badge(mut v, "status", "Offline", .Danger, .Sm, .Some(.CircleAlert), false, t)
+            }
+            hero.text(
+                mut v,
+                "desc",
+                "${slot.req.title} (${slot.req.service}) is currently offline or unreachable on Hero '${slot.req.hero_name}'. Start the service or retry connecting.",
+                t,
+                hero.Text { width: .Fill },
+            )
+            if !slot.error.trim().is_empty() {
+                hero.surface(mut v, "err_box", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(12.0) }) { mut v =>
+                    hero.text(mut v, "err_detail", truncate_text(slot.error, 220), t, hero.Text { muted: true, size: t.font_xs, width: .Fill })
+                }
+            }
+            v.row("unavail_actions", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                hero.button(
+                    mut v,
+                    "unavail_retry",
+                    "Retry",
+                    t,
+                    hero.Button { variant: .Primary, size: .Sm, icon: .Some(.RefreshCw) },
+                    .RetryTabOpen { id: tid },
+                )
+                if has_sample {
+                    hero.button(
+                        mut v,
+                        "unavail_sample_preview",
+                        "Try sample preview",
+                        t,
+                        hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Eye) },
+                        .OpenTabSamplePreview { id: tid },
+                    )
+                }
+                hero.button(
+                    mut v,
+                    "unavail_system",
+                    "Open System",
+                    t,
+                    hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Server) },
+                    .Navigate { screen: .System },
+                )
+            }
+        }
+    }
+}
+
 pub fn draw_active_app_tab(s: Model, mut v: ui.View<Msg>) {
     let tab_id = match s.active_tab_id {
         .Some(id) => id
@@ -720,6 +1120,12 @@ pub fn draw_active_app_tab(s: Model, mut v: ui.View<Msg>) {
                 return
             }
         }
+        for j in 0..s.unavailable_tab_slots.len() {
+            if s.unavailable_tab_slots[j].id == tab_id {
+                draw_unavailable_tab(s, s.unavailable_tab_slots[j], mut v)
+                return
+            }
+        }
         for j in 0..s.happ_tab_slots.len() {
             if s.happ_tab_slots[j].id == tab_id {
                 v.scope("tab_happ_host", { move hm: happ.Msg => Msg.ActiveTabHapp { id: tab_id, msg: move hm } }) { mut cv =>
@@ -730,8 +1136,23 @@ pub fn draw_active_app_tab(s: Model, mut v: ui.View<Msg>) {
         }
         for j in 0..s.hflow_tab_slots.len() {
             if s.hflow_tab_slots[j].id == tab_id {
+                let slot = s.hflow_tab_slots[j]
+                if slot.is_sample_preview {
+                    hero.surface(mut v, "sample_preview_banner", s.theme, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
+                        v.row("sp_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                            v.row("sp_left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                                draw_blood_badge(mut v, "sample_preview_badge", "Sample Preview", .Neutral, .Sm, .Some(.Eye), false, s.theme)
+                                hero.text(mut v, "sp_note", "Viewing offline sample data (live ${slot.service} is offline).", s.theme, hero.Text { muted: true, size: s.theme.font_xs })
+                            }
+                            if !slot.service.is_empty() {
+                                hero.button(mut v, "sample_retry", "Retry live service", s.theme, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.RefreshCw) }, .RetryTabOpen { id: tab_id })
+                            }
+                        }
+                    }
+                    hero.separator(mut v, "sample_preview_sep", .Horizontal, s.theme)
+                }
                 v.scroll("tab_hflow_scroll", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, pad: ui.Insets { left: 20.0, right: 20.0, top: 20.0, bottom: 72.0 }, style: clip_st }) { mut v =>
-                    hflow_ui.render(s.hflow_tab_slots[j].rt, s.theme, mut v) { move ev => .ActiveTabHflow { id: tab_id, event: move ev } }
+                    hflow_ui.render(slot.rt, s.theme, mut v) { move ev => .ActiveTabHflow { id: tab_id, event: move ev } }
                 }
                 return
             }

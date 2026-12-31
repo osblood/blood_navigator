@@ -68,7 +68,19 @@ pub fn draw_settings(s: Model, mut v: ui.View<Msg>) {
 
         hero.columns(mut v, "settings_cols", hero.Columns { min_width: 340.0, gap: 16.0, most: 2 }) { mut v =>
             hero.card(mut v, "settings_appearance", t, hero.Card { padding: 18.0, gap: 14.0 }) { mut v =>
-                hero.card_title(mut v, "Appearance & Layout", t)
+                draw_card_hdr_chip(
+                    mut v,
+                    CardHdrChip {
+                        key: "appearance_hdr"
+                        title: "Appearance & Layout"
+                        chip_key: "appearance_mode_chip"
+                        chip_label: "Applies immediately"
+                        chip_tone: .Gold
+                        chip_dot: true
+                    },
+                    avail,
+                    t,
+                )
                 hero.switch(
                     mut v,
                     "set_dark",
@@ -193,6 +205,23 @@ priv fn draw_settings_ai(s: Model, avail: f32, mut v: ui.View<Msg>) {
                 avail,
                 t,
             )
+            v.row("or_state_row", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                let save_chip_lbl = if s.ai_settings_dirty {
+                    "Unsaved edits (Requires Save)"
+                } else if s.openrouter_configured {
+                    "Config saved on disk"
+                } else {
+                    "Requires Save"
+                }
+                let save_chip_tone: BloodBadgeTone = if s.ai_settings_dirty { .Crimson } else if s.openrouter_configured { .Gold } else { .Neutral }
+                draw_blood_badge(mut v, "or_save_state_chip", save_chip_lbl, save_chip_tone, .Sm, .None, !s.ai_settings_dirty && s.openrouter_configured, t)
+                let (verify_lbl, verify_tone, verify_dot) = match s.openrouter_test_ok {
+                    .Some(true) => if s.ai_settings_dirty { ("Connection re-test needed", BloodBadgeTone.Neutral, false) } else { ("Live connection verified", BloodBadgeTone.Gold, true) }
+                    .Some(false) => ("Live connection failed", BloodBadgeTone.Danger, false)
+                    .None => ("Live connection unverified", BloodBadgeTone.Neutral, false)
+                }
+                draw_blood_badge(mut v, "or_verify_state_chip", verify_lbl, verify_tone, .Sm, .None, verify_dot, t)
+            }
             let provider_tabs: Vec<hero.Item> = [
                 hero.Item { key: "openrouter", label: "OpenRouter (Default)" }
                 hero.Item { key: "custom", label: "Local / Custom Endpoint (OpenAI-compatible)" }

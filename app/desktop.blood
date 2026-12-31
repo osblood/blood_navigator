@@ -190,9 +190,10 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                 )
             }
             // The happs in the programs that run here: each opens in a window of its own.
+            let max_happs = if s.ai_drawer_open { 3u64 } else { 6u64 }
             v.row("happs_btns", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
                 hero.card_description(mut v, "Happs:", t)
-                for i in 0..std.num.min(s.market.offers.len(), 6) {
+                for i in 0..std.num.min(s.market.offers.len(), max_happs) {
                     let o = s.market.offers[i]
                     hero.button(mut v, "happ_${o.service}_${o.happ.name}", o.happ.title, t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(happ.icon_of(o.happ.icon) ?? .LayoutGrid) }, .LaunchExternalApp { app: o.address(), file: .None })
                 }

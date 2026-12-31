@@ -3,6 +3,38 @@ namespace navigator
 
 pub const MAX_TOOL_HOPS: u64 = 5
 
+@derive(Copy, Eq, Show)
+pub enum ToolEffect {
+    Read
+    Draft
+    Mutate
+    SendOrPublish
+    Delete
+    Unknown
+}
+
+pub fn ToolEffect.label(e: ToolEffect) -> str {
+    match e {
+        .Read => "Read"
+        .Draft => "Draft"
+        .Mutate => "Mutate"
+        .SendOrPublish => "Send / Publish"
+        .Delete => "Delete"
+        .Unknown => "Unknown"
+    }
+}
+
+pub fn ToolEffect.requires_confirmation(e: ToolEffect) -> bool {
+    match e {
+        .Delete | .SendOrPublish => true
+        _ => false
+    }
+}
+
+pub fn ToolEffect.is_blocked(e: ToolEffect) -> bool {
+    e == .Unknown
+}
+
 pub struct ToolCallInfo {
     pub id: str
     pub name: str
@@ -11,6 +43,10 @@ pub struct ToolCallInfo {
     pub status: str
     pub summary: str
     pub result_json: str
+    pub args_json: str = "{}"
+    pub effect: ToolEffect = .Read
+    pub target_app: str = ""
+    pub target_page: str = ""
 }
 
 pub struct PendingConfirm {
@@ -22,6 +58,8 @@ pub struct PendingConfirm {
     pub prior_tools: Vec<ToolCallInfo>
     /// What the model asked for after it: every call has to get an answer.
     pub rest: Vec<AgentToolCallReq> = []
+    pub effect: ToolEffect = .Delete
+    pub hero_node: str = "local"
 }
 
 pub struct ToolOutcome {
@@ -40,11 +78,123 @@ pub enum ToolScenario {
 
 pub shareable service ToolBridge {
     fn execute_tool(name: str, args_json: str) -> ToolOutcome
+    fn execute_tool_in_hero(name: str, args_json: str, hero_node: str) -> ToolOutcome
+}
+
+priv fn office_doc_edit_has_delete(args_json: str) -> bool {
+    let parsed = match parse_args_object(args_json) {
+        .Ok(v) => move v
+        .Err(_) => return false
+    }
+    let kind = json_str_field(parsed, "kind").lower()
+    if kind == "delete" || kind == "delete_row" || kind == "delete_column" {
+        return true
+    }
+    let steps_raw = json_raw_field(parsed, "steps_json")
+    if !steps_raw.is_empty() {
+        if (try std.json.Value.parse(steps_raw)) is .Ok(arr) && arr.is_array() {
+            for i in 0..arr.len() {
+                if arr.at_view(i) is .Some(st) {
+                    let sk = json_str_field(st, "kind").lower()
+                    if sk == "delete" || sk == "delete_row" || sk == "delete_column" {
+                        return true
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+priv fn office_slide_edit_has_delete(args_json: str) -> bool {
+    let parsed = match parse_args_object(args_json) {
+        .Ok(v) => move v
+        .Err(_) => return false
+    }
+    let kind = json_str_field(parsed, "kind").lower()
+    if kind == "delete" || kind == "delete_slide" {
+        return true
+    }
+    let steps_raw = json_raw_field(parsed, "steps_json")
+    if !steps_raw.is_empty() {
+        if (try std.json.Value.parse(steps_raw)) is .Ok(arr) && arr.is_array() {
+            for i in 0..arr.len() {
+                if arr.at_view(i) is .Some(st) {
+                    let sk = json_str_field(st, "kind").lower()
+                    if sk == "delete" || sk == "delete_slide" {
+                        return true
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+pub fn tool_effect_of(name: str, args_json: str) -> ToolEffect {
+    match std.text.trim(name) {
+        "business_company_list"
+        | "business_campaign_list"
+        | "business_deal_list"
+        | "business_person_list"
+        | "planner_project_list"
+        | "planner_task_list"
+        | "foundry_repo_list"
+        | "chat_group_list"
+        | "office_doc_list"
+        | "office_doc_read"
+        | "office_sheet_read"
+        | "office_slide_read"
+        | "office_open"
+        | "navigator_open_app" => .Read
+        "office_doc_create" => .Draft
+        "business_company_create"
+        | "business_campaign_create"
+        | "planner_task_create"
+        | "office_sheet_edit" => .Mutate
+        "office_doc_edit" => if office_doc_edit_has_delete(args_json) { .Delete } else { .Mutate }
+        "office_slide_edit" => if office_slide_edit_has_delete(args_json) { .Delete } else { .Mutate }
+        "business_company_delete"
+        | "business_campaign_delete"
+        | "planner_task_delete" => .Delete
+        "chat_message_send" | "mail_send" | "business_campaign_publish" => .SendOrPublish
+        _ => .Unknown
+    }
 }
 
 pub fn is_destructive_tool(name: str) -> bool {
-    let low = std.text.trim(name).lower()
-    low.contains("delete") || low.contains("remove") || low.contains("erase") || low.contains("destroy") || low.contains("drop")
+    tool_effect_of(name, "{}").requires_confirmation()
+}
+
+pub fn tool_target_app(name: str, result_json: str) -> (str, str) {
+    let clean = std.text.trim(name)
+    if clean == "navigator_open_app" {
+        if (try std.json.Value.parse(result_json)) is .Ok(v) {
+            let kind = if v.get_view("kind") is .Some(kv) { kv.as_str() ?? "" } else { "" }
+            let target = if v.get_view("target") is .Some(tv) { tv.as_str() ?? "" } else { "" }
+            let app = if v.get_view("app") is .Some(av) { av.as_str() ?? "" } else { "" }
+            let page = if v.get_view("page") is .Some(pv) { pv.as_str() ?? "" } else { "" }
+            let picked = if kind == "happ" && !target.is_empty() { target } else { app }
+            return (picked, page)
+        }
+        return ("", "")
+    }
+    if clean.starts_with("business_") { return ("business", "") }
+    if clean.starts_with("planner_") { return ("planner", "") }
+    if clean.starts_with("foundry_") { return ("foundry", "") }
+    if clean.starts_with("chat_") { return ("chat", "") }
+    if clean.starts_with("office_") {
+        if (try std.json.Value.parse(result_json)) is .Ok(v) {
+            if v.get_view("path") is .Some(pv) {
+                let p = (pv.as_str() ?? "").clone()
+                if !p.is_empty() {
+                    return ("office", p)
+                }
+            }
+        }
+        return ("office", "")
+    }
+    ("", "")
 }
 
 pub fn compact_args_preview(args_json: str) -> str {
@@ -674,6 +824,7 @@ priv struct LiveRpcTarget {
     domain: str
     method: str
     params_json: str
+    hero_node: str = "local"
 }
 
 priv fn is_router_missing_service_error(why: str) -> bool {
@@ -682,6 +833,17 @@ priv fn is_router_missing_service_error(why: str) -> bool {
 }
 
 priv fn call_live_service(req: LiveRpcTarget) -> std.Result<std.json.Value, ToolOutcome> needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+    let target_hero = if std.text.trim(req.hero_node).is_empty() { "local" } else { std.text.trim(req.hero_node) }
+    if target_hero != "local" {
+        if !path_exists_tool(req.router_sock) {
+            return .Err(rpc_error_outcome(req.service, "Start hero_router first to reach Hero '$target_hero'."))
+        }
+        let door = router_client.Door { socket: req.router_sock.clone(), hero: target_hero.clone() }
+        match router_client.call(door, req.service, req.domain, req.method, req.params_json) {
+            .Ok(body) => return read_service_answer(body, "${req.service}.${req.domain}.${req.method}", req.service)
+            .Err(why) => return .Err(rpc_error_outcome(req.service, why))
+        }
+    }
     let aliases = service_aliases_for(req.service)
     let had_socket = resolve_answering_service(req.sockets_root, aliases.primary, aliases.fallback) is .Some(_)
     let live_svc = match ensure_live_service(req.sockets_root, req.service, req.at) {
@@ -1591,17 +1753,35 @@ priv fn execute_office_rpc_tool(name: str, args_json: str, move env: LiveToolEnv
     }
 }
 
-pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> ToolOutcome needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+pub fn execute_live_tool_in_hero(name: str, args_json: str, hero_node: str, move env: LiveToolEnv) -> ToolOutcome needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+    let eff = tool_effect_of(name, args_json)
+    if eff.is_blocked() {
+        return ToolOutcome {
+            ok: false
+            status: "blocked"
+            summary: "Blocked unknown tool '$name'."
+            result_json: "{\"error\":\"Blocked unknown tool '$name'\"}"
+        }
+    }
+    let target_hero = if std.text.trim(hero_node).is_empty() { "local" } else { std.text.trim(hero_node) }
     match plan_tool(name, args_json) {
         .Done(out) => out
         .Call { service, domain, method, params_json, reads } => {
-            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: service.clone(), domain: domain.clone(), method: method.clone(), params_json: params_json.clone() }) {
+            match call_live_service(LiveRpcTarget { router_sock: env.router_sock, sockets_root: env.sockets_root, at: env.at, service: service.clone(), domain: domain.clone(), method: method.clone(), params_json: params_json.clone(), hero_node: target_hero }) {
                 .Ok(res) => reads.outcome(res)
                 .Err(out) => out
             }
         }
-        .OfficeRpc { name: tool_name, args_json: tool_args } => execute_office_rpc_tool(tool_name, tool_args, env)
+        .OfficeRpc { name: tool_name, args_json: tool_args } => {
+            if target_hero != "local" {
+                return error_outcome("Blood Office tools operate on local documents only (active Hero is '$target_hero').")
+            }
+            execute_office_rpc_tool(tool_name, tool_args, env)
+        }
         .Office { file } => {
+            if target_hero != "local" {
+                return error_outcome("Blood Office opens local documents only (active Hero is '$target_hero').")
+            }
             let msg = launch_external("hoffice", if file.len() > 0 { .Some(file.clone()) } else { .None }, env.at, env.dark, env.accent_hex)
             let ok = msg.starts_with("Launched ")
             let w = std.json.Writer.new()
@@ -1613,18 +1793,22 @@ pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> To
         }
         .App { spec } => {
             let resolved = spec.clone()
-            if spec.kind == "happ" {
+            if spec.kind == "happ" && target_hero == "local" {
                 if of_program(spec.target) is .Some((svc, hname)) {
                     if ensure_live_service(env.sockets_root, svc, env.at) is .Ok(live_svc) {
                         resolved.target = "$live_svc/$hname"
                     }
                 }
-            } else if spec.canonical == "chat" || spec.canonical == "mail" || spec.canonical == "calendar" || spec.canonical == "contacts" {
+            } else if target_hero == "local" && (spec.canonical == "chat" || spec.canonical == "mail" || spec.canonical == "calendar" || spec.canonical == "contacts") {
                 let _ = ensure_live_service(env.sockets_root, "blood_communicator", env.at)
             }
             open_app_outcome(resolved)
         }
     }
+}
+
+pub fn execute_live_tool(name: str, args_json: str, move env: LiveToolEnv) -> ToolOutcome needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
+    execute_live_tool_in_hero(name, args_json, "local", env)
 }
 
 priv fn preview_tool(scenario: ToolScenario, name: str, args_json: str) -> ToolOutcome {
@@ -1789,7 +1973,16 @@ priv fn preview_tool(scenario: ToolScenario, name: str, args_json: str) -> ToolO
 
 pub layer ToolBridge.Live(router_sock: str, sockets_root: str, at: Places, dark: bool, accent_hex: str): ToolBridge needs { std.sys.Fs, std.sys.Net, std.sys.Process, std.tasks.Tasks } {
     fn execute_tool(name: str, args_json: str) -> ToolOutcome {
-        execute_live_tool(name, args_json, move LiveToolEnv {
+        execute_live_tool_in_hero(name, args_json, "local", move LiveToolEnv {
+            router_sock: router_sock.clone(),
+            sockets_root: sockets_root.clone(),
+            at: at.clone(),
+            dark: dark,
+            accent_hex: accent_hex.clone(),
+        })
+    }
+    fn execute_tool_in_hero(name: str, args_json: str, hero_node: str) -> ToolOutcome {
+        execute_live_tool_in_hero(name, args_json, hero_node, move LiveToolEnv {
             router_sock: router_sock.clone(),
             sockets_root: sockets_root.clone(),
             at: at.clone(),
@@ -1801,12 +1994,30 @@ pub layer ToolBridge.Live(router_sock: str, sockets_root: str, at: Places, dark:
 
 pub layer ToolBridge.Preview(scenario: ToolScenario): ToolBridge {
     fn execute_tool(name: str, args_json: str) -> ToolOutcome {
+        if tool_effect_of(name, args_json).is_blocked() {
+            return ToolOutcome { ok: false, status: "blocked", summary: "Blocked unknown tool '$name'.", result_json: "{\"error\":\"Blocked unknown tool '$name'\"}" }
+        }
+        preview_tool(scenario, name, args_json)
+    }
+    fn execute_tool_in_hero(name: str, args_json: str, _hero_node: str) -> ToolOutcome {
+        if tool_effect_of(name, args_json).is_blocked() {
+            return ToolOutcome { ok: false, status: "blocked", summary: "Blocked unknown tool '$name'.", result_json: "{\"error\":\"Blocked unknown tool '$name'\"}" }
+        }
         preview_tool(scenario, name, args_json)
     }
 }
 
 pub layer ToolBridge.Fault(scenario: ToolScenario): ToolBridge {
     fn execute_tool(name: str, args_json: str) -> ToolOutcome {
+        if tool_effect_of(name, args_json).is_blocked() {
+            return ToolOutcome { ok: false, status: "blocked", summary: "Blocked unknown tool '$name'.", result_json: "{\"error\":\"Blocked unknown tool '$name'\"}" }
+        }
+        preview_tool(scenario, name, args_json)
+    }
+    fn execute_tool_in_hero(name: str, args_json: str, _hero_node: str) -> ToolOutcome {
+        if tool_effect_of(name, args_json).is_blocked() {
+            return ToolOutcome { ok: false, status: "blocked", summary: "Blocked unknown tool '$name'.", result_json: "{\"error\":\"Blocked unknown tool '$name'\"}" }
+        }
         preview_tool(scenario, name, args_json)
     }
 }

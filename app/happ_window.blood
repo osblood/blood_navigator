@@ -112,9 +112,11 @@ pub fn happ_win_inside_id() -> ui.Id {
 
 pub fn HappWin.new(hero_name: str, move app: happ.App, start_fullscreen: bool) -> HappWin {
     app.inside = .Some(happ_win_inside_id())
+    let h = if std.text.trim(hero_name).is_empty() { "local" } else { std.text.trim(hero_name) }
     HappWin {
         hero_name: hero_name.clone()
         app: move app
+        ai: AiState { active_hero_node: h }
         os_fullscreen: start_fullscreen
     }
 }
@@ -178,6 +180,9 @@ pub fn draw_happ_win(s: HappWin, mut v: ui.View<HappWinMsg>) {
             draw_ask_ai_bubble(s.ai, s.app.theme, mut v, .OpenAskDrawer, wrap_happ_ai)
         }
         v.key(.F { n: 11u8 }, ui.Mods {}, .ToggleOsFullscreen)
+        if s.ai_open {
+            v.key(.Escape, ui.Mods {}, .CloseAskDrawer)
+        }
         for i in 0..2 {
             let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
             v.key(.Char(47), mods, .ToggleAskDrawer)

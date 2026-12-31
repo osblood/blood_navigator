@@ -23,9 +23,9 @@ pub struct Heroes {
     pub asks: Vec<HeroAsk> = []
 }
 
-pub enum HeroAsk { List, Join { invitation: Invitation, me: str }, Invite }
+pub enum HeroAsk { List, Join { invitation: Invitation, me: str }, Invite, SystemProbe { service: Option<str> } }
 
-pub enum HeroAnswer { List(std.Result<Vec<Far>, str>), Me { text: str }, Joined(std.Result<Far, str>), Invited(std.Result<Invitation, str>) }
+pub enum HeroAnswer { List(std.Result<Vec<Far>, str>), Me { text: str }, Joined(std.Result<Far, str>), Invited(std.Result<Invitation, str>), SystemProbed { snap: router_client.RouterSnapshot, note: str, ok: bool } }
 
 pub enum HeroMsg { Pick { name: str }, Link { text: str }, Name { text: str }, Me { text: str }, Join, Invite, Copy, Again }
 
@@ -35,6 +35,7 @@ pub fn answer_hero(door: router_client.Door, ask: HeroAsk, name: str, label: str
         .List => .List(ask_fars(door))
         .Join { invitation, me } => .Joined(join(door, invitation, me))
         .Invite => .Invited(invite(door, label, 3600, 1, name))
+        .SystemProbe { .. } => .SystemProbed { snap: router_client.standalone_snapshot(""), note: "", ok: false }
     }
 }
 
@@ -80,6 +81,7 @@ pub fn Heroes.heard(mut h: Heroes, a: HeroAnswer) -> bool {
             }
         }
         .Invited(got) => { h.busy = false; match got { .Err(why) => h.bad = why.clone(), .Ok(i) => h.made = i.link() } }
+        .SystemProbed { .. } => ()
     }
     false
 }
@@ -132,12 +134,16 @@ pub fn draw_heroes(s: Model, mut v: ui.View<Msg>) {
                 v.row("foot", ui.Box { w: .Fill, justify: .End }) { mut v => hero.button(mut v, "go", "Join", t, hero.Button { size: .Sm, pending: h.busy, disabled: h.busy || std.text.trim(h.link) == "" }, .HeroEvent { event: .Join }) }
             }
             hero.card(mut v, "let_in", t, hero.Card { padding: 18.0, gap: 12.0 }) { mut v =>
-                hero.card_title(mut v, "Let somebody in here", t)
-                hero.card_description(mut v, "Makes a link that works once, for an hour. Who uses it is a full admin of this Hero: give it only to somebody you trust.", t)
+                hero.card_title(mut v, "Invite an administrator", t)
+                hero.card_description(mut v, "Generates a single-use invite link valid for 1 hour. Anyone who accepts receives full administrator access to this Hero.", t)
+                v.row("invite_terms", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    hero.chip(mut v, "invite_role", "Permission: Full admin", t, hero.Chip { color: .Warning, variant: .Soft, size: .Sm })
+                    hero.chip(mut v, "invite_ttl", "Expires: 1 hour (single-use)", t, hero.Chip { color: .Default, variant: .Soft, size: .Sm })
+                }
                 if h.made != "" { hero.text(mut v, "made", h.made, t, hero.Text { width: .Fill }) }
                 v.row("foot", ui.Box { w: .Fill, justify: .End, gap: 10.0 }) { mut v =>
-                    if h.made != "" { hero.button(mut v, "copy", "Copy link", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Copy) }, .HeroEvent { event: .Copy }) }
-                    hero.button(mut v, "make", if h.made == "" { "Make a link" } else { "Make another" }, t, hero.Button { variant: if h.made == "" { .Primary } else { .Secondary }, size: .Sm, pending: h.busy, disabled: h.busy }, .HeroEvent { event: .Invite })
+                    if h.made != "" { hero.button(mut v, "copy", "Copy invite link", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Copy) }, .HeroEvent { event: .Copy }) }
+                    hero.button(mut v, "make", if h.made == "" { "Create full-admin invite" } else { "Create another invite" }, t, hero.Button { variant: if h.made == "" { .Primary } else { .Secondary }, size: .Sm, pending: h.busy, disabled: h.busy }, .HeroEvent { event: .Invite })
                 }
             }
         }

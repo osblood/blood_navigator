@@ -46,7 +46,8 @@ test "the marketplace opens a happ, finds one and says why there is none" {
     h.model.market.heard(.Err("gone"))
     assert h.model.market.offers.len() == 2 && h.model.market.trouble == "gone"
     let none = market(.Ok([]))
-    assert none.speak("root/shell/workspace/stage_scroll/market/none").contains("No program here")
+    let none_txt = none.speak("root/shell/workspace/stage_scroll/market/none")
+    assert none_txt.contains("No apps installed on this Hero") && !none_txt.contains("services/")
 }
 
 priv fn file(path: str, text: str) -> rpcbin.MetaFile { rpcbin.MetaFile { path: path.clone(), data: std.bytes.of_str(text) } }

@@ -232,7 +232,9 @@ priv fn draw_stage(s: Model, mut v: ui.View<Msg>) {
     match s.screen {
         .Books => {
             v.col("stage_books", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                docs_view.draw(s.docs, mut v) { move ev => .DocsEvent { event: move ev } }
+                docs_view.draw(s.docs, mut v) { move ev =>
+                    if ev is .Close { .DispatchEscape } else { .DocsEvent { event: move ev } }
+                }
             }
         }
         .Browser => {
@@ -270,6 +272,38 @@ priv fn draw_stage(s: Model, mut v: ui.View<Msg>) {
                     _ => ()
                 }
             }
+        }
+    }
+}
+
+priv fn draw_shortcut_row(mut v: ui.View<Msg>, key: str, keys: str, action: str, t: hero.theme.Theme) {
+    v.row("sc_$key", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
+        hero.text(mut v, "act", action, t, hero.Text { width: .Fill })
+        hero.chip(mut v, "keys", keys, t, hero.Chip { color: .Default, variant: .Soft, size: .Sm })
+    }
+}
+
+priv fn draw_shortcuts_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    hero.modal(mut v, "shortcuts_modal", "Keyboard Shortcuts", t, hero.Panel { width: 520.0 }, .CloseOverlay) { mut v =>
+        hero.description(mut v, "sc_desc", "Universal navigation and editing shortcuts available across Blood Navigator.", t)
+        hero.surface(mut v, "sc_list", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(14.0), gap: 8.0 }) { mut v =>
+            draw_shortcut_row(mut v, "palette", "Ctrl+K / Cmd+K", "Open Command Palette", t)
+            draw_shortcut_row(mut v, "ask", "Ctrl+/ / Cmd+/", "Toggle Ask AI Drawer", t)
+            draw_shortcut_row(mut v, "find", "Ctrl+F / Cmd+F", "Find or Filter in current view", t)
+            draw_shortcut_row(mut v, "loc", "Ctrl+L / Cmd+L", "Focus Location or Filter bar", t)
+            draw_shortcut_row(mut v, "save", "Ctrl+S / Cmd+S", "Save active Markdown or Office document", t)
+            draw_shortcut_row(mut v, "close_tab", "Ctrl+W / Cmd+W", "Close active App or Browser tab", t)
+            draw_shortcut_row(mut v, "reopen", "Ctrl+Shift+T", "Reopen last closed App tab", t)
+            draw_shortcut_row(mut v, "cycle", "Ctrl+Tab / Ctrl+Shift+Tab", "Cycle open tabs", t)
+            draw_shortcut_row(mut v, "nav", "Alt+Left / Alt+Right", "Back / Forward (Files, Browser, Books)", t)
+            draw_shortcut_row(mut v, "newline", "Shift+Enter (Ask AI)", "Insert newline without sending", t)
+            draw_shortcut_row(mut v, "esc", "Escape", "Dismiss one layer at a time", t)
+            draw_shortcut_row(mut v, "help", "?", "Show Keyboard Shortcuts", t)
+        }
+        hero.card_footer(mut v) { mut v =>
+            v.spacer("sc_sp", .Fill, .Hug)
+            hero.button(mut v, "sc_close_btn", "Close", t, hero.Button { variant: .Primary }, .CloseOverlay)
         }
     }
 }
@@ -338,6 +372,7 @@ priv fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
             }
         }
         .Welcome => draw_welcome_modal(s, mut v)
+        .ShortcutsHelp => draw_shortcuts_modal(s, mut v)
         .None => ()
     }
     let top_pad: f32 = if s.screen == .Happ {
@@ -422,10 +457,6 @@ priv fn draw_toast_region(mut v: ui.View<Msg>, messages: [hero.Toast], top_pad: 
             for i in first..messages.len() {
                 draw_toast_item(mut v, messages[i], t)
             }
-        }
-        if messages.len() > 0 {
-            let last_key = messages[messages.len() - 1].key.clone()
-            v.key(.Escape, ui.Mods {}, .DismissToast { key: last_key })
         }
     }
 }
@@ -520,6 +551,7 @@ impl ui.App<Msg> for Model {
             }
             draw_overlays(s, mut v)
             if s.overlay == .None {
+                v.key(.Escape, ui.Mods {}, .DispatchEscape)
                 v.key(.F { n: 11u8 }, ui.Mods {}, .ToggleOsFullscreen)
                 if s.screen != .AskAi && s.has(.AskAi) {
                     for i in 0..2 {
@@ -531,7 +563,7 @@ impl ui.App<Msg> for Model {
                     v.key(.Char(118), ui.Mods { opt: true }, .AiAltVHotkey)
                     v.key(.Char(86), ui.Mods { opt: true }, .AiAltVHotkey)
                 }
-                if s.app_tabs.len() > 0 && !s.alone {
+                if !s.alone {
                     v.key(.Tab, ui.Mods { ctrl: true }, .CycleAppTab { reverse: false })
                     v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .CycleAppTab { reverse: true })
                     if s.screen == .AppTab && s.active_tab_id is .Some(tid) {
@@ -539,7 +571,29 @@ impl ui.App<Msg> for Model {
                             let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
                             v.key(.Char(119), mods, .CloseAppTab { id: tid })
                         }
+                    } else if s.screen == .Browser && s.browser.tabs.len() > 1 {
+                        for i in 0..2 {
+                            let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
+                            v.key(.Char(119), mods, .BrowserEvent { event: .CloseTab(s.browser.active_tab) })
+                        }
                     }
+                    for i in 0..2 {
+                        let mods = ui.Mods { cmd: i == 0, ctrl: i == 1, shift: true }
+                        v.key(.Char(116), mods, .ReopenLastClosedTab)
+                        v.key(.Char(84), mods, .ReopenLastClosedTab)
+                    }
+                }
+                for i in 0..2 {
+                    let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
+                    v.key(.Char(102), mods, .FocusFindOrFilter)
+                    v.key(.Char(108), mods, .FocusLocationOrFilter)
+                    v.key(.Char(115), mods, .SaveActiveMarkdown)
+                }
+                v.key(.Left, ui.Mods { opt: true }, .NavBackShortcut)
+                v.key(.Right, ui.Mods { opt: true }, .NavForwardShortcut)
+                if s.screen != .Markdown && s.screen != .Studio && s.screen != .AskAi && !s.ai_drawer_open && s.file_manager.renaming_path is .None {
+                    v.key(.Char(63), ui.Mods {}, .OpenOverlay { kind: .ShortcutsHelp, owner: ui.Id.none() })
+                    v.key(.Char(63), ui.Mods { shift: true }, .OpenOverlay { kind: .ShortcutsHelp, owner: ui.Id.none() })
                 }
                 if s.screen == .Files && s.file_manager.renaming_path is .None {
                     if !s.file_manager.selected_path.is_empty() {
@@ -549,20 +603,22 @@ impl ui.App<Msg> for Model {
                         v.key(.Backspace, ui.Mods {}, .FileManagerEvent { event: .GoUp })
                     }
                 }
-                if s.screen == .Happ {
-                    v.key(.Escape, ui.Mods {}, .ExitHappFullscreen)
-                } else if s.screen != .AppTab {
+                let cmd_owner = if s.screen == .Happ || s.screen == .AppTab {
+                    ui.Id.none()
+                } else {
                     let shell_prefix = if s.app_tabs.len() > 0 {
                         ui.key("root").child("shell_outer").child("shell")
                     } else {
                         ui.key("root").child("shell")
                     }
-                    let owner = shell_prefix.child("workspace").child("topbar").child("topbar_row").child("topbar_right").child("topbar_commands").child("action")
-                    for i in 0..2 {
-                        let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
-                        v.key(.Char(107), mods, .OpenOverlay { kind: .CommandPalette, owner: owner })
-                    }
+                    shell_prefix.child("workspace").child("topbar").child("topbar_row").child("topbar_right").child("topbar_commands").child("action")
                 }
+                for i in 0..2 {
+                    let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
+                    v.key(.Char(107), mods, .OpenOverlay { kind: .CommandPalette, owner: cmd_owner })
+                }
+            } else {
+                v.key(.Escape, ui.Mods {}, .DispatchEscape)
             }
         }
     }
@@ -762,7 +818,16 @@ impl ui.App<Msg> for Model {
                 }
             }
             .MarkdownEditorEvent { event } => {
-                s.markdown_editor.apply(event.clone())
+                if event is .Save {
+                    if s.markdown_editor.path.is_empty() {
+                        s.markdown_editor.saved = true
+                        push_toast(mut s, "Markdown Studio", "Buffer marked saved", .Success)
+                    } else {
+                        s.pending_md_save = .Some((s.markdown_editor.path.clone(), s.markdown_editor.source.clone()))
+                    }
+                } else {
+                    s.markdown_editor.apply(event.clone())
+                }
             }
             .LaunchExternalApp { app, file } => {
                 launch_app_request(mut s, app, file)
@@ -850,18 +915,27 @@ impl ui.App<Msg> for Model {
             .SelectAiProviderTab { nav } => {
                 let target: AiProvider = if nav.index == 1u64 { .Custom } else { .OpenRouter }
                 switch_ai_provider(mut s, target)
+                s.ai_settings_dirty = true
                 if nav.from_key { cmds.focus(nav.target) }
             }
-            .SelectAiProvider { provider } => switch_ai_provider(mut s, provider)
+            .SelectAiProvider { provider } => {
+                switch_ai_provider(mut s, provider)
+                s.ai_settings_dirty = true
+            }
             .CustomBaseUrlChanged { value } => {
                 s.openrouter_base_url = value.clone()
+                s.ai_settings_dirty = true
                 if s.ai_provider == .Custom {
                     s.openrouter_configured = is_provider_ready(.Custom, s.openrouter_base_url, s.openrouter_model, s.openrouter_mask.len() > 0 || std.text.trim(s.openrouter_key).len() > 0, false)
                 }
             }
-            .OpenRouterKeyChanged { value } => s.openrouter_key = happ.unmask(s.openrouter_key, value)
+            .OpenRouterKeyChanged { value } => {
+                s.openrouter_key = happ.unmask(s.openrouter_key, value)
+                s.ai_settings_dirty = true
+            }
             .OpenRouterModelChanged { value } => {
                 s.openrouter_model = value.clone()
+                s.ai_settings_dirty = true
                 if s.ai_provider == .Custom {
                     s.openrouter_custom_model = true
                     s.openrouter_configured = is_provider_ready(.Custom, s.openrouter_base_url, s.openrouter_model, s.openrouter_mask.len() > 0 || std.text.trim(s.openrouter_key).len() > 0, false)
@@ -877,6 +951,7 @@ impl ui.App<Msg> for Model {
                 if s.openrouter_model_picker.apply(event, mut cmds) is .Some(idx) {
                     let presets = openrouter_model_presets()
                     if idx < presets.len() {
+                        s.ai_settings_dirty = true
                         let picked = presets[idx].key.clone()
                         if picked == CUSTOM_MODEL_KEY {
                             s.openrouter_custom_model = true
@@ -951,13 +1026,149 @@ impl ui.App<Msg> for Model {
                 }
             }
             .CycleAppTab { reverse } => {
-                cycle_app_tab(mut s, reverse)
+                if s.screen == .Browser && s.app_tabs.is_empty() && s.browser.tabs.len() > 1 {
+                    let cur_idx: u64 = 0u64
+                    for i in 0..s.browser.tabs.len() {
+                        if s.browser.tabs[i].id == s.browser.active_tab { cur_idx = i; break }
+                    }
+                    let n = s.browser.tabs.len()
+                    let nxt = if reverse { if cur_idx == 0 { n - 1 } else { cur_idx - 1 } } else { (cur_idx + 1) % n }
+                    let _ = s.browser.apply(.SelectTab(s.browser.tabs[nxt].id))
+                } else {
+                    cycle_app_tab(mut s, reverse)
+                }
             }
             .CloseAppTab { id } => {
                 close_app_tab(mut s, id)
             }
+            .ReopenLastClosedTab => {
+                let _ = reopen_last_closed_tab(mut s)
+            }
             .PopOutAppTab { id } => {
                 pop_out_app_tab(mut s, id)
+            }
+            .RetryTabOpen { id } => {
+                retry_unavailable_tab(mut s, id)
+            }
+            .OpenTabSamplePreview { id } => {
+                open_tab_sample_preview(mut s, id)
+            }
+            .ToggleSystemDiagnostics => {
+                s.system_diagnostics_open = !s.system_diagnostics_open
+            }
+            .SystemRefresh => {
+                s.system_refresh_pending = true
+                s.market.wanted = true
+            }
+            .SystemRecoverService { service } => {
+                s.system_recover_service = .Some(service.clone())
+            }
+            .DispatchEscape => {
+                // 6-layer Focus & Escape Stack: Modal -> Menu/Palette -> Focused Editor -> Ask AI Drawer -> Active App -> Navigator Shell
+                if s.overlay != .None && s.overlay != .CommandPalette {
+                    close_overlay(mut s, mut cmds)
+                } else if s.overlay == .CommandPalette || s.commands.overlay.open {
+                    close_overlay(mut s, mut cmds)
+                } else if s.screen == .Files && s.file_manager.context_menu_path is .Some(_) {
+                    s.file_manager.context_menu_path = .None
+                } else if s.screen == .Browser && s.browser.active_panel != .Page {
+                    let _ = s.browser.apply(.SwitchPanel(.Page))
+                } else if s.screen == .Studio && (s.studio_picker.overlay.open || s.studio_dropdown.overlay.open) {
+                    s.studio_picker.overlay.open = false
+                    s.studio_dropdown.overlay.open = false
+                } else if s.screen == .Settings && (s.openrouter_model_picker.overlay.open || s.stt_engine_picker.overlay.open || s.tts_engine_picker.overlay.open) {
+                    s.openrouter_model_picker.overlay.open = false
+                    s.stt_engine_picker.overlay.open = false
+                    s.tts_engine_picker.overlay.open = false
+                } else if s.screen == .Files && s.file_manager.renaming_path is .Some(_) {
+                    let _ = s.file_manager.apply(.CancelRename)
+                } else if s.screen == .Files && !s.file_manager.filter.is_empty() {
+                    let _ = s.file_manager.apply(.FilterChanged { query: "" })
+                } else if s.screen == .Market && !s.market.find.is_empty() {
+                    s.market.find = ""
+                } else if s.screen == .AppTab && s.office_tab.creating_kind != .None {
+                    s.office_tab.creating_kind = .None
+                } else if s.ai_drawer_open && s.screen != .AskAi {
+                    s.ai_drawer_open = false
+                    let st = s.to_ai_state()
+                    st.cancel_voice()
+                    s.sync_ai_state(move st)
+                } else if s.screen == .Happ {
+                    s.screen = s.happ_return_screen
+                    if s.os_fullscreen {
+                        s.os_fullscreen = false
+                        cmds.fullscreen()
+                    }
+                } else if s.screen == .Books && (s.docs.large is .Some(_) || !s.docs.find.is_empty()) {
+                    s.docs.on(.Close)
+                } else if s.screen == .AppTab {
+                    s.screen = .Desktop
+                } else if s.screen != .Desktop {
+                    go_to(mut s, .Desktop)
+                }
+            }
+            .FocusFindOrFilter => {
+                let shell_prefix = if s.app_tabs.len() > 0 {
+                    ui.key("root").child("shell_outer").child("shell")
+                } else {
+                    ui.key("root").child("shell")
+                }
+                let ws = shell_prefix.child("workspace")
+                match s.screen {
+                    .Files => cmds.focus(ws.child("stage_files").child("files_mgr").child("fm_toolbar").child("fm_search").child("edit"))
+                    .Browser => cmds.focus(ws.child("stage_browser").child("browser_root").child("nav_bar").child("nav_address").child("edit"))
+                    .Market => cmds.focus(ws.child("stage_scroll").child("market").child("head").child("find").child("edit"))
+                    .Books => cmds.focus(ws.child("stage_books").child("reader").child("all").child("body").child("beside").child("search").child("find"))
+                    .AppTab => cmds.focus(shell_prefix.child("app_tab_stage").child("office_root").child("office_search").child("edit"))
+                    _ => ()
+                }
+            }
+            .FocusLocationOrFilter => {
+                let shell_prefix = if s.app_tabs.len() > 0 {
+                    ui.key("root").child("shell_outer").child("shell")
+                } else {
+                    ui.key("root").child("shell")
+                }
+                let ws = shell_prefix.child("workspace")
+                match s.screen {
+                    .Browser => cmds.focus(ws.child("stage_browser").child("browser_root").child("nav_bar").child("nav_address").child("edit"))
+                    .Files => cmds.focus(ws.child("stage_files").child("files_mgr").child("fm_toolbar").child("fm_search").child("edit"))
+                    .Market => cmds.focus(ws.child("stage_scroll").child("market").child("head").child("find").child("edit"))
+                    _ => ()
+                }
+            }
+            .SaveActiveMarkdown => {
+                if s.screen == .Markdown {
+                    if s.markdown_editor.path.is_empty() {
+                        s.markdown_editor.saved = true
+                        push_toast(mut s, "Markdown Studio", "Buffer marked saved", .Success)
+                    } else {
+                        s.pending_md_save = .Some((s.markdown_editor.path.clone(), s.markdown_editor.source.clone()))
+                    }
+                } else if s.screen == .AppTab && !s.office_tab.active_id.is_empty() && !s.office_tab.active_path.trim().is_empty() {
+                    s.office_tab.busy = true
+                    s.office_tab.pending_asks.push(.SaveActive {
+                        kind: s.office_tab.selected_kind
+                        id: s.office_tab.active_id.clone()
+                        path: s.office_tab.active_path.clone()
+                    })
+                }
+            }
+            .NavBackShortcut => {
+                match s.screen {
+                    .Files => { let _ = s.file_manager.apply(.GoBack) }
+                    .Browser => { let _ = s.browser.apply(.Back) }
+                    .Books => s.docs.on(.Back)
+                    _ => ()
+                }
+            }
+            .NavForwardShortcut => {
+                match s.screen {
+                    .Files => { let _ = s.file_manager.apply(.GoForward) }
+                    .Browser => { let _ = s.browser.apply(.Forward) }
+                    .Books => s.docs.on(.Step { ahead: true })
+                    _ => ()
+                }
             }
             .ActiveTabHapp { id, msg: hm } => {
                 for j in 0..s.happ_tab_slots.len() {
@@ -1327,8 +1538,8 @@ impl ui.App<Msg> for Model {
             .IdentityProfileEvent { event } => s.id_profiles.apply(event.clone())
             .IdentityStoreEvent { event } => s.id_store.apply(event.clone())
         }
-        // A dialog has the keys for itself.
-        s.docs.keys = s.overlay == .None
+        // A dialog has the keys for itself (and let Esc pass through when drawer/palette owns focus).
+        s.docs.keys = s.overlay == .None && !s.ai_drawer_open && !s.commands.overlay.open
     }
 }
 
@@ -1433,6 +1644,26 @@ priv fn wants_capture(args: [str]) -> bool {
 
 /// Another Hero was chosen: what is listed belongs to the old one.
 priv fn other_hero(mut s: Model) { s.market = Market { find: s.market.find.clone() } }
+
+priv fn run_hero_probe(
+    here: router_client.Door,
+    hero_asks: std.sync.Channel<HeroAsk>,
+    hero_answers: std.sync.Channel<HeroAnswer>,
+    name: str,
+) needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    let _ = hero_answers.send(.Me { text: who_we_are(here) })
+    while (try hero_asks.recv()) is .Ok(a) {
+        match a {
+            .SystemProbe { .. } => {
+                let snap = router_client.probe_system()
+                let _ = hero_answers.send(.SystemProbed { snap: move snap, note: "Refreshed router and service status.", ok: true })
+            }
+            other => {
+                let _ = hero_answers.send(answer_hero(here, other, name, "hnav-${millis()}"))
+            }
+        }
+    }
+}
 
 priv fn tab_fetch_work(
     asks: std.sync.Channel<TabOpenReq>,
@@ -1628,22 +1859,60 @@ priv fn run_window_turn(
 ) -> (ui_debug.Turn, bool, i64) needs { std.sys.Fs, std.sys.Clock, std.sys.Process, assets.Inside } {
     let asked: Vec<Launch> = std.mem.take(mut s.launches)
     let accent_hex = s.accent_color.to_hex()
-    let from = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: s.heroes.chosen.clone(), child_env: p.at.child_env.clone() }
+    let hero_default = s.heroes.chosen.clone()
+    let base_from = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: hero_default.clone(), child_env: p.at.child_env.clone() }
     for x in asked {
-        let res = if x.app.starts_with("hflow:") {
-            launch_hflow_sample(x.app[6..x.app.len()].clone(), from, s.dark, accent_hex)
+        if x.app.starts_with("hflow:") {
+            let sub = x.app[6..x.app.len()].clone()
+            let res = if !x.hero_name.is_empty() && x.hero_name != hero_default {
+                let custom = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: x.hero_name.clone(), child_env: p.at.child_env.clone() }
+                launch_hflow_sample(sub, custom, s.dark, accent_hex)
+            } else {
+                launch_hflow_sample(sub, base_from, s.dark, accent_hex)
+            }
+            apply_launch_outcome(mut s, x, res)
         } else {
-            launch_external(x.app, x.file, from, s.dark, accent_hex)
-        }
-        let ok = res.starts_with("Launched ") || res.starts_with("Opened ")
-        let tone: hero.core.Color = if ok { .Success } else { .Danger }
-        push_toast(mut s, "Launcher", res.clone(), tone)
-        push_notification(mut s, "[Launcher] $res")
-        if x.app == "blood_office" {
-            s.file_manager.status_note = res
+            let res = if !x.hero_name.is_empty() && x.hero_name != hero_default {
+                let custom = Places { home: p.at.home.clone(), own: p.at.own.clone(), hidden: p.at.hidden.clone(), hero: x.hero_name.clone(), child_env: p.at.child_env.clone() }
+                launch_external(x.app, x.file, custom, s.dark, accent_hex)
+            } else {
+                launch_external(x.app, x.file, base_from, s.dark, accent_hex)
+            }
+            apply_launch_outcome(mut s, x, res)
         }
     }
     let changed = asked.len() > 0
+    if std.mem.replace(mut s.system_refresh_pending, false) {
+        let _ = hero_asks.send(.SystemProbe { service: .None })
+        changed = true
+    }
+    if std.mem.replace(mut s.system_recover_service, .None) is .Some(svc) {
+        let al = service_aliases_for(svc)
+        s.tab_open_queue.push(TabOpenReq {
+            key: "__recover__"
+            service: al.primary
+            happ_name: ""
+            title: svc
+            icon: .Server
+            page: ""
+            hero_name: "local"
+            fallback_hflow: .None
+        })
+        changed = true
+    }
+    if std.mem.replace(mut s.pending_md_save, .None) is .Some((md_path, md_src)) {
+        try {
+            std.sys.Fs.write_atomic(md_path.clone(), std.bytes.of_str(md_src))?
+            s.markdown_editor.saved = true
+            push_toast(mut s, "Markdown Saved", md_path.clone(), .Success)
+            push_notification(mut s, "[Markdown] Saved $md_path")
+        } catch {
+            std.sys.IoError { kind, .. } => {
+                push_toast(mut s, "Save Failed", "$md_path: $kind", .Danger)
+            }
+        }
+        changed = true
+    }
     if pump_app_tabs(mut s, p.socket.clone(), p.at.home.clone(), ch.tab_open_asks, ch.tab_open_answers, ch.tab_jobs, ch.tab_follows, ch.tab_news, ch.tab_left) {
         changed = true
     }
@@ -1759,7 +2028,19 @@ priv fn run_window_turn(
         changed = true
     }
     while lists.try_recv() is .Ok((whose, got)) { if whose == s.heroes.chosen { s.market.heard(got); changed = true } }
-    while hero_answers.try_recv() is .Ok(a) { if s.heroes.heard(a) { other_hero(mut s) }; changed = true }
+    while hero_answers.try_recv() is .Ok(a) {
+        match move a {
+            .SystemProbed { snap, note, ok } => {
+                s.router = move snap
+                push_toast(mut s, if ok { "System" } else { "Recovery Failed" }, note, if ok { .Success } else { .Danger })
+                changed = true
+            }
+            other => {
+                if s.heroes.heard(other) { other_hero(mut s) }
+                changed = true
+            }
+        }
+    }
     for a in std.mem.take(mut s.heroes.asks) { let _ = hero_asks.send(a.clone()) }
     if std.mem.replace(mut s.heroes.save, false) { let _ = save_chosen(p.chosen_file, s.heroes.chosen) }
     let now = millis()
@@ -1864,8 +2145,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { ui.Win
         let hero_task = fork {
             provide { std.sys.Env.Fixed(env.clone()) } {
                 let name = own_name()
-                let _ = hero_answers.send(.Me { text: who_we_are(here) })
-                while (try hero_asks.recv()) is .Ok(a) { let _ = hero_answers.send(answer_hero(here, a, name, "hnav-${millis()}")) }
+                run_hero_probe(here, hero_asks, hero_answers, name)
             }
         }
         // OpenRouter network requests run in a dedicated background task via typed effect layer.

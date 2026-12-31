@@ -170,6 +170,7 @@ priv fn State.look(mut s: State, now_ms: i64) -> bool {
             .List => s.ask(.Heroes, "local", "remoting", "remote_view_list", "{}")
             .Join { invitation, me } => s.ask(.Join, "local", "remoting", "pairing_connect", navigator.join_ask(invitation, me))
             .Invite => s.ask(.InviteKey, "local", "remoting", "info_get", "{}")
+            .SystemProbe { .. } => ()
         }
     }
     // Lists that somebody looks at are kept fresh.
@@ -225,6 +226,7 @@ priv fn State.go_on(mut s: State) {
         let .Some(run) = s.turn.clone() else { return }
         match run.next() {
             .Done(outcome) => { s.turn_ends(outcome); return }
+            .Blocked { call } => { s.tool_is(navigator.blocked_outcome(call.name)); return }
             .Model { with_tools } => {
                 let role = s.m.openrouter_model.clone()
                 s.ask(.Chat { role: role.clone() }, "local", "aimodels", "ai_chat", navigator.router_chat_ask(role, run.messages_json, with_tools))

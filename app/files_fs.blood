@@ -169,7 +169,7 @@ pub fn read_real_dir(dir: str) -> std.Result<Vec<widgets.FileEntry>, str> needs 
             widgets.classify_file_kind(e.name, false)
         }
         let size_label = if is_dir {
-            "-"
+            ""
         } else {
             "0 B"
         }
@@ -353,6 +353,8 @@ pub fn run_pending_file_ops(mut s: Model) -> (bool, Option<str>) needs { std.sys
                 }
                 if !content.is_empty() || fs_is_file(path) {
                     s.markdown_editor = widgets.MarkdownEditorState.new(title, content)
+                    s.markdown_editor.path = path.clone()
+                    s.markdown_editor.saved = true
                     s.screen = .Markdown
                     push_toast(mut s, "Markdown Studio", "Editing $path", .Success)
                     push_notification(mut s, "[Files] Opened in Markdown Studio: $path")

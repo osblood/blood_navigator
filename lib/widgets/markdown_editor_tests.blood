@@ -144,6 +144,7 @@ test "markdown_editor parser covers callouts, lists, tasks, tables, code, blockq
                 saw_ordered = true
                 assert items.len() == 3
             }
+            .NestedList { .. } => {}
             .TaskList { items } => {
                 saw_task = true
                 assert items.len() == 4

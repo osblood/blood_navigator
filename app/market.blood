@@ -114,7 +114,7 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
         if m.trouble != "" { hero.alert(mut v, "trouble", t, hero.Alert { title: if m.known { "The list may be old" } else { "There is no list" }, description: m.trouble.clone(), color: .Warning }, .None) }
         if !m.known && m.trouble == "" { hero.columns(mut v, "wait", hero.Columns { min_width: 280.0, gap: 14.0, most: 3 }) { mut v => for i in 0..3 { hero.skeleton(mut v, "wait_$i", t, 280.0, 110.0) } } }
         else if m.known && shown.is_empty() {
-            hero.empty_state(mut v, "none", t, hero.EmptyState { title: if m.find.trim() == "" { "No program here has happs for this Navigator" } else { "Nothing has “${m.find.trim()}” in it" }, description: if m.find.trim() == "" { "A service brings them in services/<name>/happs2/ of its repo." } else { "" }, icon: .Some(.Package) }) { mut _v => () }
+            hero.empty_state(mut v, "none", t, hero.EmptyState { title: if m.find.trim() == "" { "No apps installed on this Hero" } else { "Nothing matches '${m.find.trim()}'" }, description: if m.find.trim() == "" { "Start a Blood service or switch Heroes to browse available apps." } else { "Clear the search filter or refresh the list to see all apps." }, icon: .Some(.Package) }) { mut _v => () }
         }
         for name in services {
             let mine = [o.clone() for o in shown if o.service == name]

@@ -194,8 +194,10 @@ pub enum AiAsk {
         active_office_id: str
         active_context_label: str = ""
         active_context_detail: str = ""
+        active_hero_node: str = "local"
     }
     ConfirmTool { cfg: OpenRouterConfig, pending: PendingConfirm, approved: bool }
+    RetryTool { tool_name: str, args_json: str, hero_node: str = "local", turn_idx: u64 = 0u64, tool_idx: u64 = 0u64 }
     VoiceRecord { cfg: OpenRouterConfig, duration_secs: u64, gen: u64 = 0u64 }
     VoiceSpeak { cfg: OpenRouterConfig, text: str, gen: u64 = 0u64 }
     VoiceDownload { home: str, own_exe: str, bin_override: str, tts_override: str, models_override: str }
@@ -203,6 +205,7 @@ pub enum AiAsk {
 
 pub enum AiAnswer {
     TurnOutcome { outcome: AgentTurnOutcome }
+    ToolRetried { turn_idx: u64, tool_idx: u64, outcome: ToolOutcome, effect: ToolEffect }
     VoiceStt { result: VoiceSttResult }
     VoiceTts { result: VoiceTtsResult }
     VoiceDownloadDone { result: VoiceDownloadResult }
@@ -992,6 +995,7 @@ priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_te
         s.openrouter_mask = ""
         s.openrouter_testing = false
         s.openrouter_test_ok = .None
+        s.ai_settings_dirty = false
         s.openrouter_chat_busy = false
         s.openrouter_chat_reply = ""
         s.openrouter_chat_error = ""
@@ -1044,6 +1048,7 @@ priv fn apply_openrouter_save_with(mut s: Model, save: bool, path: str, allow_te
         s.openrouter_custom_model = true
     }
     s.openrouter_test_ok = .None
+    s.ai_settings_dirty = false
     s.openrouter_note = "Saved locally (chmod 600)."
 }
 
@@ -1753,9 +1758,10 @@ pub struct AgentRun {
     pub left: Vec<AgentToolCallReq> = []
     pub hop: u64 = 0
     pub model: str
+    pub hero_node: str = "local"
 }
 
-pub enum AgentNext { Model { with_tools: bool }, Tool { call: AgentToolCallReq }, Done(AgentTurnOutcome) }
+pub enum AgentNext { Model { with_tools: bool }, Tool { call: AgentToolCallReq }, Blocked { call: AgentToolCallReq }, Done(AgentTurnOutcome) }
 
 pub fn AgentRun.new(model: str, prior_messages_json: str, prompt: str) -> AgentRun {
     let msgs = if std.text.trim(prior_messages_json).len() <= 2 { "[${make_role_msg_json("system", agent_system_prompt())}]" } else { prior_messages_json.clone() }
@@ -1771,6 +1777,7 @@ pub fn AgentRun.new_with_context(
     active_office_file: str,
     active_office_kind: str,
     active_office_id: str,
+    active_hero_node: str = "local",
 ) -> AgentRun {
     let sys_prompt = agent_system_prompt_with_context(
         active_context_label,
@@ -1780,7 +1787,8 @@ pub fn AgentRun.new_with_context(
         active_office_id,
     )
     let msgs = replace_or_prepend_system_msg(prior_messages_json, sys_prompt)
-    AgentRun { messages_json: append_json_message(msgs, make_role_msg_json("user", prompt)), model: model.clone() }
+    let hero_n = if std.text.trim(active_hero_node).is_empty() { "local" } else { std.text.trim(active_hero_node) }
+    AgentRun { messages_json: append_json_message(msgs, make_role_msg_json("user", prompt)), model: model.clone(), hero_node: hero_n }
 }
 
 pub fn AgentRun.new_with_office(
@@ -1791,20 +1799,25 @@ pub fn AgentRun.new_with_office(
     active_office_kind: str,
     active_office_id: str,
 ) -> AgentRun {
-    AgentRun.new_with_context(model, prior_messages_json, prompt, "", "", active_office_file, active_office_kind, active_office_id)
+    AgentRun.new_with_context(model, prior_messages_json, prompt, "", "", active_office_file, active_office_kind, active_office_id, "local")
 }
 
 /// Goes on where a person was asked. The first call that is left is the one they decided about.
 pub fn AgentRun.resume(model: str, pending: PendingConfirm) -> AgentRun {
     let left: Vec<AgentToolCallReq> = [AgentToolCallReq { id: pending.tool_call_id.clone(), name: pending.name.clone(), args_json: pending.args_json.clone() }]
     for r in pending.rest { left.push(r.clone()) }
-    AgentRun { messages_json: pending.messages_json.clone(), tools: pending.prior_tools.clone(), left: move left, hop: 1, model: model.clone() }
+    let hero_n = if std.text.trim(pending.hero_node).is_empty() { "local" } else { std.text.trim(pending.hero_node) }
+    AgentRun { messages_json: pending.messages_json.clone(), tools: pending.prior_tools.clone(), left: move left, hop: 1, model: model.clone(), hero_node: hero_n }
 }
 
 pub fn AgentRun.next(r: AgentRun) -> AgentNext {
     if r.left.is_empty() { return .Model { with_tools: r.hop < MAX_TOOL_HOPS } }
     let tc = r.left[0].clone()
-    if !is_destructive_tool(tc.name) { return .Tool { call: move tc } }
+    let eff = tool_effect_of(tc.name, tc.args_json)
+    if eff.is_blocked() {
+        return .Blocked { call: move tc }
+    }
+    if !eff.requires_confirmation() { return .Tool { call: move tc } }
     .Done(.NeedsConfirm {
         model: r.model.clone()
         pending: PendingConfirm {
@@ -1815,6 +1828,8 @@ pub fn AgentRun.next(r: AgentRun) -> AgentNext {
             messages_json: r.messages_json.clone()
             prior_tools: r.tools.clone()
             rest: r.left.slice(1, r.left.len())
+            effect: eff
+            hero_node: r.hero_node.clone()
         }
         tools: r.tools.clone()
     })
@@ -1839,7 +1854,30 @@ pub fn AgentRun.tool_done(mut r: AgentRun, out: ToolOutcome) {
     let tc = r.left[0].clone()
     r.left = r.left.slice(1, r.left.len())
     r.messages_json = append_json_message(r.messages_json, make_tool_result_msg_json(tc.id, out.result_json))
-    r.tools.push(ToolCallInfo { id: tc.id.clone(), name: tc.name.clone(), args_compact: compact_args_preview(tc.args_json), ok: out.ok, status: out.status.clone(), summary: out.summary.clone(), result_json: out.result_json.clone() })
+    let eff = tool_effect_of(tc.name, tc.args_json)
+    let (target_app, target_page) = tool_target_app(tc.name, out.result_json)
+    r.tools.push(ToolCallInfo {
+        id: tc.id.clone()
+        name: tc.name.clone()
+        args_compact: compact_args_preview(tc.args_json)
+        ok: out.ok
+        status: out.status.clone()
+        summary: out.summary.clone()
+        result_json: out.result_json.clone()
+        args_json: tc.args_json.clone()
+        effect: eff
+        target_app: target_app
+        target_page: target_page
+    })
+}
+
+pub fn blocked_outcome(name: str) -> ToolOutcome {
+    ToolOutcome {
+        ok: false
+        status: "blocked"
+        summary: "Blocked unknown tool '$name'."
+        result_json: "{\"error\":\"Blocked unknown tool '$name'\"}"
+    }
 }
 
 pub fn cancelled_outcome() -> ToolOutcome { ToolOutcome { ok: false, status: "cancelled", summary: "Cancelled by user", result_json: "{\"error\":\"Cancelled by user\"}" } }
@@ -1849,7 +1887,15 @@ priv fn run_agent_loop(cfg: OpenRouterConfig, move run: AgentRun) -> AgentTurnOu
     while true {
         match run.next() {
             .Done(outcome) => return outcome
-            .Tool { call } => { let out = ToolBridge.execute_tool(call.name, call.args_json); run.tool_done(out) }
+            .Blocked { call } => run.tool_done(blocked_outcome(call.name))
+            .Tool { call } => {
+                let out = if run.hero_node == "local" || run.hero_node.is_empty() {
+                    ToolBridge.execute_tool(call.name, call.args_json)
+                } else {
+                    ToolBridge.execute_tool_in_hero(call.name, call.args_json, run.hero_node)
+                }
+                run.tool_done(out)
+            }
             .Model { with_tools } => if run.answered(OpenRouterIo.send_agent_step(cfg, run.messages_json, if with_tools { schema } else { "[]" })) is .Some(outcome) { return outcome }
         }
     }
@@ -1865,6 +1911,7 @@ pub fn run_agent_turn_with_context(
     active_office_file: str,
     active_office_kind: str,
     active_office_id: str,
+    active_hero_node: str = "local",
 ) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
     let clean_prompt = std.text.trim(user_prompt)
     if clean_prompt.len() == 0 {
@@ -1879,6 +1926,7 @@ pub fn run_agent_turn_with_context(
         active_office_file,
         active_office_kind,
         active_office_id,
+        active_hero_node,
     ))
 }
 
@@ -1899,7 +1947,16 @@ pub fn run_agent_turn(cfg: OpenRouterConfig, prior_messages_json: str, user_prom
 
 pub fn resume_agent_turn(cfg: OpenRouterConfig, pending: PendingConfirm, approved: bool) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
     let run = AgentRun.resume(cfg.model, pending)
-    run.tool_done(if approved { ToolBridge.execute_tool(pending.name, pending.args_json) } else { cancelled_outcome() })
+    let out = if !approved {
+        cancelled_outcome()
+    } else if tool_effect_of(pending.name, pending.args_json).is_blocked() {
+        blocked_outcome(pending.name)
+    } else if run.hero_node == "local" || run.hero_node.is_empty() {
+        ToolBridge.execute_tool(pending.name, pending.args_json)
+    } else {
+        ToolBridge.execute_tool_in_hero(pending.name, pending.args_json, run.hero_node)
+    }
+    run.tool_done(out)
     run_agent_loop(cfg, move run)
 }
 
@@ -1928,7 +1985,7 @@ pub fn dispatch_ai_ask_checked(move ask: AiAsk, cancel_gen: std.sync.Shared<std.
         .RunTurn { cfg, prior_messages_json, prompt } => {
             .TurnOutcome { outcome: run_agent_turn(cfg, prior_messages_json, prompt) }
         }
-        .RunTurnWithContext { cfg, prior_messages_json, prompt, active_office_file, active_office_kind, active_office_id, active_context_label, active_context_detail } => {
+        .RunTurnWithContext { cfg, prior_messages_json, prompt, active_office_file, active_office_kind, active_office_id, active_context_label, active_context_detail, active_hero_node } => {
             .TurnOutcome {
                 outcome: run_agent_turn_with_context(
                     cfg,
@@ -1939,11 +1996,23 @@ pub fn dispatch_ai_ask_checked(move ask: AiAsk, cancel_gen: std.sync.Shared<std.
                     active_office_file,
                     active_office_kind,
                     active_office_id,
+                    active_hero_node,
                 )
             }
         }
         .ConfirmTool { cfg, pending, approved } => {
             .TurnOutcome { outcome: resume_agent_turn(cfg, pending, approved) }
+        }
+        .RetryTool { tool_name, args_json, hero_node, turn_idx, tool_idx } => {
+            let eff = tool_effect_of(tool_name, args_json)
+            let out = if eff.is_blocked() {
+                blocked_outcome(tool_name)
+            } else if hero_node == "local" || hero_node.is_empty() {
+                ToolBridge.execute_tool(tool_name, args_json)
+            } else {
+                ToolBridge.execute_tool_in_hero(tool_name, args_json, hero_node)
+            }
+            .ToolRetried { turn_idx, tool_idx, outcome: move out, effect: eff }
         }
         .VoiceRecord { cfg, duration_secs, gen } => {
             let cur_gen = std.sync.Shared.with(cancel_gen) { a => std.sync.Atomic.load(a, .SeqCst) }

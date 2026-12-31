@@ -26,6 +26,8 @@ pub struct MarkdownEditorState {
     pub editor: SyntaxEditorState
     pub mode: MarkdownViewMode
     pub show_toc: bool
+    pub path: str = ""
+    pub saved: bool = true
 }
 
 /// Events emitted by [[markdown_editor]].
@@ -36,6 +38,8 @@ pub enum MarkdownEditorEvent {
     InsertSnippet { snippet: str }
     ToggleToc
     LoadSample
+    Save
+    MarkSaved { path: str }
 }
 
 // ============================================================================
@@ -111,10 +115,12 @@ pub fn MarkdownEditorState.apply(mut s: MarkdownEditorState, move ev: MarkdownEd
         .EditorStroke { stroke, lie } => {
             s.editor.stroke(stroke, lie)
             s.source = s.editor.value()
+            s.saved = false
         }
         .FieldChanged { change } => {
             s.editor.apply_field_change(change)
             s.source = s.editor.value()
+            s.saved = false
         }
         .SetMode { mode } => {
             s.mode = mode
@@ -126,6 +132,7 @@ pub fn MarkdownEditorState.apply(mut s: MarkdownEditorState, move ev: MarkdownEd
                 s.editor.append(snippet)
             }
             s.source = s.editor.value()
+            s.saved = false
         }
         .ToggleToc => {
             s.show_toc = !s.show_toc
@@ -135,6 +142,15 @@ pub fn MarkdownEditorState.apply(mut s: MarkdownEditorState, move ev: MarkdownEd
             s.title = "Hero OS Architecture Guide"
             s.source = sample_src.clone()
             s.editor = SyntaxEditorState.new(move sample_src, "md")
+            s.path = ""
+            s.saved = true
+        }
+        .Save => ()
+        .MarkSaved { path } => {
+            if !path.is_empty() {
+                s.path = path
+            }
+            s.saved = true
         }
     }
 }
@@ -219,6 +235,13 @@ priv struct MdTaskItem {
     text: str
 }
 
+priv struct MdListItem {
+    ordered: bool
+    level: u64
+    ordinal: u64
+    text: str
+}
+
 priv enum MdBlock {
     Heading { level: u8, text: str }
     Paragraph { text: str }
@@ -227,6 +250,7 @@ priv enum MdBlock {
     CodeBlock { lang: str, code: str }
     BulletList { items: Vec<str> }
     OrderedList { items: Vec<str> }
+    NestedList { items: Vec<MdListItem> }
     TaskList { items: Vec<MdTaskItem> }
     Table { headers: Vec<str>, rows: Vec<Vec<str>> }
     Divider
@@ -388,6 +412,33 @@ priv fn md_parse_ordered_line(trimmed: str) -> Option<str> {
     let sp = trimmed.byte(digits + 1)
     if (sep == 46 || sep == 41) && sp == 32 {
         return .Some(trimmed[digits + 2..trimmed.len()].trim())
+    }
+    .None
+}
+
+priv fn md_leading_indent(line: str) -> u64 {
+    let cols: u64 = 0
+    for i in 0..line.len() {
+        let b = line.byte(i)
+        if b == 32 {
+            cols += 1
+        } else if b == 9 {
+            cols += 2
+        } else {
+            break
+        }
+    }
+    cols
+}
+
+priv fn md_parse_list_line(line: str) -> Option<(bool, u64, str)> {
+    let indent = md_leading_indent(line)
+    let trimmed = line.trim()
+    if md_parse_ordered_line(trimmed) is .Some(ord_txt) {
+        return .Some((true, indent, move ord_txt))
+    }
+    if md_parse_bullet_line(trimmed) is .Some(bul_txt) {
+        return .Some((false, indent, move bul_txt))
     }
     .None
 }
@@ -564,35 +615,57 @@ priv fn md_parse_blocks(source: str) -> Vec<MdBlock> {
             continue
         }
 
-        // Bullet list
-        if md_parse_bullet_line(trimmed) is .Some(first_item) {
-            let items: Vec<str> = [move first_item]
+        // List (supports flat bullet/ordered and 3+ level nested ordered/bullet lists)
+        if md_parse_list_line(lines[i]) is .Some((first_ord, first_indent, first_txt)) {
+            let raw_items: Vec<(bool, u64, str)> = [(first_ord, first_indent, move first_txt)]
+            let has_nested = first_indent >= 2u64
+            let has_mixed = false
             i += 1
             while i < lines.len() {
-                if md_parse_bullet_line(lines[i].trim()) is .Some(next_item) {
-                    items.push(move next_item)
+                if md_parse_list_line(lines[i]) is .Some((next_ord, next_indent, next_txt)) {
+                    if next_indent >= 2u64 { has_nested = true }
+                    if next_ord != first_ord { has_mixed = true }
+                    raw_items.push((next_ord, next_indent, move next_txt))
                     i += 1
                 } else {
                     break
                 }
             }
-            blocks.push(.BulletList { items: move items })
-            continue
-        }
-
-        // Ordered list
-        if md_parse_ordered_line(trimmed) is .Some(first_ord) {
-            let items: Vec<str> = [move first_ord]
-            i += 1
-            while i < lines.len() {
-                if md_parse_ordered_line(lines[i].trim()) is .Some(next_ord) {
-                    items.push(move next_ord)
-                    i += 1
-                } else {
-                    break
+            if has_nested || has_mixed {
+                let indents: Vec<u64> = []
+                let counters: Vec<u64> = []
+                let nested: Vec<MdListItem> = []
+                for li in 0..raw_items.len() {
+                    let is_ord = raw_items[li].0
+                    let ind = raw_items[li].1
+                    let txt = raw_items[li].2.clone()
+                    // Pop levels deeper than `ind`
+                    while indents.len() > 0 && ind < indents[indents.len() - 1] {
+                        let _ = try indents.pop()
+                        let _ = try counters.pop()
+                    }
+                    if indents.is_empty() || ind > indents[indents.len() - 1] {
+                        indents.push(ind)
+                        counters.push(0u64)
+                    }
+                    let lvl = std.num.min(3u64, indents.len() - 1)
+                    let ordinal: u64 = 0u64
+                    if is_ord {
+                        counters[indents.len() - 1] = counters[indents.len() - 1] + 1u64
+                        ordinal = counters[indents.len() - 1]
+                    }
+                    nested.push(MdListItem { ordered: is_ord, level: lvl, ordinal: ordinal, text: move txt })
                 }
+                blocks.push(.NestedList { items: move nested })
+            } else if first_ord {
+                let items: Vec<str> = []
+                for li in 0..raw_items.len() { items.push(raw_items[li].2.clone()) }
+                blocks.push(.OrderedList { items: move items })
+            } else {
+                let items: Vec<str> = []
+                for li in 0..raw_items.len() { items.push(raw_items[li].2.clone()) }
+                blocks.push(.BulletList { items: move items })
             }
-            blocks.push(.OrderedList { items: move items })
             continue
         }
 
@@ -1110,6 +1183,50 @@ priv fn md_draw_block<Msg: std.Storable>(
                 }
             }
         }
+        .NestedList { items } => {
+            let marker_font = md_inline_font(.Bold, t.font_sm, body_lh)
+            let bul_w = std.f32.max(14.0, v.measure_text("•", marker_font) + 4.0)
+            v.col("${key}_nlist_$bi", ui.Box { w: .Fill, min_w: 0.0, gap: 6.0 }) { mut v =>
+                for ii in 0..items.len() {
+                    let it = items[ii]
+                    let lvl_c = std.num.min(3u64, it.level)
+                    let indent_px = lvl_c.to_f32() * 14.0
+                    let num_lbl = "${it.ordinal}."
+                    let marker_w = if it.ordered {
+                        std.f32.max(20.0, v.measure_text(num_lbl, marker_font) + 4.0)
+                    } else {
+                        bul_w
+                    }
+                    let pad_box = ui.Insets { left: indent_px }
+                    v.row("${key}_nlist_r_${bi}_$ii", ui.Box { w: .Fill, min_w: 0.0, align: .Start, gap: 6.0, pad: pad_box }) { mut v =>
+                        v.col("${key}_nlist_m_${bi}_$ii", ui.Box { w: .Fixed(marker_w), align: .Start }) { mut v =>
+                            if it.ordered {
+                                v.text("${key}_nlist_n_${bi}_$ii", num_lbl, bold_st)
+                            } else {
+                                v.text("${key}_nlist_b_${bi}_$ii", "•", bold_st)
+                            }
+                        }
+                        v.col("${key}_nlist_w_${bi}_$ii", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
+                            let container_w = hero.available_width(mut v)
+                            let fallback_cap = if max_w > 0.0 {
+                                max_w
+                            } else if container_w.is_finite() && container_w > 0.0 {
+                                container_w + indent_px + marker_w + 6.0
+                            } else {
+                                0.0
+                            }
+                            let item_cap = if fallback_cap > 0.0 {
+                                std.f32.max(64.0, fallback_cap - indent_px - marker_w - 6.0)
+                            } else {
+                                0.0
+                            }
+                            let avail = md_effective_avail(mut v, item_cap)
+                            md_draw_inline(mut v, "${key}_nlist_t_${bi}_$ii", it.text, t, t.font_sm, body_lh, t.foreground, avail)
+                        }
+                    }
+                }
+            }
+        }
         .TaskList { items } => {
             v.col("${key}_task_$bi", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
                 for ii in 0..items.len() {
@@ -1347,6 +1464,10 @@ pub fn markdown_editor<Msg: std.Clone + std.Storable>(
                         )
                     }
                     v.row("${key}_tb_modes", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 6.0 }) { mut v =>
+                        if !s.path.is_empty() {
+                            hero.chip(mut v, "${key}_save_state", if s.saved { "Saved" } else { "Unsaved" }, t, hero.Chip { color: if s.saved { .Success } else { .Warning }, variant: .Soft, size: .Sm })
+                            hero.button(mut v, "${key}_btn_save", "Save", t, hero.Button { variant: if s.saved { .Outline } else { .Primary }, size: .Sm, icon: .Some(.Save) }, send(.Save))
+                        }
                         hero.button(mut v, "${key}_btn_toc", "TOC", t, hero.Button { variant: md_mode_btn_variant(s.show_toc), size: .Sm, icon: .Some(.List) }, send(.ToggleToc))
                         hero.button(mut v, "${key}_btn_sample", "Sample", t, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.FileText) }, send(.LoadSample))
                         hero.button(mut v, "${key}_mode_split", "Split", t, hero.Button { variant: md_mode_btn_variant(s.mode == .Split), size: .Sm, icon: .Some(.Columns2) }, send(.SetMode { mode: .Split }))
@@ -1375,6 +1496,10 @@ pub fn markdown_editor<Msg: std.Clone + std.Storable>(
                     }
 
                     v.row("${key}_tb_modes", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                        if !s.path.is_empty() {
+                            hero.chip(mut v, "${key}_save_state", if s.saved { "Saved" } else { "Unsaved" }, t, hero.Chip { color: if s.saved { .Success } else { .Warning }, variant: .Soft, size: .Sm })
+                            hero.button(mut v, "${key}_btn_save", "Save", t, hero.Button { variant: if s.saved { .Outline } else { .Primary }, size: .Sm, icon: .Some(.Save) }, send(.Save))
+                        }
                         hero.button(mut v, "${key}_btn_toc", "TOC", t, hero.Button { variant: md_mode_btn_variant(s.show_toc), size: .Sm, icon: .Some(.List) }, send(.ToggleToc))
                         hero.button(mut v, "${key}_btn_sample", "Sample", t, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.FileText) }, send(.LoadSample))
                         hero.button(mut v, "${key}_mode_split", "Split", t, hero.Button { variant: md_mode_btn_variant(s.mode == .Split), size: .Sm, icon: .Some(.Columns2) }, send(.SetMode { mode: .Split }))
