@@ -57,6 +57,16 @@ pub struct Query {
     pub wanted: Vec<str> = []
     pub wanted_at: i64 = 0
     pub next: i64 = 0
+    /// Counts the answers that came, those that went wrong too. One that was only remembered is none.
+    pub seq: u64 = 0
+    /// Only a call that was sent after this one answers it.
+    pub since: u64 = 0
+    /// A `reload` came while the question was under way: it goes out once more, and only then is the answer counted.
+    pub more: bool = false
+    /// When it was looked at last whether the arguments are still those of `wanted`, and what came of it.
+    pub looked: u64 = 0
+    pub moved: bool = false
+    pub off: bool = false
 }
 
 /// Whether the value is the answer to other arguments than those of now.
@@ -244,6 +254,8 @@ pub struct Rt {
     /// The program around can ask for files with the chooser of the system.
     pub can_choose: bool = false
     priv choosing: Vec<(u64, u64)> = []
+    /// A block of `every` runs now.
+    priv timing: bool = false
     /// The press that is done now.
     priv pressed: Option<(u64, Vec<(u64, Val)>)> = .None
     /// The lane, by its key, that a card is held over: `over` in the `head` of a lane.
@@ -286,13 +298,13 @@ pub struct Command { pub keys: str, pub act: u64, pub inst: u64 = 0, pub over: u
 @derive(Copy)
 pub struct Names {
     pub value: u64, pub error: u64, pub loading: u64, pub message: u64, pub code: u64, pub running: u64, pub result: u64, pub started: u64
-    pub items: u64, pub open: u64, pub done: u64, pub received: u64, pub key: u64, pub n: u64, pub item: u64, pub index: u64, pub data: u64, pub event: u64, pub err: u64, pub ui: u64, pub slot: u64, pub keys: u64, pub run: u64, pub stale: u64, pub fresh: u64
+    pub items: u64, pub open: u64, pub done: u64, pub received: u64, pub key: u64, pub n: u64, pub item: u64, pub index: u64, pub data: u64, pub event: u64, pub err: u64, pub ui: u64, pub slot: u64, pub keys: u64, pub run: u64, pub stale: u64, pub seq: u64, pub fresh: u64
 }
 
 priv fn names(mut s: Syms) -> Names {
     Names {
         value: s.id("value"), error: s.id("error"), loading: s.id("loading"), message: s.id("message"), code: s.id("code"), running: s.id("running"), result: s.id("result"), started: s.id("started")
-        items: s.id("items"), open: s.id("open"), done: s.id("done"), received: s.id("received"), key: s.id("key"), n: s.id("n"), item: s.id("item"), index: s.id("index"), data: s.id("data"), event: s.id("event"), err: s.id("err"), ui: s.id("ui"), slot: s.id("slot"), keys: s.id("keys"), run: s.id("run"), stale: s.id("stale"), fresh: s.id("fresh")
+        items: s.id("items"), open: s.id("open"), done: s.id("done"), received: s.id("received"), key: s.id("key"), n: s.id("n"), item: s.id("item"), index: s.id("index"), data: s.id("data"), event: s.id("event"), err: s.id("err"), ui: s.id("ui"), slot: s.id("slot"), keys: s.id("keys"), run: s.id("run"), stale: s.id("stale"), seq: s.id("seq"), fresh: s.id("fresh")
     }
 }
 

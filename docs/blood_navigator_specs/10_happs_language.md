@@ -32,6 +32,10 @@ query note = hero_notes.notes.note_get(sid=sid)
 
 - `note.?value`: the last answer. When `sid` changes, the note of before stays on the screen until the new one is here; then `note.stale` and `note.loading` are true.
 - `note.?fresh`: the same, but nothing while it is stale. **A form that can save uses this one**, so that it never shows or saves one record as another.
+- This holds from the moment that the arguments differ: in every `let` and `when`, on the next line of the handler that did the `set`, and in an `every` that runs before the page is drawn anew. The call goes out when the handler is done.
+- A `reload` asks the same question, so `fresh` stays, and `loading` is true. `note.seq` tells the new answer from the old: it counts the answers, those that went wrong too. Keep it (`set at = note.seq`, then `reload note`) and wait for `note.seq > at`. An answer to a call that was under way before the `reload` is shown and not counted; the question then goes out once more. Only a `reload` in an `every` takes the answer that is under way.
+- Arguments that were asked before show what was known of them at once, as `value` and as `fresh`, with `loading` true. **What decides something on a second look waits for `!note.loading` too**, or for `seq`.
+- While `when` is not true, `fresh` is nothing; `value` and `error` stay what they were.
 - When the call for other arguments fails, `value` is empty and `error` says why. When the same call is asked again and fails, the value stays beside the error.
 
 ## An action that runs while it runs

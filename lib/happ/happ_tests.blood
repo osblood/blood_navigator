@@ -1805,3 +1805,99 @@ test "a picture is read once, goes to the window one at a time, and stands in it
     assert h.model.app.pictures(none).0.is_empty() && h.model.app.shots.len() == 4
     assert h.model.app.let_go() == [ui.ImageId { raw: 7 }, ui.ImageId { raw: 8 }]
 }
+
+/// Lab asks what would be pushed, and once more before the push. The answers look alike.
+priv fn two_looks() -> Rt {
+    let rt = started("""
+    view main "Q"
+    state first: string = "one"
+    state second: string = ""
+    state before: string = ""
+    state pushed: string = "no"
+    state seen: string = ""
+    let id = second != "" ? second : first
+    query look = shop.stock.task_get(id=id)
+        when id != ""
+    let done = look.?fresh.hasValue() && !look.?fresh.?running.orValue(true)
+    query said = shop.stock.task_log(id=id)
+        when done
+    let text = done ? said.?fresh.orValue("") : ""
+    every 300ms
+        if second != "" && text != "" && pushed == "no": set pushed = (text == before ? "pushed" : "stopped")
+    Text ("<" + pushed + " " + seen + ">")
+    Button "Push"
+        on click
+            set before = text
+            set second = "two"
+            set seen = (look.loading ? "loading " : "") + (look.stale ? "stale " : "") + (look.?fresh.hasValue() ? "fresh " : "") + (done ? "done " : "") + "text=" + text
+    """)
+    assert rt.troubles() == ""
+    assert rt.answer("task_get", "{\"result\":{\"running\":false}}") && rt.answer("task_log", "{\"result\":\"repo a\"}")
+    move rt
+}
+
+test "a second look never gets the answer of the first, also not in the same handler or in a timer" {
+    for (answer, want) in [("repo b", "stopped"), ("repo a", "pushed")] {
+        let rt = two_looks()
+        // The timer comes before the page is drawn anew.
+        for i in 1..rt.nodes.len() { if rt.nodes[i].el == .Button { rt.fire(rt.does(i, "@click"), []); break } }
+        let _ = rt.tick(rt.now + 400)
+        rt.expand()
+        assert rt.shown().contains("<no loading stale text=>")
+        let _ = rt.tick(rt.now + 400)
+        rt.expand()
+        assert rt.shown().contains("<no ") && rt.asked().contains("two")
+        assert rt.answer("task_get", "{\"result\":{\"running\":false}}")
+        let _ = rt.tick(rt.now + 400)
+        rt.expand()
+        assert rt.shown().contains("<no ")
+        assert rt.answer("task_log", "{\"result\":\"$answer\"}")
+        let _ = rt.tick(rt.now + 400)
+        rt.expand()
+        assert rt.shown().contains("<$want ")
+    }
+}
+
+test "the answer to a reload is known by its number, and never one that was asked before" {
+    let rt = started("""
+    view main "Q"
+    state at: int = -1
+    query one = shop.stock.item_get(sid="a")
+    Text ("<" + one.?value.?name.orValue("-") + " " + string(one.seq) + (at >= 0 && one.seq > at ? " new" : "") + (one.loading ? " loading" : "") + ">")
+    Button "again"
+        on click
+            set at = one.seq
+            reload one
+    """)
+    assert rt.troubles() == "" && rt.shown().contains("<- 0 loading>")
+    // Asked again while the first question is under way: its answer may be from before.
+    assert rt.press("again")
+    assert rt.press("again") && rt.wires.len() == 1
+    // It shows, and is not counted; the question goes out once more, however often it was asked.
+    assert rt.answer("item_get", "{\"result\":{\"name\":\"old\"}}") && rt.shown().contains("<old 0 loading>")
+    assert rt.wires.len() == 1
+    assert rt.answer("item_get", "{\"result\":{\"name\":\"new\"}}") && rt.shown().contains("<new 1 new>")
+    assert rt.wires.len() == 0
+    assert rt.press("again") && rt.shown().contains("<new 1 loading>")
+    assert rt.answer("item_get", "{\"error\":{\"code\":-1,\"message\":\"broken\"}}") && rt.shown().contains(" 2 new")
+}
+
+test "a query that stops asking has nothing fresh, and still says what went wrong" {
+    let rt = started("""
+    view main "Q"
+    state on: bool = true
+    state told: string = ""
+    query one = shop.stock.item_get(sid="a")
+        when on
+    Text ("<" + told + one.?value.?name.orValue("-") + " " + one.?fresh.?name.orValue("-") + ">")
+    Button "again"
+        on click: reload one
+    Button "stop"
+        on click
+            set on = false
+            set told = one.?error.?message.orValue("fine") + " "
+    """)
+    assert rt.answer("item_get", "{\"result\":{\"name\":\"A\"}}") && rt.shown().contains("<A A>")
+    assert rt.press("again") && rt.answer("item_get", "{\"error\":{\"code\":-1,\"message\":\"broken\"}}")
+    assert rt.press("stop") && rt.shown().contains("<broken A ->")
+}

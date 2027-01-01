@@ -622,8 +622,22 @@ priv fn Rt.sweep(mut rt: Rt) {
 
 // ---- asking services ----
 
-/// What a query asks now. Asked again when that changed.
-priv fn Rt.aim(mut rt: Rt, q: u64, d: Decl, env: u64) {
+/// Whether the arguments of a query are others than those it asked with: a `set` in this same handler, or a timer before the page is drawn anew.
+/// It only looks. The question goes out once, when all is set.
+fn Rt.look_again(mut rt: Rt, q: u64) {
+    if rt.queries[q].looked == rt.epoch || !rt.queries[q].live { return }
+    // First, for one whose arguments come from itself.
+    rt.queries[q].looked = rt.epoch
+    rt.queries[q].moved = false
+    let env = rt.insts[rt.queries[q].inst].env
+    if env == 0 { return }
+    let (on, calls) = rt.calls_of(rt.p.decls[rt.queries[q].decl], env)
+    rt.queries[q].off = !on
+    rt.queries[q].moved = calls != rt.queries[q].wanted
+}
+
+/// What a query asks now, and whether it asks at all.
+priv fn Rt.calls_of(mut rt: Rt, d: Decl, env: u64) -> (bool, Vec<str>) {
     let calls: Vec<str> = []
     let on = d.when == 0 || truthy(rt.ev(d.when, env))
     if on {
@@ -636,6 +650,13 @@ priv fn Rt.aim(mut rt: Rt, q: u64, d: Decl, env: u64) {
             }
         } else { calls.push(rt.call_text(d, env)) }
     }
+    (on, calls)
+}
+
+/// Asks again when what a query asks has changed.
+priv fn Rt.aim(mut rt: Rt, q: u64, d: Decl, env: u64) {
+    let (on, calls) = rt.calls_of(d, env)
+    rt.queries[q].looked = 0
     if rt.queries[q].wanted == calls { return }
     let first = rt.queries[q].wanted.len() == 0
     rt.queries[q].wanted = move calls
@@ -665,7 +686,9 @@ priv fn Rt.args_ex(mut rt: Rt, d: Decl) -> u64 {
 
 priv fn Rt.ask(mut rt: Rt, q: u64) {
     let calls = rt.queries[q].wanted.clone()
+    rt.epoch += 1
     rt.queries[q].wanted_at = 0
+    if rt.queries[q].more { rt.queries[q].more = false; rt.queries[q].since = rt.next_id }
     // What went wrong with other arguments says nothing of these.
     if rt.queries[q].calls != calls { rt.queries[q].error = .Nil }
     rt.queries[q].calls = calls.clone()
@@ -679,11 +702,12 @@ priv fn Rt.ask(mut rt: Rt, q: u64) {
         for c in calls { if rt.cache.lookup_str(c) is .Some(v) { known.push(v) } }
         if known.len() == calls.len() { rt.queries[q].value = if rt.p.decls[rt.queries[q].decl].each { rt.h.list(known) } else { known[0] }; rt.queries[q].of = calls.clone() }
     }
-    for c in calls { rt.send(c, .None) }
+    for c in calls { rt.send(c, .None, rt.queries[q].since) }
 }
 
-priv fn Rt.send(mut rt: Rt, call: str, action: Option<u64>) {
-    if action is .None { for w in rt.wires { if w.call == call && (w.action is .None) { return } } }
+/// `since`: a call that went out before that is no answer to this one.
+priv fn Rt.send(mut rt: Rt, call: str, action: Option<u64>, since: u64 = 0) {
+    if action is .None { for w in rt.wires { if w.call == call && w.id > since && (w.action is .None) { return } } }
     let id = rt.id()
     let part = call.split("\t")
     let params = call[part[0].len() + part[1].len() + part[2].len() + 3..call.len()].clone()
@@ -718,12 +742,13 @@ pub fn Rt.reply(mut rt: Rt, id: u64, body: std.Result<str, str>) {
         }
     }
     rt.dirty = true
+    rt.epoch += 1
     if action is .Some(d) { if rt.doings[d].step > 0u8 { rt.flow_step(d, result, error) } else { rt.finished(d, result, error) }; return }
     // An answer without content is still an answer.
     if is_nil(error) && is_nil(result) { result = .Bool(true) }
     if is_nil(error) { if rt.cache.len() > 300 { rt.cache.clear() }; rt.cache.insert(call.clone(), result) }
     for q in 0..rt.queries.len() {
-        if !rt.queries[q].live || !rt.queries[q].loading { continue }
+        if !rt.queries[q].live || !rt.queries[q].loading || id <= rt.queries[q].since { continue }
         for k in 0..rt.queries[q].calls.len() {
             if rt.queries[q].calls[k] != call || !is_nil(rt.queries[q].parts[k]) { continue }
             rt.queries[q].parts[k] = if is_nil(error) { result } else { .Bool(false) }
@@ -733,6 +758,7 @@ pub fn Rt.reply(mut rt: Rt, id: u64, body: std.Result<str, str>) {
         if rt.queries[q].missing > 0 { continue }
         let d = rt.p.decls[rt.queries[q].decl]
         rt.queries[q].loading = false
+        if !rt.queries[q].more { rt.queries[q].seq += 1 }
         if d.each {
             let out: Vec<Val> = []
             // One that failed is null, so that the list has the order of what was asked for.
@@ -744,6 +770,7 @@ pub fn Rt.reply(mut rt: Rt, id: u64, body: std.Result<str, str>) {
         // A value belongs to its arguments: what another record had is not shown, and not saved, as this one.
         else if rt.queries[q].of != rt.queries[q].calls { rt.queries[q].value = .Nil; rt.queries[q].of = [] }
         rt.queries[q].next = if d.every > 0 { rt.now + d.every.to_i64() } else { 0 }
+        if rt.queries[q].more { rt.ask(q) }
     }
 }
 
@@ -1015,10 +1042,14 @@ priv fn Rt.statement(mut rt: Rt, id: u64, env: u64) {
                         // The arguments may have changed in this same handler.
                         let d = rt.p.decls[rt.queries[q].decl]
                         let e = rt.insts[rt.queries[q].inst].env
-                        rt.queries[q].wanted = []
                         rt.asked_again.push(q)
-                        rt.aim(q, d, e)
                         rt.dirty = true
+                        let (_, calls) = rt.calls_of(d, e)
+                        // A timer takes the answer that is under way: one that is faster than the service would never have one.
+                        if rt.queries[q].loading && rt.queries[q].calls == calls && rt.queries[q].wanted == calls { if !rt.timing { rt.queries[q].more = true }; return }
+                        rt.queries[q].wanted = []
+                        if !rt.timing { rt.queries[q].since = rt.next_id }
+                        rt.aim(q, d, e)
                     }
                     .Stream(f) => { if rt.follows[f].id > 0 { rt.want.push(.Leave { id: rt.follows[f].id }) }; rt.follows[f].id = 0; rt.follows[f].path = ""; rt.follows[f].items = []; rt.follows[f].list = .Nil; rt.follows[f].tries = 0; rt.dirty = true }
                     _ => {}
@@ -1223,7 +1254,9 @@ pub fn Rt.tick(mut rt: Rt, now: i64) -> bool {
             let q = rt.p.decls[rt.p.decl_ids[d.decls.at + k]]
             rt.insts[i].timers[k] = now + q.every.to_i64()
             if !looked { looked = true; rt.look_at_clock() }
+            rt.timing = true
             rt.block(q.ok, rt.insts[i].env)
+            rt.timing = false
             rt.dirty = true
         }
     }
