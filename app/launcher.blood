@@ -239,6 +239,19 @@ pub fn external_launch_args(file_arg: Option<str>, file_exists_ok: bool, is_offi
     args
 }
 
+/// The windows of blood_communicator: they show the data of another Hero, and take the color.
+pub fn takes_hero(app_name: str) -> bool { ["hmail", "hchat", "hcal", "hcontacts"].to_vec().contains(app_name) }
+
+/// What such a window gets besides light or dark. `hero`: as hero_router here calls it.
+pub fn whose_args(app_name: str, hero: str, accent_hex: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if !takes_hero(app_name) { return out }
+    let name = hero.trim()
+    if name != "" && name != "local" { out.push("--hero"); out.push(name) }
+    if accent_hex.trim() != "" { out.push("--accent"); out.push(accent_hex.trim()) }
+    out
+}
+
 /// Launch a standalone native Blood desktop binary (`hoffice`, `hbiz_ui`, `hplanner_ui`,
 /// `hfoundry_ui`, `hchat`, `hmail`, `hcal`, `hcontacts`, `hlab_ui`, `hboard_ui`, `hcode_ui`,
 /// `hphoto_ui`, `hvector_ui`, `hcad_ui`, `hfilm_ui`, `hmusic_ui`, `hvideo_ui`).
@@ -286,8 +299,11 @@ pub fn launch_external(
     for a in external_launch_args(file_arg, file_ok, is_office_bin, dark) {
         cmd.args.push(a.clone())
     }
+    let whose = whose_args(app_name, at.hero, accent_hex)
+    for a in whose { cmd.args.push(a.clone()) }
+    if takes_hero(app_name) && at.hidden != "" { cmd.args.push("--debug"); cmd.args.push("${at.hidden}_$app_name") }
 
-    spawn_window(app_name, mut cmd, ensure_dock_env(at))
+    spawn_window(app_name, mut cmd, ensure_dock_env(at), if whose.contains("--hero") { at.hero.trim() } else { "" })
 }
 
 priv fn ensure_dock_env(at: Places) -> Option<Vec<str>> {
@@ -318,11 +334,12 @@ pub struct Places {
     pub dock_dir: str = ""
     /// Where the happs keep their states with `keep`. Empty for a window of a test: that one keeps nothing.
     pub kept_dir: str = ""
+    pub chooser: bool = false
     /// This window was started with `--light` or `--dark`.
     pub pinned: bool = false
 }
 
-pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
+pub fn places() -> Places needs { std.sys.Env, std.sys.Process, std.sys.Fs } {
     let home = user_home()
     let args = std.os.args()
     let self_exe = std.sys.Process.self_path() ?? ""
@@ -340,7 +357,7 @@ pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
     let dock_dir = resolve_dock_dir()
     let child_env = with_dock_dir_env(Option.Some(scrubbed_child_env_pairs(std.sys.Env.vars())), dock_dir.clone())
     let kept_dir = if hidden != "" { "" } else { std.path.join(std.path.parent(dock_dir) ?? home, "happs_kept") }
-    Places { home, own, hidden, child_env, hero_bin, path_env, dock_dir, kept_dir, pinned: args.contains("--light") || args.contains("--dark") }
+    Places { home, own, hidden, child_env, hero_bin, path_env, dock_dir, kept_dir, chooser: has_chooser(hidden), pinned: args.contains("--light") || args.contains("--dark") }
 }
 
 /// Light or dark is one choice for all windows, which each reads by itself. Only a window that was asked to be otherwise, with
@@ -473,7 +490,8 @@ pub fn launch_path(root: str, path: str, at: Places, dark: bool) -> str needs { 
     spawn_window(name, mut cmd, at.child_env)
 }
 
-priv fn spawn_window(app_name: str, mut cmd: std.sys.Command, child_env: Option<Vec<str>>) -> str needs { std.sys.Process } {
+/// Starts a window. `hero`: another Hero that it was given. Such a window ends at once when the router does not know that one.
+priv fn spawn_window(app_name: str, mut cmd: std.sys.Command, child_env: Option<Vec<str>>, hero: str = "") -> str needs { std.sys.Process } {
     if child_env is .Some(env_pairs) {
         cmd.env = .Some(env_pairs.clone())
     }
@@ -488,6 +506,11 @@ priv fn spawn_window(app_name: str, mut cmd: std.sys.Command, child_env: Option<
 
     try {
         let child = std.sys.spawn_io(cmd, opts)?
+        let over = hero != "" && (try std.sys.IoChild.wait_within(mut child, 400000000)) is .Ok(.Some(_))
+        if over {
+            std.sys.IoChild.abort(move child)
+            return "$app_name did not open on Hero $hero: the router here does not know that name"
+        }
         match std.sys.IoChild.detach(move child) {
             .Ok(pid) => "Launched $app_name (pid $pid)"
             .Err(std.sys.IoDetachError { child: rem, error }) => {

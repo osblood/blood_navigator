@@ -566,7 +566,7 @@ priv fn statement(mut p: Prog, mut r: Rd, i: u64) -> St {
         "launch" if !calls => { s.kind = .Launch; s.ex = expr(mut p, mut r) }
         "open_browser" if !calls => { s.kind = .Web; if !r.done() && !r.is(";") { s.ex = expr(mut p, mut r) } }
         "book" if next == 123u8 => { s.kind = .Book; s.ex = expr(mut p, mut r) }
-        "node" => { s.kind = .Nop; r.at = r.end }
+        "node" => { s.kind = .Hero; s.ex = expr(mut p, mut r) }
         "copy" => { s.kind = .Copy; s.ex = expr(mut p, mut r) }
         "save" if next == 123u8 => { s.kind = .Save; s.ex = expr(mut p, mut r) }
         "pick" if next != 40u8 && next != 61u8 => { s.kind = .Pick; s.ex = expr(mut p, mut r) }

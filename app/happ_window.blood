@@ -2,7 +2,7 @@
 /// thing in it gets a screen that lists them, which is a happ too. The calls and streams run beside the window.
 namespace navigator
 
-priv struct Job { id: u64, service: str, domain: str, method: str, params: str }
+priv struct Job { id: u64, service: str, domain: str, method: str, params: str, hero: str, many: bool = false, choose: bool = false }
 
 priv enum Came { Reply { id: u64, body: std.Result<str, str> }, Open { id: u64 }, Event { id: u64, name: str, data: str }, Over { id: u64, why: str } }
 
@@ -131,6 +131,7 @@ pub fn HappWin.new(hero_name: str, move app: happ.App, start_fullscreen: bool) -
     let init_dark = app.rt.dark
     app.inside = .Some(happ_win_inside_id())
     app.framed = true
+    app.rt.home = if std.text.trim(hero_name).is_empty() { "local" } else { std.text.trim(hero_name) }
     let h = if std.text.trim(hero_name).is_empty() { "local" } else { std.text.trim(hero_name) }
     HappWin {
         hero_name: hero_name.clone()
@@ -165,7 +166,7 @@ pub fn HappWin.load_openrouter(mut s: HappWin) needs { std.sys.Env, std.sys.Fs, 
 /// Clean top strip for a standalone happ window: Hero indicator, Back to Blood OS dock button, and theme menu.
 priv fn happ_top_bar(s: HappWin, t: hero.theme.Theme, mut v: ui.View<HappWinMsg>) {
     let can_dock = !s.service.is_empty() && !s.happ_name.is_empty()
-    hero_bar(s.hero_name, 34.0, t, mut v) { mut v =>
+    hero_bar(if s.app.rt.hero == "" { s.hero_name.clone() } else { s.app.rt.hero.clone() }, 34.0, t, mut v) { mut v =>
         v.row("right_actions", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
             if can_dock {
                 hero.button(
@@ -402,6 +403,7 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
     let theme = resolve_theme(dark, is_blood_red_color(accent), accent)
     let app = happ.App.new_themed(move folder, address, millis(), dark, theme)
     app.rt.offset = ahead_of_utc()
+    app.rt.can_choose = at.chooser
     app.rt.service = if root == "" { carrier(resolved_dir) } else { "" }
     let win = HappWin.new(door.hero, move app, start_fullscreen)
     win.theme_mode = initial_mode
@@ -500,7 +502,7 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
                     for (app_req, page_req) in std.mem.take(mut s.ai.pending_open_apps) {
                         if resolve_navigator_app_spec(app_req, page_req) is .Some(spec) {
                             match spec.kind {
-                                "external" => s.app.rt.notify(launch_external(spec.target, .None, at, s.app.rt.dark, accent_hex), "info")
+                                "external" => { let said = launch_external(spec.target, .None, at, s.app.rt.dark, accent_hex); s.app.rt.notify(said, if said.starts_with("Launched") { "info" } else { "danger" }) }
                                 "happ" => s.app.rt.notify(launch_happ(spec.target, at, s.app.rt.dark, spec.page, accent_hex), "info")
                                 _ => {
                                     if spec.target == "settings" {
@@ -572,7 +574,8 @@ pub fn read_kept(path: str, mut app: happ.App) needs { std.sys.Fs } {
 
 /// Writes what is kept, when it changed.
 pub fn write_kept(path: str, mut app: happ.App) needs { std.sys.Fs } {
-    if path == "" || !app.rt.kept_news { return }
+    // What is chosen on another Hero is not kept as that of this one.
+    if path == "" || !app.rt.kept_news || app.rt.hero != "" { return }
     let text = app.kept()
     try { std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?; std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? }
     catch { std.sys.IoError { kind, .. } => app.rt.notify("What you chose here cannot be kept for the next time: $kind", "warning") }
@@ -608,9 +611,10 @@ priv fn take(mut a: happ.App, c: Came) {
 /// Does what the happ asks of the machine.
 priv fn send(w: happ.Want, jobs: std.sync.Channel<Job>, follows: std.sync.Channel<Job>, left: std.sync.Mutex<Vec<u64>>) -> bool {
     match w {
-        .Call { id, service, domain, method, params } => { let _ = jobs.send(Job { id, service: service.clone(), domain: domain.clone(), method: method.clone(), params: params.clone() }) }
-        .Follow { id, service, domain, args } => { let _ = follows.send(Job { id, service: service.clone(), domain: domain.clone(), method: "", params: args.clone() }) }
+        .Call { id, service, domain, method, params, hero } => { let _ = jobs.send(Job { id, hero: hero.clone(), service: service.clone(), domain: domain.clone(), method: method.clone(), params: params.clone() }) }
+        .Follow { id, service, domain, args, hero } => { let _ = follows.send(Job { id, hero: hero.clone(), service: service.clone(), domain: domain.clone(), method: "", params: args.clone() }) }
         .Leave { id } => left.with { mut l => l.push(id) }
+        .Choose { id, accept, many } => { let _ = jobs.send(Job { id, service: "", domain: "", method: "", params: accept.clone(), hero: "", many, choose: true }) }
         _ => return false
     }
     true
@@ -630,14 +634,10 @@ priv fn machine(w: happ.Want, home: str, mut a: happ.App) needs { std.sys.Fs, st
             // Only a name: a happ cannot write anywhere else than among the downloads.
             let safe = name.replace("/", "_")
             let path = free_name("$home/Downloads", safe)
-            let bytes = if base64 { std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? [] } else { std.bytes.of_str(text) }
+            let bytes: Vec<u8> = if !base64 { std.bytes.of_str(text).to_vec() } else if (try std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)) is .Ok(b) { b } else { a.rt.notify("$safe is not saved: its data is not base64", "danger"); return }
             try { std.sys.Fs.write_atomic(path, bytes)?; a.rt.notify("Saved as $path", "ok") } catch { std.sys.IoError { kind, .. } => a.rt.notify("Cannot save $path: $kind", "danger") }
         }
-        .Read { act, path } => {
-            let full = if path.starts_with("~/") { "$home${path[1..path.len()]}" } else { path.clone() }
-            let body: std.Result<Vec<u8>, str> = try { .Ok(std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(full, 32000000)?)) } catch { std.sys.IoError { kind, .. } => .Err("$kind") }
-            a.rt.picked(act, full, body)
-        }
+        .Read { act, paths } => a.rt.picked(act, read_files(home, paths))
         _ => {}
     }
 }
@@ -663,10 +663,13 @@ priv fn shell(script: str, arg: str) -> bool needs { std.sys.Process } {
     try { let _ = std.sys.Process.run(cmd)?; true } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => false }
 }
 
-priv fn work(door: router_client.Door, root: str, going: std.sync.Mutex<Going>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<Came>) needs { std.sys.Fs, std.sys.Net } {
+/// The door to the Hero that a happ chose with `node`; "" is the one of the window.
+pub fn door_for(door: router_client.Door, hero: str) -> router_client.Door { if hero == "" { door.clone() } else { router_client.Door { socket: door.socket.clone(), hero: hero.clone() } } }
+
+priv fn work(door: router_client.Door, root: str, going: std.sync.Mutex<Going>, jobs: std.sync.Channel<Job>, news: std.sync.Channel<Came>) needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
     while (try jobs.recv()) is .Ok(j) {
         // Only the screen of a folder may ask for what is on disk.
-        let body = if root != "" && j.service == "here" { folder_answer(door, root, j.method, j.params, going) } else { router_client.call(door, j.service, j.domain, j.method, j.params) }
+        let body = if j.choose { choose_files(j.params, j.many) } else if root != "" && j.service == "here" { folder_answer(door, root, j.method, j.params, going) } else { router_client.call(door_for(door, j.hero), j.service, j.domain, j.method, j.params) }
         let _ = news.send(.Reply { id: j.id, body })
     }
 }
@@ -674,7 +677,7 @@ priv fn work(door: router_client.Door, root: str, going: std.sync.Mutex<Going>, 
 priv fn listen(door: router_client.Door, follows: std.sync.Channel<Job>, news: std.sync.Channel<Came>, left: std.sync.Mutex<Vec<u64>>) needs { std.sys.Net, std.sys.Poll } {
     while (try follows.recv()) is .Ok(j) {
         let id = j.id
-        router_client.follow(door, j.service, j.domain, j.params, { h =>
+        router_client.follow(door_for(door, j.hero), j.service, j.domain, j.params, { h =>
             let _ = news.send(match h { .Open => .Open { id }, .Event { name, data } => .Event { id, name: name.clone(), data: data.clone() }, .Over { why } => .Over { id, why: why.clone() } })
         }, { => left.with { mut l => !l.contains(id) && !l.contains(0) } })
     }

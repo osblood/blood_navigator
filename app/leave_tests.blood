@@ -85,3 +85,47 @@ priv fn keeps() -> happ.App {
     ])
     happ.App.new(move folder, "main", 1000i64, true)
 }
+
+test "a call goes to the Hero that the happ chose, and the bar says which one that is" {
+    let base = router_client.Door { socket: "/none", hero: "local" }
+    assert door_for(base, "").hero == "local" && door_for(base, "far").hero == "far" && door_for(base, "far").socket == "/none"
+    let w = HappWin.new("far", writing(false), false)
+    assert w.app.rt.at_hero() == "far"
+    let m = Model.new(true, true, router_client.standalone_snapshot("/none"))
+    open_or_focus_happ_tab(mut m, "a", "a", .Star, "s", "a", "near", writing(false))
+    assert m.happ_tab_slots[0].app.rt.at_hero() == "near"
+}
+
+test "a file that is too large is said, and the others come" {
+    assert endings(".CSV, .txt,application/json") == ["csv", "txt"] && endings("a\"b,.x y") == []
+    provide { std.sys.Host } {
+        assert !has_chooser("test_window")
+        let path = "${std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"}/navigator/test_chosen.txt"
+        std.sys.Fs.write_atomic(path, std.bytes.of_str("hi"))?
+        defer { let _ = try std.sys.Fs.remove(path) }
+        let got = read_files("/none", [path.clone(), "/none/x"])
+        assert got.len() == 2 && got[0].1 is .Ok(_) && got[1].1 is .Err(_)
+    }
+}
+
+test "the windows of mail, chat, calendar and contacts get the Hero and the color" {
+    for w in ["hmail", "hchat", "hcal", "hcontacts"] {
+        assert whose_args(w, "berlin", "#DC2626") == ["--hero", "berlin", "--accent", "#DC2626"]
+        assert whose_args(w, "local", "#DC2626") == ["--accent", "#DC2626"] && whose_args(w, "", "") == []
+    }
+    assert whose_args("hoffice", "berlin", "#DC2626") == []
+    let m = Model.new(true, true, router_client.standalone_snapshot("/none"))
+    let none = ui.Cmds.new<Msg>()
+    let items = build_command_items()
+    for i in 0..items.len() { if items[i].key == "open_hcal" { execute_command(mut m, i, mut none) } }
+    assert m.launches.len() == 1 && m.launches[0].app == "hcal"
+}
+
+test "a Hero that the router does not know is an error, and no window" {
+    provide { std.sys.Host } {
+        let at = places()
+        at.hidden = "test_far"
+        at.hero = "test_no_such_hero"
+        if resolve_external_binary("hmail", at.home, at.own) is .Some(_) { assert launch_external("hmail", .None, at, true, "#DC2626").contains("does not know that name") }
+    }
+}

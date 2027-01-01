@@ -18,8 +18,9 @@ priv fn face_in(p: Piece, face: u8) -> u8 {
 priv struct Bit { text: str, of: u64, w: f32, gap: bool }
 
 /// How a paragraph looks.
+/// `act`: what a link does that leads to no website.
 @derive(Copy)
-priv struct Prose { size: f32, pitch: f32, face: u8 = ui.FACE_REGULAR, muted: bool = false, right: bool = false }
+priv struct Prose { act: u64, size: f32, pitch: f32, face: u8 = ui.FACE_REGULAR, muted: bool = false, right: bool = false }
 
 /// The lines of a paragraph in a width. What stands together without a blank stays together, unless it is longer than a line.
 priv fn set_in(all: Vec<Piece>, w: f32, k: Prose, mut v: ui.View<Msg>) -> Vec<Vec<Bit>> {
@@ -109,7 +110,7 @@ priv fn prose(key: str, s: str, w: f32, k: Prose, t: hero.theme.Theme, mut v: ui
                         }
                     }
                 }
-                if p.link != "" { v.on_click(.Link { address: p.link.clone() }); v.describe_click_label("$text, link") }
+                if p.link != "" { v.on_click(.Link { address: p.link.clone(), act: k.act }); v.describe_click_label("$text, link") }
                 i = j
             }
         }
@@ -122,6 +123,9 @@ priv fn markdown(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
     let text = a.rt.text(i, "pos")
     if text == "" { text = a.rt.text(i, "text") }
     let g = v.open_col_ix(a.rt.nodes[i].key, ui.Box { w: .Fixed(w), gap: 8.0 })
+    let act = a.rt.does(i, "@link")
+    let (ticks, tick) = (truthy(a.rt.get(i, "checks")), a.rt.does(i, "@check"))
+    let boxes: u64 = 0
     let j: u64 = 0
     // A line is easy to follow up to so many letters; a table and code may take all there is.
     let page = std.f32.min(w, 860.0)
@@ -130,22 +134,26 @@ priv fn markdown(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
         match b {
             .Head { deep, text: s } => {
                 let size: f32 = if deep == 1 { 21.0 } else if deep == 2 { 17.5 } else { 15.0 }
-                v.col("h$j", ui.Box { w: .Fixed(page), pad: ui.Insets { top: if j == 1 { 0.0 } else if deep < 3 { 10.0 } else { 6.0 } } }) { mut v => prose("t", s, page, Prose { size, pitch: size * 1.4, face: ui.FACE_SEMIBOLD }, t, mut v) }
+                v.col("h$j", ui.Box { w: .Fixed(page), pad: ui.Insets { top: if j == 1 { 0.0 } else if deep < 3 { 10.0 } else { 6.0 } } }) { mut v => prose("t", s, page, Prose { act, size, pitch: size * 1.4, face: ui.FACE_SEMIBOLD }, t, mut v) }
                 v.describe_label(plain_marks(s))
                 v.describe_heading()
             }
-            .Text { text: s } => prose("p$j", s, page, Prose { size: 14.0, pitch: 21.5 }, t, mut v)
+            .Text { text: s } => prose("p$j", s, page, Prose { act, size: 14.0, pitch: 21.5 }, t, mut v)
             .Point { deep, mark, text: s } => {
                 let left = std.f32.min(deep.to_f32() * 18.0, 90.0) + 4.0
+                let at = boxes
+                let (open, done) = (mark == "☐", mark == "☑")
+                if open || done { boxes += 1 }
                 let wide = if mark.len() < 2 || mark == "•" { 14.0 } else { 22.0 }
                 v.row("b$j", ui.Box { w: .Fixed(page), gap: 6.0, pad: ui.Insets { left }, align: .Start }) { mut v =>
                     hero.text(mut v, "dot", mark, t, hero.Text { size: 14.0, line_height: 21.5, muted: true, width: .Fixed(wide) })
-                    prose("t", s, std.f32.max(40.0, page - left - wide - 6.0), Prose { size: 14.0, pitch: 21.5 }, t, mut v)
+                    if ticks && (open || done) { v.on_click(.Ticked { act: tick, index: at, on: open }); v.describe_click_label("${if done { "Done" } else { "To do" }}: ${plain_marks(s)}") }
+                    prose("t", s, std.f32.max(40.0, page - left - wide - 6.0), Prose { act, size: 14.0, pitch: 21.5 }, t, mut v)
                 }
             }
             .Quote { text: s } => v.row("q$j", ui.Box { w: .Fixed(page), gap: 12.0 }) { mut v =>
                 v.rect("edge", ui.Box { w: .Fixed(3.0), h: .Fill, style: v.style(ui.Style { bg: .Some(hero.ink(t.border)), radius: 2.0 }) })
-                prose("t", s, page - 15.0, Prose { size: 14.0, pitch: 21.5, muted: true }, t, mut v)
+                prose("t", s, page - 15.0, Prose { act, size: 14.0, pitch: 21.5, muted: true }, t, mut v)
             }
             .Code { lang, text: s } => {
                 let look = v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 10.0 })
@@ -155,7 +163,7 @@ priv fn markdown(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
                 }
             }
             .Line => v.rect("l$j", ui.Box { w: .Fixed(page), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.separator)) }) })
-            .Table { rows, right } => marks_table(rows, right, j, w, t, mut v)
+            .Table { rows, right } => marks_table(rows, right, j, act, w, t, mut v)
         }
     }
     v.end(move g)
@@ -186,7 +194,7 @@ pub fn shares(like: Vec<f32>, least: Vec<f32>, room: f32) -> Vec<f32> {
     [out[c] + (like[c] - out[c]) * free / want for c in 0..out.len()]
 }
 
-priv fn marks_table(rows: Vec<Vec<str>>, right: Vec<bool>, j: u64, w: f32, t: hero.theme.Theme, mut v: ui.View<Msg>) {
+priv fn marks_table(rows: Vec<Vec<str>>, right: Vec<bool>, j: u64, act: u64, w: f32, t: hero.theme.Theme, mut v: ui.View<Msg>) {
     let many = rows[0].len()
     if many == 0 { return }
     let font = ui.Font { size_pt: 13.0, face: ui.FACE_SEMIBOLD, explicit_face: true }
@@ -203,7 +211,7 @@ priv fn marks_table(rows: Vec<Vec<str>>, right: Vec<bool>, j: u64, w: f32, t: he
     // With more columns than there is room for, each row is a record of its own: the first cell over the others by their names.
     let need: f32 = 0.0
     for x in least { need += x }
-    if need > room && many > 2 { records(rows, j, w, t, mut v); return }
+    if need > room && many > 2 { records(rows, j, act, w, t, mut v); return }
     let widths = shares(like, least, room)
     let sum: f32 = 0.0
     for x in widths { sum += x }
@@ -217,7 +225,7 @@ priv fn marks_table(rows: Vec<Vec<str>>, right: Vec<bool>, j: u64, w: f32, t: he
             v.row("r$i", ui.Box { w: .Fixed(sum), align: .Start, style: v.style(ui.Style { bg: if i == 0 { .Some(hero.ink(t.surface_secondary)) } else { .None } }) }) { mut v =>
                 for c in 0..many {
                     v.row("c$c", ui.Box { w: .Fixed(widths[c]), pad: sides(11.0, 7.0) }) { mut v =>
-                        if c < rows[i].len() { if rows[i][c] != "" { prose("t", rows[i][c], widths[c] - 22.0, Prose { size: 13.0, pitch: 19.0, face: if i == 0 { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, right: ends[c] }, t, mut v) } }
+                        if c < rows[i].len() { if rows[i][c] != "" { prose("t", rows[i][c], widths[c] - 22.0, Prose { act, size: 13.0, pitch: 19.0, face: if i == 0 { ui.FACE_SEMIBOLD } else { ui.FACE_REGULAR }, right: ends[c] }, t, mut v) } }
                     }
                 }
             }
@@ -225,7 +233,7 @@ priv fn marks_table(rows: Vec<Vec<str>>, right: Vec<bool>, j: u64, w: f32, t: he
     }
 }
 
-priv fn records(rows: Vec<Vec<str>>, j: u64, w: f32, t: hero.theme.Theme, mut v: ui.View<Msg>) {
+priv fn records(rows: Vec<Vec<str>>, j: u64, act: u64, w: f32, t: hero.theme.Theme, mut v: ui.View<Msg>) {
     let names: f32 = 0.0
     let font = ui.Font { size_pt: 12.5, explicit_face: true }
     for c in 1..rows[0].len() { names = std.f32.max(names, v.measure_text(plain_marks(rows[0][c]), font)) }
@@ -234,12 +242,12 @@ priv fn records(rows: Vec<Vec<str>>, j: u64, w: f32, t: hero.theme.Theme, mut v:
         for i in 1..rows.len() {
             if i > 1 { v.rect("l$i", ui.Box { w: .Fixed(w - 2.0), h: .Fixed(1.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.separator)) }) }) }
             v.col("r$i", ui.Box { w: .Fixed(w - 2.0), pad: sides(11.0, 8.0), gap: 2.0 }) { mut v =>
-                if rows[i].len() > 0 { prose("h", rows[i][0], w - 24.0, Prose { size: 13.0, pitch: 19.0, face: ui.FACE_SEMIBOLD }, t, mut v) }
+                if rows[i].len() > 0 { prose("h", rows[i][0], w - 24.0, Prose { act, size: 13.0, pitch: 19.0, face: ui.FACE_SEMIBOLD }, t, mut v) }
                 for c in 1..std.num.min(rows[0].len(), rows[i].len()) {
                     if rows[i][c] == "" || rows[i][c] == "—" { continue }
                     v.row("c$c", ui.Box { w: .Fixed(w - 24.0), gap: 10.0, align: .Start }) { mut v =>
-                        prose("n", rows[0][c], names, Prose { size: 12.5, pitch: 19.0, muted: true }, t, mut v)
-                        prose("t", rows[i][c], w - 34.0 - names, Prose { size: 13.0, pitch: 19.0 }, t, mut v)
+                        prose("n", rows[0][c], names, Prose { act, size: 12.5, pitch: 19.0, muted: true }, t, mut v)
+                        prose("t", rows[i][c], w - 34.0 - names, Prose { act, size: 13.0, pitch: 19.0 }, t, mut v)
                     }
                 }
             }

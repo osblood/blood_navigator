@@ -522,13 +522,17 @@ component Download(name: string, label: string = "Download", text: string = "", 
             emit click()
 
 # The path of a file on this computer: its content is read here and given on.
-component FilePicker(text: string = "Choose a file", accept: string = "", primary: bool = false)
+component FilePicker(text: string = "Choose a file", accept: string = "", primary: bool = false, multiple: bool = false)
     event files(files: [{name: string, mime: string, size: int, data: string}])
     state path: string = ""
-    Row gap=1.5 align=center
-        TextInput value<=>path placeholder="Path of a file" label=text width="260px" icon="file_text"
-        Button text size=sm tone=(primary ? "primary" : "") disabled=(path.trim() == "")
-            on click: pick path.trim()
+    if ui.can.choose
+        Button text size=sm icon="file_text" tone=(primary ? "primary" : "")
+            on click: pick {accept=accept, multiple=multiple}
+    else
+        Row gap=1.5 align=center
+            TextInput value<=>path placeholder="Path of a file" label=text width="260px" icon="file_text"
+            Button text size=sm tone=(primary ? "primary" : "") disabled=(path.trim() == "")
+                on click: pick path.trim()
 
 component MicButton(text: string = "Speak", stop: string = "Stop")
     event heard(audio: {data: string, mime: string, ms: int, level: int})

@@ -1,0 +1,83 @@
+/// The chooser of the system for files: what a happ gets with `pick {accept=, multiple=}`.
+namespace navigator
+
+/// The largest file that a happ gets.
+pub const FILE_MOST: u64 = 64000000
+
+priv const MAC_CHOOSER: str = """
+on run argv
+    set many to (item 1 of argv is "many")
+    set kinds to rest of argv
+    tell current application to activate
+    try
+        if (count of kinds) > 0 then
+            set got to choose file of type kinds multiple selections allowed many
+        else
+            set got to choose file multiple selections allowed many
+        end if
+    on error number -128
+        return ""
+    end try
+    if class of got is not list then set got to {got}
+    set out to ""
+    repeat with f in got
+        set out to out & (POSIX path of f) & linefeed
+    end repeat
+    return out
+end run
+"""
+
+/// Whether there is one. Never for a window of a test: that one shows nothing on the screen of somebody.
+pub fn has_chooser(hidden: str) -> bool needs { std.sys.Fs } {
+    if hidden != "" { return false }
+    (std.sys.Fs.exists(if std.os.target() is .MacOs { "/usr/bin/osascript" } else { "/usr/bin/zenity" }) ?? false)
+}
+
+/// The ends of names in `.csv,.txt,image/*`; empty when anything may be chosen.
+pub fn endings(accept: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in accept.split(",") {
+        let s = w.trim().lower()
+        if s == "image/*" { for x in ["png", "jpg", "jpeg", "gif", "webp", "heic", "svg"] { out.push(x.clone()) } }
+        if !s.starts_with(".") || s.len() < 2 { continue }
+        let good = true
+        for b in std.bytes.of_str(s[1..s.len()]) { if !(b >= 48u8 && b <= 57u8 || b >= 97u8 && b <= 122u8) { good = false } }
+        if good { out.push(s[1..s.len()].clone()) }
+    }
+    out
+}
+
+/// Asks, and gives the paths as JSON; an empty list when somebody cancels.
+pub fn choose_files(accept: str, many: bool) -> std.Result<str, str> needs { std.sys.Process } {
+    let ends = endings(accept)
+    let cmd = std.sys.command(if std.os.target() is .MacOs { "/usr/bin/osascript" } else { "/usr/bin/zenity" })
+    if std.os.target() is .MacOs {
+        for x in ["-e", MAC_CHOOSER, if many { "many" } else { "one" }] { cmd.args.push(x.clone()) }
+        for x in ends { cmd.args.push(x.clone()) }
+    } else {
+        for x in ["--file-selection", "--separator=\n"] { cmd.args.push(x.clone()) }
+        if many { cmd.args.push("--multiple") }
+        if ends.len() > 0 { cmd.args.push("--file-filter=${std.text.join(["*.$e" for e in ends], " ")}") }
+    }
+    try {
+        let text = std.text.from_utf8_lossy(std.sys.Process.run(cmd)?.stdout)
+        let paths = [p.clone() for p in text.split("\n") if p.trim() != ""]
+        .Ok(std.json.encode(paths))
+    } catch {
+        std.sys.Nonzero { .. } => .Ok("[]")
+        std.sys.IoError { kind, .. } => .Err("The chooser for files does not start: $kind")
+    }
+}
+
+/// Reads what was chosen or typed.
+pub fn read_files(home: str, paths: Vec<str>) -> Vec<(str, std.Result<Vec<u8>, str>)> needs { std.sys.Fs } {
+    let out: Vec<(str, std.Result<Vec<u8>, str>)> = []
+    for p in paths {
+        let full = if p.starts_with("~/") { "$home${p[1..p.len()]}" } else { p.clone() }
+        let size = try { std.sys.Fs.stat(full)?.len } catch { std.sys.IoError { .. } => 0u64 }
+        let body: std.Result<Vec<u8>, str> = if size > FILE_MOST { .Err("it is larger than ${FILE_MOST / 1000000} MB, the most that an app can take") }
+            else { try { .Ok(std.bytes.Bytes.into_vec(std.sys.Fs.read_regular_bounded(full, FILE_MOST)?)) } catch { std.sys.IoError { kind, .. } => .Err("$kind") } }
+        out.push((full, move body))
+    }
+    out
+}

@@ -64,7 +64,7 @@ pub fn Query.stale(q: Query) -> bool { !is_nil(q.value) && q.wanted.len() > 0 &&
 
 /// An action: whether it runs, and what came of it.
 /// A run that waits for the one before it: its arguments, and what it would have sent when it was asked for.
-pub struct NextRun { pub args: Vec<Val>, pub sent: str, pub at: i64 }
+pub struct NextRun { pub args: Vec<Val>, pub sent: str, pub at: i64, pub hero: str }
 
 pub struct Doing {
     pub inst: u64
@@ -77,6 +77,7 @@ pub struct Doing {
     pub sent: str = ""
     pub turns: Vec<NextRun> = []
     pub behind: Vec<u64> = []
+    pub hero: str = ""
     pub rests: bool = false
     pub result: Val = .Nil
     pub error: Val = .Nil
@@ -107,8 +108,9 @@ pub struct Follow {
 /// What the happ asks of the program around it.
 @derive(Eq)
 pub enum Want {
-    Call { id: u64, service: str, domain: str, method: str, params: str }
-    Follow { id: u64, service: str, domain: str, args: str }
+    /// `hero`: another Hero than that of the window; "" when it is that one.
+    Call { id: u64, service: str, domain: str, method: str, params: str, hero: str }
+    Follow { id: u64, service: str, domain: str, args: str, hero: str }
     Leave { id: u64 }
     Copy { text: str }
     /// What is on the clipboard goes to the terminal `key`, by `App.pasted`.
@@ -119,8 +121,10 @@ pub enum Want {
     Launch { address: str }
     /// The window or the tab may shut: nothing holds it any more.
     Close
-    /// Reads a file, and gives it to `picked` with this action.
-    Read { act: u64, path: str }
+    /// Reads files, and gives them to `picked` with this action.
+    Read { act: u64, paths: Vec<str> }
+    /// The system asks for files: `accept` as on a web page. The answer comes by `reply`: a JSON list of their paths, or of `{name, data}` with the contents in base64.
+    Choose { id: u64, accept: str, many: bool }
 }
 
 priv struct Wire { id: u64, call: str, action: Option<u64> }
@@ -235,6 +239,15 @@ pub struct Rt {
     pub kept_news: bool = false
     priv touched: Vec<(u64, u64)> = []
     priv secrets: Vec<str> = []
+    /// The Hero of the window or the tab. `hero` is the one that `node` chose, "" when that is this one.
+    pub home: str = "local"
+    /// The program around can ask for files with the chooser of the system.
+    pub can_choose: bool = false
+    priv choosing: Vec<(u64, u64)> = []
+    /// The press that is done now.
+    priv pressed: Option<(u64, Vec<(u64, Val)>)> = .None
+    /// The lane, by its key, that a card is held over: `over` in the `head` of a lane.
+    pub over: u64 = 0
     /// The queries that a `reload` asked since this was emptied.
     priv asked_again: Vec<u64> = []
     priv before: Option<Before> = .None
@@ -303,7 +316,7 @@ pub fn Rt.new(move p: Prog, address: str, now: i64) -> Rt {
 priv fn Rt.ask_heroes(mut rt: Rt) {
     rt.own_asked = rt.id()
     rt.far_asked = rt.id()
-    for (id, method) in [(rt.own_asked, "info_get"), (rt.far_asked, "remote_view_list")] { rt.want.push(.Call { id, service: "hero_router", domain: "remoting", method: method.clone(), params: "{}" }) }
+    for (id, method) in [(rt.own_asked, "info_get"), (rt.far_asked, "remote_view_list")] { rt.want.push(.Call { id, service: "hero_router", domain: "remoting", method: method.clone(), params: "{}", hero: rt.hero.clone() }) }
 }
 
 priv fn Rt.word(mut rt: Rt, v: Val, name: str) -> str { let n = rt.p.syms.id(name); let x = rt.h.field(v, n); if is_nil(x) { "" } else { rt.show(x) } }
@@ -318,7 +331,7 @@ fn Rt.hear_heroes(mut rt: Rt, id: u64, body: std.Result<str, str>) -> bool {
     if is_nil(got) { return true }
     if mine {
         let label = { let n = rt.p.syms.id("profile"); let p = rt.h.field(got, n); rt.word(p, "name") }
-        let me = Hero { name: if rt.hero == "" { "local" } else { rt.hero.clone() }, label, pubkey: rt.word(got, "pubkey") }
+        let me = Hero { name: rt.home.clone(), label, pubkey: rt.word(got, "pubkey") }
         let _ = try rt.heroes.insert(0, me)
     } else {
         let n = rt.p.syms.id("remote")

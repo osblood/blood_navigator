@@ -32,7 +32,9 @@ pub enum Msg {
     Chosen { act: u64 }
     Toast { key: str }
     /// A link in a text.
-    Link { address: str }
+    Link { address: str, act: u64 }
+    /// A box of a list with tasks in a `Markdown`: the how manieth, and what it becomes.
+    Ticked { act: u64, index: u64, on: bool }
     Tip { text: str, rect: ui.Rect }
     NoTip
     /// A press beside an open list.
@@ -235,7 +237,10 @@ pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Toast { key } => { let i: u64 = 0; while i < a.rt.notices.len() { if "${a.rt.notices[i].id}" == key { let _ = try a.rt.notices.remove(i) } else { i += 1 } } }
         .Tip { text, rect } => a.tip = .Some((text.clone(), rect))
         .NoTip => a.tip = .None
-        .Link { address } => if address.starts_with("https://") || address.starts_with("http://") { a.rt.want.push(.Open { address: address.clone() }) } else if address.starts_with("mailto:") { a.rt.want.push(.Copy { text: address[7..address.len()].clone() }); a.rt.notify("The address is copied", "success") }
+        .Ticked { act, index, on } => a.rt.fire(act, [(a.rt.p.syms.id("index"), .Int(index.to_i64())), (a.rt.names.value, .Bool(on))])
+        .Link { address, act } => if address.starts_with("https://") || address.starts_with("http://") { a.rt.want.push(.Open { address: address.clone() }) } else if address.starts_with("mailto:") { a.rt.want.push(.Copy { text: address[7..address.len()].clone() }); a.rt.notify("The address is copied", "success") }
+            else if act > 0 && a.rt.leads(act) { let to = a.rt.str(address); a.rt.fire(act, [(a.rt.p.syms.id("href"), to)]) }
+            else { a.rt.notify("This link cannot be opened here: $address", "warning"); a.rt.dirty = true }
         .Beside => {}
         .Left { key } => for i in 0..a.picks.len() {
             if a.picks[i].key != key || !a.picks[i].left { continue }
@@ -559,6 +564,7 @@ pub fn fall(e: ui.DragEvent, lane: u64, place: u64, lanes: u64, card: f32) -> (u
 }
 
 priv fn App.drag(mut a: App, board: u64, lane: u64, place: u64, key: u64, act: u64, tap: u64, e: ui.DragEvent) {
+    if e.kind == .Cancel || e.kind == .End { a.rt.hold_over(0) }
     if e.kind == .Cancel { a.held = .None; return }
     let at: u64 = 0
     for i in 1..a.rt.nodes.len() { if a.rt.nodes[i].key == board && a.rt.nodes[i].el == .Board { at = i } }
@@ -575,7 +581,10 @@ priv fn App.drag(mut a: App, board: u64, lane: u64, place: u64, key: u64, act: u
     // A press that trembles is still a press.
     if a.held is .None && std.f32.abs(e.x - e.start_x) + std.f32.abs(e.y - e.start_y) < 6.0 { return }
     a.held = .Some(Held { key, x: e.rect.x + e.x - e.start_x, y: e.rect.y + e.y - e.start_y, w: e.rect.w, lane: to })
+    a.rt.hold_over(mix(board, to + 1))
 }
+
+priv fn Rt.hold_over(mut rt: Rt, lane: u64) { if rt.over != lane { rt.over = lane; rt.dirty = true } }
 
 /// The key of the row that a card shows.
 priv fn App.sid_of(a: App, card: u64) -> Val {

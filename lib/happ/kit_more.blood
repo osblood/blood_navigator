@@ -554,21 +554,26 @@ component Composer(placeholder: string = "Message", style: string = "", busy: bo
             Button "Send" icon="send" tone=primary disabled=(value.trim() == "")
                 on click: emit send(text=value)
 
-component Upload(text: string = "Choose files", accept: string = "", max: int = 20000000, text_only: bool = false, hint: string = "")
+component Upload(text: string = "Choose files", accept: string = "", max: int = 20000000, text_only: bool = false, hint: string = "", multiple: bool = false)
     event file(file: {name: string, mime: string, size: int, data: string, text: string})
+    action take(list: any) = local
+        do
+            if list[0].size > max: toast danger (list[0].name + " is larger than " + bytes(max))
+            if list[0].size <= max: emit file(file={name=list[0].name, mime=list[0].mime, size=list[0].size, data=list[0].data, text=base64.text(list[0].data)})
+            if size(list) > 1: take(list=list.slice(1, size(list)))
     Column gap=1.5 width="fill"
-        FilePicker text accept=accept
+        FilePicker text accept=accept multiple=multiple
             on files
-                if files[0].size > max: toast danger (files[0].name + " is larger than " + bytes(max))
-                if files[0].size <= max: emit file(file={name=files[0].name, mime=files[0].mime, size=files[0].size, data=files[0].data, text=base64.text(files[0].data)})
+                take(list=files)
         if hint != ""
             Note hint
 
 component DropZone(text: string)
     event files(files: [{name: string, mime: string, size: int, data: string}])
     Column gap=1.5 padding=3 radius=12 bg="sunken" width="fill"
-        Text text size=12.5 tone=mut
-        FilePicker "Add"
+        # Nothing can be dropped on a window of this program yet.
+        Text text.replace("Drop files here", "Choose files") size=12.5 tone=mut
+        FilePicker "Choose files" multiple=true
             on files: emit files(files=files)
 
 # The fields of a type, as the service itself tells them. Choices are lists, dates are days.
@@ -679,6 +684,8 @@ component TextEditor(lang: string = "plain", title: string = "", readonly: bool 
     bind goto: int = -1
     event input(value: string)
     event pause(value: string)
+    event link(href: string)
+    event check(index: int, value: bool)
     let shown = preview || lang == "markdown" ? mode : "edit"
     Column gap=2 width="fill" grow=true
         Row gap=2 align=center width="fill" wrap=true
@@ -698,6 +705,8 @@ component TextEditor(lang: string = "plain", title: string = "", readonly: bool 
                 Column fill=true padding=3 surface=card max_height=string(math.greatest(240, ui.height - (full ? 120 : 300))) scroll=true
                     if lang == "markdown"
                         Markdown text
+                            on link: emit link(href=href)
+                            on check: emit check(index=index, value=value)
                     else
                         slot preview
 

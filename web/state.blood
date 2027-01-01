@@ -307,19 +307,20 @@ priv fn State.apps(mut s: State, now_ms: i64) -> bool {
         if s.m.happ_tab_slots[j].app.rt.dirty { s.m.happ_tab_slots[j].app.renew(); changed = true }
         for w in std.mem.take(mut s.m.happ_tab_slots[j].app.rt.want) {
             let wish = match w {
-                .Call { id, service, domain, method, params } => Wish { kind: "call", id: "$id", service: service.clone(), domain: domain.clone(), method: method.clone(), text: params.clone() }
-                .Follow { id, service, domain, args } => Wish { kind: "follow", id: "$id", service: service.clone(), domain: domain.clone(), text: args.clone() }
+                .Call { id, service, domain, method, params, hero } => Wish { hero: hero.clone(), kind: "call", id: "$id", service: service.clone(), domain: domain.clone(), method: method.clone(), text: params.clone() }
+                .Follow { id, service, domain, args, hero } => Wish { hero: hero.clone(), kind: "follow", id: "$id", service: service.clone(), domain: domain.clone(), text: args.clone() }
                 .Leave { id } => Wish { kind: "leave", id: "$id" }
                 .Copy { text } => Wish { kind: "copy", text: text.clone() }
                 .Paste { key } => Wish { kind: "paste", id: "$key" }
                 .Save { name, text, base64 } => Wish { kind: "save", name: name.clone(), text: text.clone(), base64 }
                 .Open { address } => Wish { kind: "open", text: address.clone() }
-                .Read { act, path } => Wish { kind: "read", id: "$act", text: path.clone() }
+                .Read { act, .. } => Wish { kind: "read", id: "$act" }
+                .Choose { id, accept, many } => Wish { kind: "choose", id: "$id", text: accept.clone(), name: if many { "many" } else { "" } }
                 .Launch { address } => { s.launch(address, whose); changed = true; continue }
                 .Close => { freed.push(s.m.happ_tab_slots[j].id); continue }
             }
             wish.tab = tab.clone()
-            wish.hero = whose.clone()
+            if wish.hero == "" { wish.hero = whose.clone() }
             s.wishes.push(move wish)
         }
     }
@@ -411,6 +412,7 @@ priv fn State.opened(mut s: State, req: navigator.TabOpenReq, got: std.Result<st
     }
     for j in before..s.m.happ_tab_slots.len() {
         s.m.happ_tab_slots[j].app.rt.offset = s.ahead
+        s.m.happ_tab_slots[j].app.rt.can_choose = true
         s.m.happ_tab_slots[j].app.renew()
     }
 }

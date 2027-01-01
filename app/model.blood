@@ -824,6 +824,9 @@ pub fn build_command_items() -> Vec<hero.Item> {
         hero.Item { key: "go_ask_ai", label: "Open Ask Hero", detail: "Ask AI assistant with Blood OS tools and Voice", icon: .Some(.Bot), hint: "A" }
         hero.Item { key: "go_heroes", label: "Open Heroes", detail: "Choose a Hero, join another one, let somebody in", icon: .Some(.Globe) }
         hero.Item { key: "show_shortcuts", label: "Keyboard Shortcuts", detail: "Show universal desktop keyboard shortcuts", icon: .Some(.Command), hint: "?" }
+        hero.Item { key: "open_hmail", label: "Open Mail", detail: "The mail of the chosen Hero, in a window", icon: .Some(.Mail) }
+        hero.Item { key: "open_hcal", label: "Open Calendar", detail: "The calendar of the chosen Hero, in a window", icon: .Some(.Calendar) }
+        hero.Item { key: "open_hcontacts", label: "Open Contacts", detail: "The contacts of the chosen Hero, in a window", icon: .Some(.Users) }
     ]
 }
 
@@ -1645,6 +1648,10 @@ pub fn execute_command(mut s: Model, index: u64, mut cmds: ui.Cmds<Msg>) {
         14 => {
             s.overlay = .ShortcutsHelp
             s.layer.open = true
+        }
+        15 | 16 | 17 => {
+            if s.in_browser { push_toast(mut s, "Launcher", "This opens a program, and a page in a browser cannot do that.", .Warning); return }
+            launch_app_request(mut s, ["hmail", "hcal", "hcontacts"][index - 15].clone(), .None)
         }
         _ => ()
     }

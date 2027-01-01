@@ -257,6 +257,22 @@ async function run() {
         else say(w, `No running program carries ${id} for this Navigator`, true)
       } catch (err) { say(w, err.message, true) }
     },
+    choose: w => {
+      const field = Object.assign(document.createElement('input'), { type: 'file', accept: w.text, multiple: w.name === 'many' })
+      const most = 64000000
+      const base64 = f => new Promise((ok, bad) => { const r = new FileReader(); r.onload = () => ok(r.result.slice(r.result.indexOf(',') + 1)); r.onerror = () => bad(r.error); r.readAsDataURL(f) })
+      const give = async files => {
+        const got = []
+        for (const f of files) {
+          if (f.size > most) { say(w, `${f.name} is larger than 64 MB, the most that an app can take`, true); continue }
+          try { got.push({ name: f.name, data: f.size ? await base64(f) : '' }) } catch (err) { say(w, `Cannot read ${f.name}: ${err.message}`, true) }
+        }
+        nav.reply(w, true, JSON.stringify(got)); draw()
+      }
+      field.addEventListener('change', () => give(field.files).catch(fail))
+      field.addEventListener('cancel', () => give([]).catch(fail))
+      field.click()
+    },
     read: w => say(w, 'A page in a browser cannot read files of this computer by their name', true),
     keep: w => keep(w.name, w.text),
     // To the newest of the conversation, when that is drawn.

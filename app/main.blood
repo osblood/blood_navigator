@@ -1953,10 +1953,9 @@ priv fn resolve_tab_job_service(door: router_client.Door, sockets_root: str, ser
     resolve_live_service_name(sockets_root, al.primary, al.fallback) ?? service
 }
 
-priv fn tab_work(jobs: std.sync.Channel<TabJob>, move news: std.sync.Sink<TabCame>) needs { std.sys.Fs, std.sys.Net } {
+priv fn tab_work(jobs: std.sync.Channel<TabJob>, move news: std.sync.Sink<TabCame>) needs { std.sys.Fs, std.sys.Net, std.sys.Process } {
     while (try jobs.recv()) is .Ok(j) {
-        let svc = resolve_tab_job_service(j.door, j.sockets_root, j.service)
-        let body = router_client.call(j.door, svc, j.domain, j.method, j.params)
+        let body = if j.choose { choose_files(j.params, j.many) } else { router_client.call(j.door, resolve_tab_job_service(j.door, j.sockets_root, j.service), j.domain, j.method, j.params) }
         let _ = news.send(.Reply { tab_id: j.tab_id, id: j.id, body })
     }
     std.sync.Sink.release(move news)
@@ -1988,6 +1987,7 @@ priv fn pump_app_tabs(
     socket: str,
     home: str,
     kept_dir: str,
+    chooser: bool,
     tab_open_asks: std.sync.Sink<TabOpenReq>,
     tab_open_answers: std.sync.Channel<TabOpenResult>,
     tab_jobs: std.sync.Sink<TabJob>,
@@ -2010,7 +2010,7 @@ priv fn pump_app_tabs(
         // Times on the clock of this computer, as in a window of its own.
         if s.happ_tab_slots.len() > before {
             let ahead = ahead_of_utc()
-            for j in before..s.happ_tab_slots.len() { s.happ_tab_slots[j].app.rt.offset = ahead; s.happ_tab_slots[j].app.renew(); let path = s.kept_path(kept_dir, j); read_kept(path, mut s.happ_tab_slots[j].app) }
+            for j in before..s.happ_tab_slots.len() { s.happ_tab_slots[j].app.rt.offset = ahead; s.happ_tab_slots[j].app.rt.can_choose = chooser; s.happ_tab_slots[j].app.renew(); let path = s.kept_path(kept_dir, j); read_kept(path, mut s.happ_tab_slots[j].app) }
         }
         changed = true
     }
@@ -2051,13 +2051,14 @@ priv fn pump_app_tabs(
         if pending_wants.contains(.Close) { freed.push(tid) }
         for w in move pending_wants {
             match w {
-                .Call { id, service, domain, method, params } => {
-                    let _ = tab_jobs.send(TabJob { tab_id: tid, door: door.clone(), id, service, domain, method, params, sockets_root: s.router.sockets_root.clone() })
+                .Call { id, service, domain, method, params, hero } => {
+                    let _ = tab_jobs.send(TabJob { tab_id: tid, door: door_for(door, hero), id, service, domain, method, params, sockets_root: s.router.sockets_root.clone() })
                 }
-                .Follow { id, service, domain, args } => {
-                    let _ = tab_follows.send(TabJob { tab_id: tid, door: door.clone(), id, service, domain, method: "", params: args, sockets_root: s.router.sockets_root.clone() })
+                .Follow { id, service, domain, args, hero } => {
+                    let _ = tab_follows.send(TabJob { tab_id: tid, door: door_for(door, hero), id, service, domain, method: "", params: args, sockets_root: s.router.sockets_root.clone() })
                 }
                 .Leave { id } => tab_left.with { mut l => l.push((tid, id)) }
+                .Choose { id, accept, many } => { let _ = tab_jobs.send(TabJob { tab_id: tid, door: door.clone(), id, service: "", domain: "", method: "", params: accept, many, choose: true }) }
                 .Launch { address: target } => {
                     if is_ask_hero_address(target) {
                         s.ai_drawer_open = true
@@ -2285,7 +2286,7 @@ priv fn run_window_turn(
         }
         changed = true
     }
-    if pump_app_tabs(mut s, p.socket.clone(), p.at.home.clone(), p.at.kept_dir, ch.tab_open_asks, ch.tab_open_answers, ch.tab_jobs, ch.tab_follows, ch.tab_news, ch.tab_left) {
+    if pump_app_tabs(mut s, p.socket.clone(), p.at.home.clone(), p.at.kept_dir, p.at.chooser, ch.tab_open_asks, ch.tab_open_answers, ch.tab_jobs, ch.tab_follows, ch.tab_news, ch.tab_left) {
         changed = true
     }
     if pump_office_tab(mut s, ch.office_asks, ch.office_answers) {

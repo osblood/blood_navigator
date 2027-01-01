@@ -51,6 +51,9 @@ priv fn Rt.ask_to_leave(mut rt: Rt, text: str, way: Way) {
 
 /// Goes, or asks first.
 fn Rt.leave(mut rt: Rt, way: Way) {
+    if rt.sure { rt.depart(way); return }
+    // Another Hero is asked about first; the whole press is done again after the answer.
+    if rt.question is .Some(q) { if q.way is .Some(.Act { .. }) { return } }
     let open = rt.unsaved(false)
     if open.len() > 0 { rt.ask_to_leave(open[0].1, way) } else { rt.depart(way) }
 }
@@ -114,3 +117,46 @@ fn Rt.undone(mut rt: Rt, b: Before, still: Vec<(u64, str)>) -> bool {
 }
 
 priv fn Rt.under_way(rt: Rt, q: u64) -> bool { for c in rt.queries[q].calls { for w in rt.wires { if w.call == c && w.action is .None { return true } } }; false }
+
+// ---- another Hero ----
+
+pub fn Rt.at_hero(rt: Rt) -> str { if rt.hero == "" { rt.home.clone() } else { rt.hero.clone() } }
+
+/// A name becomes a part of an address, so nothing else may be in it.
+priv fn is_hero(s: str) -> bool {
+    if s == "" || s.len() > 64 || s.starts_with(".") { return false }
+    for i in 0..s.len() { let b = s.byte(i); if !(b == 95u8 || b == 45u8 || b == 46u8 || b >= 48u8 && b <= 57u8 || b >= 97u8 && b <= 122u8) { return false } }
+    true
+}
+
+/// `node "name"`: from now on the happ talks to that Hero. Its page is made anew, so that nothing of the other one is shown or saved there.
+fn Rt.node(mut rt: Rt, name: str) {
+    if !is_hero(name) { rt.notify("`$name` is not the name of a Hero", "danger"); return }
+    if name == rt.at_hero() { return }
+    if !rt.sure {
+        let open = rt.unsaved(false)
+        if open.len() > 0 && rt.pressed is .Some((act, given)) { rt.ask_to_leave(open[0].1, .Act { act, given: given.clone() }); return }
+    }
+    rt.hero = if name == rt.home { "" } else { name.clone() }
+    rt.cache.clear()
+    // Answers of before are for nobody. What an action sent is still done, where it was sent.
+    for q in 0..rt.queries.len() {
+        if !rt.queries[q].live { continue }
+        rt.queries[q].value = .Nil
+        rt.queries[q].error = .Nil
+        rt.queries[q].loading = false
+        rt.queries[q].calls = []
+        rt.queries[q].of = []
+        rt.queries[q].wanted = []
+        rt.queries[q].wanted_at = 0
+        rt.queries[q].next = 0
+    }
+    let wires = std.mem.take(mut rt.wires)
+    for w in move wires { if w.action.is_some() { rt.wires.push(move w) } }
+    rt.back.clear()
+    rt.ahead.clear()
+    rt.before = .None
+    rt.serial += 1
+    rt.epoch += 1
+    rt.dirty = true
+}

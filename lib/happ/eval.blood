@@ -498,8 +498,11 @@ priv fn Rt.call(mut rt: Rt, f: F, args: Span, env: u64) -> Val {
             v
         }
         .Encode => { let s = rt.h.json(rt.p.syms, a); rt.h.str(std.json.format_pretty(s) ?? s) }
-        .B64Text => { let s = rt.show(a); let b = std.enc.base64_decode_vec(std.bytes.of_str(s), .Standard) ?? []; rt.h.str(std.text.from_utf8_lossy(b)) }
-        .B64Of => { let s = rt.show(a); rt.h.str(std.enc.base64_str(std.bytes.of_str(s), .Standard)) }
+        .B64Text => { let b = rt.raw(a) ?? []; rt.h.str(std.text.from_utf8_lossy(b)) }
+        // Bytes of a service are a list of numbers.
+        .B64Of => { let b = if a is .List(_) { rt.raw(a) ?? [] } else { let s = rt.show(a); std.bytes.of_str(s).to_vec() }; rt.h.str(std.enc.base64_str(b, .Standard)) }
+        .B64Bytes => { let .Some(b) = rt.raw(a) else { return .Nil }; rt.h.list([.Int(x.to_i64()) for x in b]) }
+        .TextBytes => { let s = rt.show(a); rt.h.list([.Int(x.to_i64()) for x in std.bytes.of_str(s)]) }
         .CronError => { let s = rt.show(a); rt.h.str(cron_error(s)) }
         .CronWords => { let s = rt.show(a); rt.h.str(cron_words(s)) }
         .CronNext => {
@@ -624,3 +627,23 @@ pub fn moment(s: str) -> i64 {
 }
 
 pub fn stamp(t: i64) -> str { let s = if t < 0 { 0 } else { t }; "${iso(s / 86400)}T${two(s / 3600 % 24)}:${two(s / 60 % 60)}:${two(s % 60)}Z" }
+
+/// The bytes of a file: a list of numbers as a service gives `obin`, or base64, also as `data:audio/mpeg;base64,…`. `None` when it is neither.
+fn Rt.raw(rt: Rt, v: Val) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    if v is .List(_) {
+        for i in 0..rt.h.span(v).n {
+            let x = rt.h.at(v, i)
+            if !(x is .Int(_)) || int(x) < 0 || int(x) > 255 { return .None }
+            out.push(int(x).to_u8())
+        }
+        return .Some(out)
+    }
+    if !(v is .Str(_)) { return .None }
+    let s = rt.show(v)
+    if s.starts_with("data:") { let at = s.find_from(";base64,", 0) ?? { return .None }; s = s[at + 8..s.len()].clone() }
+    // The signs of addresses, lines, and no `=` at the end are fine.
+    s = s.replace("\n", "").replace("\r", "").replace(" ", "").replace("-", "+").replace("_", "/")
+    while s.len() % 4 != 0 { if s.len() % 4 == 1 { return .None }; s.push("=") }
+    match try std.enc.base64_decode_vec(std.bytes.of_str(s), .Standard) { .Ok(b) => .Some(b), .Err(_) => .None }
+}

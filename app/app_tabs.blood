@@ -95,6 +95,9 @@ pub struct TabJob {
     pub method: str
     pub params: str
     pub sockets_root: str = ""
+    /// The chooser for files, with what it may give in `params`.
+    pub choose: bool = false
+    pub many: bool = false
 }
 
 pub enum TabCame {
@@ -293,6 +296,7 @@ pub fn open_or_focus_happ_tab(
                 remove_unavailable_slot(mut s, tid)
                 remove_hflow_slot(mut s, tid)
                 app.inside = .Some(app_tab_inside_id())
+    app.rt.home = hnode.clone()
                 s.app_tabs[j].key = key.clone()
                 s.app_tabs[j].title = title.clone()
                 s.app_tabs[j].icon = icon
@@ -315,6 +319,7 @@ pub fn open_or_focus_happ_tab(
     let id = s.next_tab_id
     s.next_tab_id = id + 1
     app.inside = .Some(app_tab_inside_id())
+    app.rt.home = hnode.clone()
     if s.screen != .AppTab {
         s.last_nav_screen = s.screen
     }
@@ -1189,8 +1194,11 @@ pub fn draw_app_tab_bar(s: Model, mut v: ui.View<Msg>) {
                 border_w: if is_active { t.border_width } else { 0.0 }
                 radius: t.corner(.Md)
             })
-            let display_title = if tab.hero_name != "local" && !tab.hero_name.is_empty() {
-                "${tab.hero_name}: $t_title"
+            // The one that the app chose with `node`, or that of the tab.
+            let whose = tab.hero_name.clone()
+            for j in 0..s.happ_tab_slots.len() { if s.happ_tab_slots[j].id == tid && s.happ_tab_slots[j].app.rt.hero != "" { whose = s.happ_tab_slots[j].app.rt.hero.clone() } }
+            let display_title = if whose != "local" && !whose.is_empty() {
+                "$whose: $t_title"
             } else {
                 t_title.clone()
             }

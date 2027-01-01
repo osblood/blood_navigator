@@ -85,13 +85,13 @@ priv fn Rt.look_at_clock(mut rt: Rt) {
 /// `ui`: what the program around the happ knows.
 priv fn Rt.about(mut rt: Rt) -> Val {
     let s = rt.now / 1000
-    let can = rt.h.rec([rt.pair("books", .Bool(false)), rt.pair("browse", .Bool(true))])
+    let can = rt.h.rec([rt.pair("books", .Bool(false)), rt.pair("browse", .Bool(true)), rt.pair("choose", .Bool(rt.can_choose))])
     let heroes: Vec<Val> = []
     for i in 0..rt.heroes.len() {
         let name = rt.str(rt.heroes[i].name)
         let label = rt.str(rt.heroes[i].label)
         let key = rt.str(rt.heroes[i].pubkey)
-        let chosen = rt.heroes[i].name == (if rt.hero == "" { "local" } else { rt.hero.clone() })
+        let chosen = rt.heroes[i].name == rt.at_hero()
         heroes.push(rt.h.rec([rt.pair("name", name), rt.pair("label", label), rt.pair("pubkey", key), rt.pair("selected", .Bool(chosen))]))
     }
     let heroes = rt.h.list(heroes)
@@ -99,7 +99,7 @@ priv fn Rt.about(mut rt: Rt) -> Val {
     let now = rt.str(stamp(s))
     let today = rt.str(iso(rt.today()))
     let date = rt.str(iso(rt.today()))
-    let node = rt.str(rt.hero)
+    let node = rt.str(if rt.hero == "" && rt.home == "local" { "" } else { rt.at_hero() })
     let state = rt.str("ok")
     let form = rt.str("desktop")
     let view = rt.str(if rt.place.view < rt.p.defs.len() { rt.p.syms.names[rt.p.defs[rt.place.view].name] } else { "" })
@@ -511,6 +511,7 @@ priv fn Rt.element(mut rt: Rt, nd: u64, env: u64, inst: u64, up: u64, key: u64) 
     rt.nodes[i].line = n.line
     if el == .Log || el == .Dag || el == .Tree { let _ = rt.memory(key) }
     if el == .Tree || el == .Days { rt.tree_menu(n, i, env, inst, key) }
+    if el == .Markdown { rt.props_add(i, "checks", .Bool(rt.leads(rt.does(i, "@check")))) }
     if el == .Days { for (name, on) in [("moves", "@move"), ("sizes", "@resize"), ("adds", "@slot")] { rt.props_add(i, name, .Bool(rt.leads(rt.does(i, on)))) } }
     if el == .Dag || el == .Space {
         // What a graph says under it, or when there is none.
@@ -580,6 +581,8 @@ priv fn Rt.board(mut rt: Rt, n: Nd, env: u64, inst: u64, up: u64, key: u64, prop
         let ck = mix(key, c + 1)
         let lane = rt.add(i, .Column, rt.p.syms.id("lane"), ck, [rt.pair("column", col), rt.pair("label", label), rt.pair("count", .Int(count))])
         let e = if head.var > 0 { rt.bind(env, head.var, .V { v: col }) } else { env }
+        let over = rt.p.syms.id("over")
+        if rt.find(env, over) == 0 { e = rt.bind(e, over, .V { v: .Bool(rt.over == ck) }) }
         let top = rt.add(lane, .Column, rt.p.syms.id("head"), mix(ck, 1), [])
         rt.kids(head.kids, e, inst, top, mix(ck, 1), false)
         for k in 0..rt.h.span(items).n {
@@ -685,7 +688,7 @@ priv fn Rt.send(mut rt: Rt, call: str, action: Option<u64>) {
     let part = call.split("\t")
     let params = call[part[0].len() + part[1].len() + part[2].len() + 3..call.len()].clone()
     rt.wires.push(Wire { id, call: call.clone(), action })
-    rt.want.push(.Call { id, service: part[0].clone(), domain: part[1].clone(), method: part[2].clone(), params })
+    rt.want.push(.Call { id, service: part[0].clone(), domain: part[1].clone(), method: part[2].clone(), params, hero: if action is .Some(a) { rt.doings[a].hero.clone() } else { rt.hero.clone() } })
 }
 
 priv fn Rt.error(mut rt: Rt, code: i64, message: str) -> Val {
@@ -695,7 +698,7 @@ priv fn Rt.error(mut rt: Rt, code: i64, message: str) -> Val {
 
 /// The answer of a service: its JSON-RPC body, or why there is none.
 pub fn Rt.reply(mut rt: Rt, id: u64, body: std.Result<str, str>) {
-    if rt.hear_heroes(id, body) { return }
+    if rt.hear_heroes(id, body) || rt.hear_choice(id, body) { return }
     let at = rt.wires.len()
     for i in 0..rt.wires.len() { if rt.wires[i].id == id { at = i } }
     if at >= rt.wires.len() { return }
@@ -780,8 +783,8 @@ priv fn Rt.perform(mut rt: Rt, a: u64, args: Vec<Val>) {
     rt.dirty = true
     if d.local { rt.block(d.ok, env); return }
     let sent = rt.what(d, env)
-    if rt.doings[a].running { if !rt.is_twice(a, args) { rt.doings[a].turns.push(NextRun { args: args.clone(), sent, at: rt.now }) }; return }
-    rt.go(a, args, sent)
+    if rt.doings[a].running { if !rt.is_twice(a, args) { rt.doings[a].turns.push(NextRun { args: args.clone(), sent, at: rt.now, hero: rt.hero.clone() }) }; return }
+    rt.go(a, args, sent, rt.hero.clone())
 }
 
 /// What an action sends: the call, or the inputs of a flow.
@@ -801,7 +804,7 @@ priv fn Rt.is_twice(mut rt: Rt, a: u64, args: Vec<Val>) -> bool {
     if !rt.doings[a].running { return false }
     let n = rt.doings[a].turns.len()
     let (last, sent, at) = if n > 0 { let t = rt.doings[a].turns[n - 1]; (t.args.clone(), t.sent.clone(), t.at) } else { (rt.doings[a].args.clone(), rt.doings[a].sent.clone(), rt.doings[a].started) }
-    if !rt.same_args(args, last) { return false }
+    if !rt.same_args(args, last) || (if n > 0 { rt.doings[a].turns[n - 1].hero != rt.hero } else { rt.doings[a].hero != rt.hero }) { return false }
     // The time alone does not make it another one.
     let now = rt.now
     rt.now = at
@@ -821,13 +824,14 @@ priv fn Rt.take_turn(mut rt: Rt, a: u64) {
     rt.epoch += 1
     let sent = t.sent.clone()
     // What it reads is of now. When its part of the page is gone, it is what was asked for.
-    if rt.insts[rt.doings[a].inst].seen == rt.gen { let env = rt.action_env(a, t.args); sent = rt.what(rt.p.decls[rt.doings[a].decl], env) }
-    rt.go(a, t.args, sent)
+    if t.hero == rt.hero && rt.insts[rt.doings[a].inst].seen == rt.gen { let env = rt.action_env(a, t.args); sent = rt.what(rt.p.decls[rt.doings[a].decl], env) }
+    rt.go(a, t.args, sent, t.hero)
 }
 
-priv fn Rt.go(mut rt: Rt, a: u64, args: Vec<Val>, sent: str) {
+priv fn Rt.go(mut rt: Rt, a: u64, args: Vec<Val>, sent: str, hero: str) {
     let d = rt.p.decls[rt.doings[a].decl]
     rt.dirty = true
+    rt.doings[a].hero = hero.clone()
     rt.doings[a].running = true
     rt.doings[a].rests = false
     rt.doings[a].started = rt.now
@@ -1041,6 +1045,7 @@ priv fn Rt.statement(mut rt: Rt, id: u64, env: u64) {
         }
         .Back => rt.leave(.Back)
         .Forward => rt.leave(.Forward)
+        .Hero => { let name = rt.ev_text(s.ex, env); rt.node(name) }
         .Browse => { let a = rt.ev_text(s.ex, env); rt.browse(a) }
         .Launch => { let a = rt.ev_text(s.ex, env); rt.want.push(.Launch { address: a }) }
         .Web => {
@@ -1053,17 +1058,30 @@ priv fn Rt.statement(mut rt: Rt, id: u64, env: u64) {
         .Save => {
             let v = rt.ev(s.ex, env)
             let name = rt.show(rt.h.field(v, rt.p.syms.id("name")))
-            let text = rt.show(rt.h.field(v, rt.p.syms.id("text")))
-            let data = rt.show(rt.h.field(v, rt.names.data))
-            // `data:audio/mpeg;base64,…`: only what comes after the comma.
-            let cut: Option<u64> = if data.starts_with("data:") { try data.find(",") } else { .None }
-            if cut is .Some(c) { data = data[c + 1..data.len()].clone() }
-            let base64 = text == ""
+            let (text, data) = (rt.h.field(v, rt.p.syms.id("text")), rt.h.field(v, rt.names.data))
             // An address is no file: to write an empty one and say "Saved" would be a lie.
-            if text == "" && data == "" && rt.show(rt.h.field(v, rt.p.syms.id("node"))) != "" { rt.notify("This window cannot download $name", "danger"); return }
-            rt.want.push(.Save { name, text: if base64 { data } else { text }, base64 })
+            if !truthy(text) && !truthy(data) && rt.show(rt.h.field(v, rt.p.syms.id("node"))) != "" { rt.notify("This window cannot download $name", "danger"); return }
+            if text is .Str(_) && (is_nil(data) || rt.show(text) != "") { let t = rt.show(text); rt.want.push(.Save { name, text: t, base64: false }); return }
+            let from = if is_nil(data) { text } else { data }
+            if is_nil(from) { rt.notify("$name is not saved: there is nothing to write", "danger"); return }
+            match rt.raw(from) {
+                .Some(b) => rt.want.push(.Save { name, text: std.enc.base64_str(b, .Standard), base64: true })
+                .None => rt.notify("$name is not saved: its data is not base64 and no list of bytes", "danger")
+            }
         }
-        .Pick => { let path = rt.ev_text(s.ex, env); let at = rt.find(env, rt.p.syms.id("@files")); if at > 0 && rt.env[at].slot is .On(act) { rt.want.push(.Read { act, path }) } }
+        .Pick => {
+            // `pick PATH`, or `pick {accept=".csv", multiple=true}` with the chooser of the system.
+            let v = rt.ev(s.ex, env)
+            let at = rt.find(env, rt.p.syms.id("@files"))
+            if at > 0 && rt.env[at].slot is .On(act) {
+                if v is .Rec(_) {
+                    let id = rt.id()
+                    rt.choosing.push((id, act))
+                    let many = rt.p.syms.id("multiple")
+                    rt.want.push(.Choose { id, accept: rt.word_of(v, "accept"), many: truthy(rt.h.field(v, many)) })
+                } else { rt.want.push(.Read { act, paths: [rt.show(v)] }) }
+            }
+        }
         .Focus => { let t = rt.ev_text(s.ex, env); rt.focus = .Some(t) }
         .Close => { for i in 0..rt.mems.len() { rt.mems[i].open = false }; rt.dirty = true }
         .Nop => {}
@@ -1087,6 +1105,9 @@ pub fn Rt.fire(mut rt: Rt, act: u64, given: Vec<(u64, Val)>) {
     let .Some(a) = rt.acts.lookup(act) else { return }
     rt.look_at_clock()
     rt.remember(act, given)
+    let outer = rt.pressed.is_none()
+    if outer { rt.pressed = .Some((act, given.clone())) }
+    defer { if outer { rt.pressed = .None } }
     rt.dirty = true
     match a {
         .Block { block, env, .. } => {
@@ -1253,7 +1274,7 @@ priv fn Rt.follow(mut rt: Rt, f: u64) {
     let id = rt.id()
     rt.follows[f].id = id
     rt.follows[f].again = 0
-    rt.want.push(.Follow { id, service: part[0].clone(), domain: part[1].clone(), args: rt.query_of(part[3]) })
+    rt.want.push(.Follow { id, service: part[0].clone(), domain: part[1].clone(), args: rt.query_of(part[3]), hero: rt.hero.clone() })
 }
 
 priv fn Rt.watch_streams(mut rt: Rt) {
@@ -1409,18 +1430,55 @@ pub fn quote(s: str) -> str {
     std.text.from_utf8_lossy(out)
 }
 
-/// The file that a person named, as `files` of the event.
-pub fn Rt.picked(mut rt: Rt, act: u64, path: str, body: std.Result<Vec<u8>, str>) {
-    match body {
-        .Err(why) => rt.notify("Cannot read $path: $why", "danger")
-        .Ok(b) => {
-            let parts = path.split("/")
-            let name = rt.str(parts[parts.len() - 1])
-            let data = rt.str(std.enc.base64_str(b, .Standard))
-            let mime = rt.str("")
-            let file = rt.h.rec([rt.pair("name", name), rt.pair("mime", mime), rt.pair("size", .Int(b.len().to_i64())), rt.pair("data", data)])
-            let files = rt.h.list([file])
-            rt.fire(act, [(rt.p.syms.id("files"), files)])
+/// The files that a person named, as `files` of the event. One that cannot be read is said, and the others come.
+pub fn Rt.picked(mut rt: Rt, act: u64, got: Vec<(str, std.Result<Vec<u8>, str>)>) {
+    let files: Vec<Val> = []
+    for (path, body) in got {
+        let parts = path.split("/")
+        match body {
+            .Err(why) => rt.notify("Cannot read ${parts[parts.len() - 1]}: $why", "danger")
+            .Ok(b) => files.push(rt.a_file(parts[parts.len() - 1], b.len(), std.enc.base64_str(b, .Standard)))
         }
     }
+    rt.give_files(act, files)
+}
+
+priv fn Rt.a_file(mut rt: Rt, name: str, size: u64, data: str) -> Val {
+    let (n, d, m) = (rt.str(name), rt.str(data), rt.str(mime_of(name)))
+    rt.h.rec([rt.pair("name", n), rt.pair("mime", m), rt.pair("size", .Int(size.to_i64())), rt.pair("data", d)])
+}
+
+priv fn Rt.give_files(mut rt: Rt, act: u64, files: Vec<Val>) {
+    if files.len() == 0 { return }
+    let list = rt.h.list(files)
+    rt.fire(act, [(rt.p.syms.id("files"), list)])
+}
+
+/// What was chosen in the chooser of the system. Nothing is an answer too.
+priv fn Rt.hear_choice(mut rt: Rt, id: u64, body: std.Result<str, str>) -> bool {
+    let at = rt.choosing.len()
+    for i in 0..rt.choosing.len() { if rt.choosing[i].0 == id { at = i } }
+    if at == rt.choosing.len() { return false }
+    let (_, act) = rt.choosing[at]
+    let _ = try rt.choosing.remove(at)
+    let .Ok(text) = body else { if body is .Err(why) { rt.notify(why, "danger") }; return true }
+    let got = rt.h.parse(mut rt.p.syms, text) ?? Val.Nil
+    let paths: Vec<str> = []
+    let files: Vec<Val> = []
+    for i in 0..rt.h.span(got).n {
+        let x = rt.h.at(got, i)
+        if x is .Str(_) { paths.push(rt.show(x)); continue }
+        let data = rt.word_of(x, "data")
+        let gone = if data.ends_with("==") { 2 } else if data.ends_with("=") { 1 } else { 0 }
+        files.push(rt.a_file(rt.word_of(x, "name"), if data.len() < 4 { 0 } else { data.len() / 4 * 3 - gone }, data))
+    }
+    if paths.len() > 0 { rt.want.push(.Read { act, paths }) }
+    rt.give_files(act, files)
+    true
+}
+
+priv fn mime_of(name: str) -> str {
+    let low = name.lower()
+    for (end, mime) in [(".png", "image/png"), (".jpg", "image/jpeg"), (".jpeg", "image/jpeg"), (".gif", "image/gif"), (".webp", "image/webp"), (".svg", "image/svg+xml"), (".pdf", "application/pdf"), (".json", "application/json"), (".csv", "text/csv"), (".txt", "text/plain"), (".md", "text/markdown"), (".html", "text/html"), (".zip", "application/zip"), (".mp3", "audio/mpeg"), (".mp4", "video/mp4"), (".ics", "text/calendar")] { if low.ends_with(end) { return mime.clone() } }
+    ""
 }

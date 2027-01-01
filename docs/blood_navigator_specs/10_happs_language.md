@@ -57,6 +57,35 @@ state page: string = "today" route keep
 - Never kept: a state that is bound to a field for a password, and one whose name has `password`, `passphrase`, `secret`, `token` or `api_key` in it.
 - A window for a test (`--debug`) does not read or write what was kept.
 
+## Another Hero: `node`
+
+```
+Button "Open its services"
+    on click
+        node v.remote.name
+        go services
+```
+
+`node NAME` chooses the Hero that the happ talks to; `node "local"` is this one. `ui.node` and `ui.heroes[].selected` follow, the bar of the window (or the title of the tab) shows the name. The page is made anew and every query and stream is asked there, so nothing of the one before is shown or saved on the other. A `guard` asks first. An action that runs or waits is done on the Hero where it was pressed. What is kept with `keep` is not written down while another Hero is chosen.
+
+## A page that scrolls: `Pane`
+
+`Pane` scrolls when its content is higher than the window. When something in it fills the height and scrolls by itself (`scroll=true height="fill"`, a terminal, a graph, a code editor with `grow`), the page stays and that part scrolls. `scroll="auto"` does the same for a `Column`.
+
+## Links and tasks in a `Markdown`
+
+```
+Markdown text
+    on link: follow(folder=dir, href=href)
+    on check: tick(line=index, done=value)
+```
+
+A link to `http`, `https` opens in the web browser, and the address of a `mailto` is copied. Every other one (`../notes.md`, `#part`) goes to `on link` as `href`. Without a handler a toast says that it cannot be opened here. With `on check` the boxes of `- [ ]` and `- [x]` can be pressed: `index` counts the boxes from 0, `value` is what the box becomes. The happ changes the text itself.
+
+## Files: `FilePicker`, `Upload`, `DropZone`
+
+The button opens the chooser of the system. `accept=".csv,.txt"` says which files, `multiple=true` lets somebody choose more than one. `FilePicker` and `DropZone` give all of them at once (`on files`), `Upload` one after the other (`on file`). A file is at most 64 MB; a larger one is said, and the others come. In a window for a test, and where there is no chooser, the path is typed. Nothing can be dropped on a window yet, so `DropZone` has the button too.
+
 ## Going back and forward
 
 `go back` and `go forward` go over the views that were open. Each comes back with its states as they were left. `go` to a view forgets what was ahead.

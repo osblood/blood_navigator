@@ -13,6 +13,7 @@ pub struct Term {
     pub fits: std.sync.Atomic<u32>
     priv name: str
     priv service: str
+    priv hero: str
     priv pty: bool
     priv stream: u64 = 0
     priv again: i64 = 0
@@ -42,10 +43,10 @@ pub fn App.sync_terms(mut a: App) {
         let name = a.rt.text(i, "pos")
         if name == "" { name = a.rt.text(i, "name") }
         let at = a.terms.len()
-        for k in 0..a.terms.len() { if a.terms[k].key == key && a.terms[k].name == name { at = k } }
+        for k in 0..a.terms.len() { if a.terms[k].key == key && a.terms[k].name == name && a.terms[k].hero == a.rt.hero { at = k } }
         if at == a.terms.len() {
             let service = a.rt.text(i, "service")
-            a.terms.push(Term { key, vt: Vt.new(80, 24), fits: std.sync.Atomic.new(0u32), name, service: if service == "" { "hero_proc" } else { service }, pty: a.rt.text(i, "wire") == "pty", sent: (0u64, 0u64) })
+            a.terms.push(Term { key, vt: Vt.new(80, 24), fits: std.sync.Atomic.new(0u32), name, service: if service == "" { "hero_proc" } else { service }, pty: a.rt.text(i, "wire") == "pty", sent: (0u64, 0u64), hero: a.rt.hero.clone() })
             a.term_opens(at)
         }
         a.terms[at].seen = g
@@ -70,7 +71,7 @@ priv fn App.term_opens(mut a: App, k: u64) {
     a.terms[k].again = 0
     let name = quote(a.terms[k].name)
     let pty = a.terms[k].pty
-    a.rt.want.push(.Follow { id, service: a.terms[k].service.clone(), domain: if pty { "pty" } else { "terminal" }, args: if pty { "sid=$name&from=${a.terms[k].from}" } else { "name=$name&ansi=1&replay=1" } })
+    a.rt.want.push(.Follow { id, service: a.terms[k].service.clone(), domain: if pty { "pty" } else { "terminal" }, args: if pty { "sid=$name&from=${a.terms[k].from}" } else { "name=$name&ansi=1&replay=1" }, hero: a.terms[k].hero.clone() })
     if pty && a.terms[k].attach == "" { a.term_attach(k) }
 }
 
@@ -82,7 +83,7 @@ priv fn App.term_attach(mut a: App, k: u64) {
 
 priv fn App.term_call(mut a: App, k: u64, method: str, params: str) -> u64 {
     let id = a.rt.id()
-    a.rt.want.push(.Call { id, service: a.terms[k].service.clone(), domain: if a.terms[k].pty { "pty" } else { "terminal" }, method: method.clone(), params: params.clone() })
+    a.rt.want.push(.Call { id, service: a.terms[k].service.clone(), domain: if a.terms[k].pty { "pty" } else { "terminal" }, method: method.clone(), params: params.clone(), hero: a.terms[k].hero.clone() })
     id
 }
 

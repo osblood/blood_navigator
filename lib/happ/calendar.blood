@@ -141,7 +141,8 @@ fn Rt.events_of(rt: Rt, i: u64) -> Vec<Event> {
     out
 }
 
-fn Rt.key_field(rt: Rt, i: u64) -> str { let k = rt.text(i, "key"); if k == "" { "id" } else { k } }
+/// The field that is the key of a record. Of a tree that is always `id`: `key` beside it is the name of the tree itself.
+fn Rt.key_field(rt: Rt, i: u64) -> str { if rt.nodes[i].el == .Tree { return "id" }; let k = rt.text(i, "key"); if k == "" { "id" } else { k } }
 
 /// The first day that shows, and how many there are. A month is whole weeks from Monday.
 fn Rt.days_shown(rt: Rt, i: u64) -> (i64, i64) {

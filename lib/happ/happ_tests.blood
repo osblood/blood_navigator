@@ -946,7 +946,7 @@ test "a tree has boxes that tick, and a menu for the right button that knows the
     state on: [string] = []
     state told: string = ""
     state did: string = ""
-    Tree [{id="a", label="a", parent="", folder=true}, {id="b", label="b", parent="", folder=false}] lazy=true checks=true checked<=>on
+    Tree [{id="a", label="a", parent="", folder=true}, {id="b", label="b", parent="", folder=false}] lazy=true checks=true checked<=>on key="my-tree"
         on check: set told = "yes"
         menu n
             if n.folder
@@ -1604,4 +1604,140 @@ test "a page that is longer than its window scrolls, and one with its own list d
     let pane = h.model.app.rt.nodes[h.model.app.says_at("head")].up
     let .Some((p, r)) = where_is(h, pane) else { assert false; return }
     assert r.h <= 800.0 && p.contains("/#")
+}
+
+test "the head of a lane knows that a card is held over it" {
+    let h = kitted("""
+    view main "T"
+    state rows: [{sid: string, lane: string}] = [{sid="a", lane="one"}, {sid="b", lane="two"}]
+    Board rows group="lane" columns=["one", "two"]
+        on move: set rows = rows.map(r, r.sid == key ? {sid=r.sid, lane=column} : r)
+        head name
+            Text (name + (over ? " drop here" : ""))
+        item c
+            Text c.sid
+    """)
+    assert h.model.app.rt.troubles() == "" && !h.model.app.rt.shown().contains("drop")
+    let .Some((_, r)) = where_is(h, h.model.app.node(.Board)) else { assert false; return }
+    let (x, y) = (r.x + 40.0, r.y + 60.0)
+    h.input(.Move { x, y })
+    h.input(.Down { x, y })
+    for k in 1..5 { h.input(.Move { x: x + 140.0 * k.to_f32(), y }); h.redraw() }
+    assert h.model.app.rt.shown().contains("two drop here") && !h.model.app.rt.shown().contains("one drop")
+    h.input(.Up { x: x + 560.0, y })
+    h.redraw()
+    assert !h.model.app.rt.shown().contains("drop")
+}
+
+/// The Heroes that were asked for `m`, each with a `;` after it.
+priv fn asked_of(rt: Rt, m: str) -> str { let out = ""; for w in rt.want { if w is .Call { method, hero, .. } && method == m { out.push("$hero;") } }; out }
+
+test "node chooses another Hero, and nothing of the one before stays" {
+    let rt = started("""
+    view main "N"
+    state text: string = ""
+    guard text != "" "Not saved"
+    query one = shop.stock.item_get(sid="a")
+    action save(t: string) = call shop.stock.item_set(t=t)
+    Text ((ui.node == "" ? "local" : ui.node) + " " + one.?value.?name.orValue("-"))
+    TextInput value<=>text placeholder="text"
+    Button "Save"
+        on click: save(t="1")
+    Button "Save two"
+        on click: save(t="2")
+    Button "Far"
+        on click: node "far"
+    Button "Home"
+        on click: node "local"
+    Button "Bad"
+        on click: node "../x"
+    """)
+    assert rt.troubles() == "" && rt.shown().starts_with("local -")
+    assert rt.answer("item_get", "{\"result\":{\"name\":\"here\"}}") && rt.shown().starts_with("local here")
+    assert rt.press("Save") && rt.press("Save two")
+    // With something that is not saved it asks.
+    rt.types("text", "x")
+    assert rt.press("Far") && rt.shown().starts_with("local here") && rt.says("Leave")
+    assert rt.shown().starts_with("far -") && asked_of(rt, "item_get") == "far;"
+    assert rt.press("Save two")
+    // The run that waited goes where it was meant for, and the later one to the other Hero.
+    assert asked_of(rt, "item_set") == ";far;"
+    assert rt.answer("item_set", "{\"result\":true}") && asked_of(rt, "item_set").split(";").len() == 3
+    assert rt.answer("item_get", "{\"result\":{\"name\":\"there\"}}") && rt.shown().starts_with("far there")
+    assert rt.press("Bad") && rt.notices.len() == 1 && rt.shown().starts_with("far there")
+    assert rt.press("Home") && rt.shown().starts_with("local -") && asked_of(rt, "item_get") == ";"
+}
+
+test "files are chosen with the chooser of the system, or by a path where there is none" {
+    let h = kitted("""
+    view main "F"
+    state said: string = ""
+    FilePicker "Import" accept=".json,.csv" multiple=true
+        on files: set said = files.map(f, f.name + " " + string(f.size) + " " + base64.text(f.data)).join("|")
+    Upload "Each" multiple=true max=3
+        on file: set said = said + file.name + file.text + ";"
+    Text ("<" + said)
+    """)
+    let rt = h.model.app.rt
+    assert rt.troubles() == "" && rt.shown().contains("Import") && rt.node_hint("Path of a file")
+    h.model.app.rt.can_choose = true
+    h.model.app.rt.expand()
+    assert !h.model.app.rt.node_hint("Path of a file") && h.model.app.rt.press("Import")
+    let id: u64 = 0
+    for w in h.model.app.rt.want { if w is .Choose { id: n, accept, many } { assert many && accept == ".json,.csv"; id = n } }
+    assert id > 0
+    h.model.app.rt.reply(id, .Ok("[\"/a/b.json\",\"/a/c.csv\"]"))
+    let act: u64 = 0
+    for w in h.model.app.rt.want { if w is .Read { act: a, paths } { assert paths.len() == 2; act = a } }
+    h.model.app.rt.picked(act, [("/a/b.json", .Ok([104u8, 105u8])), ("/a/c.csv", .Err("gone"))])
+    h.model.app.rt.expand()
+    assert h.model.app.rt.shown().contains("<b.json 2 hi") && h.model.app.rt.notices.len() == 1
+    // A page in a web browser gives the contents, and a cancel gives nothing.
+    assert h.model.app.rt.press("Import")
+    for w in h.model.app.rt.want { if w is .Choose { id: n, .. } { id = n } }
+    h.model.app.rt.reply(id, .Ok("[{\"name\":\"x.csv\",\"data\":\"aGk=\"}]"))
+    h.model.app.rt.expand()
+    assert h.model.app.rt.shown().contains("<x.csv 2 hi")
+    assert h.model.app.rt.press("Each")
+    for w in h.model.app.rt.want { if w is .Choose { id: n, .. } { id = n } }
+    h.model.app.rt.reply(id, .Ok("[{\"name\":\"1\",\"data\":\"aGk=\"},{\"name\":\"2\",\"data\":\"aGlnaA==\"},{\"name\":\"3\",\"data\":\"aGk=\"}]"))
+    h.model.app.rt.expand()
+    assert h.model.app.rt.shown().contains("hi1hi;3hi;") && h.model.app.rt.notices.len() == 2
+}
+
+priv fn Rt.node_hint(rt: Rt, s: str) -> bool { for i in 1..rt.nodes.len() { if rt.text(i, "placeholder") == s { return true } }; false }
+
+test "a link in a Markdown goes to its handler, and is never dropped without a word" {
+    let none = ui.Cmds.new<Msg>()
+    let text = "See [it](../a.md#b) and [web](https://x.org).\n\n- [ ] one\n- point\n- [x] two"
+    let h = kitted("view main \"T\"\nstate got: string = \"\"\nMarkdown ${std.json.encode(text)}\n    on link: set got = href\n    on check: set got = string(index) + \" \" + string(value)\nText (\"<\" + got)\n")
+    let act = h.model.app.rt.does(h.model.app.node(.Markdown), "@link")
+    h.model.app.on(.Link { address: "../a.md#b", act }, mut none)
+    assert h.model.app.rt.troubles() == "" && h.model.app.rt.shown().ends_with("<../a.md#b") && h.model.app.rt.notices.is_empty()
+    h.model.app.on(.Link { address: "https://x.org", act }, mut none)
+    assert h.model.app.rt.want == [.Open { address: "https://x.org" }]
+    h.redraw()
+    let .Some((p, _)) = where_is(h, h.model.app.node(.Markdown)) else { assert false; return }
+    assert h.click("$p/b4/dot")
+    assert h.model.app.rt.shown().ends_with("<1 false")
+    assert h.click("$p/b2/dot")
+    assert h.model.app.rt.shown().ends_with("<0 true")
+    // Nobody listens.
+    let h = kitted("view main \"T\"\nMarkdown ${std.json.encode(text)}\n")
+    h.model.app.on(.Link { address: "../a.md#b", act: 0 }, mut none)
+    assert h.model.app.rt.notices.len() == 1 && h.model.app.rt.notices[0].text.contains("../a.md#b") && h.model.app.rt.want.is_empty()
+}
+
+test "save writes the bytes as they are, and nothing at all when they are none" {
+    for (what, want) in [
+        ("data=[0, 255, 137]", "AP+J"), ("data='AP+J'", "AP+J"), ("data='AP-J'", "AP+J"), ("data='data:image/png;base64,AP+J'", "AP+J"), ("data=text.bytes('hé')", "aMOp"), ("data=base64.bytes('AP+J')", "AP+J"), ("data=base64.of([0, 255, 137])", "AP+J"), ("data=''", "")
+        ("data='no base64!'", "-"), ("data='<html>'", "-"), ("data=[1, 256]", "-"), ("data=['a']", "-"), ("data={a=1}", "-"), ("data='https://x.org/f.png'", "-"), ("data=null", "-"), ("text=null", "-"), ("mime='a'", "-")
+    ] {
+        let rt = opened("view main \"T\"\nButton \"Go\"\n    on click: save {name='f.bin', ${what.replace("'", "\"")}}\n").rt
+        assert rt.press("Go") && rt.troubles() == ""
+        if want == "-" { assert rt.want.is_empty() && rt.notices.len() == 1 && rt.notices[0].tone == "danger" && rt.notices[0].text.contains("not saved") }
+        else { assert rt.want == [.Save { name: "f.bin", text: want.clone(), base64: true }] }
+    }
+    let rt = opened("view main \"T\"\nButton \"Go\"\n    on click: save {name=\"a.txt\", text=\"\"}\n").rt
+    assert rt.press("Go") && rt.want == [.Save { name: "a.txt", text: "", base64: false }]
 }
