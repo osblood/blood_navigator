@@ -523,7 +523,7 @@ priv fn App.sync_graph(mut a: App, i: u64, g: u64) {
     for j in picked {
         let r = a.rt.h.at(rows, j)
         let v = if r is .Rec(_) { a.rt.h.field(r, x) } else { Val.Int(j.to_i64()) }
-        if time { let s = int(v); let s = (if s > 100000000000 { s / 1000 } else { s }) + a.rt.offset; cats.push("${two(s / 3600 % 24)}:${two(s / 60 % 60)}") } else { cats.push(a.rt.show(v)) }
+        if time { let s = int(v); let s = if s > 100000000000 { s / 1000 } else { s }; let s = s + a.rt.zone.at(s); cats.push("${two(s / 3600 % 24)}:${two(s / 60 % 60)}") } else { cats.push(a.rt.show(v)) }
     }
     let lines: Vec<hero.ChartSeries> = []
     let many = if series is .List(_) { a.rt.h.span(series).n } else { 1 }

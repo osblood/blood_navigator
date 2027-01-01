@@ -11,6 +11,18 @@ const root = document.documentElement
 
 // What hnav keeps in files, for this browser.
 const KEPT = 'blood_navigator.'
+// From which second on the clock of the visitor is how many seconds ahead of UTC: from, ahead, from, ahead.
+const zone = () => {
+  const ahead = t => -60 * new Date(t * 1000).getTimezoneOffset(), week = 604800, from = 631152000
+  const out = [from, ahead(from)]
+  for (let t = from + week; t < 2524608000; t += week) {
+    if (ahead(t) === out.at(-1)) continue
+    let low = t - week, high = t
+    while (high - low > 60) { const mid = low + Math.floor((high - low) / 120) * 60; if (ahead(mid) === out.at(-1)) low = mid; else high = mid }
+    out.push(high, ahead(t))
+  }
+  return out
+}
 const kept = name => { try { return localStorage.getItem(KEPT + name) ?? '' } catch { return '' } }
 const keep = (name, text) => { try { localStorage.setItem(KEPT + name, text) } catch { /* a private window keeps nothing */ } }
 root.dataset.theme = said === 2 || !said && kept('theme').includes('THEME_DARK=true') ? 'dark' : 'light'
@@ -100,7 +112,7 @@ function bridge({ exports: e, handle }) {
     try { e.page_take(handle, p, n); return decoder.decode(new Uint8Array(e.memory.buffer, p, n)) } finally { e.blood_free(p, n) }
   }
   return {
-    start: () => lend([JSON.stringify({ theme: kept('theme'), prefs: kept('prefs'), hero: kept('hero'), role: kept('role') }), app, query.get('page') ?? '', query.get('hero') ?? ''],
+    start: () => lend([JSON.stringify({ theme: kept('theme'), prefs: kept('prefs'), hero: kept('hero'), role: kept('role'), zone: zone() }), app, query.get('page') ?? '', query.get('hero') ?? ''],
       (...t) => e.page_start(handle, BigInt(-60 * new Date().getTimezoneOffset()), said, ...t)),
     note: (tab, text, bad = false) => lend([text], (...t) => e.page_note(handle, BigInt(tab), bad ? 1 : 0, ...t)),
     tick: () => !!e.page_tick(handle, BigInt(Date.now()), innerWidth, innerHeight),

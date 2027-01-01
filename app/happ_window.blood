@@ -402,7 +402,7 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
     let home = std.sys.Env.var("HOME") ?? "."
     let theme = resolve_theme(dark, is_blood_red_color(accent), accent)
     let app = happ.App.new_themed(move folder, address, millis(), dark, theme)
-    app.rt.offset = ahead_of_utc()
+    app.rt.zone = zone_here()
     app.rt.can_choose = at.chooser
     app.rt.service = if root == "" { carrier(resolved_dir) } else { "" }
     let win = HappWin.new(door.hero, move app, start_fullscreen)
@@ -584,20 +584,25 @@ pub fn write_kept(path: str, mut app: happ.App) needs { std.sys.Fs } {
     catch { std.sys.IoError { kind, .. } => app.rt.notify("What you chose here cannot be kept for the next time: $kind", "warning") }
 }
 
-/// Seconds that the clock of this computer is ahead of UTC: `+0200` is 7200.
-priv fn ahead_of_utc() -> i64 needs { std.sys.Process } {
-    let cmd = std.sys.command("/bin/date")
-    cmd.args.push("+%z")
-    try { zone(std.text.from_utf8_lossy(std.sys.Process.run(cmd)?.stdout)) } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => 0 }
-}
+priv fn ahead(t: i64) -> i64 needs { std.sys.Clock } { std.sys.Clock.zone_offset(std.time.Timestamp { ns: t * 1_000_000_000 }) catch { std.sys.IoError { .. } => 0 } }
 
-pub fn zone(text: str) -> i64 {
-    let s = text.trim()
-    if s.len() != 5 { return 0 }
-    let h: Option<i64> = try std.text.parse_i64(s[1..3])
-    let m: Option<i64> = try std.text.parse_i64(s[3..5])
-    let all = (h ?? 0) * 3600 + (m ?? 0) * 60
-    if s.starts_with("-") { 0 - all } else { all }
+/// The clock on the wall of this computer, with the changes to summer and winter time of 1990 to 2050.
+fn zone_here() -> happ.Zone needs { std.sys.Clock } {
+    let out = happ.Zone { now: ahead(std.sys.Clock.wall().ns / 1_000_000_000) }
+    let (week, from): (i64, i64) = (604800, 631152000)
+    let last = ahead(from)
+    out.changes.push((from, last))
+    for w in 1..3130u64 {
+        let t = from + w.to_i64() * week
+        let is = ahead(t)
+        if is == last { continue }
+        // Somewhere in this week: to the minute.
+        let (low, high) = (t - week, t)
+        while high - low > 60 { let mid = low + (high - low) / 120 * 60; if ahead(mid) == last { low = mid } else { high = mid } }
+        out.changes.push((high, is))
+        last = is
+    }
+    move out
 }
 
 priv fn millis() -> i64 needs { std.sys.Clock } { std.sys.Clock.wall().ns / 1000000 }

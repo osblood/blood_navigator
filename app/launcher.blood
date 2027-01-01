@@ -37,6 +37,7 @@ pub fn happ_windows() -> Vec<HappWindow> {
     [
         HappWindow { server: "hlab", window: "hlab_ui", happ: "blood_lab/lab", word: "Lab", icon: .Wrench, names: ["lab", "blood_lab", "blood lab", "hero.blood_lab"] }
         HappWindow { server: "hfoundry", window: "hfoundry_ui", happ: "blood_foundry/foundry", word: "Foundry", icon: .GitBranch, names: ["foundry", "blood_foundry", "blood foundry", "hero.foundry", "repos", "repositories"] }
+        HappWindow { server: "hplanner", window: "hplanner_ui", happ: "hero_planner/planner", word: "Planner", icon: .Sparkles, names: ["planner", "blood_planner", "blood planner", "hero_planner", "hero.planner", "projects", "tasks", "todo"] }
     ]
 }
 
@@ -56,7 +57,6 @@ priv fn binary_candidates(app_name: str) -> (Vec<str>, str) {
     match app_name {
         "hoffice" | "office" | "blood_office" => (["hoffice"], "hero/code/blood_office/target/hoffice")
         "hbiz" | "hbiz_ui" | "business" | "blood_business" => (["hbiz_ui", "hbiz"], "hero/code/blood_business/target/biz_ui")
-        "hplanner" | "hplanner_ui" | "planner" | "blood_planner" => (["hplanner_ui", "hplanner"], "hero/code/blood_planner/target/planner_ui")
         "hcode" | "hcode_ui" | "code" | "blood_code" => (["hcode_ui", "hcode"], "hero/code/blood_code/target/hcode_ui")
         "hboard" | "hboard_ui" | "whiteboard" | "blood_whiteboard" => (["hboard_ui", "hboard"], "hero/code/blood_whiteboard/target/hboard_ui")
         "hdocs" | "blood_doc_generator" => (["hdocs"], "")
@@ -286,7 +286,7 @@ pub fn whose_args(app_name: str, hero: str, accent_hex: str) -> Vec<str> {
     out
 }
 
-/// Launch a standalone native Blood desktop binary (`hoffice`, `hbiz_ui`, `hplanner_ui`,
+/// Launch a standalone native Blood desktop binary (`hoffice`, `hbiz_ui`,
 /// `hchat`, `hmail`, `hcal`, `hcontacts`, `hboard_ui`, `hcode_ui`,
 /// `hphoto_ui`, `hvector_ui`, `hcad_ui`, `hfilm_ui`, `hmusic_ui`, `hvideo_ui`).
 /// Standalone binaries open as maximized desktop windows by default (never borderless

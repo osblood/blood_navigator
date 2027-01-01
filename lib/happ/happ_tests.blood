@@ -466,8 +466,8 @@ test "a handler reads the time of now" {
 
 test "the lines of a log" {
     assert level_word("warning") == "WARN" && level_word("err") == "ERROR" && level_in("thread panicked at x") == "ERROR" && level_in("all is well") == ""
-    assert local_hour(1798761600, 1798761700, 0) == "00:00:00" && local_hour(1798761600, 1798761700, 3600) == "01:00:00"
-    assert local_hour(1798761600 - 86400, 1798761700, 0) == "12-31 00:00:00"
+    assert local_hour(1798761600, 1798761700, Zone {}) == "00:00:00" && local_hour(1798761600, 1798761700, Zone { now: 3600 }) == "01:00:00"
+    assert local_hour(1798761600 - 86400, 1798761700, Zone {}) == "12-31 00:00:00"
     // From the newest: up, down again to the end, and not above the first.
     assert rolled(-1, -3, 100) == 97 && rolled(97, 3, 100) == -1 && rolled(2, -5, 100) == 0
     let two: Vec<LogLine> = [LogLine { n: 1, text: "a" }, LogLine { n: 2, at: 1798761600, level: "INFO", source: "s", text: "b" }]
@@ -635,7 +635,7 @@ test "HTML in Markdown: tables, lists in lists, bold, code and links" {
     assert html_marks("<b></b>x<table><tr><td>1</td></tr></table>") == "x\n\n| 1 |\n|---|"
 }
 
-priv fn said(s: str) -> str { let h = Heap {}; let syms = Syms {}; let v = h.parse(mut syms, s).unwrap_or(.Nil); json_marks(h, syms, 3600, v) }
+priv fn said(s: str) -> str { let h = Heap {}; let syms = Syms {}; let v = h.parse(mut syms, s).unwrap_or(.Nil); json_marks(h, syms, Zone { now: 3600 }, v) }
 
 test "JSON for people" {
     assert said("{\"run_id\": 3, \"ok\": true, \"why\": \"\", \"rows\": [{\"a_b\": 1, \"c\": null}, {\"a_b\": \"x|y\", \"c\": null}]}") == "- **Run id:** 3\n- **Ok:** yes\n- **Why:** —\n\n### Rows\n\n| A b |\n|---|\n| 1 |\n| x\\|y |"
@@ -2033,4 +2033,35 @@ test "the buttons of a full row come in another line and are not cut" {
     """)
     assert h.model.app.rt.troubles() == ""
     assert uncut(h, 5)
+}
+
+/// As in Brussels in 2026: summer time from 29 March to 25 October, one o'clock UTC.
+priv fn brussels() -> Zone { Zone { now: 3600, changes: [(631152000, 3600), (1774746000, 7200), (1792890000, 3600)] } }
+
+test "the clock of another day is that of the day, and back to UTC" {
+    let z = brussels()
+    for (utc, here) in [("2026-03-28T12:00:00Z", "2026-03-28T13:00:00Z"), ("2026-03-29T00:59:00Z", "2026-03-29T01:59:00Z"), ("2026-03-29T01:00:00Z", "2026-03-29T03:00:00Z"), ("2026-07-01T22:30:00Z", "2026-07-02T00:30:00Z"), ("2026-10-26T08:00:00Z", "2026-10-26T09:00:00Z")] {
+        let t = moment(utc)
+        assert stamp(t + z.at(t)) == here
+        assert z.utc(moment(here)) == t
+    }
+    // Twice there: the first. Skipped: the hour after it.
+    assert stamp(z.utc(moment("2026-10-25T02:30:00Z"))) == "2026-10-25T00:30:00Z"
+    let skipped = z.utc(moment("2026-03-29T02:30:00Z"))
+    assert stamp(skipped + z.at(skipped)) == "2026-03-29T03:30:00Z"
+    assert Zone { now: 7200 }.at(5) == 7200
+}
+
+test "a happ asks for the clock of a moment, and today is the day of the person" {
+    let rt = started("""
+    view main "T"
+    Text (string(time.offset(timestamp("2026-07-01T12:00:00Z"))) + " " + string(time.offset(1798761600)) + " " + string(timestamp(time.utc("2026-07-01T09:00:00Z"))) + " " + string(ui.utc_offset) + " " + ui.today)
+    Button "x"
+        on click: set gone = 1
+    """)
+    rt.zone = brussels()
+    rt.now = moment("2026-07-01T22:30:00Z") * 1000
+    rt.dirty = true
+    rt.expand()
+    assert rt.shown().contains("7200 3600 2026-07-01T07:00:00Z 7200 2026-07-02")
 }

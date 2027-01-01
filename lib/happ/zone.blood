@@ -1,0 +1,22 @@
+/// The clock on the wall where the person is: how far it is ahead of UTC, now and at any other moment.
+namespace happ
+
+/// `changes`: from that second on the clock is so many seconds ahead, in order of time. Without them it is always `now` ahead.
+pub struct Zone { pub now: i64 = 0, pub changes: Vec<(i64, i64)> = [] }
+
+/// How many seconds the clock is ahead of UTC at a moment.
+pub fn Zone.at(z: Zone, t: i64) -> i64 {
+    let (low, high): (u64, u64) = (0, z.changes.len())
+    while low < high { let mid = (low + high) / 2; if z.changes[mid].0 <= t { low = mid + 1 } else { high = mid } }
+    if z.changes.len() == 0 { z.now } else { z.changes[if low == 0 { 0 } else { low - 1 }].1 }
+}
+
+/// The moment at which the clock says this. `local` counts as if it were UTC. An hour that is there twice is the first one, and one that is skipped is the hour after it.
+pub fn Zone.utc(z: Zone, local: i64) -> i64 {
+    let early = local - z.at(local - DAY_S)
+    if early + z.at(early) == local { return early }
+    let late = local - z.at(local + DAY_S)
+    if late + z.at(late) == local { late } else { early }
+}
+
+priv const DAY_S: i64 = 86400

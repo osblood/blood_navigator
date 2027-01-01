@@ -28,7 +28,7 @@ hnav --hflow-sample metrics             # open a built-in .hflow sample full-scr
 | `--book <PATH>` / `--books <PATH>` | Directory or ebook path | Open a specific book directly in **Books**. |
 | `--alone` | | With `--books PATH` or `--page books`: a window with only the books, without the Navigator around it. |
 | `--open-office [FILE]` | Optional document path | Open `hoffice` (optionally with a file). |
-| `--open-business` / `--open-planner` | Boolean flag | Launch standalone `blood_business` or `blood_planner`. |
+| `--open-business` / `--open-planner` | Boolean flag | Open Business in its own program, or the happ of the Planner in a window. |
 | `--debug <NAME>` | Socket/instance name | Run with the `ui_debug` inspection hook enabled for automated testing. |
 
 <!-- mdbooklet:page-break -->

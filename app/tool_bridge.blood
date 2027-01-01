@@ -479,8 +479,6 @@ pub fn resolve_navigator_app_spec(raw_app: str, raw_page: str) -> Option<Navigat
     match low {
         "business" | "blood business" | "blood_business" | "hero.business" | "hbiz" | "crm" =>
             .Some(NavigatorAppSpec { canonical: "business", kind: "happ", target: "blood_business/business", title: "Blood Business", page })
-        "planner" | "blood planner" | "blood_planner" | "hero_planner" | "hero.planner" | "hplanner" | "projects" | "tasks" | "todo" =>
-            .Some(NavigatorAppSpec { canonical: "planner", kind: "happ", target: "hero_planner/planner", title: "Blood Planner", page })
         "processes" | "process" | "proc" | "hero_proc" | "hero.proc" =>
             .Some(NavigatorAppSpec { canonical: "processes", kind: "happ", target: "hero_proc/proc", title: "Processes", page })
         "office" | "blood office" | "blood_office" | "hoffice" =>

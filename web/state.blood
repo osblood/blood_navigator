@@ -14,8 +14,9 @@ pub struct State {
     wishes: Vec<Wish> = []
     /// What stands in the page of one app while it is not there.
     note: str = "Opening…"
-    /// Seconds that the clock of the visitor is ahead of UTC.
+    /// The clock of the visitor: seconds ahead of UTC now, and from which second on it was or will be otherwise.
     ahead: i64 = 0
+    changes: Vec<(i64, i64)> = []
     market_at: i64 = 0
     services_at: i64 = 0
     was_dark: bool = false
@@ -69,7 +70,7 @@ pub struct Wish {
 
 /// What the page keeps for this visitor, as the files of hnav have it.
 @derive(std.Json)
-priv struct Kept { priv theme: str = "", priv prefs: str = "", priv hero: str = "", priv role: str = "" }
+priv struct Kept { priv theme: str = "", priv prefs: str = "", priv hero: str = "", priv role: str = "", priv zone: Vec<i64> = [] }
 
 pub fn said(b: [u8]) -> str { std.text.from_utf8_lossy(b) }
 
@@ -105,6 +106,7 @@ pub fn page_start(handle: u64, ahead_s: i64, theme: u32, kept: [u8], app: [u8], 
     with_state(handle) { mut s =>
         let look = navigator.parse_theme_settings_text(k.theme)
         s.ahead = ahead_s
+        for i in 0..k.zone.len() / 2 { s.changes.push((k.zone[i * 2], k.zone[i * 2 + 1])) }
         let start_dark = theme == 2u32 || (theme == 0u32 && k.theme != "" && look.dark)
         s.m = new_model(start_dark, look.accent_hex)
         if theme == 0u32 && k.theme != "" {
@@ -408,7 +410,7 @@ priv fn State.opened(mut s: State, req: navigator.TabOpenReq, got: std.Result<st
         .Err(why) => { s.note = why.clone(); navigator.apply_tab_open_result(mut s.m, .Failed { req: req.clone(), error: move why }, now_ms) }
     }
     for j in before..s.m.happ_tab_slots.len() {
-        s.m.happ_tab_slots[j].app.rt.offset = s.ahead
+        s.m.happ_tab_slots[j].app.rt.zone = happ.Zone { now: s.ahead, changes: s.changes.clone() }
         s.m.happ_tab_slots[j].app.rt.can_choose = true
         s.m.happ_tab_slots[j].app.renew()
     }

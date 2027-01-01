@@ -110,3 +110,9 @@ Where a tone, `bg`, `border` or `color` is asked, `"#aa33ff"` or `"#a3f"` is goo
 - **`El style="display:grid;grid-template-columns:..."`**: `px`, `%`, `fr`, `auto`, `minmax(a, b)`, `repeat(n, ...)`, `repeat(auto-fit, ...)` and `repeat(auto-fill, ...)`; `gap`, `row-gap`, `column-gap`; `place-items:center`. A child takes more columns with `grid-column: span 2` or `1 / -1`. There are no rows with a height of their own and no named places. When a column with `fr` would be too narrow to read, all comes under each other. For equal columns `Grid columns=3 min=260` is shorter.
 - **A row with buttons** goes on in another line before a button is cut, also without `wrap=true`.
 - **`Debounce value`** tells `settle` once, a moment after it is there, and once after each change of `value` that came to rest. What has to go on while it is there is an `every`, or `Beat` with `on beat`, four times a second.
+
+## The clock of the person
+
+- `time.offset(t)`: how many seconds the clock on the wall is ahead of UTC at the moment `t` (seconds, or a timestamp), with summer and winter time. So the local time of an event is `timestamp(t + time.offset(t))`.
+- `time.utc(local)`: the way back. `local` is what the clock says, written as if it were UTC: `time.utc(day + "T" + hour + ":00Z")` gives seconds. An hour that is there twice is the first one; one that is skipped is the hour after it.
+- `ui.utc_offset` is the offset of now: right for now, and an hour wrong for an event on the other side of a clock change. `ui.today` is the day of the person, so the moment that it began is `time.utc(ui.today + "T00:00:00Z")`.

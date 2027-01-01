@@ -5,7 +5,7 @@ namespace happ
 priv const ROWS_SHOWN: u64 = 200
 priv const COLUMNS_SHOWN: u64 = 7
 
-pub fn json_marks(h: Heap, syms: Syms, zone: i64, v: Val) -> str {
+pub fn json_marks(h: Heap, syms: Syms, zone: Zone, v: Val) -> str {
     let out = ""
     marks_of(h, syms, zone, v, 3, mut out)
     out.trim().clone()
@@ -23,13 +23,13 @@ pub fn spoken(name: str) -> str {
 }
 
 /// `*_at` and the like with seconds or milliseconds of our time: as a date on the clock of who reads.
-priv fn cell_of(h: Heap, syms: Syms, zone: i64, key: u64, v: Val) -> str {
+priv fn cell_of(h: Heap, syms: Syms, zone: Zone, key: u64, v: Val) -> str {
     if v is .Int(i) {
         let name = syms.names[key].clone()
         let timely = name.ends_with("_at") || name.ends_with("time") || name.ends_with("timestamp") || name.ends_with("epoch") || name == "at" || name == "created" || name == "updated" || name == "modified"
         let s = if i > 1000000000000 { i / 1000 } else { i }
         if timely && i == 0 { return "—" }
-        if timely && s > 1000000000 && s < 4200000000 { return stamp(s + zone).replace("T", " ")[0..16].clone() }
+        if timely && s > 1000000000 && s < 4200000000 { return stamp(s + zone.at(s)).replace("T", " ")[0..16].clone() }
     }
     cell(h, syms, zone, v)
 }
@@ -44,7 +44,7 @@ priv fn weight(name: str) -> u64 {
 }
 
 /// A value in a cell or behind a name.
-priv fn cell(h: Heap, syms: Syms, zone: i64, v: Val) -> str {
+priv fn cell(h: Heap, syms: Syms, zone: Zone, v: Val) -> str {
     match v {
         .Nil => "—"
         .Bool(b) => if b { "yes" } else { "no" }
@@ -77,7 +77,7 @@ priv fn cell(h: Heap, syms: Syms, zone: i64, v: Val) -> str {
 
 priv fn cut_to(s: str, most: u64) -> str { if s.len() <= most { s.clone() } else { "${s[0..s.floor_char_boundary(most)]}…" } }
 
-priv fn marks_of(h: Heap, syms: Syms, zone: i64, v: Val, deep: u64, mut out: str) {
+priv fn marks_of(h: Heap, syms: Syms, zone: Zone, v: Val, deep: u64, mut out: str) {
     match v {
         // A text can be Markdown itself.
         .Str(_) => { out.push(h.s(v)); out.push("\n\n") }
@@ -100,7 +100,7 @@ priv fn marks_of(h: Heap, syms: Syms, zone: i64, v: Val, deep: u64, mut out: str
     }
 }
 
-priv fn list_marks(h: Heap, syms: Syms, zone: i64, v: Val, deep: u64, mut out: str) {
+priv fn list_marks(h: Heap, syms: Syms, zone: Zone, v: Val, deep: u64, mut out: str) {
     let n = h.len(v)
     if n == 0 { out.push("*nothing*\n\n"); return }
     let shown = std.num.min(n, ROWS_SHOWN)

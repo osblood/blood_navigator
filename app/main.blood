@@ -1883,8 +1883,7 @@ priv fn pump_app_tabs(
         apply_tab_open_result(mut s, move res, millis())
         // Times on the clock of this computer, as in a window of its own.
         if s.happ_tab_slots.len() > before {
-            let ahead = ahead_of_utc()
-            for j in before..s.happ_tab_slots.len() { s.happ_tab_slots[j].app.rt.offset = ahead; s.happ_tab_slots[j].app.rt.can_choose = chooser; s.happ_tab_slots[j].app.renew(); let path = s.kept_path(kept_dir, j); read_kept(path, mut s.happ_tab_slots[j].app) }
+            for j in before..s.happ_tab_slots.len() { s.happ_tab_slots[j].app.rt.zone = zone_here(); s.happ_tab_slots[j].app.rt.can_choose = chooser; s.happ_tab_slots[j].app.renew(); let path = s.kept_path(kept_dir, j); read_kept(path, mut s.happ_tab_slots[j].app) }
         }
         changed = true
     }

@@ -191,7 +191,7 @@ pub fn Prog.put_args(mut p: Prog, xs: Vec<Arg>) -> Span {
 pub enum F {
     None, Str, Size, Int, Double, Bool, Has, OrValue, HasValue, Value, Map, Filter, All, Exists, ExistsOne, SortBy, CountBy, Reduce, TransformList, TransformEntry
     Trim, Join, Contains, Lower, Upper, Substring, StartsWith, EndsWith, Split, Slice, Last, First, Matches, IndexOf, LastIndexOf, Replace, Flatten, Distinct
-    Format, Sort, CharAt, Reverse, Merge, Keys, Sum, Greatest, Least, Round, Floor, Ceil, Abs, Range, Decode, Encode, B64Text, B64Of, B64Bytes, TextBytes, Middle, End, Bind
+    Format, Sort, CharAt, Reverse, Merge, Keys, Sum, Greatest, Least, Round, Floor, Ceil, Abs, Range, Decode, Encode, B64Text, B64Of, B64Bytes, TextBytes, ZoneAt, ZoneUtc, Middle, End, Bind
     Date, Days, Money, Compact, Ago, Bytes, Span, Lines, Moment, Millis, Count, CronError, CronWords, CronNext, Duration, Weekday, HtmlText, HtmlMarks, HtmlLinks, JsonMarks
 }
 
@@ -211,7 +211,7 @@ pub fn call_of(name: str) -> F {
     match name {
         "string" => .Str, "size" => .Size, "int" => .Int, "uint" => .Int, "double" => .Double, "bool" => .Bool, "has" => .Has, "math.sum" => .Sum, "math.greatest" => .Greatest, "math.least" => .Least
         "math.round" => .Round, "math.floor" => .Floor, "math.ceil" => .Ceil, "math.abs" => .Abs, "lists.range" => .Range, "json.decode" => .Decode, "json.encode" => .Encode, "json.marks" => .JsonMarks
-        "base64.text" => .B64Text, "base64.of" => .B64Of, "base64.bytes" => .B64Bytes, "text.bytes" => .TextBytes, "text.middle" => .Middle, "text.end" => .End, "cel.bind" => .Bind
+        "base64.text" => .B64Text, "base64.of" => .B64Of, "base64.bytes" => .B64Bytes, "text.bytes" => .TextBytes, "time.offset" => .ZoneAt, "time.utc" => .ZoneUtc, "text.middle" => .Middle, "text.end" => .End, "cel.bind" => .Bind
         "date.nice" => .Date, "date.days" => .Days, "money" => .Money, "compact" => .Compact, "ago" => .Ago, "bytes" => .Bytes, "span" => .Span, "timestamp" => .Moment, "duration" => .Duration, "html.text" => .HtmlText, "html.marks" => .HtmlMarks, "html.links" => .HtmlLinks, "cron.error" => .CronError, "cron.words" => .CronWords, "cron.next" => .CronNext
         _ => .None
     }

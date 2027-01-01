@@ -131,8 +131,8 @@ test "a Hero that the router does not know is an error, and no window" {
     }
 }
 
-test "Lab and Foundry are the happs in their servers, under every name, in tabs and in windows" {
-    for (names, happ_path, service) in [(["hlab_ui", "hlab", "lab", "blood_lab", "happ:blood_lab/lab"], "blood_lab/lab", "blood_lab"), (["hfoundry_ui", "hfoundry", "foundry", "blood_foundry", "happ:blood_foundry/foundry"], "blood_foundry/foundry", "blood_foundry")] {
+test "Lab, Foundry and Planner are the happs in their servers, under every name, in tabs and in windows" {
+    for (names, happ_path, service) in [(["hlab_ui", "hlab", "lab", "blood_lab", "happ:blood_lab/lab"], "blood_lab/lab", "blood_lab"), (["hfoundry_ui", "hfoundry", "foundry", "blood_foundry", "happ:blood_foundry/foundry"], "blood_foundry/foundry", "blood_foundry"), (["hplanner_ui", "hplanner", "planner", "blood_planner", "happ:hero_planner/planner"], "hero_planner/planner", "hero_planner")] {
         for n in names {
             let m = Model.new(true, true, router_client.standalone_snapshot("/none"))
             m.open_apps_in_tabs = true
@@ -149,13 +149,13 @@ test "Lab and Foundry are the happs in their servers, under every name, in tabs 
     launch_app_request(mut m, "happ:blood_foundry/files", .None)
     assert m.tab_open_queue.len() == 1 && m.tab_open_queue[0].happ_name == "files"
     // The others keep their program for now.
-    for n in ["hbiz_ui", "hplanner_ui", "hcode_ui", "hoffice"] { assert happ_window_of(n) is .None }
+    for n in ["hbiz_ui", "hcode_ui", "hoffice"] { assert happ_window_of(n) is .None }
 }
 
-test "the palette opens Lab and Foundry" {
+test "the palette opens Lab, Foundry and Planner" {
     let items = build_command_items()
     let none = ui.Cmds.new<Msg>()
-    for (label, service) in [("Open Lab", "blood_lab"), ("Open Foundry", "blood_foundry")] {
+    for (label, service) in [("Open Lab", "blood_lab"), ("Open Foundry", "blood_foundry"), ("Open Planner", "hero_planner")] {
         let m = Model.new(true, true, router_client.standalone_snapshot("/none"))
         for i in 0..items.len() { if items[i].label == label { execute_command(mut m, i, mut none) } }
         assert m.tab_open_queue.len() == 1 && m.tab_open_queue[0].service == service
@@ -167,6 +167,8 @@ test "an old program with the window of Lab is never started, and without the se
         let at = Places { home: "/none", own: "/none/hnav" }
         for n in ["hlab_ui", "lab", "happ:blood_lab/lab"] { assert launch_external(n, .None, at, true, "") == "Blood Lab is not installed here: there is no program hlab" }
         assert launch_external("hfoundry_ui", .None, at, true, "").contains("there is no program hfoundry")
+        // What `--open-planner` and the desktop ask for.
+        assert launch_external("blood_planner", .None, at, true, "") == "Blood Planner is not installed here: there is no program hplanner"
     }
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/home/t/hero/bin")?
@@ -198,4 +200,13 @@ test "the store takes the happ that the list names, and the icon of a happ start
     assert exec_line("hnav --app blood_lab/lab", "/home/t/hero/bin", "/opt/hero-blood/bin/hnav") == "Exec=/opt/hero-blood/bin/hnav --app blood_lab/lab"
     assert exec_line("hphoto_ui %f", "/home/t/hero/bin", "/opt/hero-blood/bin/hnav") == "Exec=/home/t/hero/bin/hphoto_ui %f"
     assert exec_line("hnavy", "/b", "/opt/hnav") == "Exec=/b/hnavy" && exec_line("/usr/bin/x", "/b", "/opt/hnav") == "Exec=/usr/bin/x"
+}
+
+test "the clock of this computer, now and in other years" {
+    provide { std.sys.Host } {
+        let z = zone_here()
+        let now = std.sys.Clock.wall().ns / 1_000_000_000
+        assert z.changes.len() > 0 && z.at(now) == z.now
+        for t in [1_000_000_000i64, 1_774_745_000, 1_774_747_000, 1_790_000_000] { assert z.at(t) == ahead(t) }
+    }
 }

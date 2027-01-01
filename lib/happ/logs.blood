@@ -46,9 +46,10 @@ priv fn log_lines(a: App, i: u64, find: str) -> (Vec<LogLine>, u64) {
 }
 
 /// The hour on the wall, with the day when that is not today.
-pub fn local_hour(at: i64, now: i64, offset: i64) -> str {
-    let s = stamp(at + offset)
-    if at + offset >= 0 && (at + offset) / 86400 == (now + offset) / 86400 { s[11..19].clone() } else { "${s[5..10]} ${s[11..19]}" }
+pub fn local_hour(at: i64, now: i64, zone: Zone) -> str {
+    let here = at + zone.at(at)
+    let s = stamp(here)
+    if here >= 0 && here / 86400 == (now + zone.at(now)) / 86400 { s[11..19].clone() } else { "${s[5..10]} ${s[11..19]}" }
 }
 
 /// What Copy puts on the clipboard.
@@ -99,11 +100,11 @@ priv fn log(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
     let each = std.f32.max(1.0, v.measure_text("MMMMMMMMMMMMMMMMMMMM", font) / 20.0)
     let now = a.rt.now / 1000
     let (days, sources) = (false, false)
-    for j in from..std.num.min(count, from + fit_in) { if lines[j].at > 0 && local_hour(lines[j].at, now, a.rt.offset).len() > 8 { days = true }; if lines[j].source != "" { sources = true } }
+    for j in from..std.num.min(count, from + fit_in) { if lines[j].at > 0 && local_hour(lines[j].at, now, a.rt.zone).len() > 8 { days = true }; if lines[j].source != "" { sources = true } }
     for j in from..std.num.min(count, from + fit_in) {
         let l = lines[j]
         let timed = l.at > 0
-        let first = if timed { local_hour(l.at, now, a.rt.offset) } else { "${l.n}" }
+        let first = if timed { local_hour(l.at, now, a.rt.zone) } else { "${l.n}" }
         let first_w = std.f32.ceil(each * (if !timed { 5.0 } else if days { 14.0 } else { 8.0 })) + 2.0
         let ink = match l.level { "ERROR" => t.soft_foreground(.Danger), "WARN" => t.soft_foreground(.Warning), "INFO" => t.soft_foreground(.Accent), _ => t.muted }
         let level_w = std.f32.ceil(each * 5.0) + 2.0

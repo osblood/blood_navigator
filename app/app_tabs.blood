@@ -681,10 +681,6 @@ pub fn launch_app_request(mut s: Model, raw_app: str, file: Option<str>) {
                 open_navigator_app(mut s, "business", "")
                 return
             }
-            "blood_planner" | "hplanner" | "hplanner_ui" => {
-                open_navigator_app(mut s, "planner", "")
-                return
-            }
             "blood_communicator" | "hero_communicator" | "communicator" | "hcommunicator" | "hchat" => {
                 open_navigator_app(mut s, "communicator", "")
                 return
