@@ -586,7 +586,7 @@ priv fn machine(w: happ.Want, home: str, mut a: happ.App) needs { std.sys.Fs, st
             for x in ["-c", "if command -v pbpaste >/dev/null; then pbpaste; else wl-paste -n; fi"] { cmd.args.push(x.clone()) }
             try { let got = std.sys.Process.run(cmd)?; a.pasted(key, got.stdout) } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => a.rt.notify("Cannot paste: this computer has no clipboard program", "danger") }
         }
-        .Open { address } => { let _ = shell("if command -v open >/dev/null; then open \"$$1\"; else xdg-open \"$$1\"; fi", address) }
+        .Open { address } => if web_address(address) is .None { a.rt.notify("This cannot be opened here: $address", "danger") } else { let address = web_address(address) ?? ""; let _ = shell("if command -v open >/dev/null; then open \"$$1\"; else xdg-open \"$$1\"; fi", address) }
         .Save { name, text, base64 } => {
             // Only a name: a happ cannot write anywhere else than among the downloads.
             let safe = name.replace("/", "_")
@@ -601,6 +601,12 @@ priv fn machine(w: happ.Want, home: str, mut a: happ.App) needs { std.sys.Fs, st
         }
         _ => {}
     }
+}
+
+/// Where a link of a happ leads. One that begins with `/` is a page of the router here. A happ never opens a file or a program.
+pub fn web_address(link: str) -> Option<str> {
+    if link.starts_with("/") && !link.starts_with("//") { return .Some("http://127.0.0.1:9988$link") }
+    if link.starts_with("https://") || link.starts_with("http://") || link.starts_with("mailto:") { .Some(link.clone()) } else { .None }
 }
 
 /// A name that is not taken: `a.txt`, `a (2).txt`.

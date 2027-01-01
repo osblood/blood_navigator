@@ -168,7 +168,7 @@ pub struct Question { pub doing: u64, pub args: Vec<Val>, pub ask: Val, pub twic
 
 pub struct Place { pub view: u64, pub args: Vec<(u64, Val)> = [], pub cells: Vec<Val> = [] }
 
-pub struct Hero { pub name: str, pub label: str }
+pub struct Hero { pub name: str, pub label: str, pub pubkey: str = "" }
 
 pub struct Rt {
     pub p: Prog
@@ -201,7 +201,11 @@ pub struct Rt {
     priv marks: Map<u64, u64> = Map.new()
     /// What lies over the page: drawers, dialogs, open menus.
     pub overs: Vec<u64> = []
+    /// The Hero of this happ first, then those that its router knows.
     pub heroes: Vec<Hero> = []
+    /// The questions after them that are still open: the one about itself, and the list.
+    priv own_asked: u64 = 0
+    priv far_asked: u64 = 0
     priv clock: u64 = 0
     priv table_keys: Map<u64, Vec<str>> = Map.new()
     priv ticked: i64 = 0
@@ -265,8 +269,42 @@ pub fn Rt.new(move p: Prog, address: str, now: i64) -> Rt {
     rt.nodes.push(Node { name: 0, el: .None, key: 0 })
     rt.lenses.push(Lens { inst: 0, ix: 0 })
     rt.memos.push(Memo {})
+    // Only for a happ that speaks of them.
+    if rt.p.syms.find_id("heroes") < rt.p.syms.names.len() { rt.ask_heroes() }
     rt.browse(address)
     rt
+}
+
+priv fn Rt.ask_heroes(mut rt: Rt) {
+    rt.own_asked = rt.id()
+    rt.far_asked = rt.id()
+    for (id, method) in [(rt.own_asked, "info_get"), (rt.far_asked, "remote_view_list")] { rt.want.push(.Call { id, service: "hero_router", domain: "remoting", method: method.clone(), params: "{}" }) }
+}
+
+priv fn Rt.word(mut rt: Rt, v: Val, name: str) -> str { let n = rt.p.syms.id(name); let x = rt.h.field(v, n); if is_nil(x) { "" } else { rt.show(x) } }
+
+/// What the router says of the Heroes. True when the answer was for this.
+fn Rt.hear_heroes(mut rt: Rt, id: u64, body: std.Result<str, str>) -> bool {
+    let mine = id == rt.own_asked
+    if id == 0 || !mine && id != rt.far_asked { return false }
+    if mine { rt.own_asked = 0 } else { rt.far_asked = 0 }
+    let .Ok(text) = body else { return true }
+    let got = rt.h.field(rt.h.parse(mut rt.p.syms, text) ?? Val.Nil, rt.names.result)
+    if is_nil(got) { return true }
+    if mine {
+        let label = { let n = rt.p.syms.id("profile"); let p = rt.h.field(got, n); rt.word(p, "name") }
+        let me = Hero { name: if rt.hero == "" { "local" } else { rt.hero.clone() }, label, pubkey: rt.word(got, "pubkey") }
+        let _ = try rt.heroes.insert(0, me)
+    } else {
+        let n = rt.p.syms.id("remote")
+        for i in 0..rt.h.span(got).n {
+            let r = rt.h.field(rt.h.at(got, i), n)
+            let h = Hero { name: rt.word(r, "name"), label: rt.word(r, "label"), pubkey: rt.word(r, "pubkey") }
+            if h.name != "" { rt.heroes.push(h) }
+        }
+    }
+    rt.dirty = true
+    true
 }
 
 pub fn Rt.id(mut rt: Rt) -> u64 { rt.next_id += 1; rt.next_id }

@@ -1020,3 +1020,16 @@ test "what fades is not switched off, and an address is not saved as an empty fi
     assert rt.press("get")
     for w in rt.want { assert !(w is .Save { .. }) }
 }
+
+test "a happ that speaks of the Heroes knows their keys, and another does not ask" {
+    let rt = started("""
+    view main "T"
+    let own = ui.heroes.filter(h, h.selected).map(h, h.name + "=" + h.pubkey).join(",")
+    let far = ui.heroes.filter(h, !h.selected).map(h, h.label + "=" + h.pubkey).join(",")
+    Text (own + "/" + far)
+    """)
+    assert rt.answer("remote_view_list", "{\"result\":[{\"remote\":{\"name\":\"b\",\"label\":\"Bee\",\"pubkey\":\"22\"}}]}")
+    assert rt.answer("info_get", "{\"result\":{\"pubkey\":\"11\",\"profile\":{\"name\":\"Me\"}}}")
+    assert rt.shown() == "local=11/Bee=22"
+    assert started("view main \"T\"\nText \"x\"\n").asked() == ""
+}

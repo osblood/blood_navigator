@@ -4701,3 +4701,9 @@ test "HappWin top-right Theme menu opens, closes on click outside or Escape, and
     assert !h.model.win.theme_menu_open
     assert h.speak("$trig/action").contains("System")
 }
+
+test "a link of a happ opens a page, and never a file or a program" {
+    assert web_address("/local/hero_proc/ui/") == Option.Some("http://127.0.0.1:9988/local/hero_proc/ui/")
+    assert web_address("https://a.b/c") == Option.Some("https://a.b/c")
+    for bad in ["file:///bin/sh", "//x/y", "Applications/Calculator.app", "-a Terminal", ""] { assert web_address(bad) is .None }
+}

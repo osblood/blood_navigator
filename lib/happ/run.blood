@@ -86,7 +86,9 @@ priv fn Rt.about(mut rt: Rt) -> Val {
     for i in 0..rt.heroes.len() {
         let name = rt.str(rt.heroes[i].name)
         let label = rt.str(rt.heroes[i].label)
-        heroes.push(rt.h.rec([rt.pair("name", name), rt.pair("label", label), rt.pair("selected", .Bool(i == 0))]))
+        let key = rt.str(rt.heroes[i].pubkey)
+        let chosen = rt.heroes[i].name == (if rt.hero == "" { "local" } else { rt.hero.clone() })
+        heroes.push(rt.h.rec([rt.pair("name", name), rt.pair("label", label), rt.pair("pubkey", key), rt.pair("selected", .Bool(chosen))]))
     }
     let heroes = rt.h.list(heroes)
     // A timestamp, as the language says; `int(ui.now)` are its seconds.
@@ -670,6 +672,7 @@ priv fn Rt.error(mut rt: Rt, code: i64, message: str) -> Val {
 
 /// The answer of a service: its JSON-RPC body, or why there is none.
 pub fn Rt.reply(mut rt: Rt, id: u64, body: std.Result<str, str>) {
+    if rt.hear_heroes(id, body) { return }
     let at = rt.wires.len()
     for i in 0..rt.wires.len() { if rt.wires[i].id == id { at = i } }
     if at >= rt.wires.len() { return }
