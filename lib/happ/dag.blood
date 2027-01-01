@@ -223,8 +223,17 @@ priv fn dag(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
     v.describe_label("Graph")
     let (quiet, clear) = (hero.ink(hero.core.soft_mix(t.muted, 0.85)), hero.ink(t.foreground))
     let faint = hero.ink(hero.core.soft_mix(t.muted, 0.25))
-    v.canvas_static_styled("ways", ui.Size { w, h: box_h }, v.style(ui.Style { overlay: false, blocks_input: false })) { mut c =>
-        for n in 0..ways.len() {
+    // One canvas holds 256 strokes, and a curve may be 16 of them: what is more would not be drawn.
+    let parts: Vec<(u64, u64)> = []
+    let (first, cost): (u64, u64) = (0, 0)
+    for n in 0..ways.len() {
+        let own = (p.turns[n].len() / 2 + 1) * 16 + p.turns[n].len() / 2
+        if cost + own > ui.canvas.CTX_STROKES && n > first { parts.push((first, n)); first = n; cost = 0 }
+        cost += own
+    }
+    parts.push((first, ways.len()))
+    for (from_way, to_way) in parts { v.canvas_static_styled("ways$from_way", ui.Size { w, h: box_h }, v.style(ui.Style { overlay: false, blocks_input: false })) { mut c =>
+        for n in from_way..to_way {
             let (x, y) = ways[n]
             let ((ax, ay), (bx, by)) = (p.at[x], p.at[y])
             let ink = if on is .None { quiet } else if touches(on, x, y) { clear } else { faint }
@@ -248,8 +257,8 @@ priv fn dag(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
             if down { c.tri_solid(end, ui.canvas.Pt { x: end.x - half, y: end.y - tip }, ui.canvas.Pt { x: end.x + half, y: end.y - tip }, ink, 0u32) }
             else { c.tri_solid(end, ui.canvas.Pt { x: end.x - tip, y: end.y - half }, ui.canvas.Pt { x: end.x - tip, y: end.y + half }, ink, 0u32) }
         }
-    }
-    let act = a.rt.does(i, "@select")
+    } }
+    let (act, open) = (a.rt.does(i, "@select"), a.rt.does(i, "@open"))
     for j in 0..count {
         let x = a.rt.h.at(list, j)
         let (px, py) = (dx + p.at[j].0 * f, dy + p.at[j].1 * f)
@@ -295,6 +304,7 @@ priv fn dag(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) {
         }
         v.on_click(.Say { act, text: ids[j].clone() })
         v.describe_click_label(if state == "" { label } else { "$label, $state" })
+        if open > 0 { v.on_input_masked(ui.InputMask.of(.Down)) { move e => match e.kind { .Down { button: .Left, clicks: 2 } => .Send(.Say { act: open, text: ids[j].clone() }), _ => .Pass } } }
         v.end(move place)
     }
     v.end(move s)

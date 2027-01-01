@@ -141,6 +141,7 @@ priv fn Prog.look_node(p: Prog, x: Nd, d: Def, given: Vec<u64>, mut r: Reader) {
     if x.index > 0 { r.names.push(x.index) }
     if x.kind == .For { p.look_ex(x.key, mut r); p.look_ex(x.max, mut r) }
     let name = p.syms.names[x.name].clone()
+    if x.kind == .El && x.def == 0 && name == "Inside" { r.say(p, x.line, "`Inside` shows a component only in a session of Freeflow") }
     let drawn = x.kind == .El && x.def == 0 && el_of(name) != .Unknown && name != "Col"
     for i in x.props.at..x.props.at + x.props.n {
         let q = p.props[i]
@@ -157,6 +158,7 @@ priv fn Prog.look_node(p: Prog, x: Nd, d: Def, given: Vec<u64>, mut r: Reader) {
         let word = p.syms.names[o.name].clone()
         if drawn {
             if word == "click" && !(" $CLICKS ").contains(" $name ") { r.say(p, x.line, "`$name` cannot be clicked") }
+            else if word == "dblclick" && !" Row Column Form Box El Scroll ".contains(" $name ") { r.say(p, x.line, "`$name` never tells `dblclick`") }
             else if !(" $EVENTS ").contains(" $word ") && !p.is_bound(x, o.name) { r.say(p, x.line, "`$name` never tells `$word`") }
         }
         let m = r.names.len()
@@ -228,4 +230,4 @@ priv const CLICKS: str = "Row Column Form Box El Scroll Text Button Image"
 /// What the elements of the engine read, all together: a word that is not here is read by none.
 priv const PROPS: str = "a accept actions adds after align alt animate app at auto before bg blockquote bold border bulk busy busylabel card card_h center change checked checks chosen class click color colors columns commands component confirm context created dashed data days description detail direction disabled dismiss domain down edges elif else empty err error errors expanded failed failed_step false file fill filters find focus font_size foot for from from_hour full gap goto group groups grow h has_menu head health height hidden hint hover_bg hover_border href icon icon_only id if import input invalid item items justify key kind label labels lang lazy level line lines links loading look many marker match max max_h max_height max_w menu message method min min_h min_w mixed mode modified mono month moves multi multiple name node nowrap null ok ol on once only open opened opens options p pad pad_bottom pad_top pad_x pad_y padding page page_size pages params parent path placeholder popup pos pre query radius readonly route row rows run_sid scroll search selected selection series server service sid side size sizes slot solid sort stacked state status strike style sub summary surface tab table tag test text theme ticked ticks time tip title to to_hour today tone tools tooltip total transition true type unit updated use utc_offset value view w week weight whole width wire wrap x y"
 
-priv const EVENTS: str = "all annually cancel change check click close confirm daily enter exit expand expanded files filters find go goto hourly input link midnight monthly more move next open pause place prev query resize retry run select selection slot sort submit text tick title value weekly yearly"
+priv const EVENTS: str = "all annually cancel change check click close confirm daily dblclick enter exit expand expanded files filters find go goto hourly input link midnight monthly more move next open pause place prev query resize retry run select selection slot sort submit text tick title value weekly yearly"

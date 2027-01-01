@@ -477,7 +477,7 @@ priv fn Rt.element(mut rt: Rt, nd: u64, env: u64, inst: u64, up: u64, key: u64) 
     let n = rt.p.nodes[nd]
     let el = el_of(rt.p.syms.names[n.name])
     if el == .Table { rt.table(n, env, inst, up, key); return }
-    if el == .Unknown {
+    if el == .Unknown && rt.p.syms.names[n.name] != "Inside" {
         let text = "there is no element `${rt.p.syms.names[n.name]}`"
         rt.p.trouble(rt.file_of_node(nd), n.line, text)
     }

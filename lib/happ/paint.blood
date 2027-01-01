@@ -414,15 +414,29 @@ priv fn presses(a: App, i: u64, mut v: ui.View<Msg>) {
         v.on_click(if in_menu(a, i) { .Chosen { act: k.act } } else { .Do { act: k.act } })
         v.describe_click_label(if label == "" { words(a, i) } else { label })
     }
+    let twice = a.rt.does(i, "@dblclick")
+    if twice > 0 && !k.disabled {
+        // The first press of the two is a click too. A node has one that listens, so this one says the tip as well.
+        let tip = tip_of(a, i)
+        let shown = if a.tip is .Some((s, _)) { s == tip } else { false }
+        v.on_input_masked(TIPS.with(.Down)) { move e =>
+            match e.kind { .Down { button: .Left, clicks: 2 } => .Send(.Do { act: twice }), _ => if tip == "" { .Pass } else { tip_said(tip, shown, e) } }
+        }
+        return
+    }
     tips(a, i, mut v)
 }
 
-priv fn tips(a: App, i: u64, mut v: ui.View<Msg>) {
+/// What is said of something while the pointer is on it. It is no page over the page.
+priv fn tip_of(a: App, i: u64) -> str {
     let tip = a.rt.text(i, "tip")
     if tip == "" && a.rt.nodes[i].el != .Text { tip = a.rt.text(i, "title") }
+    if tip.len() > 140 { "${tip[0..tip.floor_char_boundary(136)]}…" } else { tip }
+}
+
+priv fn tips(a: App, i: u64, mut v: ui.View<Msg>) {
+    let tip = tip_of(a, i)
     if tip == "" { return }
-    // It says what something is; it is not a page over the page.
-    if tip.len() > 140 { tip = "${tip[0..tip.floor_char_boundary(136)]}…" }
     let shown = if a.tip is .Some((s, _)) { s == tip } else { false }
     tipped(tip, shown, mut v)
     // What listens to the pointer also gets the press: it is for what this stands in, such as the row of a table.
@@ -450,13 +464,16 @@ priv fn press_around(a: App, i: u64) -> Option<Msg> {
 
 /// The tip of the node before. It takes no press: one on a cell of a table still opens the row.
 pub fn tipped(tip: str, shown: bool, mut v: ui.View<Msg>) {
-    let only = ui.InputMask.empty().with(.Move).with(.Leave).with(.Cancel).with(.Focus)
-    v.on_input_masked(only) { move e =>
-        match e.kind {
-            .Focus | .Move => if shown { .Pass } else { .Send(.Tip { text: tip.clone(), rect: e.rect }) }
-            .Leave | .Blur | .Cancel => if shown { .Send(.NoTip) } else { .Pass }
-            _ => .Pass
-        }
+    v.on_input_masked(TIPS) { move e => tip_said(tip, shown, e) }
+}
+
+priv const TIPS: ui.InputMask = ui.InputMask.empty().with(.Move).with(.Leave).with(.Cancel).with(.Focus)
+
+priv fn tip_said(tip: str, shown: bool, e: ui.InputEvent) -> ui.Reply<Msg> {
+    match e.kind {
+        .Focus | .Move => if shown { .Pass } else { .Send(.Tip { text: tip.clone(), rect: e.rect }) }
+        .Leave | .Blur | .Cancel => if shown { .Send(.NoTip) } else { .Pass }
+        _ => .Pass
     }
 }
 
@@ -609,10 +626,10 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
             let act = change_of(a, i)
             let rows = num(a.rt.get(i, "rows")).to_f32()
             let h = if k.h > 0.0 { k.h } else { std.f32.max(2.0, if rows > 0.0 { rows } else { 4.0 }) * 21.0 + 18.0 }
-            v.col(key, ui.Box { w: .Fixed(w) }) { mut v => hero.text_area(mut v, "text", hint_of(a, i), x.state, h, t, hero.Input { secondary: true, disabled: k.disabled }) { move change => .Area { key: node.key, act, change: move change } } }
+            v.col(key, ui.Box { w: .Fixed(w) }) { mut v => hero.text_area(mut v, "text", hint_of(a, i), x.state, h, t, hero.Input { secondary: true, disabled: k.disabled }) { move change => .Area { key: node.key, act, change: move change } }; if a.rt.text(i, "label") != "" || hint_of(a, i) == "" { v.describe_label(title_of(a, i)) } }
         } }
-        .Check => { let on = truthy(a.rt.get(i, "value")); hero.checkbox(mut v, key, word_beside(a, i), on, seen(t), hero.Choice { disabled: k.disabled, color: if k.tone == .Default { .Accent } else { k.tone }, mixed: truthy(a.rt.get(i, "mixed")) }, .Put { act: change_of(a, i), v: .Bool(!on) }) }
-        .Switch => { let on = truthy(a.rt.get(i, "value")); hero.switch(mut v, key, word_beside(a, i), on, t, hero.Choice { disabled: k.disabled, color: if k.tone == .Default { .Accent } else { k.tone } }, .Put { act: change_of(a, i), v: .Bool(!on) }) }
+        .Check => { let (on, word) = (truthy(a.rt.get(i, "value")), word_beside(a, i)); hero.checkbox(mut v, key, if word == "" { title_of(a, i) } else { word }, on, seen(t), hero.Choice { compact: word == "", disabled: k.disabled, color: if k.tone == .Default { .Accent } else { k.tone }, mixed: truthy(a.rt.get(i, "mixed")) }, .Put { act: change_of(a, i), v: .Bool(!on) }) }
+        .Switch => { let (on, word) = (truthy(a.rt.get(i, "value")), word_beside(a, i)); hero.switch(mut v, key, if word == "" { title_of(a, i) } else { word }, on, t, hero.Choice { compact: word == "", disabled: k.disabled, color: if k.tone == .Default { .Accent } else { k.tone } }, .Put { act: change_of(a, i), v: .Bool(!on) }) }
         .Select => for x in a.picks {
             if x.key != node.key { continue }
             let act = change_of(a, i)
@@ -654,9 +671,11 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
                     v.col("in", ui.Box { w: .Fixed(w - 34.0) }) { mut v => hero.date_picker(mut v, "day", x.state, t, hero.DatePicker { field: hero.Input { secondary: true, width: .Fixed(w - 34.0) } }) { move event => .Day { key: node.key, act, event: move event } } }
                     hero.button(mut v, "clear", "No date", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.X), icon_only: true }, .Say { act, text: "" })
                 }
+                v.describe_label(title_of(a, i))
                 continue
             }
-            v.col(key, ui.Box { w: .Fixed(w) }) { mut v => hero.date_picker(mut v, "day", x.state, t, hero.DatePicker { label: name_of(a, i, "Date"), field: hero.Input { secondary: true } }) { move event => .Day { key: node.key, act, event: move event } } }
+            v.col(key, ui.Box { w: .Fixed(w) }) { mut v => hero.date_picker(mut v, "day", x.state, t, hero.DatePicker { label: a.rt.text(i, "label"), field: hero.Input { secondary: true } }) { move event => .Day { key: node.key, act, event: move event } } }
+            v.describe_label(title_of(a, i))
         }
         .Pill => hero.chip(mut v, key, fit(mut v, label_of(a, i), ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM, explicit_face: true }, std.f32.max(12.0, w - (if k.size > 13.0 { 16.0 } else { 8.0 }) + 0.1)), t, hero.Chip { color: k.tone, size: if k.size > 13.0 { .Md } else { .Sm } })
         .Bar => bar(a, i, w, mut v)
@@ -683,7 +702,7 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
         .Diff => difference(a, i, w, mut v)
         .Unknown => {
             v.col(key, ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { border: .Some(hero.ink(t.danger)), border_w: 1.0, radius: 8.0 }) }) { mut v =>
-                hero.text(mut v, "what", "${a.rt.p.syms.names[node.name]}: not in this version", t, hero.Text { size: 12.0, muted: true })
+                hero.text(mut v, "what", if a.rt.p.syms.names[node.name] == "Inside" { "A component of a Freeflow session: it shows only there" } else { "${a.rt.p.syms.names[node.name]}: not in this version" }, t, hero.Text { size: 12.0, muted: true })
                 stacked(a, n, i, w - 16.0, false, mut v)
             }
         }

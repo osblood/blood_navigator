@@ -733,8 +733,9 @@ component FlowGraph(steps: [{}], edges: [{}] = [], direction: string = "auto", h
         DagGraph nodes edges=edges selected=selected height=height direction=direction
             on select
                 emit select(id=value)
-                if steps.exists(s, s.id == value && s.?subflow.orValue("") != ""): emit open(id=value)
                 set selected = value
+            # Two presses on a step.
+            on open: emit open(id=value)
             empty
                 Text empty tone=mut
 

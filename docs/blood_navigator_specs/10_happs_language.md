@@ -132,3 +132,11 @@ Where a tone, `bg`, `border` or `color` is asked, `"#aa33ff"` or `"#a3f"` is goo
 - Cmd+R (Ctrl+R where there is no Cmd) asks all queries of the page once more. A happ with a `command` on that key has it for itself.
 - `show_folder PATH` opens a folder of this computer in the file manager of the system: a whole path, or one that begins with `~/`. It opens no file and starts no program. In a browser, or when the happ talks to another Hero, a notice says that it cannot.
 - `on submit` of a `Form` comes with Enter in one of its fields. A field with `on enter` has that key for itself. Both only for the field that has the keys.
+
+## Presses, marks and names
+
+- `on dblclick` comes with two quick presses on a `Row`, `Column`, `Box`, `Form` or `El`. The first of them is a `click` too. `DagGraph` and `FlowGraph` have `on open` for two presses on a node.
+- A row of a `Tree` may have `mark`, a short word at its end, and `tone`, which colors its name and its mark: `{id="a", label="main.rs", mark="M", tone="warning"}`.
+- `Checkbox "" label="Select the mill"` shows no words, and a screen reader says the label. A control without a label has the name of the `Field` around it; a `TextArea` or `TextInput` with a placeholder has that one.
+- `Inside` shows a component of a Freeflow session, and only Freeflow can do that. Here a line says so, and `hnav --check` gives it as advice.
+- Nothing can scroll a list to one of its rows: `reveal` does nothing, and `--check` says so. Of an editor, `goto` shows a line.

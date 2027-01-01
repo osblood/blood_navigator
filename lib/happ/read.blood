@@ -814,7 +814,7 @@ pub fn Prog.link(mut p: Prog) {
             if x.kind != .El { continue }
             let name = p.syms.names[x.name].clone()
             if defs.lookup(x.name) is .Some(d) { p.nodes[i].def = d + 1; p.fits(f, x, p.defs[d]) }
-            else if el_of(name) == .Unknown && !is_part(name) { p.trouble(f, x.line, "there is no element `$name`") }
+            else if el_of(name) == .Unknown && !is_part(name) && name != "Inside" { p.trouble(f, x.line, "there is no element `$name`") }
         }
     }
 }

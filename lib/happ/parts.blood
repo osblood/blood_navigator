@@ -560,6 +560,10 @@ priv fn branch(a: App, i: u64, f: Forest, parent: str, deep: u64, w: f32, mut v:
         let here = id == f.on
         let look = v.style(ui.Style { bg: .Some(if here { hero.ink(t.soft(.Accent, false)) } else { ui.Color.clear() }), hover_bg: .Some(hero.ink(t.surface_hover())), radius: 8.0 })
         let left = 8.0 + deep.to_f32() * 14.0
+        // A short word at the end, as `M` for a changed file, and how the row is.
+        let (mark, tone) = (of(a, x, "mark"), of(a, x, "tone"))
+        let ink: Option<hero.core.RgbaColor> = if tone == "" { .None } else if tone == "mut" || tone == "faint" { .Some(t.muted) } else { .Some(t.soft_foreground(color_of(tone))) }
+        let end = if mark == "" { 0.0 } else { v.measure_text(mark, ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM, explicit_face: true }) + 6.0 }
         let some = f.kids.contains(id)
         let folder = some || f.lazy && of(a, x, "folder") == "true"
         let open = folder && f.is_open(a, i, id)
@@ -570,10 +574,11 @@ priv fn branch(a: App, i: u64, f: Forest, parent: str, deep: u64, w: f32, mut v:
         v.row("t$id", ui.Box { w: .Fixed(w), min_h: 28.0, align: .Center, pad: ui.Insets { left, right: 8.0, top: 3.0, bottom: 3.0 }, gap: 4.0, style: look }) { mut v =>
             if folder { hero.hero_icon(mut v, "way", if open { .ChevronDown } else { .ChevronRight }, 13.0, t.muted, "") } else { v.spacer("way", .Fixed(13.0), .Hug) }
             if f.boxes { tick(a, "box", ticked != .No, ticked == .Some, "Tick $label", .Box { key, id: id.clone() }, mut v) }
-            hero.text(mut v, "l", label, t, hero.Text { size: 13.0, face: if here { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, width: .Fixed(std.f32.max(20.0, w - left - (if f.boxes { 63.0 } else { 25.0 }))) })
+            hero.text(mut v, "l", label, t, hero.Text { size: 13.0, face: if here { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }, color: ink, width: .Fixed(std.f32.max(20.0, w - left - end - (if f.boxes { 63.0 } else { 25.0 }))) })
+            if mark != "" { hero.text(mut v, "mark", mark, t, hero.Text { size: 12.0, face: ui.FACE_MEDIUM, color: if ink is .Some(c) { .Some(c) } else { .Some(t.muted) } }) }
         }
         v.on_click(if folder { .Fold { key, id: id.clone(), open: !open, pick, asks } } else { .Say { act: pick, text: id.clone() } })
-        v.describe_click_label(label)
+        v.describe_click_label(if mark == "" { label } else { "$label, $mark" })
         if folder { v.describe(if open { ui.EXPANDED } else { 0 }, "") }
         v.end(move over)
         if f.menu { v.on_input_masked(ui.InputMask.of(.Down)) { move e => match e.kind { .Down { button: .Right, .. } => .Send(.MenuOf { key, id: id.clone(), rect: ui.Rect.new(e.rect.x + e.x, e.rect.y + e.y, 1.0, 1.0) }), _ => .Pass } } }
