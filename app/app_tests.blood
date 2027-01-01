@@ -4120,10 +4120,10 @@ test "standalone launch args include active --dark or --light shade flag and res
         let own = "/opt/hero-blood/bin/hnav"
         std.sys.Fs.make_dir_all("$home/hero/bin")?
         std.sys.write_text("$home/hero/bin/hboard_ui", "bin")?
-        std.sys.write_text("$home/hero/bin/hcode_ui", "bin")?
+        std.sys.write_text("$home/hero/bin/hcode", "bin")?
         std.sys.write_text("$home/hero/bin/hembed", "bin")?
         assert resolve_external_binary("whiteboard", home, own) == .Some("$home/hero/bin/hboard_ui")
-        assert resolve_external_binary("code", home, own) == .Some("$home/hero/bin/hcode_ui")
+        assert resolve_external_binary("code", home, own) == .Some("$home/hero/bin/hcode")
         assert resolve_external_binary("embedder", home, own) == .Some("$home/hero/bin/hembed")
     }
 }

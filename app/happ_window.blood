@@ -641,6 +641,7 @@ priv fn machine(w: happ.Want, home: str, mut a: happ.App) needs { std.sys.Fs, st
             try { let got = std.sys.Process.run(cmd)?; a.pasted(key, got.stdout) } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => a.rt.notify("Cannot paste: this computer has no clipboard program", "danger") }
         }
         .Open { address } => if web_address(address) is .None { a.rt.notify("This cannot be opened here: $address", "danger") } else { let address = web_address(address) ?? ""; let _ = shell("if command -v open >/dev/null; then open \"$$1\"; else xdg-open \"$$1\"; fi", address) }
+        .Folder { path } => { let said = show_folder(path, home); if said != "" { a.rt.notify(said, "danger") } }
         .Save { name, text, base64 } => {
             // Only a name: a happ cannot write anywhere else than among the downloads.
             let safe = name.replace("/", "_")
@@ -654,6 +655,26 @@ priv fn machine(w: happ.Want, home: str, mut a: happ.App) needs { std.sys.Fs, st
 }
 
 pub fn pixels_of(c: Vec<happ.Canvas>) -> Vec<ui_debug.Pixels> { [ui_debug.Pixels { rgba: x.rgba.clone(), wide: x.wide, high: x.high } for x in c] }
+
+/// The command that shows a folder in the file manager. A folder that can be a program is only pointed at, for to open it would start it.
+pub fn folder_command(path: str, linked: bool, mac: bool) -> Vec<str> {
+    let last = path.split("/")[path.split("/").len() - 1].clone()
+    if !mac { return ["xdg-open", path.clone()] }
+    if linked || last.contains(".") { ["/usr/bin/open", "-R", path.clone()] } else { ["/usr/bin/open", "-a", "Finder", path.clone()] }
+}
+
+/// Why it cannot be shown, or "".
+priv fn show_folder(asked: str, home: str) -> str needs { std.sys.Fs, std.sys.Process } {
+    let path = (if asked.starts_with("~/") { "$home${asked[1..asked.len()]}" } else { asked.clone() })
+    while path.len() > 1 && path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let .Ok(is) = (try std.sys.Fs.stat(path)) else { return "There is no folder $path" }
+    if !(is.kind is .Dir) { return "$path is not a folder" }
+    let linked = if (try std.sys.Fs.lstat(path)) is .Ok(l) { l.kind is .Symlink } else { false }
+    let words = folder_command(path, linked, std.os.target() is .MacOs)
+    let cmd = std.sys.command(words[0])
+    for w in words[1..words.len()] { cmd.args.push(w.clone()) }
+    try { let _ = std.sys.Process.run(cmd)?; "" } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => "This computer does not show $path" }
+}
 
 /// Where a link of a happ leads. One that begins with `/` is a page of the router here. A happ never opens a file or a program.
 pub fn web_address(link: str) -> Option<str> {

@@ -10,6 +10,8 @@ priv const SPOKEN: u64 = 20000
 /// The text of a `CodeEditor`, and how it was last drawn.
 pub struct Source {
     pub key: u64
+    /// Which file this is, when the happ says so: `file=path`.
+    pub file: str = ""
     pub state: widgets.SyntaxEditorState
     pub lie: Option<widgets.SyntaxEditorLie> = .None
     pub seen: u64 = 0
@@ -39,11 +41,28 @@ fn App.sync_source(mut a: App, i: u64, g: u64) {
     if lang == "" && (text.starts_with("{") || text.starts_with("[")) { lang = "json" }
     let at = a.sources.len()
     for k in 0..a.sources.len() { if a.sources[k].key == key { at = k } }
-    if at == a.sources.len() { a.sources.push(Source { key, state: widgets.SyntaxEditorState.new(text.clone(), lang), drawn: std.sync.Atomic.new(0u64) }) }
+    let file = a.rt.text(i, "file")
+    let other = at < a.sources.len() && a.sources[at].file != file
+    if file != "" && (other || at == a.sources.len()) {
+        if a.kept_file(file) is .Some(x) {
+            x.key = key
+            if other { let old = std.mem.replace(mut a.sources[at], move x); a.keep_file(move old) } else { a.sources.push(move x) }
+            other = false
+        }
+    }
+    if other {
+        let new = Source { key, file: file.clone(), state: widgets.SyntaxEditorState.new(text.clone(), lang), drawn: std.sync.Atomic.new(a.sources[at].size()) }
+        new.state.focus = a.sources[at].state.focus
+        let old = std.mem.replace(mut a.sources[at], move new)
+        a.keep_file(move old)
+    }
+    if at == a.sources.len() { a.sources.push(Source { key, file: file.clone(), state: widgets.SyntaxEditorState.new(text.clone(), lang), drawn: std.sync.Atomic.new(0u64) }) }
     else if a.sources[at].state.language != lang || a.sources[at].state.value() != text {
-        let focus = a.sources[at].state.focus
+        let (focus, top) = (a.sources[at].state.focus, a.sources[at].state.top)
         a.sources[at].state = widgets.SyntaxEditorState.new(text.clone(), lang)
         a.sources[at].state.focus = focus
+        // The same file with other words, as after it was read again: it stays where it was.
+        if file != "" { a.sources[at].state.top = top }
     }
     let bad: Vec<u64> = []
     let faults = a.rt.get(i, "errors")
@@ -54,6 +73,27 @@ fn App.sync_source(mut a: App, i: u64, g: u64) {
     a.sources[at].state.hint = hint_of(a, i)
     a.sources[at].state.faults = move bad
     a.sources[at].seen = g
+}
+
+/// So many files keep their undo and their place while another one is shown.
+priv const KEEPS: u64 = 20
+
+fn App.keep_file(mut a: App, move x: Source) {
+    if x.file == "" { return }
+    x.state.focus = false
+    x.due = 0
+    a.files.push(move x)
+    if a.files.len() > KEEPS { let _ = try a.files.remove(0) }
+}
+
+/// The file as it was left, here or on a page that is gone.
+priv fn App.kept_file(mut a: App, file: str) -> Option<Source> {
+    for k in 0..a.files.len() { if a.files[k].file == file { return try a.files.remove(k) } }
+    for k in 0..a.sources.len() {
+        // One that another editor shows is not taken from it.
+        if a.sources[k].file == file && a.node_of(a.sources[k].key) == 0 { return try a.sources.remove(k) }
+    }
+    .None
 }
 
 /// A stroke of the keys or the pointer in a `CodeEditor`.

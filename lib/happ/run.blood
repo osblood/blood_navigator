@@ -994,6 +994,27 @@ pub fn Rt.notify(mut rt: Rt, text: str, tone: str) {
 
 pub fn Rt.block(mut rt: Rt, b: Span, env: u64) { for i in b.at..b.at + b.n { rt.statement(rt.p.st_ids[i], env) } }
 
+/// `reload`: the same question once more.
+fn Rt.ask_again(mut rt: Rt, q: u64) {
+    let d = rt.p.decls[rt.queries[q].decl]
+    if rt.queries[q].wanted.len() == 0 && d.when > 0 { return }
+    // The arguments may have changed in this same handler.
+    let e = rt.insts[rt.queries[q].inst].env
+    rt.asked_again.push(q)
+    rt.dirty = true
+    let (_, calls) = rt.calls_of(d, e)
+    // A timer takes the answer that is under way: one that is faster than the service would never have one.
+    if rt.queries[q].loading && rt.queries[q].calls == calls && rt.queries[q].wanted == calls { if !rt.timing { rt.queries[q].more = true }; return }
+    rt.queries[q].wanted = []
+    if !rt.timing { rt.queries[q].since = rt.next_id }
+    rt.aim(q, d, e)
+}
+
+/// All that the page asked is asked once more: Cmd+R.
+pub fn Rt.reload_all(mut rt: Rt) {
+    for q in 0..rt.queries.len() { if rt.queries[q].live && rt.insts[rt.queries[q].inst].seen == rt.gen { rt.ask_again(q) } }
+}
+
 /// Arguments in the order of `params`, given by name or by place.
 pub fn Rt.fit(mut rt: Rt, args: Span, params: Span, env: u64) -> Vec<Val> {
     let out = Vec.filled<Val>(params.n, Val.Nil)
@@ -1040,19 +1061,7 @@ priv fn Rt.statement(mut rt: Rt, id: u64, env: u64) {
             let at = rt.find(env, s.name)
             if at > 0 {
                 match rt.read_slot(at) {
-                    .Query(q) => if rt.queries[q].wanted.len() > 0 || rt.p.decls[rt.queries[q].decl].when == 0 {
-                        // The arguments may have changed in this same handler.
-                        let d = rt.p.decls[rt.queries[q].decl]
-                        let e = rt.insts[rt.queries[q].inst].env
-                        rt.asked_again.push(q)
-                        rt.dirty = true
-                        let (_, calls) = rt.calls_of(d, e)
-                        // A timer takes the answer that is under way: one that is faster than the service would never have one.
-                        if rt.queries[q].loading && rt.queries[q].calls == calls && rt.queries[q].wanted == calls { if !rt.timing { rt.queries[q].more = true }; return }
-                        rt.queries[q].wanted = []
-                        if !rt.timing { rt.queries[q].since = rt.next_id }
-                        rt.aim(q, d, e)
-                    }
+                    .Query(q) => rt.ask_again(q)
                     .Stream(f) => { if rt.follows[f].id > 0 { rt.want.push(.Leave { id: rt.follows[f].id }) }; rt.follows[f].id = 0; rt.follows[f].path = ""; rt.follows[f].items = []; rt.follows[f].list = .Nil; rt.follows[f].tries = 0; rt.dirty = true }
                     _ => {}
                 }
@@ -1085,6 +1094,12 @@ priv fn Rt.statement(mut rt: Rt, id: u64, env: u64) {
             let a = if s.ex > 0 { rt.ev_text(s.ex, env) } else { "" }
             // `hero://` names a screen of Hero Navigator itself.
             if a.starts_with("https://") || a.starts_with("http://") { rt.want.push(.Open { address: a }) } else { rt.notify("This opens in Hero Navigator only", "warning") }
+        }
+        .Folder => {
+            let path = rt.ev_text(s.ex, env)
+            if rt.at_hero() != "local" { rt.notify("This folder is on ${rt.at_hero()}, and not on this computer", "warning") }
+            else if !path.starts_with("/") && !path.starts_with("~/") { rt.notify("This is not the whole path of a folder: $path", "danger") }
+            else { rt.want.push(.Folder { path }) }
         }
         .Book => rt.notify("Open Books in the Blood Navigator to read this", "info")
         .Copy => { let t = rt.ev_text(s.ex, env); rt.want.push(.Copy { text: t }) }

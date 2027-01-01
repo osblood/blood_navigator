@@ -129,6 +129,8 @@ pub enum Want {
     Paste { key: u64 }
     Save { name: str, text: str, base64: bool }
     Open { address: str }
+    /// A folder of this computer, in the file manager of the system.
+    Folder { path: str }
     /// Another happ, by its id: `hero.files/?file=a/b`.
     Launch { address: str }
     /// The window or the tab may shut: nothing holds it any more.

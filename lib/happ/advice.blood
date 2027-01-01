@@ -42,12 +42,13 @@ priv fn Prog.names_of(p: Prog, d: Def, mut names: Vec<u64>) {
 
 priv fn Prog.look_def(p: Prog, d: Def, given: Vec<u64>, mut r: Reader) {
     for i in d.params.at..d.params.at + d.params.n { p.look_ex(p.params[i].ex, mut r); r.names.push(p.params[i].name) }
-    // A state and a `let` know what stands above them; all others know the whole part.
+    // A state knows what stands above it; all others know the whole part.
     for i in d.decls.at..d.decls.at + d.decls.n {
         let q = p.decls[p.decl_ids[i]]
-        if q.kind == .State || q.kind == .Let || q.kind == .Bind { p.look_ex(q.ex, mut r) }
+        if q.kind == .State || q.kind == .Bind { p.look_ex(q.ex, mut r) }
         r.names.push(q.name)
     }
+    for i in d.decls.at..d.decls.at + d.decls.n { let q = p.decls[p.decl_ids[i]]; if q.kind == .Let { p.look_ex(q.ex, mut r) } }
     for i in d.decls.at..d.decls.at + d.decls.n {
         let q = p.decls[p.decl_ids[i]]
         if q.kind == .State || q.kind == .Let || q.kind == .Bind || q.kind == .Event { continue }
@@ -225,6 +226,6 @@ priv const CSS: str = "text-align display flex-direction flex grid-template-colu
 priv const CLICKS: str = "Row Column Form Box El Scroll Text Button Image"
 
 /// What the elements of the engine read, all together: a word that is not here is read by none.
-priv const PROPS: str = "a accept actions adds after align alt animate app at auto before bg blockquote bold border bulk busy busylabel card card_h center change checked checks chosen class click color colors columns commands component confirm context created dashed data days description detail direction disabled dismiss domain down edges elif else empty err error errors expanded failed failed_step false fill filters find focus font_size foot for from from_hour full gap goto group groups grow h has_menu head health height hidden hint hover_bg hover_border href icon icon_only id if import input invalid item items justify key kind label labels lang lazy level line lines links loading look many marker match max max_h max_height max_w menu message method min min_h min_w mixed mode modified mono month moves multi multiple name node nowrap null ok ol on once only open opened opens options p pad pad_bottom pad_top pad_x pad_y padding page page_size pages params parent path placeholder popup pos pre query radius readonly route row rows run_sid scroll search selected selection series server service sid side size sizes slot solid sort stacked state status strike style sub summary surface tab table tag test text theme ticked ticks time tip title to to_hour today tone tools tooltip total transition true type unit updated use utc_offset value view w week weight whole width wire wrap x y"
+priv const PROPS: str = "a accept actions adds after align alt animate app at auto before bg blockquote bold border bulk busy busylabel card card_h center change checked checks chosen class click color colors columns commands component confirm context created dashed data days description detail direction disabled dismiss domain down edges elif else empty err error errors expanded failed failed_step false file fill filters find focus font_size foot for from from_hour full gap goto group groups grow h has_menu head health height hidden hint hover_bg hover_border href icon icon_only id if import input invalid item items justify key kind label labels lang lazy level line lines links loading look many marker match max max_h max_height max_w menu message method min min_h min_w mixed mode modified mono month moves multi multiple name node nowrap null ok ol on once only open opened opens options p pad pad_bottom pad_top pad_x pad_y padding page page_size pages params parent path placeholder popup pos pre query radius readonly route row rows run_sid scroll search selected selection series server service sid side size sizes slot solid sort stacked state status strike style sub summary surface tab table tag test text theme ticked ticks time tip title to to_hour today tone tools tooltip total transition true type unit updated use utc_offset value view w week weight whole width wire wrap x y"
 
-priv const EVENTS: str = "all annually cancel change check click close confirm daily enter exit expand expanded files filters find go goto hourly input link midnight monthly more move next open pause place prev query resize retry run select selection slot sort text tick title value weekly yearly"
+priv const EVENTS: str = "all annually cancel change check click close confirm daily enter exit expand expanded files filters find go goto hourly input link midnight monthly more move next open pause place prev query resize retry run select selection slot sort submit text tick title value weekly yearly"

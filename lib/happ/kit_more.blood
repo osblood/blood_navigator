@@ -688,7 +688,7 @@ component JsonView(value: any, open: int = 1, mode: string = "fields", height: s
 component DiffView(before: string = "", after: string = "", diff: string = "", mode: string = "unified", context: int = 3, lang: string = "", height: string = "")
     DiffLines diff before=before after=after mode=mode context=context lang=lang width="fill" max_height=(height == "" ? "560px" : height)
 
-component TextEditor(lang: string = "plain", title: string = "", readonly: bool = false, preview: bool = false, base: string = "", link: string = "editor")
+component TextEditor(lang: string = "plain", file: string = "", height: string = "", title: string = "", readonly: bool = false, preview: bool = false, base: string = "", link: string = "editor")
     bind text: string = ""
     bind mode: string = "edit"
     bind full: bool = false
@@ -698,7 +698,8 @@ component TextEditor(lang: string = "plain", title: string = "", readonly: bool 
     event link(href: string)
     event check(index: int, value: bool)
     let shown = preview || lang == "markdown" ? mode : "edit"
-    Column gap=2 width="fill" grow=true
+    let tall = full || height == "" ? string(math.greatest(240, ui.height - (full ? 120 : 300))) : height
+    Column gap=2 width="fill" grow=(full || height == "")
         Row gap=2 align=center width="fill" wrap=true
             if title != ""
                 Text title weight=medium size=13
@@ -709,11 +710,11 @@ component TextEditor(lang: string = "plain", title: string = "", readonly: bool 
         Row gap=3 align=start width="fill"
             if shown != "preview"
                 Column fill=true
-                    CodeEditor value<=>text lang=lang readonly=readonly goto<=>goto height=string(math.greatest(240, ui.height - (full ? 120 : 300)))
+                    CodeEditor value<=>text lang=lang file=file readonly=readonly goto<=>goto height=tall
                         on input: emit input(value=value)
                         on pause: emit pause(value=value)
             if shown != "edit"
-                Column fill=true padding=3 surface=card max_height=string(math.greatest(240, ui.height - (full ? 120 : 300))) scroll=true
+                Column fill=true padding=3 surface=card max_height=tall scroll=true
                     if lang == "markdown"
                         Markdown text
                             on link: emit link(href=href)

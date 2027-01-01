@@ -60,6 +60,7 @@ pub enum Msg {
     Unfold { key: u64, id: str }
     /// A page back, or ahead again.
     Step { ahead: bool }
+    Again
 }
 
 pub struct Choices { pub key: u64, pub stamp: u64, pub now: str, pub state: hero.PickerState, pub values: Vec<Val> = [], pub rows: Vec<Row> = [], pub seen: u64 = 0, pub typed: bool = false, pub left: bool = false }
@@ -86,6 +87,8 @@ pub struct App {
     pub terms: Vec<Term> = []
     pub areas: Vec<Area> = []
     pub sources: Vec<Source> = []
+    /// Files that were shown in a `CodeEditor` before the one of now.
+    pub files: Vec<Source> = []
     pub days: Vec<Day> = []
     pub graphs: Vec<Graph> = []
     pub rooms: Vec<Room> = []
@@ -274,6 +277,7 @@ pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Calendar { key, does } => a.calendar_on(key, does)
         .Unfold { key, id } => a.diff_on(key, id)
         .Step { ahead } => a.rt.leave(if ahead { .Forward } else { .Back })
+        .Again => a.rt.reload_all()
         .Sight { key, zoom, x, y } => { let m = a.rt.memory(key); a.rt.mems[m].zoom = zoom; a.rt.mems[m].x = x; a.rt.mems[m].y = y; a.rt.dirty = true }
     }
     if a.rt.dirty { a.renew(); a.look_at(mut cmds) }

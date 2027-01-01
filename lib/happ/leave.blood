@@ -39,7 +39,13 @@ priv fn Rt.unsaved(mut rt: Rt, parts: bool) -> Vec<(u64, str)> {
             let q = rt.p.decls[rt.p.decl_ids[d.decls.at + k]]
             if q.kind != .Guard { continue }
             if !rt.anew { rt.anew = true; rt.epoch += 1 }
-            if truthy(rt.ev(q.ex, rt.insts[i].env)) { let text = if q.when > 0 { rt.ev_text(q.when, rt.insts[i].env) } else { "" }; out.push((i, text)); break }
+            if truthy(rt.ev(q.ex, rt.insts[i].env)) {
+                // Its words are those of what was seen: a part that is shut has no name any more.
+                rt.anew = false
+                rt.epoch += 1
+                let text = if q.when > 0 { rt.ev_text(q.when, rt.insts[i].env) } else { "" }; out.push((i, text))
+                break
+            }
         }
     }
     out

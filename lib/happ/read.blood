@@ -321,8 +321,9 @@ priv fn Rd.skip_type(mut r: Rd) {
         let b = r.src.byte(r.at)
         if b == 39u8 || b == 34u8 { let _ = r.string(); continue }
         if depth == 0 && (b == 61u8 || b == 44u8 || b == 41u8) { return }
-        if b == 40u8 || b == 91u8 || b == 123u8 { depth += 1 }
-        if b == 41u8 || b == 93u8 || b == 125u8 { depth -= 1 }
+        // `map<string, int>` too.
+        if b == 40u8 || b == 91u8 || b == 123u8 || b == 60u8 { depth += 1 }
+        if b == 41u8 || b == 93u8 || b == 125u8 || b == 62u8 { depth -= 1 }
         r.at += 1
     }
 }
@@ -565,6 +566,7 @@ priv fn statement(mut p: Prog, mut r: Rd, i: u64) -> St {
         "browse" if !calls => { s.kind = .Browse; s.ex = expr(mut p, mut r) }
         "launch" if !calls => { s.kind = .Launch; s.ex = expr(mut p, mut r) }
         "open_browser" if !calls => { s.kind = .Web; if !r.done() && !r.is(";") { s.ex = expr(mut p, mut r) } }
+        "show_folder" if !calls => { s.kind = .Folder; s.ex = expr(mut p, mut r) }
         "book" if next == 123u8 => { s.kind = .Book; s.ex = expr(mut p, mut r) }
         "node" => { s.kind = .Hero; s.ex = expr(mut p, mut r) }
         "copy" => { s.kind = .Copy; s.ex = expr(mut p, mut r) }

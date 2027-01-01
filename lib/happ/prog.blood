@@ -104,7 +104,7 @@ pub struct Nd {
 }
 
 @derive(Copy, Eq)
-pub enum SK { Set, Toast, Call, Reload, Emit, Go, Back, Forward, Hero, Browse, Launch, Web, Book, Close, Copy, Save, Pick, If, Focus, Nop }
+pub enum SK { Set, Toast, Call, Reload, Emit, Go, Back, Forward, Hero, Browse, Launch, Web, Folder, Book, Close, Copy, Save, Pick, If, Focus, Nop }
 
 @derive(Copy)
 pub struct St {

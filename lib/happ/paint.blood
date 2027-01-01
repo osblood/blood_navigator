@@ -150,6 +150,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         // As in a browser. Ctrl+[ is Escape in a terminal, so Ctrl only where there is no Cmd.
         let main = if std.os.target() is .MacOs { ui.Mods { cmd: true } } else { ui.Mods { ctrl: true } }
         if a.rt.overs.len() == 0 { v.key(.Char(91), main, .Step { ahead: false }); v.key(.Char(93), main, .Step { ahead: true }) }
+        // The page of a happ that has no such key of its own.
+        if a.top_panel() == 0 && !a.binds(114u32, false, false, true) { v.key(.Char(114), main, .Again) }
     }
     if a.hangs() { v.on_click(.Beside); v.describe_label("Page") }
 }
@@ -771,9 +773,30 @@ priv fn input(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
         else if find { hero.search_field(mut v, "text", hint, value, t, spec) { move text => .Say { act, text: move text } } }
         else { hero.input(mut v, "text", hint, value, t, spec) { move text => .Say { act, text: move text } } }
         let enter = a.rt.does(i, "@enter")
-        if enter > 0 && value != "" { v.key(.Enter, ui.Mods {}, .Say { act: enter, text: value.clone() }) }
+        let form = a.form_of(i)
+        let field = v.scope_id().child("text").child("edit")
+        if enter > 0 { if value != "" { enter_in(field, .Say { act: enter, text: value.clone() }, mut v) } }
+        else if form > 0 && !k.disabled { enter_in(field, .Do { act: form }, mut v) }
     }
     if hint == "" { v.describe_label(title_of(a, i)) }
+}
+
+/// Enter, only while this field has the keys. The field lies within a control of the kit, where `on_key` does not reach.
+priv fn enter_in(field: ui.Id, move msg: Msg, mut v: ui.View<Msg>) {
+    let at = v.msgs.len().to_u32()
+    v.msgs.push(move msg)
+    v.decl.has_routes = true
+    let mods = ui.Mods {}
+    let id = field.child("on_key").index(ui.KeyIn.Enter.hash()).index(mods.hash())
+    v.decl.keys.push(ui.engine.KeyBind { key: .Enter, mods, msg: at, id, scope: field, owner: field })
+    v.edit_gen = v.edit_gen.wrapping_add(1u64)
+}
+
+/// What Enter in a field does: `on submit` of the `Form` around it.
+priv fn App.form_of(a: App, i: u64) -> u64 {
+    let c = a.rt.nodes[i].up
+    while c > 0 { let act = a.rt.does(c, "@submit"); if act > 0 { return act }; c = a.rt.nodes[c].up }
+    0
 }
 
 priv fn tabs(a: App, i: u64, w: f32, small: bool, mut v: ui.View<Msg>) {

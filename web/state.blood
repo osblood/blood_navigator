@@ -316,6 +316,7 @@ priv fn State.apps(mut s: State, now_ms: i64) -> bool {
                 .Read { act, .. } => Wish { kind: "read", id: "$act" }
                 .Choose { id, accept, many } => Wish { kind: "choose", id: "$id", text: accept.clone(), name: if many { "many" } else { "" } }
                 .Launch { address } => { s.launch(address, whose); changed = true; continue }
+                .Folder { .. } => { s.m.happ_tab_slots[j].app.rt.notify("A page in a browser cannot show a folder: open this in Hero Navigator", "warning"); changed = true; continue }
                 .Close => { freed.push(s.m.happ_tab_slots[j].id); continue }
             }
             wish.tab = tab.clone()

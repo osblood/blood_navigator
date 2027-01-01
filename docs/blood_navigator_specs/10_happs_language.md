@@ -124,3 +124,10 @@ Where a tone, `bg`, `border` or `color` is asked, `"#aa33ff"` or `"#a3f"` is goo
 - `guard` of a component reads its properties anew when somebody leaves, so what the same handler has just saved counts.
 - `CommandPalette` with a bound `query` shows all that `groups` and `commands` give: the happ has looked already. Without one it filters by itself. `placeholder` is the hint in its field. Up, down and enter choose while somebody types on; `on close` runs when it is shut without a choice.
 - `NumberInput` says under the field why a number is not taken, and which one stays.
+
+## Files, folders and forms
+
+- `CodeEditor` and `TextEditor` take `file=path`. Then each file keeps its undo and its place while another one is shown, also when its page was left in between, and a file that is read again stays where it was. `TextEditor` takes a `height` too.
+- Cmd+R (Ctrl+R where there is no Cmd) asks all queries of the page once more. A happ with a `command` on that key has it for itself.
+- `show_folder PATH` opens a folder of this computer in the file manager of the system: a whole path, or one that begins with `~/`. It opens no file and starts no program. In a browser, or when the happ talks to another Hero, a notice says that it cannot.
+- `on submit` of a `Form` comes with Enter in one of its fields. A field with `on enter` has that key for itself. Both only for the field that has the keys.

@@ -2242,7 +2242,8 @@ test "the check gives advice on what nobody listens to, and nothing on what is r
     import "widgets/a"
     view main "T"
     state open: bool = false
-    let early = later
+    state early: int = later
+    let fine = later
     let later = [1, 2].map(x, x + twice(x))
     let t = cel.bind(q, 1, q + 1)
     let d = json.decode("1", Row)
@@ -2269,4 +2270,138 @@ test "the check gives advice on what nobody listens to, and nothing on what is r
         assert [s.clone() for s in told if s.contains(word)].len() == n
     }
     assert told.len() == 10
+}
+
+// ---- files, reload, folders and forms ----
+
+test "an editor keeps the undo and the place of each file" {
+    let h = windowed("""
+    view main "T"
+    state file: string = "a"
+    state a: string = "one"
+    state b: string = "two"
+    Text ("<" + a + "|" + b + ">")
+    if file == "a"
+        CodeEditor value<=>a file="a" lang="text" height="200"
+    else
+        CodeEditor value<=>b file=file lang="text" height="200"
+    Button "Other"
+        on click: set file = (file == "a" ? "b" : "a")
+    Button "Again"
+        on click: set a = "read anew"
+    """)
+    let undo = ui.Input.Key { key: .Char { ch: 122u32 }, mods: ui.Mods { cmd: true } }
+    assert h.click("${h.model.app.place_of(.TextArea)}/text")
+    h.input(.Commit { text: "X" })
+    h.redraw()
+    assert h.model.app.rt.shown().contains("X") && !h.model.app.rt.shown().contains("<one|")
+    for _ in 0..2 { h.model.app.rt.fire(h.model.app.rt.does(h.model.app.says_at("Other"), "@click"), []); h.model.app.renew(); h.redraw() }
+    assert h.click("${h.model.app.place_of(.TextArea)}/text")
+    h.input(undo.clone())
+    h.redraw()
+    assert h.model.app.rt.shown().contains("<one|two>")
+    // Read again: other words, the same place.
+    for i in 0..h.model.app.sources.len() { h.model.app.sources[i].state.top = 7.0 }
+    h.model.app.rt.fire(h.model.app.rt.does(h.model.app.says_at("Again"), "@click"), [])
+    h.model.app.renew()
+    let n = h.model.app.rt.nodes[h.model.app.node(.TextArea)].key
+    let found = false
+    for i in 0..h.model.app.sources.len() { if h.model.app.sources[i].key == n && h.model.app.sources[i].state.top == 7.0 && h.model.app.sources[i].state.value() == "read anew" { found = true } }
+    assert found
+}
+
+test "one editor for all files has the undo of the file that it shows" {
+    let h = windowed("""
+    view main "T"
+    state file: string = "a"
+    state words: map<string, string> = {a="one", b="two"}
+    Text ("<" + words.a + "|" + words.b + ">")
+    CodeEditor value<=>words[file] file=file lang="text" height="200"
+    Button "Other"
+        on click: set file = (file == "a" ? "b" : "a")
+    """)
+    assert h.click("${h.model.app.place_of(.TextArea)}/text")
+    h.input(.Commit { text: "X" })
+    h.redraw()
+    for file in ["b", "a"] {
+        h.model.app.rt.fire(h.model.app.rt.does(h.model.app.says_at("Other"), "@click"), [])
+        h.model.app.renew()
+        h.redraw()
+        assert h.model.app.sources[0].file == file
+        h.input(.Key { key: .Char { ch: 122u32 }, mods: ui.Mods { cmd: true } })
+        h.redraw()
+        assert h.model.app.rt.shown().contains(if file == "b" { "X|two>" } else { "<one|two>" })
+    }
+}
+
+test "Cmd+R asks all once more, and leaves the key to a happ that has one" {
+    for own in [false, true] {
+        let h = kitted("view main \"T\"\nstate n: int = 0\nquery a = s.d.one()\nquery b = s.d.two()\n    when n > 5\nText (\"n \" + string(n))\n${if own { "command again \"Again\" keys=\"mod+r\": set n = n + 1\n" } else { "" }}")
+        for m in ["one"] { assert h.model.app.rt.answer(m, "1") }
+        h.model.app.rt.want.clear()
+        h.input(.Key { key: .Char { ch: 114u32 }, mods: ui.Mods { cmd: true } })
+        h.redraw()
+        assert h.model.app.rt.asked().contains("s.one") != own && !h.model.app.rt.asked().contains("two")
+        assert h.model.app.rt.shown().contains(if own { "n 1" } else { "n 0" })
+    }
+}
+
+test "a folder is shown only when it is on this computer" {
+    let rt = started("view main \"T\"\nButton \"Show\"\n    on click: show_folder \"/a/b\"\nButton \"Bad\"\n    on click: show_folder \"b\"\n")
+    assert rt.says("Bad") && rt.want.len() == 0 && rt.notices.len() == 1
+    assert rt.says("Show") && rt.want.len() == 1
+    assert rt.want[0] is .Folder { path } && path == "/a/b"
+    rt.want.clear()
+    rt.home = "berlin"
+    assert rt.says("Show") && rt.want.len() == 0 && rt.notices[1].text.contains("berlin")
+}
+
+test "Enter in a field of a form is its submit, and not when the field has its own" {
+    let h = kitted("""
+    view main "T"
+    state a: string = ""
+    state b: string = "b"
+    state sent: int = 0
+    state own: int = 0
+    Text ("sent " + string(sent) + " own " + string(own))
+    Form gap=3
+        on submit: set sent = sent + 1
+        Field "A"
+            TextInput value<=>a placeholder="a"
+        TextInput value<=>b placeholder="b"
+            on enter: set own = own + 1
+        Button "Beside"
+    """)
+    assert h.model.app.rt.troubles() == ""
+    for (hint, says) in [("a", "sent 1 own 0"), ("b", "sent 1 own 1")] {
+        let i: u64 = 0
+        for k in 1..h.model.app.rt.nodes.len() { if h.model.app.rt.text(k, "placeholder") == hint { i = k } }
+        let assert .Some((path, _)) = where_is(h, i)
+        assert h.click("$path/text/edit")
+        h.key(.Enter)
+        h.redraw()
+        assert "$hint ${h.model.app.rt.shown()}" == "$hint $says|A|Beside"
+    }
+}
+
+test "the question before leaving has the words of what is on the screen" {
+    let p = Prog.new()
+    p.read("kit", "$KIT$KIT_MORE")
+    p.read("views/main", """
+    component Form(kind: string)
+        event gone()
+        state text: string = "new"
+        guard text != "" ("The " + kind + " is not saved")
+        Button "Shut"
+            on click: emit gone()
+    view main "T"
+    state kind: string = "project"
+    if kind != ""
+        Form kind
+            on gone: set kind = ""
+    """)
+    let rt = Rt.new(move p, "main", 1798761600000)
+    rt.expand()
+    assert rt.says("Shut") && rt.question.is_some()
+    assert rt.shown().contains("The project is not saved")
 }

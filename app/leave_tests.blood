@@ -131,8 +131,8 @@ test "a Hero that the router does not know is an error, and no window" {
     }
 }
 
-test "Lab, Foundry, Planner and Business are the happs in their servers, under every name, in tabs and in windows" {
-    for (names, happ_path, service) in [(["hlab_ui", "hlab", "lab", "blood_lab", "happ:blood_lab/lab"], "blood_lab/lab", "blood_lab"), (["hfoundry_ui", "hfoundry", "foundry", "blood_foundry", "happ:blood_foundry/foundry"], "blood_foundry/foundry", "blood_foundry"), (["hplanner_ui", "hplanner", "planner", "blood_planner", "happ:hero_planner/planner"], "hero_planner/planner", "hero_planner"), (["hbiz_ui", "hbiz", "business", "blood_business", "happ:blood_business/business"], "blood_business/business", "blood_business")] {
+test "Lab, Foundry, Planner, Business and Code are the happs in their servers, under every name, in tabs and in windows" {
+    for (names, happ_path, service) in [(["hlab_ui", "hlab", "lab", "blood_lab", "happ:blood_lab/lab"], "blood_lab/lab", "blood_lab"), (["hfoundry_ui", "hfoundry", "foundry", "blood_foundry", "happ:blood_foundry/foundry"], "blood_foundry/foundry", "blood_foundry"), (["hplanner_ui", "hplanner", "planner", "blood_planner", "happ:hero_planner/planner"], "hero_planner/planner", "hero_planner"), (["hbiz_ui", "hbiz", "business", "blood_business", "happ:blood_business/business"], "blood_business/business", "blood_business"), (["hcode_ui", "hcode", "code", "blood_code", "happ:blood_code/code"], "blood_code/code", "blood_code")] {
         for n in names {
             let m = Model.new(true, true, router_client.standalone_snapshot("/none"))
             m.open_apps_in_tabs = true
@@ -148,14 +148,14 @@ test "Lab, Foundry, Planner and Business are the happs in their servers, under e
     let m = Model.new(true, true, router_client.standalone_snapshot("/none"))
     launch_app_request(mut m, "happ:blood_foundry/files", .None)
     assert m.tab_open_queue.len() == 1 && m.tab_open_queue[0].happ_name == "files"
-    // The others keep their program for now.
-    for n in ["hcode_ui", "hoffice"] { assert happ_window_of(n) is .None }
+    // Office keeps its program.
+    assert happ_window_of("hoffice") is .None
 }
 
-test "the palette opens Lab, Foundry, Planner and Business" {
+test "the palette opens Lab, Foundry, Planner, Business and Code" {
     let items = build_command_items()
     let none = ui.Cmds.new<Msg>()
-    for (label, service) in [("Open Lab", "blood_lab"), ("Open Foundry", "blood_foundry"), ("Open Planner", "hero_planner"), ("Open Business", "blood_business")] {
+    for (label, service) in [("Open Lab", "blood_lab"), ("Open Foundry", "blood_foundry"), ("Open Planner", "hero_planner"), ("Open Business", "blood_business"), ("Open Code", "blood_code")] {
         let m = Model.new(true, true, router_client.standalone_snapshot("/none"))
         for i in 0..items.len() { if items[i].label == label { execute_command(mut m, i, mut none) } }
         assert m.tab_open_queue.len() == 1 && m.tab_open_queue[0].service == service
@@ -170,6 +170,7 @@ test "an old program with the window of Lab is never started, and without the se
         // What `--open-planner` and the desktop ask for.
         assert launch_external("blood_planner", .None, at, true, "") == "Blood Planner is not installed here: there is no program hplanner"
         assert launch_external("blood_business", .None, at, true, "") == "Blood Business is not installed here: there is no program hbiz"
+        assert launch_external("hcode_ui", .None, at, true, "") == "Blood Code is not installed here: there is no program hcode"
     }
     provide { std.sys.MemFs } {
         std.sys.Fs.make_dir_all("/home/t/hero/bin")?
@@ -223,5 +224,16 @@ test "light and dark in the window of a happ leave the chosen color as it is" {
         // What is drawn is made from the chosen color each time, not from what was drawn before.
         let fresh = resolve_theme(mode == .Dark, false, green)
         assert hero.core.PickerColor.from_linear(w.app.theme.accent).to_hex() == hero.core.PickerColor.from_linear(fresh.accent).to_hex()
+    }
+}
+
+test "a folder is shown by the file manager, and never starts a program" {
+    assert folder_command("/a/b", false, true) == ["/usr/bin/open", "-a", "Finder", "/a/b"]
+    for (path, linked) in [("/Applications/X.app", false), ("/a/link", true)] { assert folder_command(path, linked, true)[1] == "-R" }
+    assert folder_command("/a/b", false, false) == ["xdg-open", "/a/b"]
+    provide { std.sys.Host } {
+        assert show_folder("/none/there", "/none") == "There is no folder /none/there"
+        assert show_folder("~/", "/none") == "There is no folder /none"
+        assert show_folder("/etc/hosts", "/none").contains("is not a folder")
     }
 }
