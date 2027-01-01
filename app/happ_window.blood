@@ -634,7 +634,7 @@ priv fn machine(w: happ.Want, home: str, mut a: happ.App) needs { std.sys.Fs, st
             // Only a name: a happ cannot write anywhere else than among the downloads.
             let safe = name.replace("/", "_")
             let path = free_name("$home/Downloads", safe)
-            let bytes: Vec<u8> = if !base64 { std.bytes.of_str(text).to_vec() } else if (try std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)) is .Ok(b) { b } else { a.rt.notify("$safe is not saved: its data is not base64", "danger"); return }
+            let bytes: Vec<u8> = if !base64 { std.bytes.of_str(text) } else if (try std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard)) is .Ok(b) { b } else { a.rt.notify("$safe is not saved: its data is not base64", "danger"); return }
             try { std.sys.Fs.write_atomic(path, bytes)?; a.rt.notify("Saved as $path", "ok") } catch { std.sys.IoError { kind, .. } => a.rt.notify("Cannot save $path: $kind", "danger") }
         }
         .Read { act, paths } => a.rt.picked(act, read_files(home, paths))

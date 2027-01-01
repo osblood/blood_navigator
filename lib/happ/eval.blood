@@ -500,7 +500,7 @@ priv fn Rt.call(mut rt: Rt, f: F, args: Span, env: u64) -> Val {
         .Encode => { let s = rt.h.json(rt.p.syms, a); rt.h.str(std.json.format_pretty(s) ?? s) }
         .B64Text => { let b = rt.raw(a) ?? []; rt.h.str(std.text.from_utf8_lossy(b)) }
         // Bytes of a service are a list of numbers.
-        .B64Of => { let b = if a is .List(_) { rt.raw(a) ?? [] } else { let s = rt.show(a); std.bytes.of_str(s).to_vec() }; rt.h.str(std.enc.base64_str(b, .Standard)) }
+        .B64Of => { let b = if a is .List(_) { rt.raw(a) ?? [] } else { let s = rt.show(a); std.bytes.of_str(s) }; rt.h.str(std.enc.base64_str(b, .Standard)) }
         .B64Bytes => { let .Some(b) = rt.raw(a) else { return .Nil }; rt.h.list([.Int(x.to_i64()) for x in b]) }
         .TextBytes => { let s = rt.show(a); rt.h.list([.Int(x.to_i64()) for x in std.bytes.of_str(s)]) }
         .CronError => { let s = rt.show(a); rt.h.str(cron_error(s)) }

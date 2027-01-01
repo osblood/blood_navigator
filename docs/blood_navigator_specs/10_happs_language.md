@@ -86,6 +86,10 @@ A link to `http`, `https` opens in the web browser, and the address of a `mailto
 
 The button opens the chooser of the system. `accept=".csv,.txt"` says which files, `multiple=true` lets somebody choose more than one. `FilePicker` and `DropZone` give all of them at once (`on files`), `Upload` one after the other (`on file`). A file is at most 64 MB; a larger one is said, and the others come. In a window for a test, and where there is no chooser, the path is typed. Nothing can be dropped on a window yet, so `DropZone` has the button too.
 
+## Saving a file
+
+`save {name=, text=}` writes a text, `save {name=, data=}` bytes: base64, a `data:…;base64,` address, or a list of numbers as a service gives `obin`. What is neither writes nothing, and a toast says so. A file with that name stays: the new one gets a number. `text.bytes(s)` and `base64.bytes(s)` give such a list; `base64.of(x)` and `base64.text(x)` take one too. Never make a text of a file that is not text and save that: what it cannot show is lost.
+
 ## Going back and forward
 
 `go back` and `go forward` go over the views that were open. Each comes back with its states as they were left. `go` to a view forgets what was ahead.
