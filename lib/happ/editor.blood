@@ -39,12 +39,13 @@ fn App.sync_source(mut a: App, i: u64, g: u64) {
     let lang = a.rt.text(i, "lang")
     // Data is seen by its first sign.
     if lang == "" && (text.starts_with("{") || text.starts_with("[")) { lang = "json" }
-    let at = a.sources.len()
-    for k in 0..a.sources.len() { if a.sources[k].key == key { at = k } }
+    let at = a.source_at(key)
     let file = a.rt.text(i, "file")
     let other = at < a.sources.len() && a.sources[at].file != file
     if file != "" && (other || at == a.sources.len()) {
         if a.kept_file(file) is .Some(x) {
+            // What was kept may have come out of `sources`, and then the others moved up.
+            at = a.source_at(key)
             x.key = key
             if other { let old = std.mem.replace(mut a.sources[at], move x); a.keep_file(move old) } else { a.sources.push(move x) }
             other = false
@@ -74,6 +75,9 @@ fn App.sync_source(mut a: App, i: u64, g: u64) {
     a.sources[at].state.faults = move bad
     a.sources[at].seen = g
 }
+
+/// Where the text of the editor with this key is; the number of them when it is new.
+priv fn App.source_at(a: App, key: u64) -> u64 { for k in 0..a.sources.len() { if a.sources[k].key == key { return k } }; a.sources.len() }
 
 /// So many files keep their undo and their place while another one is shown.
 priv const KEEPS: u64 = 20

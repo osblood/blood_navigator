@@ -3351,9 +3351,12 @@ test "files table columns fit with Ask AI drawer open, folders show -, Enter/Bac
     let planner_id = h.model.app_tabs[1].id
     assert h.model.active_tab_id == .Some(planner_id)
 
-    h.input(.Key { key: .Tab, mods: ui.Mods { ctrl: true } })
-    let _ = h.settle(20)
-    assert h.model.active_tab_id == .Some(h.model.app_tabs[0].id)
+    // Ctrl is `ctrl` on a Mac, and `cmd` from the toolkit on Linux.
+    for (mods, tab) in [(ui.Mods { ctrl: true }, 0u64), (ui.Mods { cmd: true }, 1), (ui.Mods { cmd: true, shift: true }, 0), (ui.Mods { ctrl: true, shift: true }, 1), (ui.Mods { ctrl: true }, 0)] {
+        h.input(.Key { key: .Tab, mods })
+        let _ = h.settle(20)
+        assert h.model.active_tab_id == .Some(h.model.app_tabs[tab].id)
+    }
 
     h.input(.Key { key: .Char(119), mods: ui.Mods { ctrl: true } })
     let _ = h.settle(20)

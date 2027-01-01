@@ -129,7 +129,8 @@ Where a tone, `bg`, `border` or `color` is asked, `"#aa33ff"` or `"#a3f"` is goo
 ## Files, folders and forms
 
 - `CodeEditor` and `TextEditor` take `file=path`. Then each file keeps its undo and its place while another one is shown, also when its page was left in between, and a file that is read again stays where it was. `TextEditor` takes a `height` too.
-- Cmd+R (Ctrl+R where there is no Cmd) asks all queries of the page once more. A happ with a `command` on that key has it for itself.
+- Undo goes back through what was typed since the text last came from outside. Text from outside, as of a file that was read again, begins anew: undo brings back neither what was there before nor the text of another file.
+- Cmd+R and Ctrl+R ask all queries of the page once more. A happ with a `command` on that key has it for itself.
 - `show_folder PATH` opens a folder of this computer in the file manager of the system: a whole path, or one that begins with `~/`. It opens no file and starts no program. In a browser, or when the happ talks to another Hero, a notice says that it cannot.
 - `on submit` of a `Form` comes with Enter in one of its fields. A field with `on enter` has that key for itself. Both only for the field that has the keys.
 

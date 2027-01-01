@@ -2312,12 +2312,13 @@ test "one editor for all files has the undo of the file that it shows" {
     }
 }
 
-test "Cmd+R asks all once more, and leaves the key to a happ that has one" {
-    for own in [false, true] {
+test "Cmd+R and Ctrl+R ask all once more, and leave the key to a happ that has one" {
+    // The Ctrl key of Linux comes as `cmd`, that of a Mac as `ctrl`: neither may ask which system this is.
+    for (own, mods) in [(false, ui.Mods { cmd: true }), (true, ui.Mods { cmd: true }), (false, ui.Mods { ctrl: true }), (true, ui.Mods { ctrl: true })] {
         let h = kitted("view main \"T\"\nstate n: int = 0\nquery a = s.d.one()\nquery b = s.d.two()\n    when n > 5\nText (\"n \" + string(n))\n${if own { "command again \"Again\" keys=\"mod+r\": set n = n + 1\n" } else { "" }}")
         for m in ["one"] { assert h.model.app.rt.answer(m, "1") }
         h.model.app.rt.want.clear()
-        h.input(.Key { key: .Char { ch: 114u32 }, mods: ui.Mods { cmd: true } })
+        h.input(.Key { key: .Char { ch: 114u32 }, mods })
         h.redraw()
         assert h.model.app.rt.asked().contains("s.one") != own && !h.model.app.rt.asked().contains("two")
         assert h.model.app.rt.shown().contains(if own { "n 1" } else { "n 0" })
@@ -2530,4 +2531,99 @@ test "a component of Freeflow says where it shows" {
     let rt = started("view main \"T\"\nInside \"x\" width=\"fill\" closable=true\n    on closed: stop()\n")
     assert !rt.troubles().contains("Inside")
     assert rt.p.advise().len() > 0 && rt.p.advise()[0].text.contains("Freeflow")
+}
+
+/// How many editors stand in the window, and the text of each.
+priv fn editors(h: hero.scene.Harness<Shown, Msg>) -> str {
+    let out = ""
+    for id in h.scene.slab.v.decl.id { let s = h.scene.a11y.speak(id); if s.contains("ode editor") { out.push("[$s]") } }
+    out
+}
+
+/// Presses a button of the happ, without the pointer.
+priv fn does(mut h: hero.scene.Harness<Shown, Msg>, label: str) {
+    h.model.app.rt.fire(h.model.app.rt.does(h.model.app.says_at(label), "@click"), [])
+    h.model.app.renew()
+    h.redraw()
+}
+
+test "a new key for the same file, or other text from outside, leaves one editor with the new text" {
+    for (el, prop) in [("CodeEditor", "value"), ("TextEditor", "text")] {
+        for file in [" file=\"/a.txt\"", ""] {
+            let h = kitted("view main \"T\"\nstate n: int = 0\nstate text: string = \"old\"\nButton \"Anew\"\n    on click\n        set text = \"new\"\n        set n = n + 1\nButton \"Outside\"\n    on click: set text = \"other\"\nButton \"Same\"\n    on click: set n = n + 1\nfor i in [n] key string(i)\n    $el $prop<=>text$file lang=\"text\" height=\"200px\"\n")
+            assert h.model.app.rt.troubles() == ""
+            assert editors(h) == "[Text, code editor, group, old]"
+            for (press, text) in [("Same", "old"), ("Anew", "new"), ("Outside", "other"), ("Same", "other"), ("Anew", "new")] {
+                does(mut h, press)
+                assert "$el$file $press ${editors(h)}" == "$el$file $press [Text, code editor, group, $text]"
+            }
+        }
+    }
+}
+
+test "undo after the text came from outside brings back nothing, and no other file" {
+    let h = kitted("view main \"T\"\nstate file: string = \"a\"\nstate n: int = 0\nstate words: map<string, string> = {a=\"one\", b=\"two\"}\nText (\"<\" + words.a + \"|\" + words.b + \">\")\nButton \"Outside\"\n    on click: set words[file] = \"from outside\"\nButton \"Key\"\n    on click: set n = n + 1\nButton \"Other\"\n    on click: set file = (file == \"a\" ? \"b\" : \"a\")\nfor i in [n] key string(i)\n    CodeEditor value<=>words[file] file=file lang=\"text\" height=\"200\"\n")
+    let undo = ui.Input.Key { key: .Char { ch: 122u32 }, mods: ui.Mods { cmd: true } }
+    let into = "${h.model.app.place_of(.TextArea)}/text"
+    assert h.click(into)
+    h.input(.Commit { text: "X" })
+    h.redraw()
+    // A new key for the same file: what was typed can still be undone.
+    does(mut h, "Key")
+    assert h.click("${h.model.app.place_of(.TextArea)}/text")
+    h.input(undo.clone())
+    h.redraw()
+    assert h.model.app.rt.shown().contains("<one|two>")
+    h.input(.Commit { text: "Y" })
+    h.redraw()
+    does(mut h, "Outside")
+    for _ in 0..3 { h.input(undo.clone()); h.redraw() }
+    assert h.model.app.rt.shown().contains("<from outside|two>")
+    does(mut h, "Other")
+    for _ in 0..3 { h.input(undo.clone()); h.redraw() }
+    assert h.model.app.rt.shown().contains("<from outside|two>") && editors(h) == "[Text, code editor, group, two]"
+}
+
+test "a file that was left in a part that is gone comes back in the right one of more editors" {
+    let h = kitted("view main \"T\"\nstate shut: bool = false\nstate second: string = \"b\"\nstate words: map<string, string> = {a=\"one\", b=\"two\", c=\"three\"}\nButton \"Shut\"\n    on click: set shut = true\nButton \"Show a\"\n    on click: set second = \"a\"\nif !shut\n    CodeEditor value<=>words.a file=\"a\" lang=\"text\" height=\"100\"\nCodeEditor value<=>words[second] file=second lang=\"text\" height=\"100\"\nCodeEditor value<=>words.c file=\"c\" lang=\"text\" height=\"100\"\n")
+    does(mut h, "Shut")
+    does(mut h, "Show a")
+    assert editors(h) == "[Text, code editor, group, one][Text, code editor, group, three]"
+    let all = ""
+    for i in 0..h.model.app.sources.len() { all.push(h.model.app.sources[i].file) }
+    assert all.len() == 2 && all.contains("a") && all.contains("c")
+}
+
+test "the main key with [ and ] goes back and ahead, on each system" {
+    let f = open_texts([Text { path: "happ.otoml", text: "title = \"T\"" }, Text { path: "views/main.hview", text: "view main \"T\"\nText \"at 1\"\nButton \"Go\"\n    on click: go two\n" }, Text { path: "views/two.hview", text: "view two \"T\"\nText \"at 2\"\n" }])
+    let h = hero.scene.Harness.open<Shown, Msg>(Shown { app: App.new(move f, "main", 1798761600000, false) }, 1000.0, 800.0, false)
+    h.redraw()
+    assert h.model.app.rt.troubles() == ""
+    does(mut h, "Go")
+    assert h.model.app.rt.shown().contains("at 2")
+    for (ch, want) in [(91u32, "at 1"), (93u32, "at 2")] {
+        h.input(.Key { key: .Char { ch }, mods: ui.Mods { cmd: true } })
+        h.redraw()
+        assert h.model.app.rt.shown().contains(want)
+    }
+}
+
+test "Ctrl+R is for a terminal and a text that have the keys, before the page" {
+    let h = kitted("view main \"T\"\nstate text: string = \"one\"\nquery a = s.d.one()\nTerminal \"test_shell\" height=200\nCodeEditor value<=>text height=\"100\"\n")
+    assert h.model.app.rt.answer("one", "1")
+    let linux = !(std.os.target() is .MacOs)
+    // What the Ctrl key is here.
+    let ctrl = ui.Mods { cmd: linux, ctrl: !linux }
+    assert key_bytes(.Char { ch: 114u32 }, ctrl, false) == [18u8]
+    assert h.click(h.model.app.place_of(.Terminal))
+    h.redraw()
+    h.model.app.rt.want.clear()
+    h.input(.Key { key: .Char { ch: 114u32 }, mods: ctrl })
+    h.redraw()
+    assert !h.model.app.rt.asked().contains("one")
+    // No text has a use for it: there it asks again, and writes nothing.
+    assert h.click("${h.model.app.place_of(.TextArea)}/text")
+    h.input(.Key { key: .Char { ch: 114u32 }, mods: ctrl })
+    h.redraw()
+    assert h.model.app.rt.asked().contains("one") && editors(h).contains(", one]")
 }

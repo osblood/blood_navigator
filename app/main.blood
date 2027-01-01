@@ -655,8 +655,12 @@ impl ui.App<Msg> for Model {
                     v.key(.Char(86), ui.Mods { opt: true }, .AiAltVHotkey)
                 }
                 if !s.alone {
-                    v.key(.Tab, ui.Mods { ctrl: true }, .CycleAppTab { reverse: false })
-                    v.key(.Tab, ui.Mods { ctrl: true, shift: true }, .CycleAppTab { reverse: true })
+                    // The toolkit gives the Ctrl of Linux as `cmd`; Cmd+Tab of a Mac never comes here.
+                    for i in 0..2 {
+                        let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
+                        v.key(.Tab, mods, .CycleAppTab { reverse: false })
+                        v.key(.Tab, ui.Mods { shift: true, ..mods }, .CycleAppTab { reverse: true })
+                    }
                     if s.screen == .AppTab && s.active_tab_id is .Some(tid) {
                         for i in 0..2 {
                             let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }

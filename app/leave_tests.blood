@@ -100,7 +100,10 @@ test "a file that is too large is said, and the others come" {
     assert endings(".CSV, .txt,application/json") == ["csv", "txt"] && endings("a\"b,.x y") == []
     provide { std.sys.Host } {
         assert !has_chooser("test_window")
-        let path = "${std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"}/navigator/test_chosen.txt"
+        let dir = "${std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"}/navigator"
+        // A new computer does not have it yet.
+        std.sys.Fs.make_dir_all(dir)?
+        let path = "$dir/test_chosen.txt"
         std.sys.Fs.write_atomic(path, std.bytes.of_str("hi"))?
         defer { let _ = try std.sys.Fs.remove(path) }
         let got = read_files("/none", [path.clone(), "/none/x"])
@@ -236,5 +239,14 @@ test "a folder is shown by the file manager, and never starts a program" {
         assert show_folder("/none/there", "/none") == "There is no folder /none/there"
         assert show_folder("~/", "/none") == "There is no folder /none"
         assert show_folder("/etc/hosts", "/none").contains("is not a folder")
+    }
+}
+
+test "the first file that a happ saves on a new computer makes the folder" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/new")?
+        assert save_as("/home/new/Downloads", "a.txt", std.bytes.of_str("one"))? == "/home/new/Downloads/a.txt"
+        assert save_as("/home/new/Downloads", "a.txt", std.bytes.of_str("two"))? == "/home/new/Downloads/a (2).txt"
+        assert std.sys.Fs.exists("/home/new/Downloads/a.txt")? && kept_file("/home/new/var/happs", "local", "s", "h").starts_with("/home/new/var/happs/")
     }
 }

@@ -147,11 +147,11 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         if a.tip is .Some((text, rect)) { hero.tooltip(mut v, "tip", text, t, hero.Popover { anchor: rect, placement: .Top }, .NoTip) }
         notices(a, mut v)
         if a.top_panel() == 0 { for c in a.rt.commands { if c.over == 0 { shortcut(c, mut v) } } }
-        // As in a browser. Ctrl+[ is Escape in a terminal, so Ctrl only where there is no Cmd.
-        let main = if std.os.target() is .MacOs { ui.Mods { cmd: true } } else { ui.Mods { ctrl: true } }
+        // As in a browser. `cmd` is the main key of each system: on Linux and Windows the toolkit gives Ctrl as `cmd`. Ctrl+[ of a Mac is Escape in a terminal.
+        let main = ui.Mods { cmd: true }
         if a.rt.overs.len() == 0 { v.key(.Char(91), main, .Step { ahead: false }); v.key(.Char(93), main, .Step { ahead: true }) }
-        // The page of a happ that has no such key of its own.
-        if a.top_panel() == 0 && !a.binds(114u32, false, false, true) { v.key(.Char(114), main, .Again) }
+        // The page of a happ that has no such key of its own. With Ctrl too, as the keys of a happ. A terminal that has the keys takes it before this.
+        if a.top_panel() == 0 && !a.binds(114u32, false, false, true) { for mods in [ui.Mods { cmd: true }, ui.Mods { ctrl: true }] { v.key(.Char(114), mods, .Again) } }
     }
     if a.hangs() { v.on_click(.Beside); v.describe_label("Page") }
 }
