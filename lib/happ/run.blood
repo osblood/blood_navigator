@@ -42,6 +42,7 @@ pub fn Rt.pair(mut rt: Rt, name: str, val: Val) -> Pair { Pair { key: rt.p.syms.
 
 /// Draws everything anew. The names of the time before are gone after this.
 pub fn Rt.expand(mut rt: Rt) {
+    rt.note_kept()
     let before = rt.before.take()
     let still = if before is .Some(b) { rt.still(b) } else { [] }
     if before.is_none() && rt.h.size() > 2 * rt.packed + 4000000 { rt.pack() }
@@ -131,6 +132,7 @@ priv fn Rt.enter(mut rt: Rt, i: u64, up: u64, draw: bool) -> u64 {
             .State => {
                 if first {
                     let seed: Option<Val> = if d.is_view { rt.seed(q) } else { .None }
+                    let seed = if seed is .None { rt.had(rt.insts[i].def, q) } else { seed }
                     let v = if seed is .Some(x) { x } else { rt.ev(q.ex, env) }
                     rt.insts[i].cells[k] = v
                 }
@@ -349,6 +351,7 @@ pub fn Rt.write(mut rt: Rt, lens: u64, v: Val) {
     let path = rt.lenses[lens].path.clone()
     let old = rt.insts[inst].cells[ix]
     rt.insts[inst].cells[ix] = rt.put(old, path, 0, v)
+    if !rt.touched.contains((inst, ix)) { rt.touched.push((inst, ix)) }
     rt.epoch += 1
     rt.dirty = true
 }
@@ -427,10 +430,13 @@ priv fn Prog.event(p: Prog, d: Def, name: u64) -> u64 { for k in 0..d.decls.n { 
 pub fn Rt.props_of(mut rt: Rt, n: Nd, env: u64, inst: u64, key: u64) -> Vec<Pair> {
     let out: Vec<Pair> = []
     if n.pos > 0 { let v = rt.ev(n.pos, env); out.push(rt.pair("pos", v)) }
+    let hidden = false
+    for j in n.props.at..n.props.at + n.props.n { let x = rt.p.props[j]; if x.kind != .Bind && rt.p.syms.names[x.name] == "type" { hidden = rt.can_be(x.ex, "password") || rt.ev_text(x.ex, env) == "password" } }
     for j in n.props.at..n.props.at + n.props.n {
         let x = rt.p.props[j]
         if x.kind == .Bind {
             let l = rt.lens(x.ex, env)
+            if hidden { rt.hide(l) }
             out.push(Pair { key: x.name, val: rt.through_or(l) })
             let m = rt.mark(x.name)
             // What is typed to look for an option is not yet a choice, and a jump to a line is no typing.
@@ -742,7 +748,7 @@ pub fn Rt.reply(mut rt: Rt, id: u64, body: std.Result<str, str>) {
 
 /// Runs an action by its name, as `save(id=1)` does.
 priv fn Rt.start(mut rt: Rt, a: u64, args: Vec<Val>) {
-    if rt.doings[a].running { return }
+    if rt.is_twice(a, args) { return }
     let d = rt.p.decls[rt.doings[a].decl]
     if d.confirm > 0 {
         let env = rt.action_env(a, args)
@@ -773,29 +779,77 @@ priv fn Rt.perform(mut rt: Rt, a: u64, args: Vec<Val>) {
     let env = rt.action_env(a, args)
     rt.dirty = true
     if d.local { rt.block(d.ok, env); return }
+    let sent = rt.what(d, env)
+    if rt.doings[a].running { if !rt.is_twice(a, args) { rt.doings[a].turns.push(NextRun { args: args.clone(), sent, at: rt.now }) }; return }
+    rt.go(a, args, sent)
+}
+
+/// What an action sends: the call, or the inputs of a flow.
+priv fn Rt.what(mut rt: Rt, d: Decl, env: u64) -> str {
+    if d.flow == 0 { return rt.call_text(d, env) }
+    let v = rt.ev(rt.args_ex(d), env)
+    rt.h.json(rt.p.syms, v)
+}
+
+pub fn Rt.same_args(rt: Rt, a: Vec<Val>, b: Vec<Val>) -> bool {
+    for j in 0..a.len() { if j < b.len() && !rt.h.same(a[j], b[j]) { return false } }
+    true
+}
+
+/// Whether this is the last run once more, as with a double press. What it sends counts too: `save()` with a text that was changed since is another one.
+priv fn Rt.is_twice(mut rt: Rt, a: u64, args: Vec<Val>) -> bool {
+    if !rt.doings[a].running { return false }
+    let n = rt.doings[a].turns.len()
+    let (last, sent, at) = if n > 0 { let t = rt.doings[a].turns[n - 1]; (t.args.clone(), t.sent.clone(), t.at) } else { (rt.doings[a].args.clone(), rt.doings[a].sent.clone(), rt.doings[a].started) }
+    if !rt.same_args(args, last) { return false }
+    // The time alone does not make it another one.
+    let now = rt.now
+    rt.now = at
+    rt.look_at_clock()
+    let env = rt.action_env(a, args)
+    let same = rt.what(rt.p.decls[rt.doings[a].decl], env) == sent
+    rt.now = now
+    rt.look_at_clock()
+    same
+}
+
+/// The next run that waits, when what the last one asked again is there.
+priv fn Rt.take_turn(mut rt: Rt, a: u64) {
+    if !rt.doings[a].live || rt.doings[a].turns.is_empty() || !rt.doings[a].rests { return }
+    for q in rt.doings[a].behind { if rt.queries[q].live && (rt.queries[q].loading || rt.queries[q].wanted_at > 0) { return } }
+    let .Ok(t) = (try rt.doings[a].turns.remove(0)) else { return }
+    rt.epoch += 1
+    let sent = t.sent.clone()
+    // What it reads is of now. When its part of the page is gone, it is what was asked for.
+    if rt.insts[rt.doings[a].inst].seen == rt.gen { let env = rt.action_env(a, t.args); sent = rt.what(rt.p.decls[rt.doings[a].decl], env) }
+    rt.go(a, t.args, sent)
+}
+
+priv fn Rt.go(mut rt: Rt, a: u64, args: Vec<Val>, sent: str) {
+    let d = rt.p.decls[rt.doings[a].decl]
+    rt.dirty = true
     rt.doings[a].running = true
+    rt.doings[a].rests = false
     rt.doings[a].started = rt.now
     rt.doings[a].args = args.clone()
+    rt.doings[a].sent = sent.clone()
     rt.doings[a].error = .Nil
     rt.epoch += 1
     if d.flow > 0 {
-        let v = rt.ev(rt.args_ex(d), env)
-        rt.doings[a].inputs = rt.h.json(rt.p.syms, v)
+        rt.doings[a].inputs = sent.clone()
         rt.doings[a].run = ""
         rt.doings[a].tries = 0
         rt.doings[a].step = 1u8
         rt.send("hero_reflex\tdefine\tflow_find\t{\"params\":{\"name\":{\"op\":\"eq\",\"value\":${std.json.encode(rt.p.syms.names[d.flow])}}}}", .Some(a))
         return
     }
-    if !d.raw { let call = rt.call_text(d, env); rt.send(call, .Some(a)); return }
+    if !d.raw { rt.send(sent, .Some(a)); return }
     // The parameters are a text that somebody wrote: it is read before anything is sent.
-    let q = rt.ev(rt.args_ex(d), env)
-    let svc = rt.word_of(q, "service")
-    let dom = rt.word_of(q, "domain")
-    let method = rt.word_of(q, "method")
-    let text = rt.word_of(q, "params")
+    let part = sent.split("\t")
+    let head = part[0].len() + part[1].len() + part[2].len() + 3
+    let text: str = sent[head..sent.len()].clone()
     let v = rt.h.parse(mut rt.p.syms, if text.trim().len() == 0 { "{}" } else { text })
-    if v is .Some(x) { let json = rt.h.json(rt.p.syms, x); rt.send("$svc\t$dom\t$method\t$json", .Some(a)) }
+    if v is .Some(x) { let json = rt.h.json(rt.p.syms, x); rt.send("${sent[0..head]}$json", .Some(a)) }
     else { let e = rt.error(-32700, "The params are not JSON: look near line ${line_of_fault(text)}"); rt.finished(a, .Nil, e) }
 }
 
@@ -865,8 +919,18 @@ priv fn Rt.flow_over(mut rt: Rt, a: u64, result: Val, error: Val) { rt.doings[a]
 
 priv fn Rt.finished(mut rt: Rt, a: u64, result: Val, error: Val) {
     if !rt.doings[a].live { return }
+    let more = rt.doings[a].turns.len() > 0
+    rt.doings[a].running = more
+    rt.asked_again.clear()
+    rt.told(a, result, error)
+    if !more { return }
+    rt.doings[a].rests = true
+    rt.doings[a].behind = std.mem.take(mut rt.asked_again)
+    rt.take_turn(a)
+}
+
+priv fn Rt.told(mut rt: Rt, a: u64, result: Val, error: Val) {
     let d = rt.p.decls[rt.doings[a].decl]
-    rt.doings[a].running = false
     rt.doings[a].result = result
     rt.doings[a].error = error
     rt.epoch += 1
@@ -948,6 +1012,7 @@ priv fn Rt.statement(mut rt: Rt, id: u64, env: u64) {
                         let d = rt.p.decls[rt.queries[q].decl]
                         let e = rt.insts[rt.queries[q].inst].env
                         rt.queries[q].wanted = []
+                        rt.asked_again.push(q)
                         rt.aim(q, d, e)
                         rt.dirty = true
                     }
@@ -1143,6 +1208,7 @@ pub fn Rt.tick(mut rt: Rt, now: i64) -> bool {
     }
     rt.watch_streams()
     for a in 0..rt.doings.len() {
+        rt.take_turn(a)
         if !rt.doings[a].live || rt.doings[a].step != 3u8 || rt.doings[a].next == 0 || rt.doings[a].next > now { continue }
         rt.doings[a].next = 0
         rt.send("hero_reflex\trun\trun_inspect\t{\"run_sid\":${std.json.encode(rt.doings[a].run)}}", .Some(a))

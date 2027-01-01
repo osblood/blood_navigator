@@ -472,7 +472,7 @@ priv fn declaration(mut p: Prog, mut r: Rd, i: u64) -> Option<u64> {
                 } else { d.ex = expr(mut p, mut r) }
             }
             if r.eat_word("route") { d.route = true }
-            let _ = r.eat_word("keep")
+            if r.eat_word("keep") { d.kept = true; if r.eat_word("route") { d.route = true } }
             if !r.done() { bad(mut p, r, "not understood: ${r.rest()}") }
             if d.kind == .Query || d.kind == .Stream { modifiers(mut p, mut r, under, mut d) }
         }

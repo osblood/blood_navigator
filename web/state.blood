@@ -455,6 +455,15 @@ pub fn page_waits(handle: u64) -> bool {
     s.m.alone && s.m.app_tabs.is_empty()
 }
 
+/// Whether an app in a tab has something that is not saved: the web browser asks before it shuts the page.
+@export("page_unsaved")
+pub fn page_unsaved(handle: u64) -> bool {
+    let .Some(s) = std.hot.try_box_take<State>(handle) else { return false }
+    defer { std.hot.box_put<State>(handle, move s) }
+    for j in 0..s.m.happ_tab_slots.len() { if s.m.happ_tab_slots[j].app.is_unsaved() { return true } }
+    false
+}
+
 /// Copies what is ready.
 @export("page_take")
 pub fn page_take(handle: u64, mut out: [u8]) -> u32 {

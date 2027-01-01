@@ -408,6 +408,8 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
     win.system_dark = system_dark
     win.service = win.app.rt.service.clone()
     win.happ_name = happ_name.clone()
+    let kept = kept_file(at.kept_dir, door.hero, win.service, happ_name)
+    read_kept(kept, mut win.app)
     win.ai.active_context_label = canonical_app_context_name(title, win.app.rt.service, happ_name)
     win.ai.active_context_detail = "Standalone happ window: ${win.ai.active_context_label}"
     win.load_openrouter()
@@ -477,6 +479,7 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
                 }
                 let changed = s.app.tick(millis())
                 if heard && s.app.rt.dirty { s.app.renew(); changed = true }
+                write_kept(kept, mut s.app)
                 for w in move std.mem.take(mut s.app.rt.want) {
                     if w is .Launch { address: target } {
                         let accent_hex = hero.core.PickerColor.from_linear(s.app.theme.accent).to_hex()
@@ -540,6 +543,7 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
     std.sync.Shared.release_atomic(move voice_cancel_gen)
     let _ = std.sync.Mutex.into_inner(move left)
     let _ = std.sync.Mutex.into_inner(move going)
+    write_kept(kept, mut win.app)
     if win.dock_back_pending && !win.service.is_empty() && !win.happ_name.is_empty() {
         let req = DockRequest {
             kind: "happ"
@@ -551,6 +555,27 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
         let _ = write_dock_request(resolve_dock_dir(), req)
     }
     code
+}
+
+/// The file with what a happ keeps, or "" when it keeps nothing: only one of a service is known by its name.
+pub fn kept_file(dir: str, hero: str, service: str, happ_name: str) -> str {
+    if dir == "" || service == "" || happ_name == "" { return "" }
+    let name = "${if hero == "" { "local" } else { hero }}_${service}_$happ_name"
+    std.path.join(dir, "${std.text.replace(std.text.replace(name, "/", "-"), "..", "-")}.json")
+}
+
+pub fn read_kept(path: str, mut app: happ.App) needs { std.sys.Fs } {
+    if path == "" || !(std.sys.Fs.exists(path) ?? false) { return }
+    let text = try { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => "" }
+    app.keep(text)
+}
+
+/// Writes what is kept, when it changed.
+pub fn write_kept(path: str, mut app: happ.App) needs { std.sys.Fs } {
+    if path == "" || !app.rt.kept_news { return }
+    let text = app.kept()
+    try { std.sys.Fs.make_dir_all(std.path.parent(path) ?? ".")?; std.sys.Fs.write_atomic(path, std.bytes.of_str(text))? }
+    catch { std.sys.IoError { kind, .. } => app.rt.notify("What you chose here cannot be kept for the next time: $kind", "warning") }
 }
 
 /// Seconds that the clock of this computer is ahead of UTC: `+0200` is 7200.

@@ -1448,3 +1448,160 @@ test "a window that shuts waits for the answer" {
     assert h.model.app.holds() && h.model.app.rt.says("Leave")
     assert h.model.app.rt.want == [.Close]
 }
+
+// ---- keep ----
+
+priv fn a_keeper() -> str {
+    """
+    view main "T"
+    state order: string = "name" keep
+    state page: string = "one" route keep
+    state plain: string = "a"
+    state code: string = "" keep
+    Text (order + " " + page + " " + plain)
+    TextInput value<=>order placeholder="order"
+    TextInput value<=>plain placeholder="plain"
+    TextInput value<=>code placeholder="code" type=(order == "x" ? "text" : "password")
+    Button "Next"
+        on click: go second
+    """
+}
+
+priv fn keeper(address: str) -> App {
+    App.new(open_texts([
+        Text { path: "happ.otoml", text: "title = \"T\"\nentry = \"main\"\n" }
+        Text { path: "views/main.hview", text: a_keeper() }
+        Text { path: "views/second.hview", text: "view second \"S\"\nButton \"Main\"\n    on click: go main\n" }
+    ]), address, 1798761600000, true)
+}
+
+test "a state with keep comes back when its view is opened anew, and the next time" {
+    let a = keeper("main")
+    assert a.rt.troubles() == "" && a.rt.shown().starts_with("name one a")
+    a.rt.types("order", "size")
+    a.rt.types("plain", "b")
+    a.rt.types("code", "hunter2")
+    assert a.rt.press("Next") && a.rt.press("Main")
+    assert a.rt.shown().starts_with("size one a")
+    assert a.rt.kept_news
+    let text = a.kept()
+    assert !a.rt.kept_news && text.contains("size") && !text.contains("hunter2") && !text.contains("plain")
+    for i in 1..a.rt.nodes.len() { if a.rt.text(i, "placeholder") == "code" { assert a.rt.text(i, "value") == "" } }
+    let b = keeper("main?page=two")
+    b.keep(text)
+    assert b.rt.shown().starts_with("size two a")
+    b.keep("not json")
+    assert b.rt.shown().starts_with("size two a")
+}
+
+test "a large value is not kept for the next time" {
+    let a = keeper("main")
+    a.rt.types("order", std.text.repeat("x", 5000))
+    assert a.kept() == "[]"
+    assert a.rt.press("Next") && a.rt.press("Main") && a.rt.shown().starts_with("xxxx")
+}
+
+// ---- runs of one action that follow each other ----
+
+priv fn a_mover() -> Rt {
+    let rt = started("""
+    view main "M"
+    state text: string = "one"
+    state at: int = 0
+    query all = shop.stock.item_list()
+    action move(sid: string) = call shop.stock.item_set(sid=sid, rev=all.?value.?rev.orValue(0), at=at)
+        on ok
+            set at = at + 1
+            reload all
+    action create() = call shop.stock.item_new(name=text, now=ui.now)
+    action remove(sid: string) = call shop.stock.item_delete(sid=sid)
+        confirm "Remove " + sid + "?"
+    Text ((move.running ? "busy " : "") + string(at))
+    Button "a"
+        on click: move(sid="a")
+    Button "b"
+        on click: move(sid="b")
+    Button "Create"
+        on click: create()
+    Button "Two"
+        on click: set text = "two"
+    Button "Remove a"
+        on click: remove(sid="a")
+    Button "Remove b"
+        on click: remove(sid="b")
+    """)
+    assert rt.troubles() == ""
+    assert rt.answer("item_list", "{\"result\":{\"rev\":1}}")
+    let _ = rt.asked()
+    move rt
+}
+
+test "a second run of an action waits for the first, and reads what that one left" {
+    let rt = a_mover()
+    assert rt.press("a") && rt.press("b") && rt.press("a")
+    assert rt.asked() == "shop.item_set{\"sid\":\"a\",\"rev\":1,\"at\":0} "
+    assert rt.answer("item_set", "{\"result\":true}")
+    // The list is asked again first.
+    assert rt.shown().starts_with("busy 1") && rt.asked() == "shop.item_list{} "
+    assert rt.answer("item_list", "{\"result\":{\"rev\":2}}")
+    let _ = rt.tick(rt.now + 10)
+    assert rt.asked() == "shop.item_set{\"sid\":\"b\",\"rev\":2,\"at\":1} "
+    // One that fails does not take the others with it.
+    assert rt.answer("item_set", "{\"error\":{\"code\":-1,\"message\":\"no\"}}")
+    assert rt.shown().starts_with("busy 1") && rt.notices.len() == 1
+    assert rt.asked() == "shop.item_set{\"sid\":\"a\",\"rev\":2,\"at\":1} "
+    assert rt.answer("item_set", "{\"result\":true}")
+    assert rt.shown().starts_with("2|") && rt.asked() == "shop.item_list{} "
+}
+
+test "a double press is one run, and one with other contents is not lost" {
+    let rt = a_mover()
+    assert rt.press("Create")
+    rt.now += 300
+    assert rt.press("Create") && rt.asked().contains("one")
+    assert rt.press("Two") && rt.press("Create") && rt.press("Create") && !rt.asked().contains("two")
+    assert rt.answer("item_new", "{\"result\":true}")
+    assert rt.asked().contains("two")
+    assert rt.answer("item_new", "{\"result\":true}") && rt.asked() == ""
+}
+
+test "what is asked first waits too" {
+    let rt = a_mover()
+    assert rt.press("Remove a")
+    assert rt.says("Yes") && rt.asked().contains("\"a\"")
+    assert rt.press("Remove b") && rt.says("Yes") && !rt.asked().contains("\"b\"")
+    assert rt.answer("item_delete", "{\"result\":true}") && rt.asked().contains("\"b\"")
+}
+
+// ---- what scrolls ----
+
+/// Where a node is in the window; `.None` when it is not there.
+priv fn where_is(h: hero.scene.Harness<Shown, Msg>, i: u64) -> Option<(str, ui.Rect)> {
+    if i <= 1 { return if h.find("root/page") is .Some(r) { .Some(("root/page", r)) } else { .None } }
+    let key = h.model.app.rt.nodes[i].key
+    let up = match where_is(h, h.model.app.rt.nodes[i].up) { .Some((p, _)) => p, .None => return .None }
+    for w in ["#$key", "s$key", "k$key", "t$key"] { if h.find("$up/$w") is .Some(r) { return .Some(("$up/$w", r)) } }
+    .None
+}
+
+priv fn App.says_at(a: App, text: str) -> u64 { for i in 1..a.rt.nodes.len() { if a.rt.text(i, "pos") == text { return i } }; 0 }
+
+test "a page that is longer than its window scrolls, and one with its own list does not" {
+    let long = "view main \"T\"\nRow height=\"fill\"\n    Pane\n        Column gap=4\n            for i in \"0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59\".split(\",\") key i\n                Text (\"line \" + i)\n"
+    let h = kitted(long)
+    let last = h.model.app.says_at("line 59")
+    assert last > 0
+    let .Some((_, r)) = where_is(h, last) else { assert false; return }
+    assert r.y > 800.0
+    h.input(.Wheel { x: 700.0, y: 500.0, dy: -3000.0 })
+    h.redraw()
+    h.input(.Wheel { x: 700.0, y: 500.0, dy: 3000.0 })
+    for _ in 0..90 { let _ = h.frame(16000000) }
+    let .Some((_, q)) = where_is(h, last) else { assert false; return }
+    assert q.y < 800.0
+    // A list that fills the page: the page itself stays.
+    let h = kitted("view main \"T\"\nPane\n    Text \"head\"\n    Row height=\"fill\" gap=4\n        Column scroll=true height=\"fill\" width=300\n            for i in \"0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59\".split(\",\") key i\n                Text (\"line \" + i)\n        Text \"beside\"\n")
+    let pane = h.model.app.rt.nodes[h.model.app.says_at("head")].up
+    let .Some((p, r)) = where_is(h, pane) else { assert false; return }
+    assert r.h <= 800.0 && p.contains("/#")
+}

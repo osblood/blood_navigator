@@ -34,6 +34,29 @@ query note = hero_notes.notes.note_get(sid=sid)
 - `note.?fresh`: the same, but nothing while it is stale. **A form that can save uses this one**, so that it never shows or saves one record as another.
 - When the call for other arguments fails, `value` is empty and `error` says why. When the same call is asked again and fails, the value stays beside the error.
 
+## An action that runs while it runs
+
+- **Other arguments wait.** `move(sid="b")` while `move(sid="a")` runs starts after it, in the order of the presses. Nothing is dropped.
+- **The same run twice is one.** A double press on *Create* makes one. The same is: the same arguments, and the same contents for the service. `save()` after the text was changed is another run. It is compared with the last one in the line, so *to the left, to the right, to the left* are three.
+- **What a waiting run reads is of the moment that it starts**: states, and the queries that the one before did `reload` in its `on ok` or `on err`. So it has the new revision of a record. If its part of the page is gone by then, it sends what was asked for.
+- **One that fails does not take the others with it.** Its `on err` runs, and then the next one starts.
+- `move.running` is true until the last one is done. Two components that each have an action do not wait for each other.
+- Runs that wait are lost when the window is shut.
+
+## States that are kept: `keep`
+
+```
+state order: string = "name" keep
+state page: string = "today" route keep
+```
+
+- The value comes back when the view is opened anew, in the same window or tab, and also the next time that the happ is opened on this Hero.
+- It is known by its view or component and its name. A component that is on several pages has the same value on all.
+- What is given when the view is opened (`go board page="week"`, or an address) wins over what was kept, and so does `go back`, which shows the page as it was left.
+- For the next time only values up to 4000 bytes are written down.
+- Never kept: a state that is bound to a field for a password, and one whose name has `password`, `passphrase`, `secret`, `token` or `api_key` in it.
+- A window for a test (`--debug`) does not read or write what was kept.
+
 ## Going back and forward
 
 `go back` and `go forward` go over the views that were open. Each comes back with its states as they were left. `go` to a view forgets what was ahead.

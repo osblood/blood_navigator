@@ -59,3 +59,29 @@ test "tabs with work that is not saved ask before they shut, one after the other
     freed_app_tab(mut m, ids[2])
     assert m.ends(false)
 }
+
+test "what a happ keeps is there the next time, for each Hero its own" {
+    provide { std.sys.Host } {
+        let dir = "${std.sys.Env.var("PATH_VAR") ?? "${std.sys.Env.var("HOME") ?? "."}/hero/var"}/navigator/test_happs_kept"
+        defer { try { if (std.sys.Fs.exists(dir) ?? false) { std.sys.Fs.remove_tree(dir)? } } catch { std.sys.IoError { kind, .. } => std.sys.Stdio.eprintln("cleanup $dir: $kind") } }
+        assert kept_file("", "local", "s", "h") == "" && kept_file(dir, "local", "", "h") == "" && !kept_file(dir, "../x", "s", "h").contains("..")
+        let a = keeps()
+        let path = kept_file(dir, "local", "s", "h")
+        answers(mut a, "More")
+        write_kept(path, mut a)
+        let b = keeps()
+        read_kept(path, mut b)
+        assert b.kept().contains("1")
+        let c = keeps()
+        read_kept(kept_file(dir, "other", "s", "h"), mut c)
+        assert !c.kept().contains("1")
+    }
+}
+
+priv fn keeps() -> happ.App {
+    let folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"W\"\nentry = \"main\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"W\"\nstate n: int = 0 keep\nText string(n)\nButton \"More\"\n    on click: set n = n + 1\n" }
+    ])
+    happ.App.new(move folder, "main", 1000i64, true)
+}

@@ -635,6 +635,6 @@ component Section(label: string, plain: bool = false)
     slot
 
 component Pane(padding: number = 5, center: bool = false, width: number = 640)
-    Column gap=4 padding=padding fill=true grow=true height="fill"
+    Column gap=4 padding=padding fill=true grow=true height="fill" scroll="auto"
         slot
 "##

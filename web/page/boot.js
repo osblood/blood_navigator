@@ -105,6 +105,7 @@ function bridge({ exports: e, handle }) {
     note: (tab, text, bad = false) => lend([text], (...t) => e.page_note(handle, BigInt(tab), bad ? 1 : 0, ...t)),
     tick: () => !!e.page_tick(handle, BigInt(Date.now()), innerWidth, innerHeight),
     wants: () => { const n = e.page_wants(handle) >>> 0; return n ? JSON.parse(taken(n)) : [] },
+    unsaved: () => !!e.page_unsaved(handle),
     title: () => { const n = e.page_title(handle) >>> 0; return n ? taken(n) : '' },
     waits: () => !!e.page_waits(handle),
     reply: (w, ok, body) => lend([body], (...t) => e.page_reply(handle, BigInt(w.tab), BigInt(w.id), BigInt(Date.now()), ok ? 1 : 0, ...t)),
@@ -294,6 +295,7 @@ async function run() {
       ui.step = (...a) => { const f = step(...a); queueMicrotask(turn); return f }
     },
   })
+  addEventListener('beforeunload', ev => { if (nav.unsaved()) { ev.preventDefault(); ev.returnValue = '' } })
   addEventListener('pagehide', () => { over = true; for (const s of streams.values()) s.abort() })
   keys(nav, send, surface)
   draw()

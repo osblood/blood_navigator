@@ -7,7 +7,7 @@ pub struct Look {
     pub w: f32 = 0.0, pub h: f32 = 0.0, pub min_w: f32 = 0.0, pub max_w: f32 = 0.0, pub min_h: f32 = 0.0, pub max_h: f32 = 0.0
     pub share: f32 = 0.0
     pub gap: f32 = 0.0, pub left: f32 = 0.0, pub top: f32 = 0.0, pub right: f32 = 0.0, pub bottom: f32 = 0.0
-    pub grow: bool = false, pub fill: bool = false, pub wrap: bool = false, pub hidden: bool = false, pub nowrap: bool = false, pub airy: bool = false, pub scroll: bool = false
+    pub grow: bool = false, pub fill: bool = false, pub wrap: bool = false, pub hidden: bool = false, pub nowrap: bool = false, pub airy: bool = false, pub scroll: bool = false, pub rolls: bool = false
     pub mono: bool = false, pub upper: bool = false, pub strike: bool = false, pub disabled: bool = false, pub pending: bool = false, pub center: bool = false
     pub sideways: bool = false
     /// An entry of a navigation: its words take the room, so that a count stands at the end.
@@ -130,7 +130,8 @@ priv fn Rt.look(mut rt: Rt, i: u64, t: hero.theme.Theme, busy: bool) -> Look {
             "nowrap" => k.nowrap = truthy(v)
             // The lines of all texts within stand as far apart as those of a page.
             "lines" => k.airy = rt.show(v) == "open"
-            "scroll" => k.scroll = truthy(v)
+            // `auto`: only when nothing in it scrolls by itself.
+            "scroll" => if rt.show(v) == "auto" { k.rolls = true } else { k.scroll = truthy(v) }
             "mono" => k.mono = truthy(v)
             "strike" => k.strike = truthy(v)
             "center" => k.center = truthy(v)
@@ -252,9 +253,8 @@ priv fn Rt.is_busy(mut rt: Rt, act: u64) -> bool {
         if rt.read_slot(at) is .Action(d) {
             if !rt.doings[d].running { continue }
             let args = rt.fit(s.args, rt.p.decls[rt.doings[d].decl].params, env)
-            let same = true
-            for j in 0..args.len() { if j < rt.doings[d].args.len() && !rt.h.same(args[j], rt.doings[d].args[j]) { same = false } }
-            if same { return true }
+            if rt.same_args(args, rt.doings[d].args) { return true }
+            for t in rt.doings[d].turns { if rt.same_args(args, t.args) { return true } }
         }
     }
     false

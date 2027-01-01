@@ -53,6 +53,8 @@ pub struct Decl {
     pub every: u64 = 0
     pub debounce: u64 = 0
     pub keep: u64 = 0
+    /// Of a state: it comes back with its value.
+    pub kept: bool = false
     pub ons: Span = Span {}
     pub each: bool = false
     pub route: bool = false

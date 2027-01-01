@@ -457,13 +457,28 @@ priv fn row(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>
     presses(a, i, mut v)
 }
 
+/// Whether something below fills the height and scrolls by itself: a list beside an editor, a terminal. The page around it then stays where it is.
+priv fn fills(a: App, i: u64, row: bool) -> bool {
+    let c = a.rt.nodes[i].first
+    while c > 0 {
+        let k = a.looks[c]
+        if !k.hidden && (row || k.grow || k.h < 0.0 || k.scroll && k.max_h == 0.0) {
+            if k.scroll && k.max_h == 0.0 { return true }
+            match a.rt.nodes[c].el { .Scroll | .Terminal | .Code | .Dag | .Space | .Days | .Table | .Log | .Board | .Diff => if k.grow || k.h < 0.0 { return true }, _ => {} }
+            if fills(a, c, a.rt.nodes[c].el == .Row) { return true }
+        }
+        c = a.rt.nodes[c].next
+    }
+    false
+}
+
 priv fn column(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>) {
     if tagged(a.rt, i, "table") { tag_table(a, n, i, w, mut v); return }
     let k = a.looks[i]
     let b = box_of(k, w, tall, a.theme, mut v)
     let inner = std.f32.max(1.0, w - k.left - k.right)
     let deep = tall || k.h != 0.0
-    let g = if k.scroll || a.rt.nodes[i].el == .Scroll { v.open_scroll("s${a.rt.nodes[i].key}", b) } else { v.open_col_ix(a.rt.nodes[i].key, b) }
+    let g = if k.scroll || a.rt.nodes[i].el == .Scroll || k.rolls && deep && !fills(a, i, false) { v.open_scroll("s${a.rt.nodes[i].key}", b) } else { v.open_col_ix(a.rt.nodes[i].key, b) }
     let own = label_of(a, i)
     if own != "" && a.rt.nodes[i].el == .Box { words_in(a, i, own, inner, mut v) }
     stacked(a, n, i, inner, deep, mut v)

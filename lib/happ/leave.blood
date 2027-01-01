@@ -20,6 +20,7 @@ priv struct Before {
     cells: Vec<Vec<Val>>
     mems: Vec<Memory>
     running: Vec<bool>
+    turns: Vec<u64>
     notices: u64
     wants: u64
     wires: u64
@@ -74,6 +75,9 @@ pub fn App.holds(mut a: App) -> bool {
     true
 }
 
+/// Whether something is not saved. Nothing is asked.
+pub fn App.is_unsaved(mut a: App) -> bool { a.rt.unsaved(false).len() > 0 }
+
 /// Whether the question of `holds` is still there.
 pub fn App.is_asking(a: App) -> bool { if a.rt.question is .Some(q) { q.way is .Some(.Close) } else { false } }
 
@@ -83,7 +87,7 @@ fn Rt.remember(mut rt: Rt, act: u64, given: Vec<(u64, Val)>) {
     if open.len() == 0 { return }
     rt.before = .Some(Before {
         act, given: given.clone(), held: [i for (i, _) in open], cells: [x.cells.clone() for x in rt.insts], mems: [m.clone() for m in rt.mems]
-        running: [d.running for d in rt.doings], notices: rt.notices.len(), wants: rt.want.len(), wires: rt.wires.len()
+        running: [d.running for d in rt.doings], turns: [d.turns.len() for d in rt.doings], notices: rt.notices.len(), wants: rt.want.len(), wires: rt.wires.len()
     })
 }
 
@@ -94,9 +98,10 @@ fn Rt.still(mut rt: Rt, b: Before) -> Vec<(u64, str)> { [(i, t.clone()) for (i, 
 fn Rt.undone(mut rt: Rt, b: Before, still: Vec<(u64, str)>) -> bool {
     for (i, text) in still {
         if rt.insts[i].live && rt.insts[i].seen == rt.gen { continue }
-        for k in 0..b.cells.len() { if rt.insts[k].live { rt.insts[k].cells = b.cells[k].clone() } }
+        for k in 0..b.cells.len() { if rt.insts[k].live { rt.insts[k].cells = b.cells[k].clone(); for x in 0..b.cells[k].len() { rt.touched.push((k, x)) } } }
+        rt.note_kept()
         for k in 0..b.mems.len() { rt.mems[k] = b.mems[k].clone() }
-        for k in 0..b.running.len() { rt.doings[k].running = b.running[k] }
+        for k in 0..b.running.len() { rt.doings[k].running = b.running[k]; while rt.doings[k].turns.len() > b.turns[k] { let _ = try rt.doings[k].turns.pop() } }
         while rt.notices.len() > b.notices { let _ = try rt.notices.pop() }
         while rt.want.len() > b.wants { let _ = try rt.want.pop() }
         while rt.wires.len() > b.wires { let _ = try rt.wires.pop() }

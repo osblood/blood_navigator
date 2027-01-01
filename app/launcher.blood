@@ -316,6 +316,8 @@ pub struct Places {
     pub hero_bin: str = ""
     pub path_env: str = ""
     pub dock_dir: str = ""
+    /// Where the happs keep their states with `keep`. Empty for a window of a test: that one keeps nothing.
+    pub kept_dir: str = ""
     /// This window was started with `--light` or `--dark`.
     pub pinned: bool = false
 }
@@ -337,7 +339,8 @@ pub fn places() -> Places needs { std.sys.Env, std.sys.Process } {
     let path_env = (std.sys.Env.var("PATH") ?? "").trim()
     let dock_dir = resolve_dock_dir()
     let child_env = with_dock_dir_env(Option.Some(scrubbed_child_env_pairs(std.sys.Env.vars())), dock_dir.clone())
-    Places { home, own, hidden, child_env, hero_bin, path_env, dock_dir, pinned: args.contains("--light") || args.contains("--dark") }
+    let kept_dir = if hidden != "" { "" } else { std.path.join(std.path.parent(dock_dir) ?? home, "happs_kept") }
+    Places { home, own, hidden, child_env, hero_bin, path_env, dock_dir, kept_dir, pinned: args.contains("--light") || args.contains("--dark") }
 }
 
 /// Light or dark is one choice for all windows, which each reads by itself. Only a window that was asked to be otherwise, with

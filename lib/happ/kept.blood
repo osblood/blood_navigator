@@ -1,0 +1,93 @@
+/// `state order: string = "name" keep`: the value stays as long as the window or the tab lives, also when the view is left and opened anew.
+namespace happ
+
+/// The largest text of a value that is also kept between two runs.
+priv const KEPT_MOST: u64 = 4000
+
+@derive(std.Json)
+priv struct Kept { priv name: str, priv text: str }
+
+/// A state is known by its view or component and its name: a side bar that is hidden is so on every page.
+priv fn Rt.kept_name(rt: Rt, def: u64, name: u64) -> str { "${rt.p.syms.names[rt.p.defs[def].name]}.${rt.p.syms.names[name]}" }
+
+/// What is never kept: what was ever bound to a field for a password, and what is called so.
+priv fn Rt.is_secret(rt: Rt, k: str) -> bool {
+    if rt.secrets.contains(k) { return true }
+    let low = k.lower()
+    for w in ["password", "passphrase", "secret", "api_key", "token"] { if low.contains(w) { return true } }
+    false
+}
+
+/// The states that changed since the last time, as text: before the page is made anew.
+fn Rt.note_kept(mut rt: Rt) {
+    for (i, ix) in std.mem.take(mut rt.touched) {
+        if !rt.insts[i].live || ix >= rt.insts[i].cells.len() { continue }
+        let def = rt.insts[i].def
+        let q = rt.p.decls[rt.p.decl_ids[rt.p.defs[def].decls.at + ix]]
+        if q.kind != .State || !q.kept { continue }
+        let k = rt.kept_name(def, q.name)
+        if rt.is_secret(k) { continue }
+        let text = rt.h.json(rt.p.syms, rt.insts[i].cells[ix])
+        if rt.kept.lookup(k) is .Some(t) { if t == text { continue } }
+        rt.kept.insert(k, text)
+        rt.kept_news = true
+    }
+}
+
+/// What a state that is kept had.
+fn Rt.had(mut rt: Rt, def: u64, q: Decl) -> Option<Val> {
+    if !q.kept { return .None }
+    let k = rt.kept_name(def, q.name)
+    if rt.is_secret(k) { return .None }
+    let text = rt.kept.lookup(k)?
+    rt.h.parse(mut rt.p.syms, text)
+}
+
+/// A field for a password is bound to this state.
+fn Rt.hide(mut rt: Rt, lens: u64) {
+    if lens == 0 { return }
+    let (i, ix) = (rt.lenses[lens].inst, rt.lenses[lens].ix)
+    let def = rt.insts[i].def
+    let q = rt.p.decls[rt.p.decl_ids[rt.p.defs[def].decls.at + ix]]
+    if !q.kept { return }
+    let k = rt.kept_name(def, q.name)
+    if rt.secrets.contains(k) { return }
+    if rt.kept.remove(k).is_some() { rt.kept_news = true }
+    rt.secrets.push(k)
+}
+
+/// Whether an expression can be the text `word`, as in `type=(shown ? "text" : "password")`.
+fn Rt.can_be(rt: Rt, e: u64, word: str) -> bool {
+    match rt.p.exs[e] {
+        .Lit { v } => rt.show(v) == word
+        .If { a, b, .. } => rt.can_be(a, word) || rt.can_be(b, word)
+        _ => false
+    }
+}
+
+/// What is kept, as text for a file; only what is small.
+pub fn App.kept(mut a: App) -> str {
+    a.rt.note_kept()
+    a.rt.kept_news = false
+    let out: Vec<Kept> = []
+    for (k, t) in a.rt.kept.entries() { if t.len() <= KEPT_MOST && !a.rt.is_secret(k) { out.push(Kept { name: k.clone(), text: t.clone() }) } }
+    std.json.encode(out)
+}
+
+/// What was kept the last time. An address says more than it does.
+pub fn App.keep(mut a: App, text: str) {
+    let .Ok(old) = (try std.json.decode<Vec<Kept>>(text)) else { return }
+    for x in old { a.rt.kept.insert(x.name.clone(), x.text.clone()) }
+    for i in 0..a.rt.insts.len() {
+        if !a.rt.insts[i].live { continue }
+        let def = a.rt.insts[i].def
+        let d = a.rt.p.defs[def]
+        for k in 0..a.rt.insts[i].cells.len() {
+            let q = a.rt.p.decls[a.rt.p.decl_ids[d.decls.at + k]]
+            if q.kind != .State || (d.is_view && a.rt.place.args.any(|x| x.0 == q.name)) { continue }
+            if a.rt.had(def, q) is .Some(v) { a.rt.insts[i].cells[k] = v; a.rt.dirty = true }
+        }
+    }
+    a.rt.epoch += 1
+    if a.rt.dirty { a.renew() }
+}

@@ -1978,10 +1978,16 @@ priv fn tab_listen(follows: std.sync.Channel<TabJob>, move news: std.sync.Sink<T
     std.sync.Sink.release(move news)
 }
 
+priv fn Model.kept_path(s: Model, dir: str, slot: u64) -> str {
+    for t in s.app_tabs { if t.id == s.happ_tab_slots[slot].id { return kept_file(dir, t.hero_name, t.service, t.happ_name) } }
+    ""
+}
+
 priv fn pump_app_tabs(
     mut s: Model,
     socket: str,
     home: str,
+    kept_dir: str,
     tab_open_asks: std.sync.Sink<TabOpenReq>,
     tab_open_answers: std.sync.Channel<TabOpenResult>,
     tab_jobs: std.sync.Sink<TabJob>,
@@ -2004,7 +2010,7 @@ priv fn pump_app_tabs(
         // Times on the clock of this computer, as in a window of its own.
         if s.happ_tab_slots.len() > before {
             let ahead = ahead_of_utc()
-            for j in before..s.happ_tab_slots.len() { s.happ_tab_slots[j].app.rt.offset = ahead; s.happ_tab_slots[j].app.renew() }
+            for j in before..s.happ_tab_slots.len() { s.happ_tab_slots[j].app.rt.offset = ahead; s.happ_tab_slots[j].app.renew(); let path = s.kept_path(kept_dir, j); read_kept(path, mut s.happ_tab_slots[j].app) }
         }
         changed = true
     }
@@ -2033,6 +2039,8 @@ priv fn pump_app_tabs(
         let tid = s.happ_tab_slots[j].id
         let hero_name = s.happ_tab_slots[j].hero_name.clone()
         let tab_tick = s.happ_tab_slots[j].app.tick(now_ms)
+        let path = s.kept_path(kept_dir, j)
+        write_kept(path, mut s.happ_tab_slots[j].app)
         if s.happ_tab_slots[j].app.rt.dirty {
             s.happ_tab_slots[j].app.renew()
             tab_tick = true
@@ -2277,7 +2285,7 @@ priv fn run_window_turn(
         }
         changed = true
     }
-    if pump_app_tabs(mut s, p.socket.clone(), p.at.home.clone(), ch.tab_open_asks, ch.tab_open_answers, ch.tab_jobs, ch.tab_follows, ch.tab_news, ch.tab_left) {
+    if pump_app_tabs(mut s, p.socket.clone(), p.at.home.clone(), p.at.kept_dir, ch.tab_open_asks, ch.tab_open_answers, ch.tab_jobs, ch.tab_follows, ch.tab_news, ch.tab_left) {
         changed = true
     }
     if pump_office_tab(mut s, ch.office_asks, ch.office_answers) {
