@@ -2,7 +2,7 @@
 
 **The Books screen reads all books of this Hero, drawn by the Navigator itself: no browser, no running service.** Bookmarks and how far each book was read are kept.
 
-The reader is not in this repo. It is `docs_view` of `blood_lib`, and `hdocs_ui` uses the same one.
+The reader is not in this repo. It is `docs_view` of `blood_lib`.
 
 | Library of `blood_lib` | What it does |
 |---|---|
@@ -23,7 +23,7 @@ The reader is not in this repo. It is `docs_view` of `blood_lib`, and `hdocs_ui`
 | a bookmark | the star in the bar, or Cmd+D. It marks the heading you are at |
 | find words in the book | the field at the top left |
 | only the book, over the whole window | **Full width** in the bar. Again, or Escape: back |
-| the book in a window of its own | **Open in window**. It opens in `hdocs_ui` at the same place, and the list of books is here again |
+| the book in a window of its own | **Open in window**. It opens at the same place, and the list of books is here again. From a terminal: `hnav --books PATH --alone` |
 | books of `lhumina_code` and `geomind_code` | **Show them**, at the end of the list. They are not shown by default |
 | the next page, or the one before | the arrow keys right and left |
 
@@ -31,6 +31,6 @@ A page counts as read when its end was in sight.
 
 ## Where it is kept
 
-In `$PATH_VAR/docs_view/reading.json`, one file for the Navigator and `hdocs_ui`. Each program only adds its own changes, so two of them can be open. A bookmark goes by the words of its page and heading, so it is still right when pages are added before it.
+In `$PATH_VAR/docs_view/reading.json`, one file for all windows. Each only adds its own changes, so two of them can be open. A bookmark goes by the words of its page and heading, so it is still right when pages are added before it.
 
 `--reading FILE` takes another file. Tests use that.

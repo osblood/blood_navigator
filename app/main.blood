@@ -461,7 +461,7 @@ priv fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
     let sidebar_shown = s.screen != .AppTab && s.screen != .Happ && !s.alone
     let left_pad: f32 = if sidebar_shown { rail_width(s.compact_rail, v.width()) + 16.0 } else { 16.0 }
     let drawer_open = s.ai_drawer_open && s.screen != .AskAi
-    let orb_shown = s.overlay == .None && s.has(.AskAi) && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) && !active_tab_covered(s)
+    let orb_shown = s.overlay == .None && !(s.alone && s.screen == .Books) && s.has(.AskAi) && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) && !active_tab_covered(s)
     let right_pad: f32 = if drawer_open { ASK_DRAWER_WIDTH + 16.0 } else { 16.0 }
     let max_w: f32 = if orb_shown && !drawer_open {
         std.f32.min(v.width() - left_pad - right_pad, v.width() - left_pad - 144.0)
@@ -629,7 +629,7 @@ impl ui.App<Msg> for Model {
             } else {
                 draw_shell_row(s, mut v)
             }
-            if s.overlay == .None && s.has(.AskAi) && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) && !active_tab_covered(s) {
+            if s.overlay == .None && !(s.alone && s.screen == .Books) && s.has(.AskAi) && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) && !active_tab_covered(s) {
                 draw_ask_ai_bubble(s.to_ai_state(), s.theme, mut v, .OpenAskDrawer) { move am => .AiDrawer { msg: move am } }
             }
             if s.theme_menu_open && s.overlay == .None && s.screen != .AppTab && s.screen != .Happ {
@@ -840,6 +840,7 @@ impl ui.App<Msg> for Model {
 
             .DocsEvent { event } => {
                 s.docs.on(event)
+                if event is .Dark { set_theme_mode(mut s, if s.dark { .Light } else { .Dark }) }
                 if docs_wide(s) { s.theme_menu_open = false; s.heroes.menu = false }
             }
             .FileManagerEvent { event } => {
@@ -2831,6 +2832,7 @@ pub fn run() -> u8 needs { std.os.Libc, std.sys.Host, ui.WindowHost, std.tasks.T
                 _ => ()
             }
         }
+        if has_arg(args.view_of(), "--alone") && m.screen == .Books { docs_alone(mut m) }
         if has_arg(args.view_of(), "--fullscreen") {
             m.os_fullscreen = true
         }

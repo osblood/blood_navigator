@@ -6,8 +6,16 @@ pub const TOPBAR: f32 = 56.0
 /// How wide the rail at the left is. In a narrow window it has no words.
 pub fn rail_width(compact: bool, window: f32) -> f32 { if compact || window < 860.0 { 68.0 } else { 206.0 } }
 
-/// A book has the full width: no rail and no bar of the Navigator around it.
-pub fn docs_wide(s: Model) -> bool { s.screen == .Books && s.docs.is_wide() }
+/// A book has the full width, or the window is only for books: no rail and no bar of the Navigator around it.
+pub fn docs_wide(s: Model) -> bool { s.screen == .Books && (s.docs.is_wide() || s.alone) }
+
+/// This window is only for books, as `hnav --books PATH --alone` opens it. It has the button for light and dark itself.
+pub fn docs_alone(mut s: Model) {
+    s.screen = .Books
+    s.alone = true
+    s.docs.themes = true
+    s.docs.windows = false
+}
 
 /// What is left for the reader: right of the rail, and under the bar with its line. Tabs and Ask AI take their part too.
 pub fn docs_room(s: Model, w: f32, h: f32) -> ui.Size {
@@ -86,7 +94,7 @@ pub fn bundled_books_dirs(home: str, own_exe: str, env_books: str) -> Vec<str> {
     out
 }
 
-/// Where books and what was read are. `--reading FILE` is for tests: the file is the same one as that of `hdocs_ui`.
+/// Where books and what was read are. `--reading FILE` is for tests: all windows of a person share one file.
 pub fn docs_places(args: [str]) -> docs_view.Places needs { std.sys.Env, std.sys.Process } {
     let home = std.sys.Env.var("HOME") ?? "."
     let var = std.sys.Env.var("PATH_VAR") ?? "$home/hero/var"

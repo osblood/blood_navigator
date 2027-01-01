@@ -26,6 +26,7 @@ hnav --hflow-sample metrics             # open a built-in .hflow sample full-scr
 | `--fullscreen` | Boolean flag | Start the window in OS fullscreen mode. |
 | `--no-welcome` | Boolean flag | Suppress the first-run Welcome popup for this session. |
 | `--book <PATH>` / `--books <PATH>` | Directory or ebook path | Open a specific book directly in **Books**. |
+| `--alone` | | With `--books PATH` or `--page books`: a window with only the books, without the Navigator around it. |
 | `--open-office [FILE]` | Optional document path | Launch standalone `blood_office` (optionally with a file). |
 | `--open-business` / `--open-planner` | Boolean flag | Launch standalone `blood_business` or `blood_planner`. |
 | `--debug <NAME>` | Socket/instance name | Run with the `ui_debug` inspection hook enabled for automated testing. |

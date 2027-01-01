@@ -239,10 +239,24 @@ test "a book over the full width has no rail and no bar around it, and Escape br
 }
 
 test "the window of a book gets the same bookmarks, and is hidden when this one is" {
-    let own: Vec<str> = ["/b", "--reading", "/r.json"]
-    assert book_launch_args("/b", "/r.json", true, "", "") == own
-    let other: Vec<str> = ["--books", "/b", "--dark", "--debug", "t_book"]
-    assert book_launch_args("/b", "", false, "--dark", "t") == other
+    let own: Vec<str> = ["--books", "/b", "--alone", "--reading", "/r.json"]
+    assert book_launch_args("/b", "/r.json", "", "") == own
+    let other: Vec<str> = ["--books", "/b", "--alone", "--dark", "--debug", "t_book"]
+    assert book_launch_args("/b", "", "--dark", "t") == other
+}
+
+test "a window that is only for books has nothing around the reader, and its own button for light and dark" {
+    let h = test_harness()
+    docs_alone(mut h.model)
+    let room = docs_room(h.model, 1280.0, 1000.0)
+    assert room.w == 1280.0 && room.h == 1000.0
+    let _ = h.model.docs.arrange(room, .Even)
+    h.redraw()
+    assert h.find("root/shell/nav_rail").is_none() && h.find("root/shell/workspace/topbar").is_none()
+    let was = h.model.dark
+    assert h.click("root/shell/workspace/stage_books/reader/all/bar/dark")
+    assert h.model.dark == !was
+    assert h.model.docs.skin.dark == h.model.dark
 }
 
 test "there is no Browser in the rail, the commands or the tools" {

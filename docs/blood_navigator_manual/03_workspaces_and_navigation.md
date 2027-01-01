@@ -51,7 +51,7 @@ The **Heroes** screen manages remote Hero connections through `hero_router`'s re
 
 ### Books
 
-The **Books** workspace embeds the native `docs_view` reader (shared with `hdocs_ui`) to read every manual and spec on your Hero directly from its Markdown source. The books of the Blood repos are first. Nothing is shown as HTML: made ebooks are not listed, and *Books (Blood)* on the Desktop opens this screen too. `hnav --books FILE` still opens an ebook.
+The **Books** workspace embeds the native `docs_view` reader to read every manual and spec on your Hero directly from its Markdown source. The books of the Blood repos are first. Nothing is shown as HTML: made ebooks are not listed, and *Books (Blood)* on the Desktop opens this screen too. `hnav --books FILE` still opens an ebook, and with `--alone` the window has only the book.
 
 - Browse all collections by repo or filter by title.
 - Read with a collapsible chapter sidebar, **Search this book** full-text filter, per-page reading progress tracker, bookmark star, and zoom controls (`-`, `100%`, `+`).
