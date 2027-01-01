@@ -41,7 +41,7 @@ make install-web # The Navigator as WebAssembly, served by hero_router
 
 ## In a browser
 
-`make install-web` compiles the Navigator itself, the same `app/` as in `hnav`, to WebAssembly (`web/`, target `wasm32-unknown-unknown`), puts the page around it and copies it to `~/hero/var/www/blood_navigator/ui/`. hero_router serves it from there, nothing has to be restarted:
+`make install-web` compiles the Navigator itself, the same `app/` as in `hnav`, to WebAssembly (`web/`, target `wasm32-unknown-unknown`), puts the page around it and copies it to `~/hero/var/www/blood_navigator/ui/`. Where it is installed, `make install` brings it up to date together with `hnav`. hero_router serves it from there, nothing has to be restarted:
 
 - `http://127.0.0.1:<port of hero_router>/local/blood_navigator/ui/` is the Navigator: desktop, Marketplace, Heroes, apps in tabs, settings
 - `…/ui/?app=hero_proc/proc` is one app alone, what *Pop out* opens; `&page=`, `&hero=` and `&theme=dark` are optional

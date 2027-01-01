@@ -32,9 +32,11 @@ help: ## Show available targets
 build: libs ## Build the native Hero Navigator desktop binary (hnav)
 	@$(BLOOD_LIB)/scripts/build_window.py hnav.main $(PROGRAM)
 
-install: build ## Build and install hnav into ~/hero/bin
+install: build ## Build and install hnav into ~/hero/bin, and the web version where that is installed
 	@mkdir -p $(BIN)
 	@cp $(PROGRAM) $(BIN)/$(NAME).new && mv -f $(BIN)/$(NAME).new $(BIN)/$(NAME)
+# An older web version does not know all that the happs of today ask: both are always of the same source.
+	@if [ -d $(WWW)/ui ]; then $(MAKE) --no-print-directory install-web; fi
 
 web: libs ## Build the Navigator for a browser, as WebAssembly: target/web/ui
 	@scripts/build_web.py
