@@ -25,6 +25,7 @@ pub fn Rt.find(rt: Rt, env: u64, name: u64) -> u64 {
 pub fn Rt.read_slot(mut rt: Rt, at: u64) -> Val {
     match rt.env[at].slot {
         .V { v } => v
+        .Prop { v, ex, env } => if rt.anew { let name = rt.env[at].name; rt.prop(name, ex, env) } else { v }
         .State { inst, ix } => rt.insts[inst].cells[ix]
         .Lens { lens } => rt.through(lens)
         .Let { ex, env, memo } => {

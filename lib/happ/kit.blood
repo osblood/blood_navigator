@@ -248,23 +248,28 @@ component NumberInput(min: int = -1000000000, max: int = 1000000000, step: int =
     event change(value: int)
     state typed: string = ""
     state edited: bool = false
-    Row gap=1 align=center width=width
-        TextInput value=(edited ? typed : string(value)) label=(label != "" ? label : "Number") fill=true
-            on input
-                set typed = value
-                set edited = true
-                if typed.matches("^-?[0-9]+$") && int(typed) >= min && int(typed) <= max: emit change(value=int(typed))
-                if typed.matches("^-?[0-9]+$") && int(typed) >= min && int(typed) <= max: set value = int(typed)
-        Button "Less" icon="minus" icon_only=true size=sm disabled=(value - step < min)
-            on click
-                set edited = false
-                emit change(value=value - step)
-                set value = value - step
-        Button "More" icon="plus" icon_only=true size=sm disabled=(value + step > max)
-            on click
-                set edited = false
-                emit change(value=value + step)
-                set value = value + step
+    let whole = typed.matches("^-?[0-9]{1,15}$")
+    let why = !edited || whole && int(typed) >= min && int(typed) <= max ? "" : !whole ? "Not a whole number" : int(typed) < min ? "At least " + string(min) : "At most " + string(max)
+    Column gap=0.5 width=width
+        Row gap=1 align=center width="fill"
+            TextInput value=(edited ? typed : string(value)) label=(label != "" ? label : "Number") fill=true invalid=(why != "")
+                on input
+                    set typed = value
+                    set edited = true
+                    if why == "": emit change(value=int(typed))
+                    if why == "": set value = int(typed)
+            Button "Less" icon="minus" icon_only=true size=sm disabled=(value - step < min)
+                on click
+                    set edited = false
+                    emit change(value=value - step)
+                    set value = value - step
+            Button "More" icon="plus" icon_only=true size=sm disabled=(value + step > max)
+                on click
+                    set edited = false
+                    emit change(value=value + step)
+                    set value = value + step
+        if why != ""
+            Text (why + ", so it stays " + string(value)) size=12 tone=danger
 
 component TagInput(placeholder: string = "Add one")
     bind value: [string] = []

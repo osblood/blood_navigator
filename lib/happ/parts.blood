@@ -379,9 +379,7 @@ priv fn over(a: App, n: Vec<f32>, o: u64, mut v: ui.View<Msg>) {
         }
         .Palette => for x in a.picks {
             if x.key != node.key { continue }
-            let run = a.rt.does(o, "@run")
-            let shut = a.rt.does(o, "@open")
-            hero.command_palette(mut v, key, x.state, t, hero.Picker { width: 520.0, rows: 8 }) { move event => if event is .Close { .Put { act: shut, v: .Bool(false) } } else if event is .Dismiss { .Put { act: shut, v: .Bool(false) } } else { .Pick { key: node.key, act: run, event: move event } } }
+            palette(a, o, key, x, mut v)
         }
         .Menu => {
             let (w, h): (f32, f32) = (210.0, 14.0)
@@ -390,6 +388,45 @@ priv fn over(a: App, n: Vec<f32>, o: u64, mut v: ui.View<Msg>) {
             hero.popover(mut v, key, t, hero.Popover { anchor: a.menu_at, width: w, height: std.f32.min(h, v.height() - 40.0), padding: 6.0 }, .Shut { key: node.key }) { mut v => v.col("items", ui.Box { gap: 1.0 }) { mut v => stacked(a, n, o, w - 12.0, false, mut v) } }
         }
         _ => {}
+    }
+}
+
+/// What somebody looks for, and what was found. The palette of the kit of windows always filters by itself, also what a happ found already.
+priv fn palette(a: App, o: u64, key: str, x: Choices, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let at = a.rt.nodes[o].key
+    let act = a.rt.does(o, "@run")
+    let c = x.state.data
+    let text = if a.rt.does(o, "@query") > 0 { a.rt.text(o, "query") } else { c.query().to_owned() }
+    let hint = a.rt.text(o, "placeholder")
+    let w = std.f32.min(520.0, v.width() - 32.0)
+    let rows = std.num.max(3, std.num.min(8, (std.f32.max(0.0, v.height() - 140.0) / 40.0).to_u64()))
+    let list = hero.ListBox { rows, row_height: 40.0, checkmarks: false, surface: false, highlight_active: true }
+    hero.modal(mut v, key, "", t, hero.Panel { width: w, padding: 8.0, gap: 0.0, close_button: false }, .Pick { key: at, act, event: .Close }) { mut v =>
+        let g = v.open_col("box", ui.Box { h: .Fixed(rows.to_f32() * 40.0 + 54.0), gap: 8.0 })
+        let field = v.scope_id().child("query").child("edit")
+        v.row("query", ui.Box { h: .Fixed(44.0), gap: 10.0, align: .Center, pad: sides(12.0, 0.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), radius: 12.0 }) }) { mut v =>
+            hero.hero_icon(mut v, "icon", .Search, 16.0, t.muted, "")
+            let look = ui.Style { color: .Some(hero.ink(if text == "" { t.field_placeholder } else { t.foreground })), caret_ink: .Some(hero.ink(t.accent)), bg: .Some(ui.Color.clear()), font: ui.Font { size_pt: 15.0, explicit_face: true } }
+            v.field("edit", if hint == "" { "Type a command or search…" } else { hint }, text, ui.FieldSpec { w: .Fill, h: .Fixed(40.0), style: v.style(look) }) { move text => .Pick { key: at, act, event: .Query { value: move text, trigger: field } } }
+            let can: Vec<u64> = []
+            for k in 0..c.len() { if c.source(k) is .Some(s) { if c.item(s) is .Some(y) { if !y.heading && !y.disabled { can.push(k) } } } }
+            if can.len() > 0 {
+                // The place in `can` of the row that Enter takes. The field keeps the keys, so that somebody can type on.
+                let on: u64 = 0
+                if c.active() is .Some(s) { for k in 0..can.len() { if c.source(can[k]) == .Some(s) { on = k } } }
+                let (down, up) = (if c.active() is .None { 0 } else { (on + 1) % can.len() }, (on + can.len() - 1) % can.len())
+                for (k, to) in [(ui.KeyIn.Down, down), (.Up, up)] {
+                    let y = can[to].to_f32() * 40.0
+                    let offset = std.f32.clamp(c.scroll_offset(), y - (rows - 1).to_f32() * 40.0, y)
+                    v.on_key(k, ui.Mods {}, .Pick { key: at, act, event: .List { event: .Navigate { index: c.source(can[to]) ?? 0, target: field, offset: if to == 0 { 0.0 } else { std.f32.max(0.0, offset) }, follow: false } } })
+                }
+                v.on_key(.Enter, ui.Mods {}, .Pick { key: at, act, event: .List { event: .Pick { index: c.source(can[on]) ?? 0 } } })
+            }
+        }
+        if c.len() == 0 { hero.text(mut v, "none", if text == "" { "Nothing here yet" } else { "Nothing found" }, t, hero.Text { size: 14.0, muted: true }) }
+        else { hero.list_box(mut v, "results", c, t, list) { e => .Pick { key: at, act, event: .List { event: e } } } }
+        v.end(move g)
     }
 }
 
@@ -410,7 +447,7 @@ priv fn panel(a: App, n: Vec<f32>, o: u64, w: f32, tall: f32, full: bool, mut v:
     let gap = if a.looks[o].gap > 0.0 { a.looks[o].gap } else { 14.0 }
     let room = std.f32.max(160.0, tall)
     let b = ui.Box { h: if full { .Fixed(room) } else { .Hug }, max_h: room, gap, pad: ui.Insets { left: 2.0, right: 8.0, top: 4.0, bottom: 12.0 } }
-    for c in a.rt.commands { if c.over == o { shortcut(c, mut v) } }
+    if a.top_panel() == o { for c in a.rt.commands { if c.over == o { shortcut(c, mut v) } } }
     let g = v.open_scroll("form", b)
     for c in cells(a, o) { if c != foot && !a.looks[c].hidden { one(a, n, c, if hugs(a.rt.nodes[c].el) { std.f32.min(n[c], w - 10.0) } else { set_width(a.looks[c], w - 10.0) }, false, mut v) } }
     v.end(move g)

@@ -5,6 +5,8 @@ namespace happ
 @derive(Copy)
 pub enum Slot {
     V { v: Val }
+    /// A property of a component: what it was when the page was drawn, and how it is found anew.
+    Prop { v: Val, ex: u64, env: u64 }
     /// A state of an instance.
     State { inst: u64, ix: u64 }
     /// A state somewhere else that this name stands for.
@@ -281,6 +283,8 @@ pub struct Rt {
     /// What the window around does when another place is picked in its side bar.
     priv place_act: u64 = 0
     pub zone: Zone = Zone {}
+    /// Properties are read anew, and not as they were drawn.
+    pub anew: bool = false
     pub dark: bool = true
     pub wide: i64 = 1240
     pub tall: i64 = 820

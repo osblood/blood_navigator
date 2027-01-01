@@ -2072,3 +2072,155 @@ test "a happ asks for the clock of a moment, and today is the day of the person"
     rt.expand()
     assert rt.shown().contains("7200 3600 2026-07-01T07:00:00Z 7200 2026-07-02")
 }
+
+// ---- what Business asked for ----
+
+test "a palette with a bound query shows all that the happ found" {
+    let h = kitted("""
+    view main "T"
+    state open: bool = true
+    state q: string = ""
+    state ran: string = ""
+    state shut: int = 0
+    Text ("ran " + ran + " shut " + string(shut) + " q " + q)
+    CommandPalette open<=>open query<=>q placeholder="Who?" groups=[{id="r", label="People", items=[{id="1", label="Ann"}, {id="2", label="Bob"}]}, {id="s", label="", items=[], loading=true}, {id="t", label="", items=[], error="No answer"}]
+        on run: set ran = id
+        on close: set shut = shut + 1
+    """)
+    assert h.model.app.rt.troubles() == ""
+    let key = h.model.app.picks[0].key
+    assert h.model.app.picks[0].state.data.len() == 5
+    h.model.app.hears(.Pick { key, act: 0, event: .Query { value: "zz" } })
+    h.redraw()
+    assert h.model.app.rt.shown().contains("q zz")
+    assert h.model.app.picks[0].state.data.len() == 5
+    h.model.app.hears(.Pick { key, act: 0, event: .Close })
+    h.redraw()
+    assert h.model.app.rt.shown().contains("shut 1") && h.model.app.rt.overs.len() == 0
+}
+
+test "a palette without a query of its own filters by itself" {
+    let h = kitted("view main \"T\"\nstate open: bool = true\nCommandPalette open<=>open commands=[{id=\"a\", label=\"Ann\"}, {id=\"b\", label=\"Bob\"}]\n")
+    h.model.app.hears(.Pick { key: h.model.app.picks[0].key, act: 0, event: .Query { value: "bo" } })
+    h.redraw()
+    assert h.model.app.picks[0].state.data.len() == 1
+}
+
+priv fn App.hears(mut a: App, move m: Msg) { let none = ui.Cmds.new<Msg>(); a.on(move m, mut none) }
+
+test "a palette by its keys: what is typed, down, and enter" {
+    let h = kitted("view main \"T\"\nstate open: bool = true\nstate q: string = \"\"\nstate ran: string = \"\"\nText (\"ran \" + ran + \" q \" + q)\nCommandPalette open<=>open query<=>q groups=[{id=\"r\", label=\"People\", items=[{id=\"1\", label=\"Ann\"}, {id=\"2\", label=\"Bob\"}]}]\n    on run: set ran = id\n")
+    let field = "root/o${h.model.app.picks[0].key}/place/panel/box/query/edit"
+    assert h.find(field).is_some()
+    assert h.click(field)
+    h.input(.Commit { text: "zz" })
+    h.redraw()
+    assert h.model.app.rt.shown().contains("q zz")
+    h.key(.Down)
+    h.redraw()
+    h.key(.Down)
+    h.redraw()
+    h.key(.Enter)
+    h.redraw()
+    assert h.model.app.rt.shown().contains("ran r:2")
+}
+
+test "a shortcut does not reach the form below the panel on top" {
+    let h = kitted("""
+    component Form(title: string)
+        event kept()
+        command store "Save" keys="mod+s": emit kept()
+        Text title
+    view main "T"
+    state two: bool = true
+    state n: int = 0
+    Text ("kept " + string(n))
+    Form "page"
+        on kept: set n = n + 1
+    Modal "above" open=two
+        Text "x"
+        on close: set two = false
+    """)
+    h.input(.Key { key: .Char { ch: 115u32 }, mods: ui.Mods { cmd: true } })
+    h.redraw()
+    assert h.model.app.rt.shown().contains("kept 0")
+    h.model.app.rt.fire(h.model.app.rt.does(h.model.app.rt.overs[0], "@close"), [])
+    h.model.app.renew()
+    h.redraw()
+    h.input(.Key { key: .Char { ch: 115u32 }, mods: ui.Mods { cmd: true } })
+    h.redraw()
+    assert h.model.app.rt.shown().contains("kept 1")
+}
+
+test "shortcuts are those of the panel on top" {
+    let rt = started("""
+    component Form(title: string)
+        command store "Save" keys="mod+s": toast ok "saved"
+        Text title
+    component Side(title: string)
+        Drawer title open=true
+            Form "in the side"
+    component Above(title: string)
+        command own "Own" keys="mod+s": toast ok "own"
+        Modal title open=true
+            Text "x"
+    view main "T"
+    state two: bool = false
+    Form "page"
+    Side "s"
+    if two
+        Above "a"
+    """)
+    let side = rt.overs[0]
+    assert [c.over for c in rt.commands] == [0, side]
+}
+
+test "a part that is saved and then left asks nothing, also when its parent keeps what is saved" {
+    let p = Prog.new()
+    p.read("kit", "$KIT$KIT_MORE")
+    p.read("views/main", """
+    component Form(text: string, saved: string)
+        event saved_it()
+        guard text != saved "Not saved"
+        Button "Save"
+            on click
+                emit saved_it()
+    component Around(text: string, saved: string)
+        event done()
+        Form text saved=saved
+            on saved_it: emit done()
+    view main "T"
+    state text: string = "new"
+    state kept: string = "old"
+    Around text saved=kept
+        on done
+            set kept = text
+            go second
+    Button "Leave"
+        on click: go second
+    """)
+    p.read("views/second", "view second \"S\"\nText \"second\"\n")
+    let rt = Rt.new(move p, "main", 1798761600000)
+    rt.expand()
+    assert rt.troubles() == ""
+    assert rt.says("Leave") && rt.question.is_some()
+    assert rt.says("Cancel")
+    assert rt.says("Save")
+    assert rt.question.is_none() && rt.shown().contains("second")
+}
+
+test "a number that is not taken says so" {
+    let h = kitted("view main \"T\"\nstate n: int = 5\nText (\"n \" + string(n))\nNumberInput value<=>n min=0 max=10 label=\"How many\"\n")
+    let field = 0u64
+    for i in 1..h.model.app.rt.nodes.len() { if h.model.app.rt.text(i, "label") == "How many" { field = i } }
+    for (typed, says, n) in [("7", "", "n 7"), ("70", "At most 10, so it stays 7", "n 7"), ("-1", "At least 0, so it stays 7", "n 7"), ("x", "Not a whole number, so it stays 7", "n 7"), ("", "Not a whole number, so it stays 7", "n 7"), ("8", "", "n 8")] {
+        for i in 1..h.model.app.rt.nodes.len() { if h.model.app.rt.text(i, "label") == "How many" { field = i } }
+        let act = h.model.app.rt.does(field, "@input")
+        h.model.app.hears(.Say { act, text: typed.clone() })
+        h.redraw()
+        let all = h.model.app.rt.shown()
+        assert all.contains(n)
+        assert all.contains("so it stays") == (says != "")
+        assert all.contains(says)
+    }
+}

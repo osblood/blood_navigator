@@ -29,13 +29,17 @@ priv struct Before {
 /// The instances with something that was not saved. `parts`: only components; a view goes when another one is opened.
 priv fn Rt.unsaved(mut rt: Rt, parts: bool) -> Vec<(u64, str)> {
     let out: Vec<(u64, str)> = []
+    // What the handler wrote before this counts, also where a part gets it as a property.
+    defer { if rt.anew { rt.anew = false; rt.epoch += 1 } }
     for i in 0..rt.insts.len() {
         if !rt.insts[i].live || !rt.insts[i].ready || rt.insts[i].seen != rt.gen { continue }
         let d = rt.p.defs[rt.insts[i].def]
         if parts && d.is_view { continue }
         for k in 0..d.decls.n {
             let q = rt.p.decls[rt.p.decl_ids[d.decls.at + k]]
-            if q.kind == .Guard && truthy(rt.ev(q.ex, rt.insts[i].env)) { let text = if q.when > 0 { rt.ev_text(q.when, rt.insts[i].env) } else { "" }; out.push((i, text)); break }
+            if q.kind != .Guard { continue }
+            if !rt.anew { rt.anew = true; rt.epoch += 1 }
+            if truthy(rt.ev(q.ex, rt.insts[i].env)) { let text = if q.when > 0 { rt.ev_text(q.when, rt.insts[i].env) } else { "" }; out.push((i, text)); break }
         }
     }
     out

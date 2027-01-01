@@ -318,7 +318,7 @@ pub fn Rt.lens(mut rt: Rt, ex: u64, env: u64) -> u64 {
             .Name { name } => {
                 let at = rt.find(env, name)
                 // What came in as `value` hides the state of that name only for who reads.
-                while at > 0 && rt.env[at].slot is .V { .. } { at = rt.find(rt.env[at].up, name) }
+                while at > 0 && (rt.env[at].slot is .V { .. } || rt.env[at].slot is .Prop { .. }) { at = rt.find(rt.env[at].up, name) }
                 let steps: Vec<Step> = []
                 for i in 0..path.len() { steps.push(path[path.len() - 1 - i]) }
                 match rt.env[at].slot {
@@ -377,14 +377,14 @@ priv fn Rt.component(mut rt: Rt, n: Nd, env: u64, inst: u64, up: u64, key: u64) 
         for j in n.props.at..n.props.at + n.props.n { if rt.p.props[j].name == q.name { ex = rt.p.props[j].ex } }
         // A default may use the parameters before it.
         let v = if ex > 0 { rt.prop(q.name, ex, env) } else if q.ex > 0 { rt.prop(q.name, q.ex, inner) } else { Val.Nil }
-        inner = rt.bind(inner, q.name, .V { v })
+        inner = rt.bind(inner, q.name, if ex > 0 { .Prop { v, ex, env } } else { .V { v } })
     }
     for j in n.props.at..n.props.at + n.props.n {
         let x = rt.p.props[j]
         if x.kind == .Bind { let l = rt.lens(x.ex, env); inner = rt.bind(inner, x.name, .Lens { lens: l }) }
         else if !rt.p.has_param(d, x.name) {
             let v = rt.prop(x.name, x.ex, env)
-            inner = rt.bind(inner, x.name, .V { v })
+            inner = rt.bind(inner, x.name, .Prop { v, ex: x.ex, env })
             if !rt.p.has_decl(d, x.name, .Bind) {
                 let text = "`${rt.p.syms.names[d.name]}` has no property `${rt.p.syms.names[x.name]}`"
                 rt.p.trouble(rt.file_of(x.ex), n.line, text)
@@ -488,7 +488,9 @@ priv fn Rt.element(mut rt: Rt, nd: u64, env: u64, inst: u64, up: u64, key: u64) 
         rt.overs.push(o)
         // A component that is a panel keeps its shortcuts while it is open; those of the view wait.
         if !rt.p.defs[rt.insts[inst].def].is_view { for k in 0..rt.commands.len() { if rt.commands[k].inst == inst { rt.commands[k].over = o } } }
+        let first = rt.commands.len()
         rt.kids(n.kids, env, inst, o, key, true)
+        for k in first..rt.commands.len() { if rt.commands[k].over == 0 { rt.commands[k].over = o } }
         if rt.arm(n, "actions") is .Some(x) { let foot = rt.add(o, .Row, rt.p.syms.id("foot"), mix(key, 5), [rt.pair("gap", .Int(2))]); rt.kids(x.kids, env, inst, foot, mix(key, 5), false) }
         return
     }

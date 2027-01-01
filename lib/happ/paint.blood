@@ -146,7 +146,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         if a.held is .Some(h) { carried(a, n, h, mut v) }
         if a.tip is .Some((text, rect)) { hero.tooltip(mut v, "tip", text, t, hero.Popover { anchor: rect, placement: .Top }, .NoTip) }
         if a.rt.overs.len() == 0 { notices(a, mut v) }
-        for c in a.rt.commands { if c.over == 0 { shortcut(c, mut v) } }
+        if a.top_panel() == 0 { for c in a.rt.commands { if c.over == 0 { shortcut(c, mut v) } } }
         // As in a browser. Ctrl+[ is Escape in a terminal, so Ctrl only where there is no Cmd.
         let main = if std.os.target() is .MacOs { ui.Mods { cmd: true } } else { ui.Mods { ctrl: true } }
         if a.rt.overs.len() == 0 { v.key(.Char(91), main, .Step { ahead: false }); v.key(.Char(93), main, .Step { ahead: true }) }
@@ -169,6 +169,9 @@ priv fn notices(a: App, mut v: ui.View<Msg>) {
     }
     hero.toast_region(mut v, "notices", list.view_of(), a.theme) { key => .Toast { key: key.clone() } }
 }
+
+/// The dialog, side sheet or palette that lies over all others, or 0. Only its shortcuts work.
+fn App.top_panel(a: App) -> u64 { let top: u64 = 0; for o in a.rt.overs { if a.rt.nodes[o].el != .Menu { top = o } }; top }
 
 /// `mod+k`, `alt+left`, `enter`.
 priv fn shortcut(c: Command, mut v: ui.View<Msg>) {
@@ -593,6 +596,7 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
                 if x.state.overlay.open && !k.disabled { v.spacer("list", .Fixed(w), .Fixed(list_height(pick, x.state.data.len()))) }
                 v.end(move room)
             }
+            v.describe_label(title_of(a, i))
         }
         .Segmented => tabs(a, i, w, true, mut v)
         .Tabs => { v.col(key, ui.Box { w: .Fixed(w), gap: if k.gap > 0.0 { k.gap } else { 14.0 } }) { mut v => tabs(a, i, w, false, mut v); stacked(a, n, i, w, false, mut v) } }

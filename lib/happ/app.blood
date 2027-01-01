@@ -173,6 +173,15 @@ pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         .Pick { key, act, event } => {
             let got: Option<Val> = .None
             let does: Row = .Run
+            if event is .Close || event is .Dismiss {
+                let o = a.palette(key)
+                if o > 0 {
+                    a.rt.fire_value(a.rt.does(o, "@open"), .Bool(false))
+                    a.rt.fire(a.rt.does(o, "@close"), [])
+                    if a.rt.dirty { a.renew() }
+                    return
+                }
+            }
             let query: Option<str> = if event is .Query { value, .. } { .Some(value.clone()) } else { .None }
             for i in 0..a.picks.len() {
                 if a.picks[i].key != key { continue }
@@ -282,7 +291,7 @@ priv fn App.look_at(mut a: App, mut cmds: ui.Cmds<Msg>) {
         if !fresh && !asked { continue }
         let top = if a.inside is .Some(b) { b.child("root") } else { ui.key("root") }
         let id = top.child("o${n.key}")
-        if n.el == .Palette { cmds.focus(hero.command_query_id(id)); continue }
+        if n.el == .Palette { cmds.focus(id.child("place").child("panel").child("box").child("query").child("edit")); continue }
         if a.field_of(o, id.child("place").child("panel").child("form")) is .Some(f) { cmds.focus(f) }
     }
     a.opened = move now
@@ -391,12 +400,11 @@ priv fn App.sync_palette(mut a: App, i: u64, g: u64) {
         let items: Vec<hero.Item> = []
         let values: Vec<Val> = []
         let rows: Vec<Row> = []
-        let found: Vec<str> = if bound { [query.clone()] } else { [] }
         let most = if a.rt.get(i, "max") is .Int(m) { m.to_u64() } else { 1000 }
         for j in 0..a.rt.h.span(flat).n {
             let x = a.rt.h.at(flat, j)
             let it = a.rt.item_of(x, .Nil, "")
-            values.push(a.rt.str(it.key)); it.cells = found.clone(); items.push(move it); rows.push(.Run)
+            values.push(a.rt.str(it.key)); items.push(move it); rows.push(.Run)
         }
         for j in 0..a.rt.h.span(groups).n {
             let x = a.rt.h.at(groups, j)
@@ -415,14 +423,14 @@ priv fn App.sync_palette(mut a: App, i: u64, g: u64) {
                 let y = a.rt.h.at(inner, q)
                 let it = a.rt.item_of(y, .Nil, "")
                 if of != "" { it.key = "$of:${it.key}" }
-                values.push(a.rt.str(it.key)); it.cells = found.clone(); items.push(move it); rows.push(.Run)
+                values.push(a.rt.str(it.key)); items.push(move it); rows.push(.Run)
             }
-            if error != "" { items.push(hero.Item { key: "again $j", label: error, detail: "Try again", icon: .Some(.RotateCw), cells: found.clone() }); values.push(own); rows.push(.Again) }
-            else if loading && n == 0 { items.push(hero.Item { key: "wait $j", label: "Looking…", disabled: true, cells: found.clone() }); values.push(.Nil); rows.push(.Run) }
-            else if total > most { items.push(hero.Item { key: "more $j", label: "${total - most} more", icon: .Some(.Ellipsis), cells: found.clone() }); values.push(own); rows.push(.More) }
+            if error != "" { items.push(hero.Item { key: "again $j", label: error, detail: "Try again", icon: .Some(.RotateCw) }); values.push(own); rows.push(.Again) }
+            else if loading && n == 0 { items.push(hero.Item { key: "wait $j", label: "Looking…", disabled: true }); values.push(.Nil); rows.push(.Run) }
+            else if total > most { items.push(hero.Item { key: "more $j", label: "${total - most} more", icon: .Some(.Ellipsis) }); values.push(own); rows.push(.More) }
         }
         if at == a.picks.len() { a.picks.push(Choices { key, stamp, now: "", state: hero.PickerState.new([]) }) }
-        let typed = if bound { query.clone() } else { a.picks[at].state.data.query().to_owned() }
+        let typed = if bound { "" } else { a.picks[at].state.data.query().to_owned() }
         let p = hero.PickerState.new(move items)
         p.overlay = a.picks[at].state.overlay
         if typed != "" { p.data.search(typed) }
@@ -431,6 +439,7 @@ priv fn App.sync_palette(mut a: App, i: u64, g: u64) {
         a.picks[at].rows = move rows
         a.picks[at].stamp = stamp
     }
+    if bound { a.picks[at].state.data.search("") }
     a.picks[at].state.overlay.open = true
     a.picks[at].seen = g
 }
