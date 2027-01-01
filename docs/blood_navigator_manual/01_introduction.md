@@ -2,6 +2,8 @@
 
 **Blood Navigator** (`hnav`) is the native GPU desktop workspace for Hero OS. Written in Blood and rendered directly with BloodHeroUI on the GPU, it brings your Hero apps, Books, Markdown notes, Files, safe Browser, System Explorer, and Ask AI assistant into one fast window — with zero embedded webviews or untrusted browser JavaScript.
 
+> **Part of Hero OS.** [Hero OS](https://bloodos.twin.tf/hero-os/) is all our apps together: one place to work for people and agents, on a machine that is yours. `hnav` is one of them. It is the window on all the others.
+
 ## What Blood Navigator Does
 
 Blood Navigator replaces scattered browser tabs and terminal launchers with a unified desktop shell that adapts to both local machines and remote Heroes:
