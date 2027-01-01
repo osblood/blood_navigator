@@ -39,6 +39,20 @@ Open **System** in the navigation rail to inspect the live environment without l
 
 <!-- mdbooklet:page-break -->
 
+## Desktop App vs. Browser Edition
+
+Blood Navigator ships from the same Blood codebase in two forms:
+
+| Feature | Native App (`hnav`) | Browser Edition (`/local/blood_navigator/ui/`) |
+|---|---|---|
+| **Runtime** | Native GPU binary installed in `~/hero/bin/hnav` | WebAssembly bundle (`make install-web`) served by `hero_router` |
+| **Desktop, Marketplace, Heroes, UI Studio, System, Settings** | Full support | Full support |
+| **In-Window App Tabs & Pop-Out** | Tabs inside `hnav` or standalone native windows | Tabs in the page or single-app URL (`?app=hero_proc/proc`) |
+| **Ask AI** | OpenRouter or local OpenAI-compatible server + Voice (STT/TTS) | Uses `hero_router` `aimodels` roles (keys stay on the router; no voice) |
+| **Files, Markdown Studio** | Full local filesystem access | Desktop-only (not available inside browser sandbox) |
+| **Books** | Native `docs_view` reader built into `hnav` | Opens the `blood_doc_generator` Books happ |
+| **Folder Mode (`hnav .`) & Local App Launch** | Full support | Desktop-only |
+
 ## Happs, `.hflow` Views, and Folder Mode
 
 Blood Navigator supports three declarative UI and automation formats natively:

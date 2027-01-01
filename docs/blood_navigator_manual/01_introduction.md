@@ -1,47 +1,74 @@
 # Introduction
 
-**Blood Navigator** (`hnav`) is the native GPU desktop workspace for Hero OS. Written in Blood and rendered directly with BloodHeroUI on the GPU, it brings your Hero apps, Books, Markdown notes, Files, System Explorer, and Ask AI assistant into one fast window — with zero embedded webviews or untrusted browser JavaScript.
+**Blood Navigator is the window on your Hero: all its apps, your files, your books and an assistant, in one place.** Your Hero is the computer that runs your services and keeps your data. The program is called `hnav`.
 
 > **Part of Hero OS.** [Hero OS](https://bloodos.twin.tf/hero-os/) is all our apps together: one place to work for people and agents, on a machine that is yours. `hnav` is one of them. It is the window on all the others.
 
-## What Blood Navigator Does
+## Why we made it
 
-Blood Navigator replaces scattered browser tabs and terminal launchers with a unified desktop shell that adapts to both local machines and remote Heroes:
+A Hero runs many services: a planner, the books of your company, jobs, logs. Without one window you open a browser tab for this one, a terminal for that one, and you look for the address of a third. On Monday morning that is ten things to open before you begin.
 
-| Capability | What You Can Do |
+The screens are a problem too. An app store gives you one version of an app, and the service on your machine can be another. We wanted the screens to come from the service itself, so that they always fit.
+
+## What it does
+
+| You can | How |
 |---|---|
-| **Desktop & App Launcher** | View live KPI summaries for active services, local books, and open tabs; launch standalone Blood apps (`blood_office`, `blood_business`, `blood_planner`) or open pinned `.hflow` workspaces in one click. |
-| **Happs & Marketplace** | Discover and open native UI apps (`happs2`) directly out of running Hero services — no Git checkout or build step required. |
-| **Ask AI & Voice** | Chat or speak with an AI assistant (OpenRouter or local OpenAI-compatible server) that calls Blood OS tools directly, renders rich Markdown replies, and asks for confirmation before destructive actions. |
-| **Books & Markdown Studio** | Read every manual on your Hero with search, reading progress, and bookmarks, or write documents in a split-pane live native Markdown editor. |
-| **Files** | Manage local files with direct handoff to Blood Office, Books, and Markdown Studio. |
-| **Multi-Hero Control** | Pair with remote Heroes using one-time `hero://pair/v1/…` links and switch which Hero your Marketplace and apps talk to from the top bar. |
-| **Folder Mode** | Point `hnav` at any local directory (`hnav .`) to immediately open its happs, `.hflow` screens, and `hero_reflex` flows without registering or building anything first. |
-
-## Dark and Light Native GPU Themes
-
-Blood Navigator renders every surface, chart, icon, and typography scale natively on the GPU. You can switch between **Dark** and **Light** appearance instantly from the bottom of the navigation rail, the Command Palette, or Settings, and pair either mode with six live accent colors (defaulting to BloodRed `#DC2626`).
-
-The choice counts for **all Blood windows on your computer**: switch it in one, and every open window follows within a second. See *One Setting for Light and Dark* in the chapter about Settings.
+| see what runs, and open it | **Desktop** and **Marketplace**. Apps open in tabs, or in a window of their own |
+| ask in words, or by voice | **Ask AI** calls the services for you, and you see each call |
+| read | **Books** has the manuals that are on your Hero, with search and bookmarks |
+| write | **Markdown**: the text on the left, the page on the right |
+| find your files | **Files** opens each one in the app that fits |
+| work on another Hero | **Heroes**: use a link that somebody gave you, and choose that Hero in the top bar |
+| open a folder | `hnav .` shows the screens and flows that are in it. You register nothing. A flow is a list of steps that your Hero runs |
 
 <!-- mdbooklet:image width="100%" align="center" caption="Blood Navigator Desktop in Dark mode showing the navigation rail, live KPI cards, native Blood app launchers, and pinned .hflow workspaces." -->
 ![Blood Navigator Desktop in Dark mode](img/desktop_dark.png)
 
+It is dark or light, as you like. The choice counts for all Blood windows on your computer.
+
 <!-- mdbooklet:image width="100%" align="center" caption="Blood Navigator Desktop in Light mode with crisp light surfaces, BloodRed accent highlights, and the floating Ask AI bubble in the bottom-right corner." -->
 ![Blood Navigator Desktop in Light mode](img/desktop_light.png)
 
-## Desktop App vs. Browser Edition
+## How it fits together
 
-Blood Navigator ships from the same Blood codebase in two forms:
+<!-- mdbooklet:image width="100%" align="center" caption="The Navigator asks your router, and each service brings its own screens" -->
+![The Navigator, the router, the services of your Hero, another Hero and the AI model](svg/parts.svg)
 
-| Feature | Native App (`hnav`) | Browser Edition (`/local/blood_navigator/ui/`) |
-|---|---|---|
-| **Runtime** | Native GPU binary installed in `~/hero/bin/hnav` | WebAssembly bundle (`make install-web`) served by `hero_router` |
-| **Desktop, Marketplace, Heroes, UI Studio, System, Settings** | Full support | Full support |
-| **In-Window App Tabs & Pop-Out** | Tabs inside `hnav` or standalone native windows | Tabs in the page or single-app URL (`?app=hero_proc/proc`) |
-| **Ask AI** | OpenRouter or local OpenAI-compatible server + Voice (STT/TTS) | Uses `hero_router` `aimodels` roles (keys stay on the router; no voice) |
-| **Files, Markdown Studio** | Full local filesystem access | Desktop-only (not available inside browser sandbox) |
-| **Books** | Native `docs_view` reader built into `hnav` | Opens the `blood_doc_generator` Books happ |
-| **Folder Mode (`hnav .`) & Local App Launch** | Full support | Desktop-only |
+1. You use one window. It draws every button and chart itself, on the graphics card.
+2. It asks `hero_router`, the program that knows which services run on your Hero. When the router is missing or stopped, the Navigator gets it and starts it.
+3. Each service carries its screens inside its own program. Such a set of screens is called a **happ**. The Navigator takes the happ from the service that runs, and draws it.
+4. The data stays with the service. The Navigator itself keeps only your choices, in `~/.config/hero-blood`.
+5. For another Hero it is the same, through the same router, when they let you in.
+
+There is also an edition that runs in a browser. What it can and cannot do is in [Architecture](05_architecture.md).
+
+## What makes it different
+
+- **Screens come from the service.** You install a service, and its screens are there. You update it, and they are new too. Nothing has to be published in a store.
+- **No web page inside.** The apps are drawn with native parts. No script of a website runs in the window.
+- **The assistant works with the same services as you.** You see each tool that it used and what came back. It waits for your yes before it deletes or sends something. What it adds or changes, it does at once.
+- **You bring the model.** Use a key of your own for OpenRouter, or a model on your own machine. The key is in a file that only you can read. With OpenRouter your question leaves your computer, together with what the tools found.
+- **One window for several Heroes.** The bar at the top always says which one you are looking at.
+
+Others do other things better. A web browser opens every website, and this does not. For long work in a Word or Excel file, use [Blood Office](https://bloodos.twin.tf/apps/hoffice/): the tab here is for quick work.
+
+## How far it is
+
+- **It works** on Linux and on a Mac, and it is still being built.
+- **Without a network, or without a Hero,** you can still read books, write Markdown, and use your files.
+- **No web browser.** There was one in an earlier version. It is out for now.
+- **Office needs its own service.** The Office tab works when `blood_office` runs.
+- **Less in the browser edition:** no voice, no files, no Markdown, and it cannot start other programs.
+
+## Where to go
+
+| You want to | Read |
+|---|---|
+| install it, and see it all in five minutes | [Getting Started](02_getting_started.md) |
+| know each screen and the keys | [Workspaces, Views, and Shortcuts](03_workspaces_and_navigation.md) |
+| set up the assistant and the voice, or change how it looks | [Ask AI, Voice, and Settings](04_ask_ai_and_voice.md) |
+| know how it is made, and what the browser edition can do | [Architecture](05_architecture.md) |
+| start it from a terminal, or link two Heroes | [CLI and Command Reference](06_cli_and_flags.md) |
 
 <!-- mdbooklet:page-break -->

@@ -71,7 +71,22 @@ pub fn read_fars(body: str) -> std.Result<Vec<Far>, str> {
 pub fn Far.rank(f: Far) -> u64 { if f.answers && f.role == "admin" { 0 } else if f.answers { 1 } else { 2 } }
 
 pub fn ask_fars(door: router_client.Door) -> std.Result<Vec<Far>, str> needs { std.sys.Net } {
-    match router_client.call(door, "hero_router", "remoting", "remote_view_list", "{}") { .Ok(b) => read_fars(b), .Err(why) => .Err(why) }
+    let got = match router_client.call(door, "hero_router", "remoting", "remote_view_list", "{}") { .Ok(b) => read_fars(b), .Err(why) => return .Err(why) }
+    let out = match move got { .Ok(x) => x, .Err(why) => return .Err(why) }
+    // A ledger is a place with apps too. A router that is older knows none.
+    if router_client.call(door, "hero_router", "ledgers", "ledger_group_list_full", "{}") is .Ok(b) { for f in read_ledgers(b) { out.push(f.clone()) } }
+    .Ok(out)
+}
+
+@derive(std.Json)
+priv struct LedgerRow { priv name: str = "", priv apps: Vec<str> = [] }
+@derive(std.Json)
+priv struct LedgerList { priv result: Option<Vec<LedgerRow>> = .None }
+
+/// The ledgers in an answer of `ledger_group_list_full`. Their apps are called as those of a Hero with that name, and our router signs.
+pub fn read_ledgers(body: str) -> Vec<Far> {
+    let got = std.json.decode<LedgerList>(body) catch { std.json.Bad { .. } => return [] }
+    [Far { name: r.name.clone(), label: "ledger", answers: true, about: "Apps on a ledger: ${std.text.join(r.apps, ", ")}" } for r in got.result ?? [] if r.name != ""]
 }
 
 /// Fails when our router has no Hero by this name, and says which it has.
