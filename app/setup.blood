@@ -20,7 +20,6 @@ priv fn bring(h: builds.Hero, program: str, tell: (str) -> ()) -> std.Result<boo
     let got = builds.fetch(h, program, if said == "" { "development" } else { said }) catch { builds.Error.Failed { text } => return .Err(text.clone()) }
     match got {
         .Ready { .. } => builds.place(h, program) catch { builds.Error.Failed { text } => return .Err(text.clone()) }
-        .Later { .. } => return .Err("$program for this computer is not built yet. The build master has been asked for it; try again later")
         .None { text } => return .Err(text.clone())
         .Current | .Bad => return .Err("$program did not come from the build master")
     }
