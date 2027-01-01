@@ -134,7 +134,7 @@ priv fn interactive<A: ui.App<Msg>, Msg: std.Clone + std.Storable>(
 }
 
 priv fn launch<A: ui.App<Msg>, Msg: std.Clone + std.Storable>(
-    title: str, initial: Size, o: Options, mut model: A, appearance: (A) -> Option<bool>
+    title: str, initial: Size, o: Options, mut model: A, appearance: (A) -> Option<bool>, prepare: (mut ui.Window, mut A) -> ()
 ) needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process } fails { Error, std.sys.IoError } {
     let size = o.size ?? initial
     if size.width == 0 || size.height == 0 || size.width > 8192 || size.height > 8192 || (o.scale != 1 && o.scale != 2) ||
@@ -152,6 +152,7 @@ priv fn launch<A: ui.App<Msg>, Msg: std.Clone + std.Storable>(
     let sh = ui.Window.open(w, h, title, if initial_dark { .Dark } else { .Light }, mode)
     if !sh.is_open() { fail Error { message: "Could not open the native Blood GPU surface" } }
     defer sh.close()
+    prepare(mut sh, mut model)
     let scene = ui.Scene.open<Msg>(512, w, h)
     defer scene.close()
     scene.prefer(o.motion)
@@ -178,13 +179,13 @@ priv fn launch<A: ui.App<Msg>, Msg: std.Clone + std.Storable>(
 pub fn run<A: ui.App<Msg>, Msg: std.Clone + std.Storable>(
     title: str, initial: Size, o: Options, mut model: A
 ) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    execute<A, Msg>(title, initial, o, mut model, { _ => .None })
+    execute<A, Msg>(title, initial, o, mut model, { _ => .None }, { _, _ => () })
 }
 
 priv fn execute<A: ui.App<Msg>, Msg: std.Clone + std.Storable>(
-    title: str, initial: Size, o: Options, mut model: A, appearance: (A) -> Option<bool>
+    title: str, initial: Size, o: Options, mut model: A, appearance: (A) -> Option<bool>, prepare: (mut ui.Window, mut A) -> ()
 ) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
-    launch<A, Msg>(title, initial, o, mut model, appearance) catch {
+    launch<A, Msg>(title, initial, o, mut model, appearance, prepare) catch {
         Error { message } => {
             std.sys.Stdio.eprintln(message)
             return 2
@@ -216,6 +217,13 @@ pub fn command_sized<A: ui.App<Msg> + std.Storable, Msg: std.Clone + std.Storabl
 pub fn command_themed<A: ui.App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
     title: str, scenes: [str], dimensions: (str) -> Size, appearance: (A) -> Option<bool>, create: (Options) -> A
 ) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
+    command_prepared<A, Msg>(title, scenes, dimensions, appearance, create, { _, _ => () })
+}
+
+/// Run a gallery with an optional window preparation callback (for example GPU image uploads) before frames.
+pub fn command_prepared<A: ui.App<Msg> + std.Storable, Msg: std.Clone + std.Storable>(
+    title: str, scenes: [str], dimensions: (str) -> Size, appearance: (A) -> Option<bool>, create: (Options) -> A, prepare: (mut ui.Window, mut A) -> ()
+) -> u8 needs { ui.WindowHost, std.sys.Fs, std.sys.Env, std.sys.Process, std.sys.Stdio } {
     if scenes.len() == 0 { return 2 }
     let options = Options.parse(std.os.args(), scenes[0]) catch {
         Error { message } => {
@@ -238,5 +246,5 @@ pub fn command_themed<A: ui.App<Msg> + std.Storable, Msg: std.Clone + std.Storab
         return 2
     }
     let model = create(options)
-    execute<A, Msg>(title, dimensions(options.scene), options, mut model, appearance)
+    execute<A, Msg>(title, dimensions(options.scene), options, mut model, appearance, prepare)
 }

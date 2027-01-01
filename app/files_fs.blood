@@ -255,6 +255,7 @@ pub fn init_real_files(mut m: Model) needs { std.sys.Env, std.sys.Fs } {
     }
     let user_home = (std.sys.Env.var("HOME") ?? "").trim()
     m.file_manager.audio_has_music_app = prev_audio_music || has_exact_binary("hmusic_ui", user_home, "")
+    m.image_has_photo_app = m.image_has_photo_app || has_exact_binary("hphoto_ui", user_home, "")
     if prev_audio_path is .Some(_) {
         m.file_manager.audio_path = prev_audio_path
         m.file_manager.audio_name = prev_audio_name
@@ -262,6 +263,92 @@ pub fn init_real_files(mut m: Model) needs { std.sys.Env, std.sys.Fs } {
         m.file_manager.audio_elapsed_secs = prev_audio_elapsed
     }
     m.office_welcome_doc = resolve_real_welcome_doc()
+}
+
+/// Decode PNG/JPEG/WebP/BMP/GIF bytes via Blood's `image` decoder into GPU-ready RGBA pixels.
+pub fn decode_image_preview_bytes(bytes: Vec<u8>) -> (u32, u32, Option<ui_debug.Pixels>, str) {
+    if bytes.is_empty() {
+        return (0u32, 0u32, .None, "Image file is empty.")
+    }
+    let img = image.decode(bytes, image.Caps { max_pixels: 100_000_000 }) catch {
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
+            return (0u32, 0u32, .None, "Preview unavailable for this image format. You can still open it in Blood Photo or an external viewer.")
+        }
+    }
+    let orig_w = img.w
+    let orig_h = img.h
+    if orig_w == 0u32 || orig_h == 0u32 {
+        return (0u32, 0u32, .None, "Image has zero dimensions.")
+    }
+    let max_dim: u64 = 2400u64
+    let mw = orig_w.to_u64()
+    let mh = orig_h.to_u64()
+    if mw > max_dim || mh > max_dim {
+        let (nw, nh): (u64, u64) = if mw >= mh {
+            (max_dim, std.num.max(mh * max_dim / mw, 1u64))
+        } else {
+            (std.num.max(mw * max_dim / mh, 1u64), max_dim)
+        }
+        img = image.resample(img, nw.to_u32(), nh.to_u32(), .Lanczos) catch {
+            image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => {
+                return (orig_w, orig_h, .None, "Could not resize image preview.")
+            }
+        }
+    }
+    let w64 = img.w.to_u64()
+    let h64 = img.h.to_u64()
+    (orig_w, orig_h, .Some(ui_debug.Pixels { rgba: move img.pixels, wide: w64, high: h64 }), "")
+}
+
+/// Read an image file from disk and decode its Quick-Look preview pixels, dimensions, and byte size label.
+pub fn load_image_preview_from_file(path: str, size_hint: str) -> (u32, u32, str, Option<ui_debug.Pixels>, str) needs { std.sys.Fs } {
+    let bytes = std.sys.Fs.read(path) catch {
+        e => return (0u32, 0u32, size_hint.clone(), .None, "Could not read image file: ${e.kind}")
+    }
+    let size_lbl = if size_hint.is_empty() { fs_format_bytes(bytes.len()) } else { size_hint.clone() }
+    let (w, h, px, err) = decode_image_preview_bytes(bytes)
+    (w, h, size_lbl, move px, err)
+}
+
+/// Generate a crisp 800x520 PNG image in memory for scene captures and preview tests.
+pub fn sample_quicklook_png_bytes() -> Vec<u8> {
+    let w: u64 = 800u64
+    let h: u64 = 520u64
+    let px = Vec.with_capacity<u8>(w * h * 4u64)
+    for y in 0u64..h {
+        let ny = (y * 255u64) / h
+        for x in 0u64..w {
+            let nx = (x * 255u64) / w
+            // Subtle dark slate frame border
+            let border = x < 4u64 || x >= w - 4u64 || y < 4u64 || y >= h - 4u64
+            if border {
+                px.push(48u8); px.push(52u8); px.push(64u8); px.push(255u8)
+            } else {
+                // Warm Blood OS horizon gradient + crisp foreground ridge + glowing sun disc
+                let dx = if x > 560u64 { x - 560u64 } else { 560u64 - x }
+                let dy = if y > 155u64 { y - 155u64 } else { 155u64 - y }
+                let in_sun = dx * dx + dy * dy <= 52u64 * 52u64
+                let ridge_a = 335u64 + ((x * 90u64) / w) - (if x > 320u64 { (x - 320u64) / 4u64 } else { (320u64 - x) / 5u64 })
+                let ridge_b = 395u64 + ((x * 40u64) / w) - (if x > 520u64 { (x - 520u64) / 3u64 } else { (520u64 - x) / 6u64 })
+                if y >= ridge_b {
+                    px.push(24u8); px.push(26u8); px.push(34u8); px.push(255u8)
+                } else if y >= ridge_a {
+                    let shade = (46u64 + (y - ridge_a) / 4u64).to_u8()
+                    px.push(shade); px.push(30u8); px.push(38u8); px.push(255u8)
+                } else if in_sun {
+                    px.push(245u8); px.push(196u8); px.push(92u8); px.push(255u8)
+                } else {
+                    let r = std.num.min(255u64, 34u64 + (ny * 148u64) / 255u64 + (nx * 24u64) / 255u64).to_u8()
+                    let g = std.num.min(255u64, 24u64 + (ny * 58u64) / 255u64).to_u8()
+                    let b = std.num.min(255u64, 48u64 + ((255u64 - ny) * 52u64) / 255u64).to_u8()
+                    px.push(r); px.push(g); px.push(b); px.push(255u8)
+                }
+            }
+        }
+    }
+    image.png_encode(image.Image { w: w.to_u32(), h: h.to_u32(), pixels: move px }) catch {
+        image.Error.Malformed | image.Error.Unsupported | image.Error.PixelLimit { .. } => []
+    }
 }
 
 /// Deterministic open-routing plan for a file path based on extension and installed Blood apps.

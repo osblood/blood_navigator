@@ -459,6 +459,7 @@ priv fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
         .Welcome => draw_welcome_modal(s, mut v)
         .ShortcutsHelp => draw_shortcuts_modal(s, mut v)
         .MarketInstallConfirm => draw_market_install_confirm_modal(s, mut v)
+        .ImageQuickLook => draw_image_quicklook_modal(s, mut v)
         .None => ()
     }
     let sidebar_shown = s.screen != .AppTab && s.screen != .Happ && !s.alone
@@ -472,6 +473,114 @@ priv fn draw_overlays(s: Model, mut v: ui.View<Msg>) {
         v.width() - left_pad - right_pad
     }
     draw_toast_region(mut v, s.notices.view_of(), left_pad, right_pad, max_w, t)
+}
+
+pub fn image_quicklook_bounds(vw: f32, vh: f32) -> (f32, f32, f32) {
+    let modal_w = std.num.clamp(vw - 80.0, 360.0, std.num.min(1160.0, vw * 0.64))
+    let max_preview_w = std.f32.max(240.0, modal_w - 48.0)
+    let max_preview_h = std.f32.min(std.num.clamp(vh * 0.585, 220.0, 720.0), std.f32.max(180.0, vh - 240.0))
+    (modal_w, max_preview_w, max_preview_h)
+}
+
+pub fn aspect_fit_image_size(img_w: u32, img_h: u32, max_w: f32, max_h: f32) -> (f32, f32) {
+    if img_w == 0u32 || img_h == 0u32 || max_w <= 0.0 || max_h <= 0.0 {
+        return (std.f32.max(1.0, max_w), std.f32.max(1.0, max_h))
+    }
+    let iw = img_w.to_f32()
+    let ih = img_h.to_f32()
+    let scale = std.f32.min(1.0, std.f32.min(max_w / iw, max_h / ih))
+    (std.f32.max(1.0, iw * scale), std.f32.max(1.0, ih * scale))
+}
+
+priv fn begin_image_quicklook(mut s: Model, path: str, mut cmds: ui.Cmds<Msg>) {
+    if s.image_preview.take() is .Some(old_prev) {
+        if old_prev.image_id is .Some(id) {
+            s.loose.push(id)
+        }
+    }
+    let name = fs_basename(path)
+    let size_label = ""
+    for e in s.file_manager.entries {
+        if e.path == path {
+            if !e.name.is_empty() { name = e.name.clone() }
+            size_label = e.size_label.clone()
+            break
+        }
+    }
+    let has_photo = s.image_has_photo_app || (s.store.find_app("photo") is .Some(pa) && pa.status != .Available)
+    let err = if s.file_manager.real_fs { "" } else { "Preview unavailable in sample workspace. Open in Blood Photo or an external viewer." }
+    s.image_preview = .Some(ImagePreviewState {
+        path: path.clone()
+        name: name
+        size_label: size_label
+        error: err
+        has_photo_app: has_photo
+    })
+    s.pending_image_preview = if s.file_manager.real_fs { .Some(path.clone()) } else { .None }
+    open_overlay(mut s, .ImageQuickLook, ui.Id.none(), mut cmds)
+}
+
+priv fn draw_image_quicklook_modal(s: Model, mut v: ui.View<Msg>) {
+    let t = s.theme
+    let .Some(prev) = s.image_preview.clone() else { return }
+    let (modal_w, max_preview_w, max_preview_h) = image_quicklook_bounds(v.width(), v.height())
+    let title = if prev.name.is_empty() { fs_basename(prev.path) } else { prev.name.clone() }
+    let (fit_w, fit_h) = aspect_fit_image_size(prev.width_px, prev.height_px, max_preview_w, max_preview_h)
+
+    hero.modal(
+        mut v,
+        "image_quicklook_modal",
+        title.clone(),
+        t,
+        hero.Panel { width: modal_w, padding: 20.0, gap: 12.0, close_button: true, dismiss_outside: true },
+        .CloseOverlay,
+    ) { mut v =>
+        v.row("ql_meta_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+            v.row("ql_badges", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                if prev.width_px > 0u32 && prev.height_px > 0u32 {
+                    draw_blood_badge(mut v, "ql_dims_badge", "${prev.width_px} × ${prev.height_px}", .Gold, .Sm, .None, false, t)
+                }
+                if !prev.size_label.is_empty() {
+                    draw_blood_badge(mut v, "ql_size_badge", prev.size_label.clone(), .Neutral, .Sm, .None, false, t)
+                }
+            }
+            hero.text(mut v, "ql_path_lbl", prev.path.clone(), t, hero.Text { size: t.font_xs, face: ui.FACE_MONO, muted: true, width: .Fill })
+        }
+
+        let stage_st = v.style(ui.Style {
+            bg: .Some(hero.ink(t.background_secondary()))
+            border: .Some(hero.ink(t.edge(false)))
+            border_w: 1.0
+            radius: t.corner(.Md)
+            clip_children: true
+        })
+        if prev.image_id is .Some(img_id) {
+            let stage_h = std.f32.max(fit_h + 16.0, std.f32.min(260.0, max_preview_h))
+            v.row("ql_stage", ui.Box { w: .Fill, h: .Fixed(stage_h), align: .Center, justify: .Center, pad: ui.Insets.all(8.0), style: stage_st }) { mut v =>
+                v.image("ql_image", ui.Size { w: fit_w, h: fit_h }, img_id)
+                v.describe_image("Preview of $title")
+            }
+        } else {
+            let stage_h = std.f32.min(280.0, max_preview_h)
+            let msg_txt = if !prev.error.is_empty() { prev.error.clone() } else { "Loading image preview..." }
+            v.col("ql_stage", ui.Box { w: .Fill, h: .Fixed(stage_h), align: .Center, justify: .Center, gap: 10.0, pad: ui.Insets.all(20.0), style: stage_st }) { mut v =>
+                hero.hero_icon(mut v, "ql_fallback_ico", .Image, 32.0, t.muted, "")
+                hero.text(mut v, "ql_fallback_msg", msg_txt, t, hero.Text { size: t.font_sm, muted: true, align: .Center })
+            }
+        }
+
+        hero.card_footer(mut v) { mut v =>
+            v.spacer("ql_sp", .Fill, .Hug)
+            if prev.has_photo_app {
+                hero.button(mut v, "ql_edit_photo_btn", "Edit in Blood Photo", t, hero.Button { variant: .Primary, color: .Accent, size: .Sm, icon: .Some(.Image) }, .ImageQuickLookEditInPhoto)
+                hero.button(mut v, "ql_open_ext_btn", "Open External", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ExternalLink) }, .ImageQuickLookOpenExternal)
+            } else {
+                hero.button(mut v, "ql_open_ext_btn", "Open External", t, hero.Button { variant: .Primary, color: .Accent, size: .Sm, icon: .Some(.ExternalLink) }, .ImageQuickLookOpenExternal)
+                hero.button(mut v, "ql_install_photo_btn", "Install Blood Photo", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Download) }, .ImageQuickLookInstallPhoto)
+            }
+            hero.button(mut v, "ql_close_btn", "Close", t, hero.Button { variant: .Outline, size: .Sm }, .CloseOverlay)
+        }
+    }
 }
 
 priv fn toast_status_icon(color: hero.core.Color) -> hero.theme.IconName {
@@ -906,6 +1015,9 @@ impl ui.App<Msg> for Model {
                             push_toast(mut s, "HTML / CSS Studio", "Opened HTML: $path", .Accent)
                             push_notification(mut s, "[Files] Opened HTML: $path")
                         }
+                        .PreviewImage { path } => {
+                            begin_image_quicklook(mut s, path, mut cmds)
+                        }
                         .CopyPath { path } => {
                             s.pending_file_ops.push(.CopyPath { path: path.clone() })
                             push_toast(mut s, "Path Copied", "Copied path: $path", .Default)
@@ -956,6 +1068,26 @@ impl ui.App<Msg> for Model {
                         }
                     }
                 }
+            }
+            .ImageQuickLookEditInPhoto => {
+                if s.image_preview.clone() is .Some(prev) {
+                    let p = prev.path.clone()
+                    close_overlay(mut s, mut cmds)
+                    s.pending_file_opens.push(.OpenInPhoto { path: p })
+                }
+            }
+            .ImageQuickLookOpenExternal => {
+                if s.image_preview.clone() is .Some(prev) {
+                    let p = prev.path.clone()
+                    close_overlay(mut s, mut cmds)
+                    s.pending_file_opens.push(.OpenWithOsDefault { path: p })
+                }
+            }
+            .ImageQuickLookInstallPhoto => {
+                close_overlay(mut s, mut cmds)
+                go_to(mut s, .Market)
+                s.store.category = .Creative
+                s.market.find = "Blood Photo"
             }
             .MarkdownEditorEvent { event } => {
                 if event is .Save {
@@ -2072,6 +2204,8 @@ priv fn apply_store_answer(mut s: Model, move ans: StoreAnswer) {
         .InstallItemDone { app_id, app_name, version, ok, error } => {
             if ok {
                 s.store.mark_app_installed(app_id, version)
+                if app_id == "photo" { s.image_has_photo_app = true }
+                if app_id == "music" { s.file_manager.audio_has_music_app = true }
                 push_toast(mut s, "Installed $app_name", "Ready in ~/hero/bin/", .Success)
                 push_notification(mut s, "[Store] Installed $app_name v$version")
             } else {
@@ -2105,6 +2239,8 @@ priv fn apply_store_answer(mut s: Model, move ans: StoreAnswer) {
         .UninstallDone { app_id, app_name, ok, error, refreshed } => {
             if ok {
                 s.store.mark_app_uninstalled(app_id)
+                if app_id == "photo" { s.image_has_photo_app = false }
+                if app_id == "music" { s.file_manager.audio_has_music_app = false }
                 if refreshed is .Some(apps) {
                     s.store.apps = move apps
                 }
@@ -2221,6 +2357,21 @@ priv fn run_window_turn(
     }
     let (fs_changed, fs_copy) = run_pending_file_ops(mut s)
     if fs_changed { changed = true }
+    if std.mem.replace(mut s.pending_image_preview, .None) is .Some(img_path) {
+        let size_hint = if s.image_preview.clone() is .Some(p) && p.path == img_path { p.size_label.clone() } else { "" }
+        let (w, h, size_lbl, px, err) = load_image_preview_from_file(img_path, size_hint)
+        if s.image_preview.take() is .Some(p) {
+            if p.path == img_path {
+                p.width_px = w
+                p.height_px = h
+                p.size_label = size_lbl
+                p.pixels = move px
+                p.error = err
+                changed = true
+            }
+            s.image_preview = .Some(move p)
+        }
+    }
     if run_pending_file_opens(mut s, base_from, accent_hex) {
         changed = true
     }
@@ -2469,11 +2620,30 @@ priv fn run_window_turn(
         t.then = .Some(wheel)
         changed = true
     }
+    let preview_took_news = false
+    if s.overlay == .ImageQuickLook && s.image_preview.take() is .Some(prev) {
+        if prev.uploading {
+            prev.uploading = false
+            preview_took_news = true
+            if news.images.len() > 0 {
+                prev.image_id = .Some(news.images[0])
+                prev.pixels = .None
+            } else {
+                prev.error = "Could not upload image preview to GPU."
+            }
+            changed = true
+        } else if prev.image_id is .None && prev.error.is_empty() && prev.pixels.take() is .Some(px) && t.wish.images.is_empty() {
+            t.wish.images.push(px)
+            prev.uploading = true
+            changed = true
+        }
+        s.image_preview = .Some(move prev)
+    }
     // The pictures of the happs in the tabs: of one tab at a time, and never together with those of Books.
     let there = false
     for j in 0..s.happ_tab_slots.len() { if s.happ_tab_slots[j].id == s.picturing { there = true } }
-    if s.picturing != 0 && !there { s.picturing = 0; t.wish.release.append_copy(news.images) }
-    if s.screen != .Books {
+    if s.picturing != 0 && !there { s.picturing = 0; if !preview_took_news { t.wish.release.append_copy(news.images) } }
+    if s.screen != .Books && !preview_took_news {
         for j in 0..s.happ_tab_slots.len() {
             let given: Vec<ui.ImageId> = []
             if s.picturing == s.happ_tab_slots[j].id { for x in news.images { given.push(x) } }
@@ -2531,6 +2701,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
     m.local_tts_available = local_stt.tts_ready()
     m.local_tts_note = local_stt.tts_summary()
     m.file_manager.audio_has_music_app = has_exact_binary("hmusic_ui", at.home, at.own)
+    m.image_has_photo_app = has_exact_binary("hphoto_ui", at.home, at.own)
     let socket = router_client.router_socket()
     // With each list goes whose it is.
     let asks = std.sync.Channel.unbounded<router_client.Door>()
@@ -2835,6 +3006,7 @@ pub fn run() -> u8 needs { std.os.Libc, std.sys.Host, ui.WindowHost, std.tasks.T
         "identity",
         "files",
         "files_audio_bar",
+        "files_image_quicklook",
         "markdown",
         "books",
         "system",
@@ -2859,25 +3031,35 @@ pub fn run() -> u8 needs { std.os.Libc, std.sys.Host, ui.WindowHost, std.tasks.T
     // A picture is made without a window, so what a window would answer is there before.
     let shelf = docbook.sources(reading.code, reading.made, reading.bundled)
     let book: Option<docbook.Book> = if cli_book is .Some(p) { provide { docgen_live.Services("hnav") } { try docbook.open(p, docgen.Wishes { code: reading.code.clone(), home: reading.home.clone(), names_must_differ: false }) } } else { .None }
-    hero.capture.command<Model, Msg>(
+    hero.capture.command_prepared<Model, Msg>(
         "Blood Navigator",
-        hero.capture.Size { width: 1280, height: 820 },
         scenes,
-    ) { o =>
-        let m = Model.for_scene(o, router.clone())
-        init_real_files(mut m)
-        if cli_app_rt is .Some(rt) {
-            m.hflow_rt = rt.clone()
-            m.screen = .Happ
-        } else if book is .Some(b) {
-            m.docs.on(.Open(b.path.clone()))
-            m.docs.heard(.Book { path: b.path.clone(), book: b.clone() })
-            if o.scene.is_empty() || o.scene == "desktop" { m.screen = .Books }
-        }
-        m.docs.heard(.Shelf(shelf.clone()))
-        let size = o.size ?? hero.capture.Size { width: 1280, height: 820 }
-        let room = docs_room(m, size.width.to_f32(), size.height.to_f32())
-        let _ = m.docs.arrange(room, .Even)
-        move m
-    }
+        { _ => hero.capture.Size { width: 1280, height: 820 } },
+        { _ => .None },
+        { o =>
+            let m = Model.for_scene(o, router.clone())
+            init_real_files(mut m)
+            if cli_app_rt is .Some(rt) {
+                m.hflow_rt = rt.clone()
+                m.screen = .Happ
+            } else if book is .Some(b) {
+                m.docs.on(.Open(b.path.clone()))
+                m.docs.heard(.Book { path: b.path.clone(), book: b.clone() })
+                if o.scene.is_empty() || o.scene == "desktop" { m.screen = .Books }
+            }
+            m.docs.heard(.Shelf(shelf.clone()))
+            let size = o.size ?? hero.capture.Size { width: 1280, height: 820 }
+            let room = docs_room(m, size.width.to_f32(), size.height.to_f32())
+            let _ = m.docs.arrange(room, .Even)
+            move m
+        },
+        { mut sh, mut m =>
+            if m.image_preview.take() is .Some(prev) {
+                if prev.image_id is .None && prev.pixels.take() is .Some(px) {
+                    prev.image_id = .Some(sh.upload_image(px.rgba, px.wide, px.high))
+                }
+                m.image_preview = .Some(move prev)
+            }
+        },
+    )
 }

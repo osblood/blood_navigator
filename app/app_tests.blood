@@ -5158,7 +5158,7 @@ test "files open routing and inline Quick-Look audio player bar work without cli
         assert play_btn.right() <= music_btn.x + 0.5
         assert music_btn.right() <= close_btn.x + 0.5
         assert close_btn.right() <= bar_box.right() + 0.5
-        assert bar_box.right() <= orb_box.x + 0.5
+        assert bar_box.right() + 16.0 <= orb_box.x
         assert h.speak("$bar/fm_audio_left/fm_audio_name").contains("voice_memo.wav")
         assert h.speak("$bar/fm_audio_controls/fm_audio_time").contains("00:00")
         assert h.speak("$bar/fm_audio_controls/fm_audio_play_btn/action").contains("Pause")
@@ -5186,10 +5186,10 @@ test "files open routing and inline Quick-Look audio player bar work without cli
         assert !h.model.file_manager.audio_playing
         assert h.find("$bar_wrap/files_audio_bar").is_none()
 
-        // Non-audio files queue external opens cleanly (never dummy toast)
+        // Image context menu "Open with Blood Photo" and non-audio OS default queue external opens cleanly
         assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_1/fm_menu_btn_1")
         h.redraw()
-        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open")
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open_photo")
         h.redraw()
         assert h.model.pending_file_opens.contains(.OpenInPhoto { path: "$dir/poster.png" })
 
@@ -5199,4 +5199,172 @@ test "files open routing and inline Quick-Look audio player bar work without cli
         h.redraw()
         assert h.model.pending_file_opens.contains(.OpenWithOsDefault { path: "$dir/manual.pdf" })
     }
+}
+
+test "image quick-look preview modal decodes PNG, aspect-fits cleanly, routes actions, and dismisses on Escape and backdrop" {
+    assert BLOOD_OS_VERSION == "0.1.20"
+
+    // 1. Pure Blood PNG decode + fallback error handling + aspect-fit geometry
+    let png_bytes = sample_quicklook_png_bytes()
+    assert !png_bytes.is_empty()
+    let (dec_w, dec_h, dec_px, dec_err) = decode_image_preview_bytes(png_bytes)
+    assert dec_w == 800u32 && dec_h == 520u32 && dec_err.is_empty()
+    let .Some(px) = dec_px else { assert false; return }
+    assert px.wide == 800u64 && px.high == 520u64 && px.rgba.len() == 800u64 * 520u64 * 4u64
+
+    let (bad_w, bad_h, bad_px, bad_err) = decode_image_preview_bytes([1u8, 2u8, 3u8, 4u8])
+    assert bad_w == 0u32 && bad_h == 0u32 && bad_px is .None && !bad_err.is_empty()
+
+    let (mw_1280, pw_1280, ph_1280) = image_quicklook_bounds(1280.0, 820.0)
+    let (mw_1920, pw_1920, ph_1920) = image_quicklook_bounds(1920.0, 1080.0)
+    assert mw_1920 > mw_1280 && pw_1920 > pw_1280 && ph_1920 > ph_1280
+    assert pw_1280 >= 740.0 && pw_1280 <= 820.0 && ph_1280 >= 440.0 && ph_1280 <= 520.0
+
+    let (fit_w, fit_h) = aspect_fit_image_size(1920u32, 1080u32, pw_1280, ph_1280)
+    assert fit_w <= pw_1280 + 0.5 && fit_h <= ph_1280 + 0.5
+    assert std.f32.abs((fit_w / fit_h) - (1920.0 / 1080.0)) < 0.02
+
+    // 2. Interactive Files click + Modal rendering + Escape & Backdrop dismissal at 1280x820 and 1920x1080
+    for dims in [(1280.0f32, 820.0f32), (1920.0f32, 1080.0f32)] {
+        let (vw, vh) = dims
+        let router = router_client.standalone_snapshot("/hero/test/sockets")
+        let m = Model.new(true, true, router)
+        let dir = "/workspace/gallery"
+        let entries: Vec<widgets.FileEntry> = [
+            widgets.FileEntry { name: "poster.png", path: "$dir/poster.png", parent: dir.clone(), kind: .Image, size_label: "1.1 MB", modified: "2027-01-01" }
+            widgets.FileEntry { name: "logo.svg", path: "$dir/logo.svg", parent: dir.clone(), kind: .Vector, size_label: "18 KB", modified: "2027-01-01" }
+        ]
+        m.file_manager = widgets.FileManagerState.real(dir.clone(), dir.clone(), move entries, "Loaded")
+        m.file_manager.real_fs = false
+        m.image_has_photo_app = true
+        m.screen = .Files
+
+        let h = hero.scene.Harness.open<Model, Msg>(move m, vw, vh, true)
+        h.redraw()
+
+        // Single-clicking poster.png opens the Quick-Look Image Preview Modal
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_0")
+        h.redraw()
+        assert h.model.overlay == .ImageQuickLook
+        assert h.model.image_preview is .Some(_)
+
+        // Simulate decoded dimensions + GPU texture upload completing
+        if h.model.image_preview.take() is .Some(prev) {
+            prev.width_px = 800u32
+            prev.height_px = 520u32
+            prev.error = ""
+            prev.image_id = .Some(ui.ImageId { raw: 42u32 })
+            h.model.image_preview = .Some(move prev)
+        }
+        let _ = h.settle(20)
+
+        let modal_panel = "root/image_quicklook_modal/place/panel"
+        let .Some(panel_box) = h.find(modal_panel) else { assert false; return }
+        let .Some(img_box) = h.find("$modal_panel/ql_stage/ql_image") else { assert false; return }
+        assert panel_box.x >= 0.0 && panel_box.y >= 0.0
+        assert panel_box.right() <= vw + 0.5 && panel_box.y + panel_box.h <= vh + 0.5
+        assert img_box.x >= panel_box.x && img_box.right() <= panel_box.right() + 0.5
+        assert img_box.y >= panel_box.y && img_box.y + img_box.h <= panel_box.y + panel_box.h + 0.5
+        assert h.speak("$modal_panel/title/text").contains("poster.png")
+        assert h.speak("$modal_panel/ql_meta_row/ql_badges/ql_dims_badge").contains("800 × 520")
+        assert h.speak("$modal_panel/ql_meta_row/ql_badges/ql_size_badge").contains("1.1 MB")
+        assert h.speak("$modal_panel/footer/ql_edit_photo_btn/action").contains("Edit in Blood Photo")
+        assert h.speak("$modal_panel/footer/ql_open_ext_btn/action").contains("Open External")
+        assert h.speak("$modal_panel/footer/ql_close_btn/action").contains("Close")
+
+        // Edit in Blood Photo queues OpenInPhoto, closes modal, and schedules GPU release
+        assert h.click("$modal_panel/footer/ql_edit_photo_btn/action")
+        h.redraw()
+        assert h.model.overlay == .None && h.model.image_preview is .None
+        assert h.model.pending_file_opens.contains(.OpenInPhoto { path: "$dir/poster.png" })
+        assert h.model.loose.contains(ui.ImageId { raw: 42u32 })
+        h.model.loose.clear()
+
+        // Reopen and verify Escape dismisses cleanly
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_0")
+        h.redraw()
+        assert h.model.overlay == .ImageQuickLook
+        h.key(.Escape)
+        let _ = h.settle(10)
+        assert h.model.overlay == .None && h.model.image_preview is .None
+
+        // Reopen and verify backdrop click (outside modal panel) dismisses cleanly
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_0")
+        h.redraw()
+        assert h.model.overlay == .ImageQuickLook
+        h.input(.Move { x: 12.0, y: 12.0 })
+        h.input(.Down { x: 12.0, y: 12.0 })
+        h.input(.Up { x: 12.0, y: 12.0 })
+        h.redraw()
+        assert h.model.overlay == .None && h.model.image_preview is .None
+
+        // Reopen without Blood Photo installed -> shows Open External + Install Blood Photo + Close
+        h.model.image_has_photo_app = false
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_0")
+        h.redraw()
+        assert h.find("$modal_panel/footer/ql_edit_photo_btn").is_none()
+        assert h.speak("$modal_panel/footer/ql_open_ext_btn/action").contains("Open External")
+        assert h.speak("$modal_panel/footer/ql_install_photo_btn/action").contains("Install Blood Photo")
+        assert h.click("$modal_panel/footer/ql_close_btn/action")
+        h.redraw()
+        assert h.model.overlay == .None
+
+        // .svg routes cleanly to Blood Vector (not Image Quick-Look modal)
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_1/fm_menu_btn_1")
+        h.redraw()
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open")
+        h.redraw()
+        assert h.model.overlay == .None
+        assert h.model.pending_file_opens.contains(.OpenInVector { path: "$dir/logo.svg" })
+    }
+}
+
+test "bundled Mail, Calendar, and Contacts have Marketplace icons and zero duplicate Happs when blood_communicator runs" {
+    assert store_app_icon(StoreApp { id: "mail", name: "Blood Mail", category: "Core", summary: "", version: BLOOD_OS_VERSION }) == .Mail
+    assert store_app_icon(StoreApp { id: "calendar", name: "Blood Calendar", category: "Core", summary: "", version: BLOOD_OS_VERSION }) == .Calendar
+    assert store_app_icon(StoreApp { id: "contacts", name: "Blood Contacts", category: "Core", summary: "", version: BLOOD_OS_VERSION }) == .Users
+    assert is_gui_store_app(StoreApp { id: "mail", name: "Blood Mail", category: "Core", summary: "", version: BLOOD_OS_VERSION, launch_bin: "hmail" })
+    assert is_gui_store_app(StoreApp { id: "calendar", name: "Blood Calendar", category: "Core", summary: "", version: BLOOD_OS_VERSION, launch_bin: "hcal" })
+    assert is_gui_store_app(StoreApp { id: "contacts", name: "Blood Contacts", category: "Core", summary: "", version: BLOOD_OS_VERSION, launch_bin: "hcontacts" })
+
+    let comm_catalog: Vec<StoreApp> = [
+        StoreApp { id: "communicator", name: "Blood Communicator", category: "Core", summary: "Chat, mail, calendar, contacts", version: BLOOD_OS_VERSION, bins: ["hcommunicator", "hchat"], launch_bin: "hchat", bundled_in_os: true, status: .Installed }
+    ]
+    assert offer_covered_by_store(test_offer("blood_communicator", "Blood Communicator", "communicator", "hero.communicator", "Communicator"), comm_catalog)
+    assert offer_covered_by_store(test_offer("blood_communicator", "Blood Communicator", "chat", "hero.chat", "Chat"), comm_catalog)
+    assert offer_covered_by_store(test_offer("blood_communicator", "Blood Communicator", "mail", "hero.mail", "Mail"), comm_catalog)
+    assert offer_covered_by_store(test_offer("blood_communicator", "Blood Communicator", "calendar", "hero.calendar", "Calendar"), comm_catalog)
+    assert offer_covered_by_store(test_offer("blood_communicator", "Blood Communicator", "contacts", "hero.contacts", "Contacts"), comm_catalog)
+
+    let split_catalog: Vec<StoreApp> = [
+        StoreApp { id: "communicator", name: "Blood Communicator", category: "Core", summary: "Chat", version: BLOOD_OS_VERSION, bins: ["hcommunicator", "hchat"], launch_bin: "hchat", bundled_in_os: true, status: .Installed }
+        StoreApp { id: "mail", name: "Blood Mail", category: "Core", summary: "Mail", version: BLOOD_OS_VERSION, bins: ["hmail"], launch_bin: "hmail", bundled_in_os: true, status: .Installed }
+        StoreApp { id: "calendar", name: "Blood Calendar", category: "Core", summary: "Calendar", version: BLOOD_OS_VERSION, bins: ["hcal"], launch_bin: "hcal", bundled_in_os: true, status: .Installed }
+        StoreApp { id: "contacts", name: "Blood Contacts", category: "Core", summary: "Contacts", version: BLOOD_OS_VERSION, bins: ["hcontacts"], launch_bin: "hcontacts", bundled_in_os: true, status: .Installed }
+    ]
+    assert offer_covered_by_store(test_offer("blood_communicator", "Blood Communicator", "mail", "hero.mail", "Mail"), split_catalog)
+    assert offer_covered_by_store(test_offer("blood_communicator", "Blood Communicator", "calendar", "hero.calendar", "Calendar"), split_catalog)
+    assert offer_covered_by_store(test_offer("blood_communicator", "Blood Communicator", "contacts", "hero.contacts", "Contacts"), split_catalog)
+
+    let h = test_harness()
+    h.model.screen = .Desktop
+    h.model.store = StoreState { known: true, wanted: false, apps: comm_catalog }
+    h.model.market.heard(.Ok([
+        test_offer("blood_communicator", "Blood Communicator", "communicator", "hero.communicator", "Communicator")
+        test_offer("blood_communicator", "Blood Communicator", "mail", "hero.mail", "Mail")
+        test_offer("blood_communicator", "Blood Communicator", "calendar", "hero.calendar", "Calendar")
+        test_offer("blood_communicator", "Blood Communicator", "contacts", "hero.contacts", "Contacts")
+        test_offer("hero_router", "Hero Router", "router", "hero.router", "Router")
+    ]))
+    h.redraw()
+    let base = "root/shell/workspace/stage_scroll/desktop_root/native_apps_card"
+    assert h.find("$base/installed_apps_btns/installed_communicator").is_some()
+    assert h.find("$base/installed_apps_btns/installed_hmail").is_some()
+    assert h.find("$base/installed_apps_btns/installed_hcal").is_some()
+    assert h.find("$base/installed_apps_btns/installed_hcontacts").is_some()
+    assert h.find("$base/happs_btns/happ_blood_communicator_communicator").is_none()
+    assert h.find("$base/happs_btns/happ_blood_communicator_mail").is_none()
+    assert h.find("$base/happs_btns/happ_blood_communicator_calendar").is_none()
+    assert h.find("$base/happs_btns/happ_blood_communicator_contacts").is_none()
+    assert h.find("$base/happs_btns/happ_hero_router_router").is_some()
 }

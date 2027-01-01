@@ -117,6 +117,9 @@ priv fn norm_app_token(raw: str) -> str {
     s = s.replace("-", "_")
     match s {
         "chat" | "hchat" | "hcommunicator" | "communicator" => "communicator"
+        "mail" | "email" | "hmail" => "mail"
+        "calendar" | "cal" | "hcal" => "calendar"
+        "contacts" | "contact" | "hcontacts" => "contacts"
         "processes" | "hproc" | "proc" => "proc"
         "biz" | "hbiz" | "hbiz_ui" | "business" => "business"
         "hplanner" | "hplanner_ui" | "planner" => "planner"
@@ -172,13 +175,17 @@ priv fn offer_matches_store_app(o: Offer, a: StoreApp) -> bool {
     let app_toks = collect_store_app_tokens(a)
     if app_toks.is_empty() { return false }
 
-    let svc_match = (!svc_tok.is_empty() && app_toks.contains(svc_tok))
+    // Bundled communicator sub-apps (mail, calendar, contacts) run on the blood_communicator service.
+    let comm_sub_app = svc_tok == "communicator" && (app_toks.contains("mail") || app_toks.contains("calendar") || app_toks.contains("contacts"))
+    let svc_match = comm_sub_app
+        || (!svc_tok.is_empty() && app_toks.contains(svc_tok))
         || (!svc_title_tok.is_empty() && app_toks.contains(svc_title_tok))
     if !svc_match { return false }
 
     let happ_match = (!happ_tok.is_empty() && app_toks.contains(happ_tok))
         || (!happ_id_tok.is_empty() && app_toks.contains(happ_id_tok))
         || (!happ_title_tok.is_empty() && app_toks.contains(happ_title_tok))
+        || (svc_tok == "communicator" && app_toks.contains("communicator") && (happ_tok == "mail" || happ_tok == "calendar" || happ_tok == "contacts"))
     if happ_match { return true }
 
     let happ_generic = happ_tok.is_empty() || happ_tok == "main" || happ_tok == "default" || happ_tok == "app"
@@ -390,7 +397,7 @@ pub fn format_bytes_mb(bytes: u64) -> str {
 
 pub fn is_gui_store_app(app: StoreApp) -> bool {
     let b = app.launch_bin.trim()
-    b.ends_with("_ui") || b.starts_with("happ:") || b == "hoffice" || b == "hchat" || b == "hnav" || b == "hmeet"
+    b.ends_with("_ui") || b.starts_with("happ:") || b == "hoffice" || b == "hchat" || b == "hmail" || b == "hcal" || b == "hcontacts" || b == "hnav" || b == "hmeet"
 }
 
 pub fn store_app_icon(app: StoreApp) -> hero.theme.IconName {
@@ -412,6 +419,9 @@ pub fn store_app_icon(app: StoreApp) -> hero.theme.IconName {
         "planner" => .Sparkles
         "foundry" => .GitBranch
         "communicator" => .MessageSquare
+        "mail" | "hmail" => .Mail
+        "calendar" | "cal" | "hcal" => .Calendar
+        "contacts" | "contact" | "hcontacts" => .Users
         "proc" => .Server
         "lab" => .Terminal
         "voice" => .Mic

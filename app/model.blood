@@ -1,6 +1,6 @@
 namespace navigator
 
-pub const BLOOD_OS_VERSION: str = "0.1.19"
+pub const BLOOD_OS_VERSION: str = "0.1.20"
 pub const TOAST_AUTO_DISMISS_MS: i64 = 4_000i64
 
 pub struct NoticeTimer {
@@ -51,6 +51,7 @@ pub enum OverlayKind {
     StudioModal
     ShortcutsHelp
     MarketInstallConfirm
+    ImageQuickLook
 }
 
 pub enum Msg {
@@ -90,6 +91,9 @@ pub enum Msg {
     // Books, Files, Markdown & External Apps
     DocsEvent { event: docs_view.Event }
     FileManagerEvent { event: widgets.FileManagerEvent }
+    ImageQuickLookEditInPhoto
+    ImageQuickLookOpenExternal
+    ImageQuickLookInstallPhoto
     MarkdownEditorEvent { event: widgets.MarkdownEditorEvent }
     /// `app`: a program of Hero, or `happ:SERVICE/HAPP` for one of the marketplace.
     LaunchExternalApp { app: str, file: Option<str> }
@@ -237,6 +241,19 @@ pub struct Launch {
     pub hero_name: str = ""
 }
 
+pub struct ImagePreviewState {
+    pub path: str = ""
+    pub name: str = ""
+    pub size_label: str = ""
+    pub width_px: u32 = 0u32
+    pub height_px: u32 = 0u32
+    pub pixels: Option<ui_debug.Pixels> = .None
+    pub uploading: bool = false
+    pub image_id: Option<ui.ImageId> = .None
+    pub error: str = ""
+    pub has_photo_app: bool = false
+}
+
 pub struct Model {
     pub theme: hero.theme.Theme
     pub dark: bool
@@ -298,6 +315,9 @@ pub struct Model {
     pub file_manager: widgets.FileManagerState
     pub pending_file_ops: Vec<widgets.FileManagerEffect> = []
     pub pending_file_opens: Vec<widgets.FileManagerEffect> = []
+    pub image_preview: Option<ImagePreviewState> = .None
+    pub pending_image_preview: Option<str> = .None
+    pub image_has_photo_app: bool = false
     pub audio_cancel_gen: u64 = 1u64
     pub audio_play_req: Option<(str, u64)> = .None
     pub audio_started_ms: i64 = 0i64
@@ -1131,6 +1151,24 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
             m.file_manager.audio_elapsed_secs = 42u64
             m.file_manager.audio_has_music_app = true
         }
+        "files_image_quicklook" => {
+            m.screen = .Files
+            m.overlay = .ImageQuickLook
+            m.image_has_photo_app = true
+            let png_bytes = sample_quicklook_png_bytes()
+            let size_lbl = fs_format_bytes(png_bytes.len())
+            let (w, h, px, err) = decode_image_preview_bytes(png_bytes)
+            m.image_preview = .Some(ImagePreviewState {
+                path: "/workspace/sample/sunset_horizon.png"
+                name: "sunset_horizon.png"
+                size_label: size_lbl
+                width_px: w
+                height_px: h
+                pixels: move px
+                error: err
+                has_photo_app: true
+            })
+        }
         "markdown" => {
             m.screen = .Markdown
         }
@@ -1171,7 +1209,7 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
         "settings_updating" => {
             m.screen = .Settings
             m.core_update_available = true
-            m.core_update_latest = "0.1.20"
+            m.core_update_latest = "0.1.21"
             m.core_update_busy = true
             m.core_update_state = .Updating
         }
@@ -1584,6 +1622,10 @@ pub fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui.
             let target = root.child("market_install_modal").child("place").child("panel").child("title").child("close").child("action")
             s.layer.show(owner, target, mut cmds)
         }
+        .ImageQuickLook => {
+            let target = root.child("image_quicklook_modal").child("place").child("panel").child("title").child("close").child("action")
+            s.layer.show(owner, target, mut cmds)
+        }
         .None => {
             close_overlay(mut s, mut cmds)
         }
@@ -1591,6 +1633,12 @@ pub fn open_overlay(mut s: Model, kind: OverlayKind, owner: ui.Id, mut cmds: ui.
 }
 
 pub fn close_overlay(mut s: Model, mut cmds: ui.Cmds<Msg>) {
+    if s.image_preview.take() is .Some(prev) {
+        if prev.image_id is .Some(id) {
+            s.loose.push(id)
+        }
+    }
+    s.pending_image_preview = .None
     s.overlay = .None
     s.layer.dismiss(mut cmds)
     if s.commands.overlay.open {

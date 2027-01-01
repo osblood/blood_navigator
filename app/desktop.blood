@@ -242,6 +242,15 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
             let installed_gui = [a.clone() for a in s.store.installed_gui_apps() if a.id != "meet"]
             let max_inst = if s.ai_drawer_open { 3u64 } else { 6u64 }
             let shown_inst = std.num.min(installed_gui.len(), max_inst)
+            let has_mail_inst = false
+            let has_cal_inst = false
+            let has_contacts_inst = false
+            for i in 0..shown_inst {
+                let id_i = installed_gui[i].id
+                if id_i == "mail" { has_mail_inst = true }
+                else if id_i == "calendar" { has_cal_inst = true }
+                else if id_i == "contacts" { has_contacts_inst = true }
+            }
             if !installed_gui.is_empty() {
                 v.row("installed_apps_btns", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
                     hero.text(mut v, "installed_lbl", "Installed:", t, hero.Text { size: 13.0, muted: true })
@@ -255,10 +264,16 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                             hero.Button { variant: .Secondary, size: .Sm, icon: .Some(store_app_icon(a)) },
                             .LaunchExternalApp { app: a.launch_bin.clone(), file: .None },
                         )
-                        // Its other windows.
+                        // Its other windows (omitting any already listed as dedicated installed apps).
                         if a.id == "communicator" {
-                            for (bin, name, icon) in [("hmail", "Mail", hero.theme.IconName.Mail), ("hcal", "Calendar", .Calendar), ("hcontacts", "Contacts", .Users)] {
-                                hero.button(mut v, "installed_$bin", name, t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(icon) }, .LaunchExternalApp { app: bin.clone(), file: .None })
+                            if !has_mail_inst {
+                                hero.button(mut v, "installed_hmail", "Mail", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Mail) }, .LaunchExternalApp { app: "hmail", file: .None })
+                            }
+                            if !has_cal_inst {
+                                hero.button(mut v, "installed_hcal", "Calendar", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Calendar) }, .LaunchExternalApp { app: "hcal", file: .None })
+                            }
+                            if !has_contacts_inst {
+                                hero.button(mut v, "installed_hcontacts", "Contacts", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Users) }, .LaunchExternalApp { app: "hcontacts", file: .None })
                             }
                         }
                     }

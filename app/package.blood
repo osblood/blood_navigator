@@ -24,5 +24,6 @@ Package {
         Dep { name: "command_line" }
         Dep { name: "ui_debug_api" }
         Dep { name: "ui_debug", allow_ffi: true }
+        Dep { name: "image", source: .Blood }
     ]
 }

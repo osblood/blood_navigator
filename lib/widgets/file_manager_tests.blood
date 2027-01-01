@@ -335,8 +335,10 @@ test "file_manager: smart open routing for audio, images, svg, video, and other 
     assert e_close == [.AudioStop]
     assert fm.audio_path is .None && fm.audio_name.is_empty() && !fm.audio_playing
 
-    // Images, SVG, Video, and other files route cleanly without silent dummy Toasts
-    assert fm.apply(.OpenItem { path: "$dir/shot.png" }) == [.OpenInPhoto { path: "$dir/shot.png" }]
+    // Images open Quick-Look preview on click or OpenItem, and route to Blood Photo from context action
+    assert fm.apply(.OpenItem { path: "$dir/shot.png" }) == [.PreviewImage { path: "$dir/shot.png" }]
+    assert fm.apply(.ClickRow { path: "$dir/shot.png", time_ns: 1_000_000_000u64 }) == [.PreviewImage { path: "$dir/shot.png" }]
+    assert fm.apply(.ContextAction { action: "open_photo", path: "$dir/shot.png" }) == [.OpenInPhoto { path: "$dir/shot.png" }]
     assert fm.apply(.OpenItem { path: "$dir/logo.svg" }) == [.OpenInVector { path: "$dir/logo.svg" }]
     assert fm.apply(.OpenItem { path: "$dir/demo.mp4" }) == [.OpenInFilm { path: "$dir/demo.mp4" }]
     assert fm.apply(.OpenItem { path: "$dir/spec.pdf" }) == [.OpenWithOsDefault { path: "$dir/spec.pdf" }]

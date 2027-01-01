@@ -94,6 +94,7 @@ pub enum FileManagerEffect {
     OpenAsBook { path: str }
     OpenInHflow { path: str }
     OpenInHtml { path: str }
+    PreviewImage { path: str }
     OpenInPhoto { path: str }
     OpenInVector { path: str }
     OpenInFilm { path: str }
@@ -584,8 +585,8 @@ priv fn fm_open_entry(mut s: FileManagerState, path: str, mut effects: Vec<FileM
                     effects.push(.AudioPlay { path: entry.path })
                 }
                 .Image => {
-                    s.status_note = "Opening ${entry.name} in Blood Photo"
-                    effects.push(.OpenInPhoto { path: entry.path })
+                    s.status_note = "Previewing ${entry.name}"
+                    effects.push(.PreviewImage { path: entry.path })
                 }
                 .Vector => {
                     s.status_note = "Opening ${entry.name} in Blood Vector"
@@ -773,22 +774,30 @@ pub fn FileManagerState.apply(mut s: FileManagerState, move ev: FileManagerEvent
             s.status_note = "Selected $path"
         }
         .ClickRow { path, time_ns } => {
-            let is_double = s.selected_path == path
-                && s.last_click_path == path
-                && time_ns > 0u64
-                && s.last_click_ns > 0u64
-                && time_ns >= s.last_click_ns
-                && (time_ns - s.last_click_ns <= 550_000_000u64)
-            if is_double {
-                s.last_click_path = ""
-                s.last_click_ns = 0u64
+            let clicked_image = match fm_find_index(s.entries, path) {
+                .Some(idx) => s.entries[idx].kind == .Image
+                .None => false
+            }
+            if clicked_image {
                 fm_open_entry(mut s, path, mut effects)
             } else {
-                s.selected_path = path.clone()
-                s.last_click_path = path.clone()
-                s.last_click_ns = time_ns
-                s.context_menu_path = .None
-                s.status_note = "Selected $path"
+                let is_double = s.selected_path == path
+                    && s.last_click_path == path
+                    && time_ns > 0u64
+                    && s.last_click_ns > 0u64
+                    && time_ns >= s.last_click_ns
+                    && (time_ns - s.last_click_ns <= 550_000_000u64)
+                if is_double {
+                    s.last_click_path = ""
+                    s.last_click_ns = 0u64
+                    fm_open_entry(mut s, path, mut effects)
+                } else {
+                    s.selected_path = path.clone()
+                    s.last_click_path = path.clone()
+                    s.last_click_ns = time_ns
+                    s.context_menu_path = .None
+                    s.status_note = "Selected $path"
+                }
             }
         }
         .OpenItem { path } => {
@@ -896,6 +905,9 @@ pub fn FileManagerState.apply(mut s: FileManagerState, move ev: FileManagerEvent
             } else if action == "open_html" {
                 s.status_note = "Opening in HTML View: $path"
                 effects.push(.OpenInHtml { path })
+            } else if action == "open_photo" {
+                s.status_note = "Opening in Blood Photo: $path"
+                effects.push(.OpenInPhoto { path })
             } else if action == "rename" {
                 fm_start_rename(mut s, path)
             } else if action == "duplicate" {
@@ -1268,11 +1280,20 @@ priv fn fm_draw_context_menu<Msg: std.Clone + std.Storable>(
                 fm_draw_context_action(
                     mut v,
                     "fm_ctx_open",
+                    .Eye,
+                    "Quick-Look Preview",
+                    false,
+                    t,
+                    send(.ContextAction { action: "open", path: tp.clone() }),
+                )
+                fm_draw_context_action(
+                    mut v,
+                    "fm_ctx_open_photo",
                     .Image,
                     "Open with Blood Photo",
                     false,
                     t,
-                    send(.ContextAction { action: "open", path: tp.clone() }),
+                    send(.ContextAction { action: "open_photo", path: tp.clone() }),
                 )
             }
             .Vector => {
