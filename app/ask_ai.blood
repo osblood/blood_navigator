@@ -367,11 +367,11 @@ priv fn draw_tool_card<M: std.Clone + std.Storable>(
             }
         } else {
             v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-                v.row("title_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.row("title_row", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 8.0 }) { mut v =>
                     hero.hero_icon(mut v, "ico", .Wrench, 14.0, t.accent, "")
                     hero.card_title(mut v, tc.name.clone(), t)
                 }
-                v.row("badges", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                v.row("badges", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
                     draw_blood_badge(mut v, "effect", eff_label.clone(), eff_tone, .Sm, .None, false, t)
                     draw_blood_badge(mut v, "status", st_label, st_tone, .Sm, st_icon, st_dot, t)
                 }
@@ -392,7 +392,7 @@ priv fn draw_tool_card<M: std.Clone + std.Storable>(
         if show_open || show_retry {
             v.row("receipt", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
                 hero.text(mut v, "receipt_lbl", "Action receipt", t, hero.Text { muted: true, size: t.font_xs })
-                v.row("receipt_btns", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                v.row("receipt_btns", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
                     if show_open {
                         hero.button(
                             mut v,
@@ -903,7 +903,7 @@ priv fn draw_ai_composer_inner<M: std.Clone + std.Storable>(
     if !voice { return }
     let switch_size: hero.core.Size = if drawer_mode { .Sm } else { .Md }
     v.row("ai_toggles_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 4.0 }) { mut v =>
-        v.row("ai_voice_switches", ui.Box { align: .Center, gap: if drawer_mode { 8.0 } else { 10.0 } }) { mut v =>
+        v.row("ai_voice_switches", ui.Box { w: .Hug, align: .Center, gap: if drawer_mode { 8.0 } else { 10.0 } }) { mut v =>
             hero.switch(mut v, "ai_tts_toggle", "Read aloud", auto_speak, t, hero.Choice { color: .Accent, size: switch_size }, msg_tts.clone())
             hero.switch(mut v, "ai_talk_toggle", "Talk Mode", talk_mode, t, hero.Choice { color: .Accent, size: switch_size }, msg_talk.clone())
         }
@@ -1283,7 +1283,7 @@ pub fn draw_ask_ai_panel<M: std.Clone + std.Storable>(
             if st.error.len() > 0 && !last_turn_same_err {
                 hero.surface(mut v, "ai_error_box", t, .Secondary, ui.Box { w: .Fill, min_w: 0.0, pad: ui.Insets.all(12.0), gap: 8.0 }) { mut v =>
                     v.row("hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-                        v.row("left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        v.row("left", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                             draw_blood_badge(mut v, "err_chip", "Error", .Danger, .Sm, .Some(.CircleAlert), false, t)
                             hero.card_title(mut v, "Ask AI error", t)
                         }

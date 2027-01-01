@@ -134,6 +134,7 @@ priv fn norm_app_token(raw: str) -> str {
         "hcad" | "hcad_ui" | "cad" => "cad"
         "hfilm" | "hfilm_ui" | "film" => "film"
         "hmusic" | "hmusic_ui" | "music" => "music"
+        "hmeet" | "blood_videoconf" | "videoconf" | "meet" => "meet"
         "hvideo" | "hvideo_ui" | "video_director" => "video_director"
         _ => s
     }
@@ -389,7 +390,7 @@ pub fn format_bytes_mb(bytes: u64) -> str {
 
 pub fn is_gui_store_app(app: StoreApp) -> bool {
     let b = app.launch_bin.trim()
-    b.ends_with("_ui") || b.starts_with("happ:") || b == "hoffice" || b == "hchat" || b == "hnav"
+    b.ends_with("_ui") || b.starts_with("happ:") || b == "hoffice" || b == "hchat" || b == "hnav" || b == "hmeet"
 }
 
 pub fn store_app_icon(app: StoreApp) -> hero.theme.IconName {
@@ -399,6 +400,7 @@ pub fn store_app_icon(app: StoreApp) -> hero.theme.IconName {
         "cad" => .Box
         "film" => .Film
         "music" => .Sparkles
+        "meet" => .Video
         "video_director" => .Video
         "whiteboard" => .SquarePen
         "code" => .Code
@@ -1368,7 +1370,7 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
         // Category filter chips
         if st.known || !st.apps.is_empty() {
             v.row("cat_bar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                v.row("cats", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                v.row("cats", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
                     let cats: Vec<StoreCategory> = [.All, .Creative, .Core, .Infrastructure]
                     for cat in cats {
                         let active = st.category == cat
@@ -1387,7 +1389,7 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
 
             // Multi-select & Install All action bar
             v.row("actions_bar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0, pad: ui.Insets { bottom: 4.0 } }) { mut v =>
-                v.row("sel_left", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                v.row("sel_left", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
                     if !uninst_in_view.is_empty() {
                         hero.button(
                             mut v,
@@ -1406,7 +1408,7 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
                     hero.text(mut v, "sel_note", sel_note, t, hero.Text { size: t.font_xs, muted: true })
                 }
                 let parent = v.scope_id()
-                v.row("actions", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.row("actions", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                     let sel_label = if sel_apps.is_empty() {
                         "Install Selected (0)"
                     } else {
@@ -1566,11 +1568,16 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
     }
 }
 
+pub fn market_confirm_button_label(is_update_all: bool, n: u64) -> str {
+    let verb = if is_update_all { "Update" } else { "Install" }
+    if n == 1 { "$verb 1 App" } else { "$verb $n Apps" }
+}
+
 pub fn draw_market_install_confirm_modal(s: Model, mut v: ui.View<Msg>) {
     let t = s.theme
     let plan = s.store.confirm_plan.clone() ?? StoreConfirmPlan { title: "Install selected apps?" }
     let n = plan.apps.len()
-    let btn_label = if plan.is_update_all { "Update $n Apps" } else if n == 1 { "Install 1 App" } else { "Install $n Apps" }
+    let btn_label = market_confirm_button_label(plan.is_update_all, n)
 
     hero.modal(
         mut v,
@@ -1584,7 +1591,7 @@ pub fn draw_market_install_confirm_modal(s: Model, mut v: ui.View<Msg>) {
         hero.surface(mut v, "confirm_list", t, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.all(12.0), gap: 8.0 }) { mut v =>
             for a in plan.apps {
                 v.row("item_${a.id}", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                    v.row("item_l", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    v.row("item_l", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                         hero.hero_icon(mut v, "ico", store_app_icon(a), 15.0, t.accent, "")
                         hero.text(mut v, "name", "${a.name} (${format_bytes_mb(a.size_bytes)})", t, hero.Text { size: t.font_sm })
                     }

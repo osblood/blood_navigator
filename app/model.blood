@@ -297,6 +297,10 @@ pub struct Model {
     pub docs: docs_view.Reader
     pub file_manager: widgets.FileManagerState
     pub pending_file_ops: Vec<widgets.FileManagerEffect> = []
+    pub pending_file_opens: Vec<widgets.FileManagerEffect> = []
+    pub audio_cancel_gen: u64 = 1u64
+    pub audio_play_req: Option<(str, u64)> = .None
+    pub audio_started_ms: i64 = 0i64
     pub pending_md_save: Option<(str, str)> = .None
     pub office_welcome_doc: Option<str> = .None
     pub markdown_editor: widgets.MarkdownEditorState
@@ -1118,6 +1122,14 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
         }
         "files" => {
             m.screen = .Files
+        }
+        "files_audio_bar" => {
+            m.screen = .Files
+            m.file_manager.audio_path = .Some("/workspace/sample/voice_memo.wav")
+            m.file_manager.audio_name = "voice_memo.wav"
+            m.file_manager.audio_playing = true
+            m.file_manager.audio_elapsed_secs = 42u64
+            m.file_manager.audio_has_music_app = true
         }
         "markdown" => {
             m.screen = .Markdown

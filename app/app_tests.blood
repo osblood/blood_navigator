@@ -4965,3 +4965,238 @@ test "no hardcoded #DC2626 remains in app/ask_ai.blood or app/welcome.blood" {
         assert !welcome_src.contains("#DC2626") && !welcome_src.contains("#dc2626")
     }
 }
+
+test "wide 1920x1080 viewport pins right headers and toolbars flush right on Desktop, Files, Marketplace, and System" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let m = Model.new(true, true, router)
+    m.store = preview_store_state()
+    m.store.selected_ids = ["photo", "cad"]
+    m.file_manager = widgets.FileManagerState.sample()
+    let h = hero.scene.Harness.open<Model, Msg>(move m, 1920.0, 1080.0, true)
+    h.redraw()
+
+    // 1. Desktop welcome banner: local + Router Connected chips pinned flush right
+    let banner_top = "root/shell/workspace/stage_scroll/desktop_root/welcome_banner/banner_top"
+    let .Some(bt_box) = h.find(banner_top) else { assert false; return }
+    let .Some(chips_box) = h.find("$banner_top/banner_chips") else { assert false; return }
+    let .Some(mode_chip) = h.find("$banner_top/banner_chips/mode_chip") else { assert false; return }
+    assert chips_box.right() >= bt_box.right() - 2.0
+    assert mode_chip.right() >= bt_box.right() - 2.0
+    assert chips_box.x > 1400.0
+
+    // 2. Files toolbar: Filter files... | List | Grid | + Folder | + Markdown pinned flush right with item count
+    assert h.click("root/shell/nav_rail/nav_files")
+    h.redraw()
+    let fm_base = "root/shell/workspace/stage_files/files_mgr"
+    let .Some(fm_tb) = h.find("$fm_base/fm_toolbar") else { assert false; return }
+    let .Some(fm_search) = h.find("$fm_base/fm_toolbar/fm_search") else { assert false; return }
+    let .Some(fm_act) = h.find("$fm_base/fm_toolbar/fm_actions") else { assert false; return }
+    let .Some(fm_md) = h.find("$fm_base/fm_toolbar/fm_actions/fm_new_md") else { assert false; return }
+    let .Some(fm_cnt) = h.find("$fm_base/fm_breadcrumbs/fm_count") else { assert false; return }
+    assert fm_search.right() <= fm_act.x
+    assert fm_act.x - fm_search.right() <= 12.0
+    assert fm_md.right() >= fm_tb.right() - 2.0
+    let cnt_delta = if fm_md.right() >= fm_cnt.right() { fm_md.right() - fm_cnt.right() } else { fm_cnt.right() - fm_md.right() }
+    assert cnt_delta <= 2.0
+
+    // 3. Marketplace actions bar pinned flush right
+    assert h.click("root/shell/nav_rail/nav_market")
+    h.redraw()
+    let mkt = "root/shell/workspace/stage_scroll/market"
+    let .Some(act_bar) = h.find("$mkt/actions_bar") else { assert false; return }
+    let .Some(act_btns) = h.find("$mkt/actions_bar/actions") else { assert false; return }
+    assert act_btns.right() >= act_bar.right() - 2.0
+    assert act_btns.x > 1300.0
+
+    // 4. System Explorer status badges pinned flush right
+    assert h.click("root/shell/nav_rail/nav_system")
+    h.redraw()
+    let sys_hdr = "root/shell/workspace/stage_scroll/system_root/sys_status_card/sys_hdr"
+    let .Some(sh_box) = h.find(sys_hdr) else { assert false; return }
+    let .Some(badges_box) = h.find("$sys_hdr/sys_badges") else { assert false; return }
+    assert badges_box.right() >= sh_box.right() - 2.0
+    assert badges_box.x > 1400.0
+}
+
+test "desktop includes Blood Meet launcher once without duplicating Installed or Happs rows" {
+    let h = test_harness()
+    h.model.store = StoreState {
+        known: true
+        wanted: false
+        apps: [
+            StoreApp { id: "meet", name: "Blood Meet", category: "Core", summary: "Video calls", version: BLOOD_OS_VERSION, bins: ["hmeet"], launch_bin: "hmeet", bundled_in_os: true, status: .Installed }
+            StoreApp { id: "vector", name: "Blood Vector", category: "Creative", summary: "Vector", version: BLOOD_OS_VERSION, bins: ["hvector", "hvector_ui"], launch_bin: "hvector_ui", bundled_in_os: false, status: .Installed }
+        ]
+    }
+    h.model.market.heard(.Ok([
+        test_offer("blood_videoconf", "Blood VideoConf", "meet", "hero.meet", "Meet")
+        test_offer("hero_router", "Hero Router", "router", "hero.router", "Router")
+    ]))
+    h.redraw()
+
+    let card = "root/shell/workspace/stage_scroll/desktop_root/native_apps_card"
+    assert h.find("$card/native_btns/launch_blood_meet").is_some()
+    assert h.speak("$card/native_btns/launch_blood_meet/action").contains("Open Blood Meet")
+    assert h.find("$card/installed_apps_btns/installed_meet").is_none()
+    assert h.find("$card/installed_apps_btns/installed_vector").is_some()
+    assert h.find("$card/happs_btns/happ_blood_videoconf_meet").is_none()
+    assert h.find("$card/happs_btns/happ_hero_router_router").is_some()
+
+    assert h.click("$card/native_btns/launch_blood_meet")
+    h.redraw()
+    assert h.model.launches.len() == 1 && h.model.launches[0].app == "hmeet"
+
+    // Also resolves hmeet binary cleanly
+    provide { std.sys.MemFs } {
+        let home = "/home/tester"
+        std.sys.Fs.make_dir_all("$home/hero/bin")?
+        std.sys.write_text("$home/hero/bin/hmeet", "bin")?
+        assert resolve_external_binary("hmeet", home, "") == .Some("$home/hero/bin/hmeet")
+        assert resolve_external_binary("blood_meet", home, "") == .Some("$home/hero/bin/hmeet")
+    }
+}
+
+test "marketplace confirm modal uses singular Update 1 App / Install 1 App and plural N Apps" {
+    assert market_confirm_button_label(true, 1u64) == "Update 1 App"
+    assert market_confirm_button_label(true, 2u64) == "Update 2 Apps"
+    assert market_confirm_button_label(false, 1u64) == "Install 1 App"
+    assert market_confirm_button_label(false, 3u64) == "Install 3 Apps"
+
+    let h = test_harness()
+    h.model.screen = .Market
+    h.model.store = preview_store_state()
+    h.redraw()
+
+    let mkt = "root/shell/workspace/stage_scroll/market"
+    let modal_btn = "root/market_install_modal/place/panel/footer/modal_confirm/action"
+
+    // Preview catalog has 1 updatable app (Blood Film) -> modal button must say "Update 1 App"
+    assert h.click("$mkt/actions_bar/actions/update_all_btn/action")
+    h.redraw()
+    let _ = h.settle(240)
+    assert h.speak(modal_btn).contains("Update 1 App")
+    assert !h.speak(modal_btn).contains("Apps")
+    h.key(.Escape)
+    h.redraw()
+    let _ = h.settle(240)
+
+    // With 2 updatable apps -> modal button says "Update 2 Apps"
+    h.model.store.apps[0].status = .UpdateAvailable
+    h.redraw()
+    assert h.click("$mkt/actions_bar/actions/update_all_btn/action")
+    h.redraw()
+    let _ = h.settle(240)
+    assert h.speak(modal_btn).contains("Update 2 Apps")
+}
+
+test "files open routing and inline Quick-Look audio player bar work without clipping at 1280x820 and 1920x1080" {
+    // 1. Extension routing rules
+    assert route_file_open("/d/song.wav", false, false, false) == .AudioQuickLook { path: "/d/song.wav" }
+    assert route_file_open("/d/pic.png", true, false, false) == .Photo { path: "/d/pic.png", use_app: true }
+    assert route_file_open("/d/pic.jpg", false, false, false) == .Photo { path: "/d/pic.jpg", use_app: false }
+    assert route_file_open("/d/logo.svg", false, true, false) == .Vector { path: "/d/logo.svg", use_app: true }
+    assert route_file_open("/d/logo.svg", false, false, false) == .Vector { path: "/d/logo.svg", use_app: false }
+    assert route_file_open("/d/clip.mp4", false, false, true) == .Film { path: "/d/clip.mp4", use_app: true }
+    assert route_file_open("/d/clip.mkv", false, false, false) == .Film { path: "/d/clip.mkv", use_app: false }
+    assert route_file_open("/d/book.pdf", true, true, true) == .OsDefault { path: "/d/book.pdf" }
+
+    let linux_players = audio_player_candidates_for(false, "/d/song.wav")
+    assert linux_players.len() == 3 && linux_players[0].0 == "ffplay" && linux_players[1].0 == "paplay" && linux_players[2].0 == "aplay"
+    let mac_players = audio_player_candidates_for(true, "/d/song.wav")
+    assert mac_players.len() == 1 && mac_players[0].0 == "afplay"
+
+    // 2. Inline Quick-Look audio bar rendering & Play/Pause/Close transitions at 1280x820 and 1920x1080
+    for dims in [(1280.0f32, 820.0f32), (1920.0f32, 1080.0f32)] {
+        let (vw, vh) = dims
+        let router = router_client.standalone_snapshot("/hero/test/sockets")
+        let m = Model.new(true, true, router)
+        let dir = "/workspace/media"
+        let entries: Vec<widgets.FileEntry> = [
+            widgets.FileEntry { name: "voice_memo.wav", path: "$dir/voice_memo.wav", parent: dir.clone(), kind: .Audio, size_label: "420 KB", modified: "2027-01-01" }
+            widgets.FileEntry { name: "poster.png", path: "$dir/poster.png", parent: dir.clone(), kind: .Image, size_label: "1.1 MB", modified: "2027-01-01" }
+            widgets.FileEntry { name: "manual.pdf", path: "$dir/manual.pdf", parent: dir.clone(), kind: .Other, size_label: "2.3 MB", modified: "2027-01-01" }
+        ]
+        m.file_manager = widgets.FileManagerState.real(dir.clone(), dir.clone(), move entries, "Loaded")
+        m.file_manager.real_fs = false
+        m.file_manager.audio_has_music_app = true
+        m.screen = .Files
+
+        let h = hero.scene.Harness.open<Model, Msg>(move m, vw, vh, true)
+        h.redraw()
+
+        let bar_wrap = "root/shell/workspace/files_audio_bar_wrap"
+        let bar = "$bar_wrap/files_audio_bar/fm_audio_row"
+        assert h.find(bar).is_none()
+
+        // Open audio file -> Quick-Look audio bar appears & playback is queued
+        let _ = h.model.file_manager.apply(.OpenItem { path: "$dir/voice_memo.wav" })
+        // Also verify Model.on routes FileManagerEvent(.OpenItem) properly
+        h.model.file_manager.audio_path = .None
+        h.model.file_manager.audio_playing = false
+        let prev_gen = h.model.audio_cancel_gen
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_0/fm_menu_btn_0")
+        h.redraw()
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open")
+        h.redraw()
+
+        assert h.model.file_manager.audio_path == .Some("$dir/voice_memo.wav")
+        assert h.model.file_manager.audio_playing
+        assert h.model.audio_cancel_gen == prev_gen + 1u64
+        assert h.model.audio_play_req == .Some(("$dir/voice_memo.wav", h.model.audio_cancel_gen))
+
+        let .Some(bar_box) = h.find("$bar_wrap/files_audio_bar") else { assert false; return }
+        let .Some(name_box) = h.find("$bar/fm_audio_left/fm_audio_name") else { assert false; return }
+        let .Some(time_box) = h.find("$bar/fm_audio_controls/fm_audio_time") else { assert false; return }
+        let .Some(play_btn) = h.find("$bar/fm_audio_controls/fm_audio_play_btn") else { assert false; return }
+        let .Some(music_btn) = h.find("$bar/fm_audio_controls/fm_audio_music_btn") else { assert false; return }
+        let .Some(close_btn) = h.find("$bar/fm_audio_controls/fm_audio_close_btn") else { assert false; return }
+        let .Some(orb_box) = h.find("root/ask_bubble_slot/ask_bubble_btn") else { assert false; return }
+
+        assert bar_box.y + bar_box.h <= vh + 0.5
+        assert bar_box.right() <= vw
+        assert name_box.right() <= time_box.x + 0.5
+        assert play_btn.right() <= music_btn.x + 0.5
+        assert music_btn.right() <= close_btn.x + 0.5
+        assert close_btn.right() <= bar_box.right() + 0.5
+        assert bar_box.right() <= orb_box.x + 0.5
+        assert h.speak("$bar/fm_audio_left/fm_audio_name").contains("voice_memo.wav")
+        assert h.speak("$bar/fm_audio_controls/fm_audio_time").contains("00:00")
+        assert h.speak("$bar/fm_audio_controls/fm_audio_play_btn/action").contains("Pause")
+        assert h.speak("$bar/fm_audio_controls/fm_audio_music_btn/action").contains("Open in Blood Music")
+
+        // Click Pause -> stops playback and switches button to Play
+        let gen_playing = h.model.audio_cancel_gen
+        assert h.click("$bar/fm_audio_controls/fm_audio_play_btn/action")
+        h.redraw()
+        assert !h.model.file_manager.audio_playing
+        assert h.model.audio_cancel_gen == gen_playing + 1u64
+        assert h.model.audio_play_req is .None
+        assert h.speak("$bar/fm_audio_controls/fm_audio_play_btn/action").contains("Play")
+
+        // Click Play -> resumes playback
+        assert h.click("$bar/fm_audio_controls/fm_audio_play_btn/action")
+        h.redraw()
+        assert h.model.file_manager.audio_playing
+        assert h.model.audio_play_req is .Some(_)
+
+        // Click Close -> kills audio and hides bar
+        assert h.click("$bar/fm_audio_controls/fm_audio_close_btn/action")
+        h.redraw()
+        assert h.model.file_manager.audio_path is .None
+        assert !h.model.file_manager.audio_playing
+        assert h.find("$bar_wrap/files_audio_bar").is_none()
+
+        // Non-audio files queue external opens cleanly (never dummy toast)
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_1/fm_menu_btn_1")
+        h.redraw()
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open")
+        h.redraw()
+        assert h.model.pending_file_opens.contains(.OpenInPhoto { path: "$dir/poster.png" })
+
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_items/fm_row_2/fm_menu_btn_2")
+        h.redraw()
+        assert h.click("root/shell/workspace/stage_files/files_mgr/fm_body/fm_ctx_menu/fm_ctx_open")
+        h.redraw()
+        assert h.model.pending_file_opens.contains(.OpenWithOsDefault { path: "$dir/manual.pdf" })
+    }
+}

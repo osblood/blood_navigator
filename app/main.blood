@@ -328,7 +328,8 @@ priv fn draw_stage(s: Model, mut v: ui.View<Msg>) {
         }
         .Files => {
             let files_clip_st = v.style(ui.Style { clip_children: true })
-            v.scroll("stage_files", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom: 72.0 }, style: files_clip_st }) { mut v =>
+            let bot_pad: f32 = if s.file_manager.audio_path.is_some() { 16.0 } else { 72.0 }
+            v.scroll("stage_files", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom: bot_pad }, style: files_clip_st }) { mut v =>
                 widgets.file_manager(mut v, "files_mgr", s.file_manager, s.theme) { move ev => .FileManagerEvent { event: move ev } }
             }
         }
@@ -593,6 +594,13 @@ priv fn draw_shell_row(s: Model, mut v: ui.View<Msg>) {
                     hero.separator(mut v, "top_sep", .Horizontal, s.theme)
                 }
                 draw_stage(s, mut v)
+                if s.screen == .Files && s.file_manager.audio_path.is_some() {
+                    let orb_shown = s.overlay == .None && s.has(.AskAi) && ask_bubble_shown(false, s.ai_drawer_open)
+                    let right_pad: f32 = if orb_shown && !s.ai_drawer_open { 92.0 } else { 16.0 }
+                    v.row("files_audio_bar_wrap", ui.Box { w: .Fill, pad: ui.Insets { left: 16.0, right: right_pad, top: 6.0, bottom: 14.0 } }) { mut v =>
+                        widgets.file_audio_bar(mut v, "files_audio_bar", s.file_manager, s.theme) { move ev => .FileManagerEvent { event: move ev } }
+                    }
+                }
             }
         }
         if s.ai_drawer_open && s.screen != .AskAi {
@@ -919,6 +927,29 @@ impl ui.App<Msg> for Model {
                         }
                         .DeletePath { path } => {
                             s.pending_file_ops.push(.DeletePath { path: path.clone() })
+                        }
+                        .AudioPlay { path } => {
+                            s.audio_cancel_gen += 1u64
+                            s.audio_play_req = .Some((path.clone(), s.audio_cancel_gen))
+                        }
+                        .AudioStop => {
+                            s.audio_cancel_gen += 1u64
+                            s.audio_play_req = .None
+                        }
+                        .OpenInPhoto { path } => {
+                            s.pending_file_opens.push(.OpenInPhoto { path: path.clone() })
+                        }
+                        .OpenInVector { path } => {
+                            s.pending_file_opens.push(.OpenInVector { path: path.clone() })
+                        }
+                        .OpenInFilm { path } => {
+                            s.pending_file_opens.push(.OpenInFilm { path: path.clone() })
+                        }
+                        .OpenInBloodMusic { path } => {
+                            s.pending_file_opens.push(.OpenInBloodMusic { path: path.clone() })
+                        }
+                        .OpenWithOsDefault { path } => {
+                            s.pending_file_opens.push(.OpenWithOsDefault { path: path.clone() })
                         }
                         .Toast { message } => {
                             push_toast(mut s, "Files", message.clone(), .Accent)
@@ -2002,6 +2033,9 @@ priv struct RunChannels {
     tab_follows: std.sync.Sink<TabJob>
     tab_news: std.sync.Channel<TabCame>
     tab_left: std.sync.Mutex<Vec<(u64, u64)>>
+    audio_asks: std.sync.Channel<(str, u64)>
+    audio_done: std.sync.Channel<(u64, str)>
+    audio_cancel: std.sync.Shared<std.sync.Atomic<u64>>
 }
 
 priv struct RunPaths {
@@ -2187,6 +2221,36 @@ priv fn run_window_turn(
     }
     let (fs_changed, fs_copy) = run_pending_file_ops(mut s)
     if fs_changed { changed = true }
+    if run_pending_file_opens(mut s, base_from, accent_hex) {
+        changed = true
+    }
+    std.sync.Shared.with(ch.audio_cancel) { a => std.sync.Atomic.store(a, s.audio_cancel_gen, .SeqCst) }
+    if std.mem.replace(mut s.audio_play_req, .None) is .Some((apath, agen)) {
+        s.audio_started_ms = millis()
+        s.file_manager.audio_elapsed_secs = 0u64
+        let _ = ch.audio_asks.send((apath, agen))
+        changed = true
+    }
+    while ch.audio_done.try_recv() is .Ok((done_gen, err)) {
+        if done_gen == s.audio_cancel_gen && s.file_manager.audio_playing {
+            s.file_manager.audio_playing = false
+            if !err.is_empty() {
+                s.file_manager.status_note = err.clone()
+                push_toast(mut s, "Audio Quick-Look", err, .Warning)
+            } else {
+                s.file_manager.status_note = "Finished ${s.file_manager.audio_name}"
+            }
+            changed = true
+        }
+    }
+    if s.file_manager.audio_playing {
+        let now_audio = millis()
+        let elapsed = if now_audio > s.audio_started_ms { ((now_audio - s.audio_started_ms) / 1000i64).to_u64() } else { 0u64 }
+        if elapsed != s.file_manager.audio_elapsed_secs {
+            s.file_manager.audio_elapsed_secs = elapsed
+            changed = true
+        }
+    }
     if std.mem.replace(mut s.system_theme_refresh_pending, false) {
         let fresh_sys = detect_system_dark_with(p.gtk_theme)
         if fresh_sys != s.system_dark {
@@ -2466,6 +2530,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
     m.local_stt_note = local_stt.summary()
     m.local_tts_available = local_stt.tts_ready()
     m.local_tts_note = local_stt.tts_summary()
+    m.file_manager.audio_has_music_app = has_exact_binary("hmusic_ui", at.home, at.own)
     let socket = router_client.router_socket()
     // With each list goes whose it is.
     let asks = std.sync.Channel.unbounded<router_client.Door>()
@@ -2484,6 +2549,9 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
     let ai_asks = std.sync.Channel.unbounded<AiAsk>()
     let ai_answers = std.sync.Channel.unbounded<AiAnswer>()
     let voice_cancel_gen = std.sync.Shared.new_atomic<u64>(m.ai_voice_gen)
+    let audio_asks = std.sync.Channel.unbounded<(str, u64)>()
+    let audio_done = std.sync.Channel.unbounded<(u64, str)>()
+    let audio_cancel = std.sync.Shared.new_atomic<u64>(m.audio_cancel_gen)
     let tab_open_asks = std.sync.Channel.unbounded<TabOpenReq>()
     let tab_open_answers = std.sync.Channel.unbounded<TabOpenResult>()
     let tab_jobs = std.sync.Channel.unbounded<TabJob>()
@@ -2511,6 +2579,9 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
         tab_follows: move tab_follows_sink
         tab_news: move tab_news
         tab_left: move tab_left
+        audio_asks: move audio_asks
+        audio_done: move audio_done
+        audio_cancel: move audio_cancel
     }
     scope {
         // Books are found and read beside the window too.
@@ -2545,6 +2616,11 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
             }
             std.sync.Shared.release_atomic(move voice_cancel_layer)
             std.sync.Shared.release_atomic(move voice_cancel_serve)
+        }
+        let audio_task = fork {
+            let audio_cancel_worker = run_ch.audio_cancel.share()
+            serve_audio_preview(run_ch.audio_asks, run_ch.audio_done, audio_cancel_worker)
+            std.sync.Shared.release_atomic(move audio_cancel_worker)
         }
         // Hosted app tabs: fetch happ folders and dispatch RPC / SSE calls concurrently.
         let at_fetch = at.clone()
@@ -2594,6 +2670,8 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
         m.docs.keep()
         for ask in std.mem.replace(mut m.docs.asks, []) { if ask is .Keep(_) { let _ = doc_asks.send(ask.clone()) } }
         run_ch.tab_left.with { mut l => l.push((0u64, 0u64)) }
+        std.sync.Shared.with(run_ch.audio_cancel) { a => std.sync.Atomic.store(a, 0u64, .SeqCst) }
+        run_ch.audio_asks.close()
         tab_open_asks.close()
         tab_jobs.close()
         tab_follows.close()
@@ -2607,6 +2685,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
         std.tasks.Task.join_ok(move reader)
         std.tasks.Task.join_ok(move or_task)
         std.tasks.Task.join_ok(move ai_task)
+        std.tasks.Task.join_ok(move audio_task)
         std.tasks.Task.join_ok(move tab_fetch_task)
         for tw in move tab_workers { std.tasks.Task.join_ok(move tw) }
     }
@@ -2617,6 +2696,9 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
         tab_follows: tab_follows_sink,
         tab_news: tab_news,
         tab_left: tab_left,
+        audio_asks: audio_asks,
+        audio_done: audio_done,
+        audio_cancel: audio_cancel,
     } = move run_ch
     std.sync.Sink.release(move tab_open_req_sink)
     std.sync.Sink.release(move tab_jobs_sink)
@@ -2627,6 +2709,9 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
     std.sync.Channel.release(move tab_follows)
     std.sync.Channel.release(move tab_news)
     let _ = std.sync.Mutex.into_inner(move tab_left)
+    std.sync.Channel.release(move audio_asks)
+    std.sync.Channel.release(move audio_done)
+    std.sync.Shared.release_atomic(move audio_cancel)
     std.sync.Channel.release(move doc_asks)
     std.sync.Channel.release(move doc_answers)
     std.sync.Channel.release(move asks)
@@ -2749,6 +2834,7 @@ pub fn run() -> u8 needs { std.os.Libc, std.sys.Host, ui.WindowHost, std.tasks.T
         "html_css",
         "identity",
         "files",
+        "files_audio_bar",
         "markdown",
         "books",
         "system",

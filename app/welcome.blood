@@ -118,9 +118,9 @@ pub fn draw_welcome_modal(s: Model, mut v: ui.View<Msg>) {
         .DismissWelcome,
     ) { mut v =>
         v.row("welcome_brand_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
-            v.row("welcome_brand_left", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+            v.row("welcome_brand_left", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
                 draw_welcome_badge(mut v, t)
-                v.col("welcome_brand_titles", ui.Box { gap: 2.0 }) { mut v =>
+                v.col("welcome_brand_titles", ui.Box { w: .Hug, gap: 2.0 }) { mut v =>
                     hero.card_title(mut v, "Blood Navigator", t)
                     hero.card_description(mut v, "Local GPU workspace with OpenRouter AI", t)
                 }
@@ -194,7 +194,7 @@ pub fn draw_welcome_modal(s: Model, mut v: ui.View<Msg>) {
                 hero.Choice { color: .Accent },
                 .ToggleShowWelcomeOnStartup,
             )
-            v.row("welcome_btns", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.row("welcome_btns", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                 hero.button(
                     mut v,
                     "welcome_skip",

@@ -282,3 +282,84 @@ test "file_manager: double-click within 500ms opens folder or .txt/.blood in Mar
     let e_f2 = fm.apply(.ClickRow { path: "/workspace/d/docs", time_ns: 4_200_000_000u64 })
     assert e_f2.is_empty() && fm.cwd == "/workspace/d/docs"
 }
+
+test "file_manager: smart open routing for audio, images, svg, video, and other files" {
+    for a in ["song.wav", "TRACK.MP3", "mix.flac", "voice.ogg", "memo.m4a"] {
+        assert classify_file_kind(a, false) == .Audio
+    }
+    for im in ["pic.png", "photo.JPG", "hero.jpeg", "icon.webp", "raw.bmp", "anim.gif"] {
+        assert classify_file_kind(im, false) == .Image
+    }
+    assert classify_file_kind("diagram.SVG", false) == .Vector
+    for vid in ["clip.mp4", "take.mov", "rec.mkv", "demo.webm", "old.avi"] {
+        assert classify_file_kind(vid, false) == .Video
+    }
+    assert classify_file_kind("manual.pdf", false) == .Other
+
+    let dir = "/workspace/media"
+    let entries: Vec<FileEntry> = [
+        FileEntry { name: "voice.wav", path: "$dir/voice.wav", parent: dir.clone(), kind: .Audio, size_label: "420 KB", modified: "2027-01-01" }
+        FileEntry { name: "clip.mp3", path: "$dir/clip.mp3", parent: dir.clone(), kind: .Audio, size_label: "1.2 MB", modified: "2027-01-01" }
+        FileEntry { name: "shot.png", path: "$dir/shot.png", parent: dir.clone(), kind: .Image, size_label: "310 KB", modified: "2027-01-01" }
+        FileEntry { name: "logo.svg", path: "$dir/logo.svg", parent: dir.clone(), kind: .Vector, size_label: "14 KB", modified: "2027-01-01" }
+        FileEntry { name: "demo.mp4", path: "$dir/demo.mp4", parent: dir.clone(), kind: .Video, size_label: "8.4 MB", modified: "2027-01-01" }
+        FileEntry { name: "spec.pdf", path: "$dir/spec.pdf", parent: dir.clone(), kind: .Other, size_label: "900 KB", modified: "2027-01-01" }
+    ]
+    let fm = FileManagerState.real(dir.clone(), dir.clone(), move entries, "Loaded")
+
+    // Audio opens inline Quick-Look and emits AudioPlay
+    let e_aud = fm.apply(.OpenItem { path: "$dir/voice.wav" })
+    assert e_aud == [.AudioPlay { path: "$dir/voice.wav" }]
+    assert fm.audio_path == .Some("$dir/voice.wav")
+    assert fm.audio_name == "voice.wav"
+    assert fm.audio_playing
+
+    // Pause -> AudioStop; Play -> AudioPlay; Switch file -> AudioStop + AudioPlay
+    let e_pause = fm.apply(.AudioTogglePlay)
+    assert e_pause == [.AudioStop]
+    assert !fm.audio_playing
+    let e_play = fm.apply(.AudioTogglePlay)
+    assert e_play == [.AudioPlay { path: "$dir/voice.wav" }]
+    assert fm.audio_playing
+    let e_switch = fm.apply(.OpenItem { path: "$dir/clip.mp3" })
+    assert e_switch == [.AudioStop, .AudioPlay { path: "$dir/clip.mp3" }]
+    assert fm.audio_name == "clip.mp3" && fm.audio_playing
+
+    // Open in Blood Music stops Quick-Look and emits OpenInBloodMusic
+    let e_music = fm.apply(.AudioOpenInMusic)
+    assert e_music == [.AudioStop, .OpenInBloodMusic { path: "$dir/clip.mp3" }]
+    assert !fm.audio_playing
+
+    // Close clears state and emits AudioStop
+    let e_close = fm.apply(.AudioClose)
+    assert e_close == [.AudioStop]
+    assert fm.audio_path is .None && fm.audio_name.is_empty() && !fm.audio_playing
+
+    // Images, SVG, Video, and other files route cleanly without silent dummy Toasts
+    assert fm.apply(.OpenItem { path: "$dir/shot.png" }) == [.OpenInPhoto { path: "$dir/shot.png" }]
+    assert fm.apply(.OpenItem { path: "$dir/logo.svg" }) == [.OpenInVector { path: "$dir/logo.svg" }]
+    assert fm.apply(.OpenItem { path: "$dir/demo.mp4" }) == [.OpenInFilm { path: "$dir/demo.mp4" }]
+    assert fm.apply(.OpenItem { path: "$dir/spec.pdf" }) == [.OpenWithOsDefault { path: "$dir/spec.pdf" }]
+    assert format_audio_mmss(0u64) == "00:00"
+    assert format_audio_mmss(42u64) == "00:42"
+    assert format_audio_mmss(125u64) == "02:05"
+}
+
+test "file_manager: wide viewport pins search + actions flush right aligned with item count" {
+    let model = FileManagerTestModel.new(true)
+    let h = hero.scene.Harness.open<FileManagerTestModel, FileManagerTestMsg>(move model, 1920.0, 960.0, true)
+    h.redraw()
+
+    let .Some(tb) = h.find("page/root/fm/fm_toolbar") else { assert false; return }
+    let .Some(nav) = h.find("page/root/fm/fm_toolbar/fm_nav") else { assert false; return }
+    let .Some(search) = h.find("page/root/fm/fm_toolbar/fm_search") else { assert false; return }
+    let .Some(actions) = h.find("page/root/fm/fm_toolbar/fm_actions") else { assert false; return }
+    let .Some(cnt) = h.find("page/root/fm/fm_breadcrumbs/fm_count") else { assert false; return }
+
+    assert nav.x <= tb.x + 2.0
+    assert search.right() <= actions.x
+    assert actions.x - search.right() <= 12.0
+    assert tb.right() - actions.right() <= 2.0
+    let diff = if actions.right() >= cnt.right() { actions.right() - cnt.right() } else { cnt.right() - actions.right() }
+    assert diff <= 2.0
+}

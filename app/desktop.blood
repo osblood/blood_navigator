@@ -58,7 +58,7 @@ priv fn draw_app_tile(
 ) {
     hero.card(mut v, spec.key, t, hero.Card { padding: 16.0, gap: 10.0 }) { mut v =>
         v.row("top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-            v.row("id", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+            v.row("id", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                 hero.hero_icon(mut v, "ico", spec.icon, 20.0, t.accent, "")
                 hero.card_title(mut v, spec.title, t)
             }
@@ -93,7 +93,7 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
             ui.Box { w: .Fill, gap: 10.0, pad: ui.Insets.all(20.0) },
         ) { mut v =>
             v.row("banner_top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
-                v.col("banner_titles", ui.Box { gap: 4.0 }) { mut v =>
+                v.col("banner_titles", ui.Box { w: .Fill, min_w: 0.0, gap: 4.0 }) { mut v =>
                     hero.heading(mut v, "welcome_h", "Welcome to Blood Navigator", t, .H2)
                     hero.description(
                         mut v,
@@ -102,7 +102,7 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                         t,
                     )
                 }
-                v.row("banner_chips", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.row("banner_chips", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                     draw_blood_badge(mut v, "node_chip", s.router.node_name, .Neutral, .Md, .None, false, t)
                     draw_blood_badge(mut v, "mode_chip", mode_label, if is_connected { .Gold } else { .Neutral }, .Md, .None, is_connected, t)
                 }
@@ -154,8 +154,9 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
 
         // Launch Native Blood Apps row
         hero.card(mut v, "native_apps_card", t, hero.Card { padding: 16.0, gap: 12.0 }) { mut v =>
+            let native_avail = hero.available_width(mut v)
             v.row("native_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-                v.col("native_titles", ui.Box { gap: 2.0 }) { mut v =>
+                v.col("native_titles", ui.Box { w: .Fill, min_w: 0.0, gap: 2.0 }) { mut v =>
                     hero.card_title(mut v, if s.in_browser { "Blood Apps" } else { "Launch Native Blood Apps" }, t)
                     hero.card_description(mut v, if s.in_browser { "The apps in the programs of this Hero, in one click." } else { "Open standalone native Blood desktop applications in one click." }, t)
                 }
@@ -163,33 +164,82 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     draw_blood_badge(mut v, "last_launch_chip", s.last_launch, .Gold, .Sm, .None, false, t)
                 }
             }
-            v.row("native_btns", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
-                if s.has(.Files) { hero.button(
-                    mut v,
-                    "launch_blood_office",
-                    "Open Blood Office (Doc)",
-                    t,
-                    hero.Button { variant: .Primary, size: .Sm, icon: .Some(.FileText) },
-                    .LaunchExternalApp { app: "blood_office", file: s.office_welcome_doc.clone() },
-                ) }
-                hero.button(
-                    mut v,
-                    "launch_blood_business",
-                    "Open Blood Business",
-                    t,
-                    hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Wallet) },
-                    .LaunchExternalApp { app: "blood_business", file: .None },
-                )
-                hero.button(
-                    mut v,
-                    "launch_blood_planner",
-                    "Open Blood Planner",
-                    t,
-                    hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Sparkles) },
-                    .LaunchExternalApp { app: "blood_planner", file: .None },
-                )
+            if native_avail < 680.0 {
+                v.col("native_btns", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    v.row("native_btns_r1", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                        if s.has(.Files) { hero.button(
+                            mut v,
+                            "launch_blood_office",
+                            "Open Blood Office (Doc)",
+                            t,
+                            hero.Button { variant: .Primary, size: .Sm, icon: .Some(.FileText) },
+                            .LaunchExternalApp { app: "blood_office", file: s.office_welcome_doc.clone() },
+                        ) }
+                        hero.button(
+                            mut v,
+                            "launch_blood_business",
+                            "Open Blood Business",
+                            t,
+                            hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Wallet) },
+                            .LaunchExternalApp { app: "blood_business", file: .None },
+                        )
+                    }
+                    v.row("native_btns_r2", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                        hero.button(
+                            mut v,
+                            "launch_blood_planner",
+                            "Open Blood Planner",
+                            t,
+                            hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Sparkles) },
+                            .LaunchExternalApp { app: "blood_planner", file: .None },
+                        )
+                        if !s.in_browser { hero.button(
+                            mut v,
+                            "launch_blood_meet",
+                            "Open Blood Meet",
+                            t,
+                            hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Video) },
+                            .LaunchExternalApp { app: "hmeet", file: .None },
+                        ) }
+                    }
+                }
+            } else {
+                v.row("native_btns", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
+                    if s.has(.Files) { hero.button(
+                        mut v,
+                        "launch_blood_office",
+                        "Open Blood Office (Doc)",
+                        t,
+                        hero.Button { variant: .Primary, size: .Sm, icon: .Some(.FileText) },
+                        .LaunchExternalApp { app: "blood_office", file: s.office_welcome_doc.clone() },
+                    ) }
+                    hero.button(
+                        mut v,
+                        "launch_blood_business",
+                        "Open Blood Business",
+                        t,
+                        hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Wallet) },
+                        .LaunchExternalApp { app: "blood_business", file: .None },
+                    )
+                    hero.button(
+                        mut v,
+                        "launch_blood_planner",
+                        "Open Blood Planner",
+                        t,
+                        hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Sparkles) },
+                        .LaunchExternalApp { app: "blood_planner", file: .None },
+                    )
+                    if !s.in_browser { hero.button(
+                        mut v,
+                        "launch_blood_meet",
+                        "Open Blood Meet",
+                        t,
+                        hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Video) },
+                        .LaunchExternalApp { app: "hmeet", file: .None },
+                    ) }
+                }
             }
-            let installed_gui = s.store.installed_gui_apps()
+            let installed_gui = [a.clone() for a in s.store.installed_gui_apps() if a.id != "meet"]
             let max_inst = if s.ai_drawer_open { 3u64 } else { 6u64 }
             let shown_inst = std.num.min(installed_gui.len(), max_inst)
             if !installed_gui.is_empty() {
@@ -218,6 +268,7 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
             let desktop_covered: Vec<StoreApp> = [
                 StoreApp { id: "business", name: "Blood Business", category: "Core", summary: "", version: "" }
                 StoreApp { id: "planner", name: "Blood Planner", category: "Core", summary: "", version: "" }
+                StoreApp { id: "meet", name: "Blood Meet", category: "Core", summary: "", version: "" }
             ]
             if s.has(.Files) {
                 desktop_covered.push(StoreApp { id: "office", name: "Blood Office", category: "Core", summary: "", version: "" })

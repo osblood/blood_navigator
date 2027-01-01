@@ -13,6 +13,10 @@ pub enum FileKind {
     Hflow
     Html
     Code
+    Audio
+    Image
+    Vector
+    Video
     Other
 }
 
@@ -49,6 +53,11 @@ pub struct FileManagerState {
     pub status_note: str
     pub last_click_path: str = ""
     pub last_click_ns: u64 = 0u64
+    pub audio_path: Option<str> = .None
+    pub audio_name: str = ""
+    pub audio_playing: bool = false
+    pub audio_elapsed_secs: u64 = 0u64
+    pub audio_has_music_app: bool = false
 }
 
 @derive(Eq, Show)
@@ -73,6 +82,9 @@ pub enum FileManagerEvent {
     NewFolder
     NewMarkdownFile
     DeleteSelected { path: str }
+    AudioTogglePlay
+    AudioClose
+    AudioOpenInMusic
 }
 
 @derive(Eq, Show)
@@ -82,6 +94,13 @@ pub enum FileManagerEffect {
     OpenAsBook { path: str }
     OpenInHflow { path: str }
     OpenInHtml { path: str }
+    OpenInPhoto { path: str }
+    OpenInVector { path: str }
+    OpenInFilm { path: str }
+    OpenInBloodMusic { path: str }
+    OpenWithOsDefault { path: str }
+    AudioPlay { path: str }
+    AudioStop
     CopyPath { path: str }
     LoadDir { path: str }
     CreateDir { parent: str }
@@ -124,6 +143,14 @@ pub fn classify_file_kind(name: str, is_dir: bool) -> FileKind {
         .Html
     } else if low.ends_with(".blood") || low.ends_with(".rs") || low.ends_with(".toml") || low.ends_with(".json") {
         .Code
+    } else if low.ends_with(".wav") || low.ends_with(".mp3") || low.ends_with(".flac") || low.ends_with(".ogg") || low.ends_with(".m4a") {
+        .Audio
+    } else if low.ends_with(".png") || low.ends_with(".jpg") || low.ends_with(".jpeg") || low.ends_with(".webp") || low.ends_with(".bmp") || low.ends_with(".gif") {
+        .Image
+    } else if low.ends_with(".svg") {
+        .Vector
+    } else if low.ends_with(".mp4") || low.ends_with(".mov") || low.ends_with(".mkv") || low.ends_with(".webm") || low.ends_with(".avi") {
+        .Video
     } else {
         .Other
     }
@@ -545,14 +572,37 @@ priv fn fm_open_entry(mut s: FileManagerState, path: str, mut effects: Vec<FileM
                     s.status_note = "Opening ${entry.name} in Markdown Studio"
                     effects.push(.OpenInMarkdown { path: entry.path })
                 }
+                .Audio => {
+                    if s.audio_playing {
+                        effects.push(.AudioStop)
+                    }
+                    s.audio_path = .Some(entry.path.clone())
+                    s.audio_name = entry.name.clone()
+                    s.audio_playing = true
+                    s.audio_elapsed_secs = 0u64
+                    s.status_note = "Playing ${entry.name}"
+                    effects.push(.AudioPlay { path: entry.path })
+                }
+                .Image => {
+                    s.status_note = "Opening ${entry.name} in Blood Photo"
+                    effects.push(.OpenInPhoto { path: entry.path })
+                }
+                .Vector => {
+                    s.status_note = "Opening ${entry.name} in Blood Vector"
+                    effects.push(.OpenInVector { path: entry.path })
+                }
+                .Video => {
+                    s.status_note = "Opening ${entry.name} in Blood Film"
+                    effects.push(.OpenInFilm { path: entry.path })
+                }
                 .Other => {
                     let low = fm_ascii_lower(entry.name)
                     if low.ends_with(".txt") || low.ends_with(".log") {
                         s.status_note = "Opening ${entry.name} in Markdown Studio"
                         effects.push(.OpenInMarkdown { path: entry.path })
                     } else {
-                        s.status_note = "Opened ${entry.name}"
-                        effects.push(.Toast { message: "Opened ${entry.name}" })
+                        s.status_note = "Opening ${entry.name}"
+                        effects.push(.OpenWithOsDefault { path: entry.path })
                     }
                 }
             }
@@ -944,6 +994,36 @@ pub fn FileManagerState.apply(mut s: FileManagerState, move ev: FileManagerEvent
                 fm_delete_path(mut s, path, mut effects)
             }
         }
+        .AudioTogglePlay => {
+            if s.audio_path is .Some(p) {
+                if s.audio_playing {
+                    s.audio_playing = false
+                    s.status_note = "Paused ${s.audio_name}"
+                    effects.push(.AudioStop)
+                } else {
+                    s.audio_playing = true
+                    s.audio_elapsed_secs = 0u64
+                    s.status_note = "Playing ${s.audio_name}"
+                    effects.push(.AudioPlay { path: p.clone() })
+                }
+            }
+        }
+        .AudioClose => {
+            s.audio_path = .None
+            s.audio_name = ""
+            s.audio_playing = false
+            s.audio_elapsed_secs = 0u64
+            s.status_note = "Stopped audio preview"
+            effects.push(.AudioStop)
+        }
+        .AudioOpenInMusic => {
+            if s.audio_path is .Some(p) {
+                s.audio_playing = false
+                s.status_note = "Opening ${s.audio_name} in Blood Music"
+                effects.push(.AudioStop)
+                effects.push(.OpenInBloodMusic { path: p.clone() })
+            }
+        }
     }
     move effects
 }
@@ -961,6 +1041,10 @@ priv fn fm_kind_label(kind: FileKind) -> str {
         .Hflow => "HFlow"
         .Html => "HTML"
         .Code => "Code"
+        .Audio => "Audio"
+        .Image => "Image"
+        .Vector => "SVG"
+        .Video => "Video"
         .Other => "File"
     }
 }
@@ -974,6 +1058,10 @@ priv fn fm_kind_color(kind: FileKind) -> hero.core.Color {
         .Hflow => .Warning
         .Html => .Danger
         .Code => .Default
+        .Audio => .Success
+        .Image => .Accent
+        .Vector => .Success
+        .Video => .Warning
         .Other => .Default
     }
 }
@@ -987,6 +1075,10 @@ priv fn fm_kind_icon(kind: FileKind) -> hero.theme.IconName {
         .Hflow => .Zap
         .Html => .Globe
         .Code => .FileCode
+        .Audio => .Volume2
+        .Image => .Image
+        .Vector => .Pencil
+        .Video => .Film
         .Other => .File
     }
 }
@@ -1000,6 +1092,10 @@ priv fn fm_kind_tint(kind: FileKind, t: hero.theme.Theme) -> hero.core.RgbaColor
         .Hflow => t.warning
         .Html => t.danger
         .Code => t.foreground
+        .Audio => t.success
+        .Image => t.accent
+        .Vector => t.success
+        .Video => t.warning
         .Other => t.muted
     }
 }
@@ -1064,7 +1160,7 @@ priv fn fm_draw_context_menu<Msg: std.Clone + std.Storable>(
     let tp = target.path.clone()
     v.col("fm_ctx_menu", ui.Box { w: .Fixed(250.0), gap: 6.0, style: menu_style }) { mut v =>
         v.row("fm_ctx_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 6.0 }) { mut v =>
-            v.row("fm_ctx_title", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+            v.row("fm_ctx_title", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
                 hero.hero_icon(mut v, "fm_ctx_ico", fm_kind_icon(target.kind), 15.0, fm_kind_tint(target.kind, t), "")
                 hero.text(mut v, "fm_ctx_name", target.name, t, hero.Text { size: 12.0, face: ui.FACE_MEDIUM })
             }
@@ -1152,6 +1248,50 @@ priv fn fm_draw_context_menu<Msg: std.Clone + std.Storable>(
                     "fm_ctx_open",
                     .FolderOpen,
                     "Open Folder",
+                    false,
+                    t,
+                    send(.ContextAction { action: "open", path: tp.clone() }),
+                )
+            }
+            .Audio => {
+                fm_draw_context_action(
+                    mut v,
+                    "fm_ctx_open",
+                    .Play,
+                    "Play Quick-Look",
+                    false,
+                    t,
+                    send(.ContextAction { action: "open", path: tp.clone() }),
+                )
+            }
+            .Image => {
+                fm_draw_context_action(
+                    mut v,
+                    "fm_ctx_open",
+                    .Image,
+                    "Open with Blood Photo",
+                    false,
+                    t,
+                    send(.ContextAction { action: "open", path: tp.clone() }),
+                )
+            }
+            .Vector => {
+                fm_draw_context_action(
+                    mut v,
+                    "fm_ctx_open",
+                    .Pencil,
+                    "Open with Blood Vector",
+                    false,
+                    t,
+                    send(.ContextAction { action: "open", path: tp.clone() }),
+                )
+            }
+            .Video => {
+                fm_draw_context_action(
+                    mut v,
+                    "fm_ctx_open",
+                    .Film,
+                    "Open with Blood Film",
                     false,
                     t,
                     send(.ContextAction { action: "open", path: tp.clone() }),
@@ -1395,7 +1535,7 @@ priv fn fm_draw_nav_buttons<Msg: std.Clone + std.Storable>(
     t: hero.theme.Theme,
     send: (move FileManagerEvent) -> Msg,
 ) {
-    v.row("fm_nav", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+    v.row("fm_nav", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
         hero.button(
             mut v,
             "fm_back",
@@ -1429,7 +1569,7 @@ priv fn fm_draw_action_buttons<Msg: std.Clone + std.Storable>(
     t: hero.theme.Theme,
     send: (move FileManagerEvent) -> Msg,
 ) {
-    v.row("fm_actions", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+    v.row("fm_actions", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
         hero.button(
             mut v,
             "fm_view_list",
@@ -1511,8 +1651,9 @@ pub fn file_manager<Msg: std.Clone + std.Storable>(
                 }
             }
         } else {
-            v.row("fm_toolbar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+            v.row("fm_toolbar", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
                 fm_draw_nav_buttons(mut v, s, t, send)
+                v.spacer("fm_toolbar_sp", .Fill, .Hug)
                 hero.search_field(
                     mut v,
                     "fm_search",
@@ -1671,6 +1812,80 @@ pub fn file_manager<Msg: std.Clone + std.Storable>(
                     t,
                     hero.Text { size: 11.0, muted: true },
                 )
+            }
+        }
+    }
+}
+
+priv fn fm_pad2(n: u64) -> str {
+    if n < 10u64 { "0$n" } else { "$n" }
+}
+
+/// Format elapsed seconds as `MM:SS` for the Quick-Look audio player bar.
+pub fn format_audio_mmss(secs: u64) -> str {
+    let mins = secs / 60u64
+    let rem = secs % 60u64
+    "${fm_pad2(mins)}:${fm_pad2(rem)}"
+}
+
+/// Slim inline Quick-Look audio player bar pinned at the bottom of the Files view.
+pub fn file_audio_bar<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    s: FileManagerState,
+    t: hero.theme.Theme,
+    send: (move FileManagerEvent) -> Msg,
+) {
+    if s.audio_path is .None { return }
+    let bar_st = v.style(ui.Style {
+        border: .Some(hero.ink(t.edge(false)))
+        border_w: 1.0
+        radius: t.corner(.Md)
+        clip_children: true
+    })
+    hero.surface(
+        mut v,
+        key,
+        t,
+        .Secondary,
+        ui.Box { w: .Fill, pad: ui.Insets.xy(14.0, 8.0), style: bar_st },
+    ) { mut v =>
+        v.row("fm_audio_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+            v.row("fm_audio_left", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 8.0 }) { mut v =>
+                hero.hero_icon(mut v, "fm_audio_ico", .Volume2, 16.0, t.accent, "")
+                hero.text(mut v, "fm_audio_name", s.audio_name, t, hero.Text { size: t.font_sm, face: ui.FACE_MEDIUM, width: .Fill })
+            }
+            v.row("fm_audio_controls", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                hero.text(
+                    mut v,
+                    "fm_audio_time",
+                    format_audio_mmss(s.audio_elapsed_secs),
+                    t,
+                    hero.Text { size: t.font_xs, face: ui.FACE_MONO, muted: !s.audio_playing },
+                )
+                hero.button(
+                    mut v,
+                    "fm_audio_play_btn",
+                    if s.audio_playing { "Pause" } else { "Play" },
+                    t,
+                    hero.Button {
+                        variant: .Primary
+                        size: .Sm
+                        icon: .Some(if s.audio_playing { .Pause } else { .Play })
+                    },
+                    send(.AudioTogglePlay),
+                )
+                if s.audio_has_music_app {
+                    hero.button(
+                        mut v,
+                        "fm_audio_music_btn",
+                        "Open in Blood Music",
+                        t,
+                        hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ExternalLink) },
+                        send(.AudioOpenInMusic),
+                    )
+                }
+                hero.close_button(mut v, "fm_audio_close_btn", "Close", t, send(.AudioClose))
             }
         }
     }

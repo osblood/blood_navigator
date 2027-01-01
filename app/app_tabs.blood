@@ -1185,7 +1185,7 @@ priv fn draw_unavailable_tab(s: Model, slot: UnavailableTabSlot, mut v: ui.View<
     v.scroll("tab_unavail_scroll", ui.Box { w: .Fill, min_w: 0.0, h: .Fill, pad: ui.Insets.all(24.0) }) { mut v =>
         hero.card(mut v, "unavail_card", t, hero.Card { padding: 24.0, gap: 14.0 }) { mut v =>
             v.row("unavail_hdr", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                v.row("unavail_titles", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
+                v.row("unavail_titles", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
                     hero.hero_icon(mut v, "ico", .TriangleAlert, 22.0, t.warning, "")
                     hero.heading(mut v, "title", "Service Unavailable", t, .H3)
                 }
@@ -1271,7 +1271,7 @@ pub fn draw_active_app_tab(s: Model, mut v: ui.View<Msg>) {
                 if slot.is_sample_preview {
                     hero.surface(mut v, "sample_preview_banner", s.theme, .Secondary, ui.Box { w: .Fill, pad: ui.Insets.xy(16.0, 8.0) }) { mut v =>
                         v.row("sp_row", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                            v.row("sp_left", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                            v.row("sp_left", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                                 draw_blood_badge(mut v, "sample_preview_badge", "Sample Preview", .Neutral, .Sm, .Some(.Eye), false, s.theme)
                                 hero.text(mut v, "sp_note", "Viewing offline sample data (live ${slot.service} is offline).", s.theme, hero.Text { muted: true, size: s.theme.font_xs })
                             }

@@ -27,14 +27,14 @@ pub fn draw_system(s: Model, mut v: ui.View<Msg>) {
                     hero.heading(mut v, "sys_h", "System Health & App Recovery", t, .H2)
                     hero.description(mut v, "sys_note", affected_summary, t)
                 }
-                v.row("sys_badges", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.row("sys_badges", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                     hero.chip(mut v, "sys_mode", mode_text, t, hero.Chip { color: mode_color })
                     hero.chip(mut v, "sys_router_chip", if s.router.router_present { "Router: up" } else { "Router: offline" }, t, hero.Chip { color: if s.router.router_present { .Success } else { .Warning }, size: .Sm })
                     hero.chip(mut v, "sys_proc_chip", if s.router.proc_present { "Process Mgr: up" } else { "Process Mgr: offline" }, t, hero.Chip { color: if s.router.proc_present { .Success } else { .Warning }, size: .Sm })
                 }
             }
             v.row("sys_recovery_actions", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                v.row("sys_action_btns", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.row("sys_action_btns", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                     hero.button(mut v, "sys_refresh_btn", "Refresh services", t, hero.Button { variant: .Primary, size: .Sm, icon: .Some(.RefreshCw) }, .SystemRefresh)
                     hero.button(mut v, "sys_diag_btn", if s.system_diagnostics_open { "Hide Diagnostics" } else { "Show Diagnostics" }, t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.Terminal) }, .ToggleSystemDiagnostics)
                 }
@@ -78,7 +78,7 @@ pub fn draw_system(s: Model, mut v: ui.View<Msg>) {
             }
 
             v.row("rpc_actions", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                v.row("rpc_ep_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.row("rpc_ep_row", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                     hero.text(mut v, "description", "Endpoint:", t, hero.Text { muted: true })
                     hero.code(mut v, "rpc_ep_code", ep_path, t)
                 }

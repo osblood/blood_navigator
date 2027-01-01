@@ -444,7 +444,7 @@ priv fn run_cmd_ok(cmd: std.sys.Command, allow_timeout_exit: bool) -> bool needs
     }
 }
 
-priv fn command_available(bin_name: str) -> bool needs { std.sys.Process } {
+pub fn command_available(bin_name: str) -> bool needs { std.sys.Process } {
     let cmd = std.sys.Command {
         args: ["-c", "command -v \"$1\" >/dev/null 2>&1", "sh", bin_name.clone()]
         timeout_ns: 3_000_000_000

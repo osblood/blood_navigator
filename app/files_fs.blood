@@ -239,6 +239,11 @@ priv fn fs_split_name(name: str) -> (str, str) {
 /// Initialize the FileManager and Desktop welcome doc from the real user filesystem.
 pub fn init_real_files(mut m: Model) needs { std.sys.Env, std.sys.Fs } {
     let home = resolve_real_home_dir()
+    let prev_audio_path = m.file_manager.audio_path.clone()
+    let prev_audio_name = m.file_manager.audio_name.clone()
+    let prev_audio_playing = m.file_manager.audio_playing
+    let prev_audio_elapsed = m.file_manager.audio_elapsed_secs
+    let prev_audio_music = m.file_manager.audio_has_music_app
     match read_real_dir(home) {
         .Ok(entries) => {
             let count = entries.len()
@@ -248,7 +253,196 @@ pub fn init_real_files(mut m: Model) needs { std.sys.Env, std.sys.Fs } {
             m.file_manager = widgets.FileManagerState.real(home, home, [], err)
         }
     }
+    let user_home = (std.sys.Env.var("HOME") ?? "").trim()
+    m.file_manager.audio_has_music_app = prev_audio_music || has_exact_binary("hmusic_ui", user_home, "")
+    if prev_audio_path is .Some(_) {
+        m.file_manager.audio_path = prev_audio_path
+        m.file_manager.audio_name = prev_audio_name
+        m.file_manager.audio_playing = prev_audio_playing
+        m.file_manager.audio_elapsed_secs = prev_audio_elapsed
+    }
     m.office_welcome_doc = resolve_real_welcome_doc()
+}
+
+/// Deterministic open-routing plan for a file path based on extension and installed Blood apps.
+@derive(Eq, Show)
+pub enum FileOpenRoute {
+    Office { path: str }
+    Markdown { path: str }
+    Hflow { path: str }
+    Html { path: str }
+    AudioQuickLook { path: str }
+    Photo { path: str, use_app: bool }
+    Vector { path: str, use_app: bool }
+    Film { path: str, use_app: bool }
+    OsDefault { path: str }
+}
+
+/// Route a file open action using `classify_file_kind` and installed Blood app availability.
+pub fn route_file_open(path: str, has_photo: bool, has_vector: bool, has_film: bool) -> FileOpenRoute {
+    let name = fs_basename(path)
+    match widgets.classify_file_kind(name.clone(), false) {
+        .OfficeDoc => .Office { path: path.clone() }
+        .Markdown | .Code => .Markdown { path: path.clone() }
+        .Hflow => .Hflow { path: path.clone() }
+        .Html => .Html { path: path.clone() }
+        .Audio => .AudioQuickLook { path: path.clone() }
+        .Image => .Photo { path: path.clone(), use_app: has_photo }
+        .Vector => .Vector { path: path.clone(), use_app: has_vector }
+        .Video => .Film { path: path.clone(), use_app: has_film }
+        _ => {
+            let low = name.lower()
+            if low.ends_with(".txt") || low.ends_with(".log") {
+                .Markdown { path: path.clone() }
+            } else {
+                .OsDefault { path: path.clone() }
+            }
+        }
+    }
+}
+
+/// Ordered OS audio player command candidates (`ffplay`, `paplay`, `aplay` on Linux; `afplay` on macOS).
+pub fn audio_player_candidates_for(is_macos: bool, path: str) -> Vec<(str, Vec<str>)> {
+    if is_macos {
+        return [("afplay", [path.clone()])]
+    }
+    [
+        ("ffplay", ["-nodisp", "-autoexit", "-loglevel", "quiet", path.clone()])
+        ("paplay", [path.clone()])
+        ("aplay", ["-q", path.clone()])
+    ]
+}
+
+priv fn is_audio_cancelled(cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>, expected_gen: u64) -> bool {
+    std.sync.Shared.with(cancel_gen) { a => std.sync.Atomic.load(a, .SeqCst) } != expected_gen
+}
+
+priv fn run_cancellable_audio_cmd(
+    bin: str,
+    args: Vec<str>,
+    cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>,
+    expected_gen: u64,
+) -> (bool, bool, str) needs { std.sys.Process } {
+    if is_audio_cancelled(cancel_gen, expected_gen) {
+        return (false, true, "")
+    }
+    let cmd = std.sys.command(bin.clone())
+    for a in args { cmd.args.push(a.clone()) }
+    let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped()) catch {
+        e => return (false, false, "Could not start $bin: ${e.kind}")
+    }
+    // Poll in 50ms slices so Pause/Stop/Close/Switch/Exit kills the child promptly with zero orphans.
+    let ticks: u64 = 0u64
+    while ticks < 14400u64 {
+        if is_audio_cancelled(cancel_gen, expected_gen) {
+            std.sys.IoChild.abort(move child)
+            return (false, true, "")
+        }
+        let waited = std.sys.IoChild.wait_within(mut child, 50_000_000u64) catch {
+            e => {
+                std.sys.IoChild.abort(move child)
+                return (false, false, "Audio playback failed: ${e.kind}")
+            }
+        }
+        if waited is .Some(exit) {
+            let final_exit = std.sys.IoChild.close_exit(move child) catch {
+                std.sys.IoError { .. } => exit
+            }
+            return match final_exit {
+                .Code { code } if code == 0u8 => (true, false, "")
+                _ => (false, false, "$bin exited with non-zero status")
+            }
+        }
+        ticks += 1u64
+    }
+    std.sys.IoChild.abort(move child)
+    (false, false, "Audio playback timed out")
+}
+
+/// Background worker for the Files Quick-Look audio player bar.
+pub fn serve_audio_preview(
+    asks: std.sync.Channel<(str, u64)>,
+    done: std.sync.Channel<(u64, str)>,
+    cancel_gen: std.sync.Shared<std.sync.Atomic<u64>>,
+) needs { std.sys.Fs, std.sys.Process } {
+    let is_mac = std.os.target() is .MacOs
+    while (try asks.recv()) is .Ok((path, gen)) {
+        if is_audio_cancelled(cancel_gen, gen) {
+            continue
+        }
+        if !fs_is_file(path) {
+            let _ = done.send((gen, "Audio file not found: $path"))
+            continue
+        }
+        let candidates = audio_player_candidates_for(is_mac, path)
+        let tried = false
+        let finished_ok = false
+        let cancelled = false
+        let last_err = ""
+        for (bin, args) in candidates {
+            if is_audio_cancelled(cancel_gen, gen) {
+                cancelled = true
+                break
+            }
+            if !command_available(bin) {
+                continue
+            }
+            tried = true
+            let (ok, was_cancel, err) = run_cancellable_audio_cmd(bin, args, cancel_gen, gen)
+            if was_cancel {
+                cancelled = true
+                break
+            }
+            if ok {
+                finished_ok = true
+                break
+            }
+            last_err = err
+        }
+        if cancelled {
+            continue
+        }
+        if finished_ok {
+            let _ = done.send((gen, ""))
+        } else if !tried {
+            let _ = done.send((gen, if is_mac { "No audio player available (missing afplay)." } else { "No audio player available (checked ffplay, paplay, aplay)." }))
+        } else {
+            let _ = done.send((gen, if last_err.is_empty() { "Audio playback failed." } else { last_err }))
+        }
+    }
+}
+
+/// Execute queued external file opens (Blood Photo/Vector/Film/Music or OS default `xdg-open`/`open`).
+pub fn run_pending_file_opens(mut s: Model, at: Places, accent_hex: str) -> bool needs { std.sys.Fs, std.sys.Process } {
+    let opens = std.mem.take(mut s.pending_file_opens)
+    if opens.is_empty() {
+        return false
+    }
+    for eff in opens {
+        let res: std.Result<str, str> = match eff {
+            .OpenInPhoto { path } => launch_creative_or_os_default("hphoto_ui", "Blood Photo", path, at, s.dark, accent_hex)
+            .OpenInVector { path } => launch_creative_or_os_default("hvector_ui", "Blood Vector", path, at, s.dark, accent_hex)
+            .OpenInFilm { path } => launch_creative_or_os_default("hfilm_ui", "Blood Film", path, at, s.dark, accent_hex)
+            .OpenInBloodMusic { path } => launch_creative_or_os_default("hmusic_ui", "Blood Music", path, at, s.dark, accent_hex)
+            .OpenWithOsDefault { path } => open_with_os_default(path, at)
+            _ => .Ok("")
+        }
+        match res {
+            .Ok(note) => {
+                if !note.is_empty() {
+                    s.file_manager.status_note = note.clone()
+                    push_toast(mut s, "Files", note.clone(), .Success)
+                    push_notification(mut s, "[Files] $note")
+                }
+            }
+            .Err(why) => {
+                s.file_manager.status_note = why.clone()
+                push_toast(mut s, "Files", why.clone(), .Danger)
+                push_notification(mut s, "[Files] $why")
+            }
+        }
+    }
+    true
 }
 
 /// Execute any queued real filesystem actions from FileManager and return `(changed, clipboard_copy)`.

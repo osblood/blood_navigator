@@ -65,6 +65,7 @@ priv fn binary_candidates(app_name: str) -> (Vec<str>, str) {
         "hcad" | "hcad_ui" | "cad" | "blood_cad" => (["hcad_ui", "hcad"], "")
         "hfilm" | "hfilm_ui" | "film" | "blood_film" => (["hfilm_ui", "hfilm"], "")
         "hmusic" | "hmusic_ui" | "music" | "blood_music" => (["hmusic_ui", "hmusic"], "")
+        "hmeet" | "meet" | "blood_meet" | "blood_videoconf" => (["hmeet"], "")
         "hvideo" | "hvideo_ui" | "video_director" | "blood_video_director" => (["hvideo_ui", "hvideo"], "")
         "hdb" | "db" | "blood_db" => (["hdb"], "")
         "hembed" | "embedder" | "blood_embedder" => (["hembed"], "")
@@ -205,6 +206,73 @@ pub fn resolve_external_binary(app_name: str, home: str, own_exe: str) -> Option
         }
     }
     .None
+}
+
+/// True when the exact UI executable `bin_name` (such as `hmusic_ui`) exists in sibling, opt, or user bin dirs.
+pub fn has_exact_binary(bin_name: str, home: str, own_exe: str) -> bool needs { std.sys.Fs } {
+    let clean = bin_name.trim()
+    if clean.is_empty() { return false }
+    let dirs: Vec<str> = []
+    let clean_own = own_exe.trim()
+    if !clean_own.is_empty() {
+        if (try std.path.parent(clean_own)) is .Ok(sib_dir) {
+            let clean_sib = sib_dir.trim()
+            if !clean_sib.is_empty() && !dirs.contains(clean_sib) { dirs.push(clean_sib) }
+        }
+    }
+    if !dirs.contains(OPT_HERO_BIN) { dirs.push(OPT_HERO_BIN.clone()) }
+    let clean_home = home.trim()
+    if !clean_home.is_empty() {
+        let user_bin = std.path.join(clean_home, "hero/bin")
+        if !dirs.contains(user_bin) { dirs.push(user_bin) }
+    }
+    for dir in dirs {
+        if path_exists(std.path.join(dir, clean)) {
+            return true
+        }
+    }
+    false
+}
+
+pub fn os_open_command_name() -> str {
+    if std.os.target() is .MacOs { "open" } else { "xdg-open" }
+}
+
+/// Open a local file via the host OS default handler (`xdg-open` on Linux, `open` on macOS) without blocking the UI loop.
+pub fn open_with_os_default(path: str, at: Places) -> std.Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    let clean = path.trim()
+    if clean.is_empty() || !path_exists(clean) {
+        return .Err("File not found: $clean")
+    }
+    let opener = os_open_command_name()
+    let cmd = std.sys.command(opener)
+    cmd.args.push(clean.clone())
+    let outcome = spawn_window(opener, mut cmd, at.child_env)
+    if outcome.starts_with("Launched ") {
+        .Ok("Opened $clean with $opener")
+    } else {
+        .Err(outcome)
+    }
+}
+
+/// Launch a Blood creative UI app (`hphoto_ui`, `hvector_ui`, `hfilm_ui`, `hmusic_ui`) with `path` when installed,
+/// otherwise fall back cleanly to the host OS default handler.
+pub fn launch_creative_or_os_default(
+    bin_name: str,
+    app_title: str,
+    path: str,
+    at: Places,
+    dark: bool,
+    accent_hex: str,
+) -> std.Result<str, str> needs { std.sys.Fs, std.sys.Process } {
+    if has_exact_binary(bin_name, at.home, at.own) {
+        let res = launch_external(bin_name, .Some(path.clone()), at, dark, accent_hex)
+        if res.starts_with("Launched ") || res.starts_with("Opened ") {
+            return .Ok("Opened in $app_title ($res)")
+        }
+        return .Err(res)
+    }
+    open_with_os_default(path, at)
 }
 
 pub fn scrubbed_child_env_pairs(vars: Vec<(str, str)>) -> Vec<str> {
