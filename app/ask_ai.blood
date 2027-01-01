@@ -292,7 +292,7 @@ priv fn draw_prompt_chip<M: std.Clone + std.Storable>(
     let down_bg = if dark { blood_hex("#3F3A37") } else { blood_hex("#D6D3D1") }
     let border_c = if dark { blood_hex("#44403C") } else { blood_hex("#E7E5E4") }
     let text_c = if dark { blood_hex("#FAF9F6") } else { blood_hex("#1C1917") }
-    let sparkle_c = blood_hex("#DC2626")
+    let sparkle_c = t.accent
     let pad_box = if full_row { ui.Insets.xy(10.0, 8.0) } else { ui.Insets.xy(12.0, 8.0) }
     let chip_st = v.style(ui.Style {
         bg: .Some(hero.ink(rest_bg))
@@ -638,7 +638,7 @@ priv fn draw_ai_prompt_input<M: std.Clone + std.Storable>(
     }
 }
 
-/// Persistent floating bottom-right circular crimson Ask AI orb (48x48, Sparkles icon only)
+/// Persistent floating bottom-right circular accent-matched Ask AI orb (48x48, Sparkles icon only)
 /// with a hover tooltip `"Ask AI (Ctrl+/)"`.
 pub fn draw_ask_ai_bubble<M: std.Clone + std.Storable>(
     st: AiState,
@@ -647,18 +647,17 @@ pub fn draw_ask_ai_bubble<M: std.Clone + std.Storable>(
     move on_open: M,
     wrap: (move AiMsg) -> M,
 ) {
-    let crimson = hero.core.PickerColor.from_hex("#DC2626") ?? hero.core.PickerColor.hsb(0.0, 0.82, 0.86)
-    let rest_bg = crimson.linear()
+    let rest_bg = t.accent
     let hover_bg = hero.core.mix_oklab(rest_bg, hero.core.RgbaColor { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, 0.14)
     let down_bg = hero.core.mix_oklab(rest_bg, hero.core.RgbaColor { r: 0.0, g: 0.0, b: 0.0, a: 1.0 }, 0.24)
-    let white = hero.core.RgbaColor { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
+    let fg = t.accent_foreground
     let owner = v.scope_id().child("ask_bubble_slot").child("ask_bubble_btn").child("action")
     let orb_style = ui.Style {
         color: .Some(ui.Color.clear())
         bg: .Some(hero.ink(rest_bg))
         hover_bg: .Some(hero.ink(hover_bg))
         pressed_bg: .Some(hero.ink(down_bg))
-        border: .Some(hero.ink(hero.core.soft_mix(white, 0.18)))
+        border: .Some(hero.ink(hero.core.soft_mix(fg, 0.18)))
         border_w: 1.0
         pad: ui.Insets.all(0.0)
         corners: .Circle
@@ -685,7 +684,7 @@ pub fn draw_ask_ai_bubble<M: std.Clone + std.Storable>(
             hero.hover_target(mut v, st.orb_hovered) { e => wrap(.OrbHover { event: e }) }
             v.row("mark", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
                 v.decorative()
-                hero.hero_icon(mut v, "icon", .Sparkles, 22.0, white, "")
+                hero.hero_icon(mut v, "icon", .Sparkles, 22.0, fg, "")
             }
         }
     }

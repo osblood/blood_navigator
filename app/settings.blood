@@ -822,11 +822,11 @@ priv fn draw_settings_about(s: Model, avail: f32, t: hero.theme.Theme, mut v: ui
                                 if s.core_update_busy { "Updating to v${s.core_update_latest}..." } else { "Update Blood OS" },
                                 t,
                                 hero.Button {
-                                    variant: .Primary
+                                    variant: if s.core_update_busy { .Secondary } else { .Primary }
                                     size: .Sm
                                     icon: .Some(.Download)
                                     pending: s.core_update_busy
-                                    disabled: s.core_update_busy
+                                    disabled: false
                                 },
                                 .StartBloodOsUpdate,
                             )

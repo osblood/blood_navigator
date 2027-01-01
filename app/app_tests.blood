@@ -4484,7 +4484,8 @@ test "sidebar shows Update pill when core_update_available and clicking opens Se
     let .Some(rail) = h.find("root/shell/nav_rail") else { assert false; return }
     let .Some(pill) = h.find("root/shell/nav_rail/rail_version_wrap/rail_update_pill") else { assert false; return }
     assert pill.x >= rail.x && pill.x + pill.w <= rail.x + rail.w + 0.5
-    assert h.speak("root/shell/nav_rail/rail_version_wrap/rail_update_pill/action").contains("Update v0.1.18")
+    assert h.speak("root/shell/nav_rail/rail_version_wrap/rail_update_pill/action").starts_with("Update, button,")
+    assert h.speak("root/shell/nav_rail/rail_version_wrap/rail_update_pill/action").contains("v0.1.18")
 
     // Clicking the sidebar pill navigates to Settings where About shows Update Blood OS
     assert h.click("root/shell/nav_rail/rail_version_wrap/rail_update_pill/action")
@@ -4848,4 +4849,119 @@ test "desktop Happs row omits apps covered by primary buttons or Installed row w
     assert h.find("$base/happs_btns/happ_blood_foundry_foundry").is_none()
     assert h.find("$base/happs_btns/happ_hero_router_router").is_some()
     assert h.find("$base/happs_btns/happ_hero_proc_terminal").is_some()
+}
+
+priv fn test_style_at<A, M>(h: hero.scene.Harness<A, M>, path: str) -> Option<ui.Style> {
+    if h.scene.slab.shown.find(hero.scene.id(path)) is .Some(i) {
+        return .Some(h.scene.slab.shown.style[i])
+    }
+    .None
+}
+
+priv fn test_composite_rgba(fg: ui.Color, bg: hero.core.RgbaColor, alpha: f32) -> hero.core.RgbaColor {
+    let a = hero.core.unit(alpha)
+    hero.core.RgbaColor {
+        r: fg.r * a + bg.r * (1.0 - a)
+        g: fg.g * a + bg.g * (1.0 - a)
+        b: fg.b * a + bg.b * (1.0 - a)
+        a: 1.0
+    }
+}
+
+test "active theme accent drives Ask AI orb and Welcome badge for Cobalt Blue (#2563EB)" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let cobalt = parse_accent_color("#2563EB") ?? default_accent_for_skin(false)
+    let hardcoded_red = hero.ink(blood_hex("#DC2626"))
+    for dark in [false, true] {
+        let m = Model.new_with_accent(dark, cobalt, router)
+        let expected_bg = hero.ink(m.theme.accent)
+        let expected_fg = hero.ink(m.theme.accent_foreground)
+        let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, dark)
+        h.redraw()
+
+        // Floating bottom-right Ask AI orb follows Cobalt Blue accent, never #DC2626
+        let .Some(orb_st) = test_style_at(h, "root/ask_bubble_slot/ask_bubble_btn/action") else { assert false; return }
+        assert orb_st.bg == .Some(expected_bg)
+        assert orb_st.bg != .Some(hardcoded_red)
+
+        // Welcome modal badge follows Cobalt Blue accent and accent_foreground
+        h.model.overlay = .Welcome
+        h.model.layer.open = true
+        h.redraw()
+        let badge_path = "root/welcome_modal/place/panel/welcome_brand_row/welcome_brand_left/welcome_h_badge"
+        let .Some(badge_st) = test_style_at(h, badge_path) else { assert false; return }
+        assert badge_st.bg == .Some(expected_bg)
+        assert badge_st.bg != .Some(hardcoded_red)
+        let .Some(mark_st) = test_style_at(h, "$badge_path/h_mark") else { assert false; return }
+        assert mark_st.color == .Some(expected_fg)
+    }
+}
+
+test "bottom-left sidebar Update pill stays concise and completely unclipped inside nav_rail at 1280x820" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    for dark in [false, true] {
+        let m = Model.new(dark, true, router)
+        m.core_update_available = true
+        m.core_update_latest = "0.1.18"
+        m.core_update_state = .Available
+        let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, dark)
+        h.redraw()
+
+        let .Some(rail) = h.find("root/shell/nav_rail") else { assert false; return }
+        let .Some(ver) = h.find("root/shell/nav_rail/rail_version_wrap/rail_version") else { assert false; return }
+        let .Some(pill) = h.find("root/shell/nav_rail/rail_version_wrap/rail_update_pill") else { assert false; return }
+        let .Some(content) = h.find("root/shell/nav_rail/rail_version_wrap/rail_update_pill/content") else { assert false; return }
+        let .Some(lbl) = h.find("root/shell/nav_rail/rail_version_wrap/rail_update_pill/content/label") else { assert false; return }
+        assert pill.x >= rail.x && pill.x + pill.w <= rail.x + rail.w + 0.5
+        assert content.x >= pill.x - 0.5 && content.x + content.w <= pill.x + pill.w + 0.5
+        assert lbl.x >= pill.x - 0.5 && lbl.x + lbl.w <= pill.x + pill.w + 0.5
+        assert ver.x + ver.w <= pill.x + 0.5
+        assert h.speak("root/shell/nav_rail/rail_version_wrap/rail_update_pill/action").starts_with("Update, button,")
+        assert h.speak("root/shell/nav_rail/rail_version_wrap/rail_update_pill/action").contains("v0.1.18")
+    }
+}
+
+test "Updating to v... button keeps readable WCAG contrast in Light and Dark across all 6 palettes" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let accents = ["#DC2626", "#2563EB", "#059669", "#D97706", "#7C3AED", "#0891B2"]
+    for hex in accents {
+        let picker = parse_accent_color(hex) ?? default_accent_for_skin(false)
+        for dark in [false, true] {
+            let m = Model.new_with_accent(dark, picker, router)
+            m.screen = .Settings
+            m.core_update_available = true
+            m.core_update_latest = "0.1.18"
+            m.core_update_busy = true
+            m.core_update_state = .Updating
+            let t = m.theme
+            let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, dark)
+            h.redraw()
+
+            let btn_path = "root/shell/workspace/stage_scroll/settings_root/settings_about/about_update_strip/about_update_strip_row/about_update_btn/action"
+            assert ((h.flags(btn_path) ?? 0u8) & ui.DISABLED) != 0u8
+            assert h.speak(btn_path).contains("Updating to v0.1.18...")
+            let .Some(st) = test_style_at(h, btn_path) else { assert false; return }
+            let .Some(bg_c) = st.bg else { assert false; return }
+            let .Some(fg_c) = st.color else { assert false; return }
+            assert st.opacity == 1.0
+            let eff_bg = test_composite_rgba(bg_c, t.surface, bg_c.a)
+            let eff_fg = test_composite_rgba(fg_c, eff_bg, fg_c.a)
+            assert hero.core.contrast(eff_fg, eff_bg) >= 4.5
+        }
+    }
+}
+
+test "no hardcoded #DC2626 remains in app/ask_ai.blood or app/welcome.blood" {
+    provide { std.sys.Host } {
+        let ask_1: Option<str> = try std.sys.Fs.read_text("app/ask_ai.blood")
+        let ask_2: Option<str> = try std.sys.Fs.read_text("ask_ai.blood")
+        let ask_src = ask_1 ?? ask_2 ?? ""
+        let wel_1: Option<str> = try std.sys.Fs.read_text("app/welcome.blood")
+        let wel_2: Option<str> = try std.sys.Fs.read_text("welcome.blood")
+        let welcome_src = wel_1 ?? wel_2 ?? ""
+        assert !ask_src.is_empty()
+        assert !welcome_src.is_empty()
+        assert !ask_src.contains("#DC2626") && !ask_src.contains("#dc2626")
+        assert !welcome_src.contains("#DC2626") && !welcome_src.contains("#dc2626")
+    }
 }

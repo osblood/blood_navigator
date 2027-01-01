@@ -76,10 +76,11 @@ priv fn draw_sidebar_update_pill(
     mut v: ui.View<Msg>,
     latest_ver: str,
     narrow: bool,
+    hovered: bool,
     t: hero.theme.Theme,
 ) {
     let (bg, border, fg, dot_c) = blood_badge_colors(.Gold, t)
-    let label = if narrow { "Upd" } else { "Update v$latest_ver" }
+    let label = if narrow { "Upd" } else { "Update" }
     let hover_bg = hero.core.mix_oklab(bg, dot_c, 0.14)
     let down_bg = hero.core.mix_oklab(bg, dot_c, 0.24)
     let owner = v.scope_id().child("rail_update_pill").child("action")
@@ -101,10 +102,11 @@ priv fn draw_sidebar_update_pill(
         font: ui.Font { size_pt: 10.5, face: ui.FACE_MEDIUM, explicit_face: true }
         text_trim: .Cap
     }
-    let pad_x: f32 = if narrow { 6.0 } else { 7.0 }
+    let pad_x: f32 = if narrow { 6.0 } else { 8.0 }
     v.stack("rail_update_pill", ui.Box { w: .Hug, h: .Fixed(20.0) }) { mut v =>
         v.button_box("action", label.clone(), .Fill, .Fill, v.style(btn_st), .Navigate { screen: .Settings })
-        v.describe(0u8, "Blood OS update available: v$latest_ver")
+        v.describe(0u8, "Update to v$latest_ver")
+        hero.hover_target(mut v, hovered) { e => .RailUpdatePillHover { event: e } }
         v.row("content", ui.Box { w: .Hug, h: .Fixed(20.0), align: .Center, justify: .Center, gap: 4.0, pad: ui.Insets.xy(pad_x, 0.0) }) { mut v =>
             v.decorative()
             if !narrow {
@@ -234,7 +236,7 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
                     },
                 )
                 if show_upd_pill {
-                    draw_sidebar_update_pill(mut v, s.core_update_latest.clone(), true, t)
+                    draw_sidebar_update_pill(mut v, s.core_update_latest.clone(), true, s.rail_update_pill_hovered, t)
                 }
             }
         } else {
@@ -244,7 +246,7 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
                     w: .Fill
                     align: .Center
                     justify: if show_upd_pill { .SpaceBetween } else { .Start }
-                    gap: 4.0
+                    gap: 6.0
                     pad: ui.Insets { left: if show_upd_pill { 8.0 } else { 14.0 }, right: if show_upd_pill { 4.0 } else { 14.0 }, top: 2.0, bottom: 0.0 }
                 },
             ) { mut v =>
@@ -257,11 +259,11 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
                         size: 11.0
                         muted: true
                         align: .Left
-                        width: .Hug
+                        width: if show_upd_pill { .Fill } else { .Hug }
                     },
                 )
                 if show_upd_pill {
-                    draw_sidebar_update_pill(mut v, s.core_update_latest.clone(), false, t)
+                    draw_sidebar_update_pill(mut v, s.core_update_latest.clone(), false, s.rail_update_pill_hovered, t)
                 }
             }
         }
@@ -631,6 +633,16 @@ impl ui.App<Msg> for Model {
             }
             if s.overlay == .None && !(s.alone && s.screen == .Books) && s.has(.AskAi) && ask_bubble_shown(s.screen == .AskAi, s.ai_drawer_open) && !active_tab_covered(s) {
                 draw_ask_ai_bubble(s.to_ai_state(), s.theme, mut v, .OpenAskDrawer) { move am => .AiDrawer { msg: move am } }
+            }
+            if s.rail_update_pill_hovered && s.overlay == .None && s.screen != .AppTab && s.screen != .Happ && !docs_wide(s) && !s.in_browser && s.core_update_available && !s.core_update_latest.is_empty() && s.rail_update_pill_rect.w > 0.0 {
+                hero.tooltip(
+                    mut v,
+                    "rail_update_tooltip",
+                    "Update to v${s.core_update_latest}",
+                    s.theme,
+                    hero.Popover { anchor: s.rail_update_pill_rect, placement: .TopStart },
+                    .RailUpdatePillHover { event: .Leave },
+                )
             }
             if s.theme_menu_open && s.overlay == .None && s.screen != .AppTab && s.screen != .Happ {
                 let tab_h: f32 = if s.app_tabs.len() > 0 && !s.alone { 42.0 + s.control_height } else { 0.0 }
@@ -1103,6 +1115,15 @@ impl ui.App<Msg> for Model {
                 if !s.in_browser {
                     s.core_update_relaunch_pending = true
                     s.quitting = true
+                }
+            }
+            .RailUpdatePillHover { event } => {
+                match event {
+                    .Enter { rect } => {
+                        s.rail_update_pill_hovered = true
+                        s.rail_update_pill_rect = rect
+                    }
+                    .Leave => s.rail_update_pill_hovered = false
                 }
             }
             .SettingsAccentEvent { event } => {
@@ -2734,6 +2755,7 @@ pub fn run() -> u8 needs { std.os.Libc, std.sys.Host, ui.WindowHost, std.tasks.T
         "settings",
         "settings_empty",
         "settings_loading",
+        "settings_updating",
         "settings_connected",
         "settings_error",
         "settings_reply",

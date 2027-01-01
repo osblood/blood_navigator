@@ -78,14 +78,12 @@ pub fn apply_startup_welcome(mut m: Model, show_on_startup: bool, suppressed: bo
 }
 
 priv fn draw_welcome_badge(mut v: ui.View<Msg>, t: hero.theme.Theme) {
-    let badge_bg = hero.core.PickerColor.from_hex("#DC2626") ?? hero.core.PickerColor.hsb(0.0, 0.82, 0.86)
     let badge_st = v.style(ui.Style {
-        bg: .Some(hero.ink(badge_bg.linear()))
+        bg: .Some(hero.ink(t.accent))
         radius: t.corner(.Md)
     })
-    let white = hero.core.RgbaColor { r: 1.0, g: 1.0, b: 1.0, a: 1.0 }
     let txt_st = v.style(ui.Style {
-        color: .Some(hero.ink(white))
+        color: .Some(hero.ink(t.accent_foreground))
         font: ui.Font { size_pt: 20.0, face: ui.FACE_BOLD, explicit_face: true }
         text_trim: .Cap
     })
