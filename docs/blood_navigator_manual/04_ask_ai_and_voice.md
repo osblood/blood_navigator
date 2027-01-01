@@ -17,7 +17,7 @@ You can use **Ask AI** in two interchangeable layouts that share the same conver
 When you ask Navigator to inspect or change Hero data (Business, Planner, Foundry, Communicator, Office, or opening apps), Ask AI runs structured tool calls through the local `ToolBridge`:
 
 - Every tool call renders an inline status card showing the tool name, compact JSON arguments, status badge (**Done**, **Running**, **Needs confirm**, **Offline**, **Cancelled**, or **Error**), and result summary.
-- **Destructive Action Guard**: Any action that deletes or overwrites data pauses and waits for your explicit **Approve** or **Cancel** confirmation before executing — both in the desktop binary and in the browser edition.
+- **Destructive Action Guard**: Any action that deletes, sends or publishes something waits for your **Approve** or **Cancel**, in the desktop app and in the browser edition. An action that adds or changes something, such as an edit in a document, runs at once.
 
 ## Voice Input, Read Aloud, and Talk Mode
 
