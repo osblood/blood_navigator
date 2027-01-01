@@ -58,7 +58,7 @@ pub fn Rt.field(mut rt: Rt, v: Val, name: u64) -> Val {
     let nm = rt.names
     match v {
         .Rec(_) => rt.h.field(v, name)
-        .Query(q) => if name == nm.value { rt.queries[q].value } else if name == nm.error { rt.queries[q].error } else if name == nm.loading { .Bool(rt.queries[q].loading) } else { .Nil }
+        .Query(q) => if name == nm.value { rt.queries[q].value } else if name == nm.error { rt.queries[q].error } else if name == nm.loading { .Bool(rt.queries[q].loading || rt.queries[q].wanted_at > 0) } else if name == nm.stale { .Bool(rt.queries[q].stale()) } else if name == nm.fresh && !rt.queries[q].stale() { rt.queries[q].value } else { .Nil }
         .Action(a) => if name == nm.running { .Bool(rt.doings[a].running) } else if name == nm.result { rt.doings[a].result } else if name == nm.error { rt.doings[a].error } else if name == nm.started { .Int(rt.doings[a].started) } else if name == nm.run { let s = rt.doings[a].run.clone(); rt.str(s) } else { .Nil }
         .Stream(s) => if name == nm.items { rt.follows[s].list } else if name == nm.open { .Bool(rt.follows[s].open) } else if name == nm.done { .Bool(rt.follows[s].done) } else if name == nm.received { .Int(rt.follows[s].received) } else if name == nm.error { rt.follows[s].error } else { .Nil }
         _ => .Nil

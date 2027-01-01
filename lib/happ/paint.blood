@@ -146,6 +146,9 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         if a.tip is .Some((text, rect)) { hero.tooltip(mut v, "tip", text, t, hero.Popover { anchor: rect, placement: .Top }, .NoTip) }
         if a.rt.overs.len() == 0 { notices(a, mut v) }
         for c in a.rt.commands { if c.over == 0 { shortcut(c, mut v) } }
+        // As in a browser. Ctrl+[ is Escape in a terminal, so Ctrl only where there is no Cmd.
+        let main = if std.os.target() is .MacOs { ui.Mods { cmd: true } } else { ui.Mods { ctrl: true } }
+        if a.rt.overs.len() == 0 { v.key(.Char(91), main, .Step { ahead: false }); v.key(.Char(93), main, .Step { ahead: true }) }
     }
     if a.hangs() { v.on_click(.Beside); v.describe_label("Page") }
 }

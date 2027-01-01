@@ -98,6 +98,8 @@ pub struct HappWin {
     pub os_fullscreen: bool = false
     pub open_settings_pending: bool = false
     pub dock_back_pending: bool = false
+    /// It goes to the desktop when the question about unsaved work is answered.
+    pub dock_back_asked: bool = false
     pub should_quit: bool = false
     pub theme_mode: ThemeMode = .Dark
     pub system_dark: bool = false
@@ -296,6 +298,8 @@ pub fn happ_win_on(mut s: HappWin, move msg: HappWinMsg, mut cmds: ui.Cmds<HappW
         }
         .DockBack => {
             if !s.service.is_empty() && !s.happ_name.is_empty() {
+                s.dock_back_asked = true
+                if s.app.holds() { return }
                 s.dock_back_pending = true
                 s.should_quit = true
                 cmds.quit()
@@ -316,6 +320,16 @@ pub fn happ_win_on(mut s: HappWin, move msg: HappWinMsg, mut cmds: ui.Cmds<HappW
         }
     }
 }
+
+/// Whether the window shuts. Work that is not saved is asked about first, and then `Want.Close` comes.
+pub fn HappWin.ends(mut s: HappWin, asked: bool) -> bool {
+    if s.should_quit { return true }
+    if asked { s.dock_back_asked = false; return !s.app.holds() }
+    false
+}
+
+/// Nothing holds the happ any more.
+pub fn HappWin.freed(mut s: HappWin) { s.should_quit = true; s.dock_back_pending = s.dock_back_asked }
 
 /// Apply a single happ `Launch` request inside a HappWin.
 /// Launches to `hero.hero` open the docked right-side Ask AI drawer in-place without leaving the app.
@@ -468,7 +482,7 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
                         let accent_hex = hero.core.PickerColor.from_linear(s.app.theme.accent).to_hex()
                         handle_happ_win_launch(mut s, target, root, door, at, accent_hex)
                         changed = true
-                    } else if !send(w, jobs, follows, left) {
+                    } else if w is .Close { s.freed() } else if !send(w, jobs, follows, left) {
                         machine(w, home, mut s.app)
                     }
                 }
@@ -509,7 +523,7 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
                     }
                 }
                 ui_debug.Turn { changed: changed || heard, then, wish: ui_debug.Wish { theme: if shade.dark != was { .Some(ui_debug.chrome(shade.dark)) } else { .None } } }
-            })
+            }, { mut s, asked => s.ends(asked) })
         left.with { mut l => l.push(0) }
         going.with { mut g => g.series = "" }
         jobs.close()

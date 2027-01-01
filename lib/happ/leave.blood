@@ -1,0 +1,111 @@
+/// The ways out of a page, and the question before one when there is something that was not saved: `guard text != saved "The text is not saved"`.
+namespace happ
+
+/// Where somebody wants to go.
+pub enum Way {
+    View { view: u64, args: Vec<(u64, Val)> }
+    Back
+    Forward
+    /// The window or the tab shuts. The program around does it, by `Want.Close`.
+    Close
+    /// Something was pressed that would take a part of the page away.
+    Act { act: u64, given: Vec<(u64, Val)> }
+}
+
+/// How all was before a press, while a part of the page has something that was not saved.
+priv struct Before {
+    act: u64
+    given: Vec<(u64, Val)>
+    held: Vec<u64>
+    cells: Vec<Vec<Val>>
+    mems: Vec<Memory>
+    running: Vec<bool>
+    notices: u64
+    wants: u64
+    wires: u64
+}
+
+/// The instances with something that was not saved. `parts`: only components; a view goes when another one is opened.
+priv fn Rt.unsaved(mut rt: Rt, parts: bool) -> Vec<(u64, str)> {
+    let out: Vec<(u64, str)> = []
+    for i in 0..rt.insts.len() {
+        if !rt.insts[i].live || !rt.insts[i].ready || rt.insts[i].seen != rt.gen { continue }
+        let d = rt.p.defs[rt.insts[i].def]
+        if parts && d.is_view { continue }
+        for k in 0..d.decls.n {
+            let q = rt.p.decls[rt.p.decl_ids[d.decls.at + k]]
+            if q.kind == .Guard && truthy(rt.ev(q.ex, rt.insts[i].env)) { let text = if q.when > 0 { rt.ev_text(q.when, rt.insts[i].env) } else { "" }; out.push((i, text)); break }
+        }
+    }
+    out
+}
+
+priv fn Rt.ask_to_leave(mut rt: Rt, text: str, way: Way) {
+    let title = rt.str(if text == "" { "What you changed is not saved" } else { text.clone() })
+    let effect = rt.str("When you leave now, it is lost.")
+    let verb = rt.str("Leave")
+    rt.question = .Some(Question { doing: 0, args: [], ask: rt.h.rec([rt.pair("title", title), rt.pair("effect", effect), rt.pair("verb", verb)]), way: .Some(way.clone()) })
+    rt.dirty = true
+}
+
+/// Goes, or asks first.
+fn Rt.leave(mut rt: Rt, way: Way) {
+    let open = rt.unsaved(false)
+    if open.len() > 0 { rt.ask_to_leave(open[0].1, way) } else { rt.depart(way) }
+}
+
+fn Rt.depart(mut rt: Rt, way: Way) {
+    match way {
+        .View { view, args } => rt.goto(view, args)
+        .Back => rt.step(false)
+        .Forward => rt.step(true)
+        .Close => rt.want.push(.Close)
+        .Act { act, given } => { rt.sure = true; rt.fire(act, given); rt.sure = false }
+    }
+}
+
+/// The program around wants to shut the page. True: it has to wait, for the answer comes as `Want.Close` or never.
+pub fn App.holds(mut a: App) -> bool {
+    if a.rt.question is .Some(q) { if q.way is .Some(.Close) { return true } }
+    let open = a.rt.unsaved(false)
+    if open.len() == 0 { return false }
+    a.rt.ask_to_leave(open[0].1, .Close)
+    a.renew()
+    true
+}
+
+/// Whether the question of `holds` is still there.
+pub fn App.is_asking(a: App) -> bool { if a.rt.question is .Some(q) { q.way is .Some(.Close) } else { false } }
+
+fn Rt.remember(mut rt: Rt, act: u64, given: Vec<(u64, Val)>) {
+    if rt.before.is_some() || rt.sure { return }
+    let open = rt.unsaved(true)
+    if open.len() == 0 { return }
+    rt.before = .Some(Before {
+        act, given: given.clone(), held: [i for (i, _) in open], cells: [x.cells.clone() for x in rt.insts], mems: [m.clone() for m in rt.mems]
+        running: [d.running for d in rt.doings], notices: rt.notices.len(), wants: rt.want.len(), wires: rt.wires.len()
+    })
+}
+
+/// Those of `b` that still have something to save, with their text: after the press, before the page is drawn anew.
+fn Rt.still(mut rt: Rt, b: Before) -> Vec<(u64, str)> { [(i, t.clone()) for (i, t) in rt.unsaved(true) if b.held.contains(i)] }
+
+/// A press took a part away in which something was not saved: all is as it was, and the question is asked. True when that is so.
+fn Rt.undone(mut rt: Rt, b: Before, still: Vec<(u64, str)>) -> bool {
+    for (i, text) in still {
+        if rt.insts[i].live && rt.insts[i].seen == rt.gen { continue }
+        for k in 0..b.cells.len() { if rt.insts[k].live { rt.insts[k].cells = b.cells[k].clone() } }
+        for k in 0..b.mems.len() { rt.mems[k] = b.mems[k].clone() }
+        for k in 0..b.running.len() { rt.doings[k].running = b.running[k] }
+        while rt.notices.len() > b.notices { let _ = try rt.notices.pop() }
+        while rt.want.len() > b.wants { let _ = try rt.want.pop() }
+        while rt.wires.len() > b.wires { let _ = try rt.wires.pop() }
+        // What was asked for the other page is not under way.
+        for q in 0..rt.queries.len() { if rt.queries[q].loading && !rt.under_way(q) { rt.queries[q].loading = false; rt.queries[q].wanted = [] } }
+        rt.ask_to_leave(text, .Act { act: b.act, given: b.given.clone() })
+        return true
+    }
+    false
+}
+
+priv fn Rt.under_way(rt: Rt, q: u64) -> bool { for c in rt.queries[q].calls { for w in rt.wires { if w.call == c && w.action is .None { return true } } }; false }

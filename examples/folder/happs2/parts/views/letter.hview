@@ -1,0 +1,13 @@
+view letter "A letter"
+
+state text: string = ""
+state saved: string = ""
+guard text != saved "The letter is not saved"
+
+Column gap=3 padding=4 width="fill"
+    TextArea value<=>text label="Letter" placeholder="Dear…" rows=6
+    Row gap=2
+        Button "Save" tone=primary disabled=(text == saved)
+            on click: set saved = text
+        Button "To the calendar"
+            on click: go calendar

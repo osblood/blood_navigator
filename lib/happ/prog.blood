@@ -30,7 +30,7 @@ pub enum Ex {
 pub struct Arg { pub name: u64 = 0, pub ex: u64 = 0 }
 
 @derive(Copy, Eq)
-pub enum DK { State, Let, Query, Action, Fn, Every, Command, Stream, Event, Bind, Param, Clock }
+pub enum DK { State, Let, Query, Action, Fn, Every, Command, Stream, Event, Bind, Param, Clock, Guard }
 
 /// Something declared in a view or a component.
 @derive(Copy)
@@ -102,7 +102,7 @@ pub struct Nd {
 }
 
 @derive(Copy, Eq)
-pub enum SK { Set, Toast, Call, Reload, Emit, Go, Back, Browse, Launch, Web, Book, Close, Copy, Save, Pick, If, Focus, Nop }
+pub enum SK { Set, Toast, Call, Reload, Emit, Go, Back, Forward, Browse, Launch, Web, Book, Close, Copy, Save, Pick, If, Focus, Nop }
 
 @derive(Copy)
 pub struct St {

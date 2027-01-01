@@ -72,6 +72,7 @@ priv fn run_rounds_direct<S, Msg: std.Clone + std.Storable>(
     draw: |S, mut ui.View<Msg>| -> () from { draw },
     on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
     turn: |mut S, move ui_debug.News| -> ui_debug.Turn from {},
+    ends: |mut S, bool| -> bool from {},
 ) needs { ui.WindowHost, std.sys.Signals } {
     let scene = ui.Scene.new<Msg>(first.w, first.h)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
@@ -87,6 +88,8 @@ priv fn run_rounds_direct<S, Msg: std.Clone + std.Storable>(
         if t.then is .Some(e) { scene.input_with(mut state, e, draw, on) }
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
         open = sh.poll_inputs_with(16, mut into, mut scene, mut state, ui.OutlineText {}, draw, on)
+        // The button of the window asks; what was told to quit does.
+        open = scene.quit == false && !ends(mut state, !open)
         if (std.sys.Signals.wait(watch, .Some(0)) ?? .None) is .Some(_) { open = false }
     }
 }
@@ -102,6 +105,7 @@ priv fn run_rounds_debug<S, Msg: std.Clone + std.Storable>(
     draw: |S, mut ui.View<Msg>| -> () from { draw },
     on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
     turn: |mut S, move ui_debug.News| -> ui_debug.Turn from {},
+    ends: |mut S, bool| -> bool from {},
 ) needs { ui.WindowHost, std.sys.Signals } {
     let scene = ui.Scene.new<Msg>(first.w, first.h)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0, mods: 0, a: 0, b: 0, t_ns: 0 })
@@ -126,10 +130,13 @@ priv fn run_rounds_debug<S, Msg: std.Clone + std.Storable>(
         if scene.wants_frame() { scene.input_with(mut state, .Tick { now_ns: std.perf.now_ns() }, draw, on) }
         let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0, 32)
         open = sh.poll_inputs_with(16, mut into, mut scene, mut state, ui.OutlineText {}, draw, on)
+        // The button of the window asks; what was told to quit does.
+        open = scene.quit == false && !ends(mut state, !open)
         if (std.sys.Signals.wait(watch, .Some(0)) ?? .None) is .Some(_) { open = false }
     }
 }
 
+/// `ends`: whether the window shuts. Asked after every round; true is given to it when somebody pressed the button that shuts it.
 /// Open a desktop window maximized to the display work area by default (unless headless `--debug`
 /// or explicit `--fullscreen` is passed), keeping OS window controls and top bar visible.
 pub fn run_maximized_with_window<S, Msg: std.Clone + std.Storable>(
@@ -142,6 +149,7 @@ pub fn run_maximized_with_window<S, Msg: std.Clone + std.Storable>(
     draw: |S, mut ui.View<Msg>| -> () from { draw },
     on: |mut S, move Msg, move ui.Cmds<Msg>| -> ui.Cmds<Msg> from { on },
     turn: |mut S, move ui_debug.News| -> ui_debug.Turn from {},
+    ends: |mut S, bool| -> bool from {},
 ) -> u8 needs { std.os.Libc, ui.WindowHost, std.sys.Signals, std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Clock, std.sys.Poll, std.sys.Stdio, std.tasks.Tasks } {
     let args = std.os.args()
     let debug = command_line.debug_of(args, std.text.replace(title.lower(), " ", "_"))
@@ -160,7 +168,7 @@ pub fn run_maximized_with_window<S, Msg: std.Clone + std.Storable>(
         }
     }
     let .Some(a) = debug else {
-        run_rounds_direct(mut sh, init_size, mut state, watch, draw, on, turn)
+        run_rounds_direct(mut sh, init_size, mut state, watch, draw, on, turn, ends)
         return 0
     }
     let asks = ui_debug_api.debug.asks()
@@ -173,7 +181,7 @@ pub fn run_maximized_with_window<S, Msg: std.Clone + std.Storable>(
     let probe = ui_debug.Probe.new(a, theme)
     scope {
         let task = fork { ui_debug_api.debug.serve(asks, answers, turns, server) }
-        run_rounds_debug(mut probe, asks, answers, mut sh, init_size, mut state, watch, draw, on, turn)
+        run_rounds_debug(mut probe, asks, answers, mut sh, init_size, mut state, watch, draw, on, turn, ends)
         asks.close()
         answers.close()
         std.tasks.Task.cancel(move task)

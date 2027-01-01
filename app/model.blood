@@ -307,6 +307,11 @@ pub struct Model {
     pub last_nav_screen: Screen = .Desktop
     pub tab_open_queue: Vec<TabOpenReq> = []
     pub tab_close_ids: Vec<u64> = []
+    /// The window is to shut, and the tab that asks about unsaved work before it does.
+    pub quitting: bool = false
+    pub quit_tab: u64 = 0
+    /// The tab that goes to a window of its own when its question is answered.
+    pub pop_tab: u64 = 0
     pub last_dock_poll_ms: i64 = 0
 
     pub docs: docs_view.Reader

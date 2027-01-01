@@ -1,0 +1,61 @@
+namespace navigator
+
+/// A happ whose page says that it is not saved, as long as `dirty`.
+priv fn writing(dirty: bool) -> happ.App {
+    let folder = happ.open_texts([
+        happ.Text { path: "happ.otoml", text: "title = \"W\"\nentry = \"main\"\n" }
+        happ.Text { path: "views/main.hview", text: "view main \"W\"\nstate dirty: bool = $dirty\nguard dirty \"The letter is not saved\"\nText \"x\"\n" }
+    ])
+    happ.App.new(move folder, "main", 1000i64, true)
+}
+
+/// Presses a button of the question.
+priv fn answers(mut a: happ.App, label: str) {
+    let act: u64 = 0
+    for i in 1..a.rt.nodes.len() { if a.rt.text(i, "pos") == label && a.rt.does(i, "@click") > 0 { act = a.rt.does(i, "@click") } }
+    assert act > 0
+    a.rt.fire(act, [])
+    a.renew()
+}
+
+test "a window with work that is not saved asks before it shuts" {
+    let w = HappWin.new("local", writing(false), false)
+    assert !w.ends(false) && w.ends(true)
+    let w = HappWin.new("local", writing(true), false)
+    assert !w.ends(true) && !w.ends(false) && w.app.rt.question.is_some()
+    answers(mut w.app, "Cancel")
+    assert !w.ends(false)
+    // To the desktop, and then not: the next way out is not that one.
+    w.service = "a"
+    w.happ_name = "b"
+    let none = ui.Cmds.new<HappWinMsg>()
+    happ_win_on(mut w, .DockBack, mut none)
+    assert !w.should_quit
+    answers(mut w.app, "Leave")
+    assert w.app.rt.want.contains(.Close)
+    w.freed()
+    assert w.ends(false) && w.dock_back_pending
+}
+
+test "tabs with work that is not saved ask before they shut, one after the other" {
+    let m = Model.new(true, true, router_client.standalone_snapshot("/none"))
+    for (name, dirty) in [("a", true), ("b", false), ("c", true)] { open_or_focus_happ_tab(mut m, name, name, .Star, "s", name, "local", writing(dirty)) }
+    let ids = [t.id for t in m.app_tabs]
+    leave_app_tab(mut m, ids[1], false)
+    assert m.app_tabs.len() == 2
+    leave_app_tab(mut m, ids[0], false)
+    assert m.app_tabs.len() == 2 && m.active_tab_id == .Some(ids[0])
+    answers(mut m.happ_tab_slots[0].app, "Cancel")
+    // The window: the first asks, the answer is no, and it stays.
+    assert !m.ends(true) && m.quitting && !m.ends(false)
+    answers(mut m.happ_tab_slots[0].app, "Cancel")
+    assert !m.ends(false) && !m.quitting && !m.ends(false)
+    assert !m.ends(true)
+    answers(mut m.happ_tab_slots[0].app, "Leave")
+    assert !m.ends(false) && m.happ_tab_slots[0].app.rt.want.contains(.Close)
+    freed_app_tab(mut m, ids[0])
+    assert !m.ends(false) && m.active_tab_id == .Some(ids[2])
+    answers(mut m.happ_tab_slots[0].app, "Leave")
+    freed_app_tab(mut m, ids[2])
+    assert m.ends(false)
+}

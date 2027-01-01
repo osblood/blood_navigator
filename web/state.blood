@@ -300,6 +300,7 @@ priv fn State.model_said(mut s: State, role: str, got: std.Result<str, str>) {
 /// What the time does to the apps in the tabs, and what they want.
 priv fn State.apps(mut s: State, now_ms: i64) -> bool {
     let changed = false
+    let freed: Vec<u64> = []
     for j in 0..s.m.happ_tab_slots.len() {
         let (tab, whose) = ("${s.m.happ_tab_slots[j].id}", s.m.happ_tab_slots[j].hero_name.clone())
         if s.m.happ_tab_slots[j].app.tick(now_ms) { changed = true }
@@ -315,12 +316,14 @@ priv fn State.apps(mut s: State, now_ms: i64) -> bool {
                 .Open { address } => Wish { kind: "open", text: address.clone() }
                 .Read { act, path } => Wish { kind: "read", id: "$act", text: path.clone() }
                 .Launch { address } => { s.launch(address, whose); changed = true; continue }
+                .Close => { freed.push(s.m.happ_tab_slots[j].id); continue }
             }
             wish.tab = tab.clone()
             wish.hero = whose.clone()
             s.wishes.push(move wish)
         }
     }
+    for id in freed { navigator.freed_app_tab(mut s.m, id); changed = true }
     changed
 }
 

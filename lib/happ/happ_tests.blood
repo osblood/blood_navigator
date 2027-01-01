@@ -1275,3 +1275,176 @@ test "a comparison unfolds with a press, and a file shuts" {
     q.redraw()
     assert q.find("$here/l0.0.5") is .Some(_)
 }
+
+// ---- a value belongs to its arguments ----
+
+priv fn a_form() -> Rt {
+    let rt = started("""
+    view main "Q"
+    state sid: string = "a"
+    query one = shop.stock.item_get(sid=sid)
+        debounce 300ms
+    Text ("value:" + one.?value.?name.orValue("-"))
+    Text ("fresh:" + one.?fresh.?name.orValue("-"))
+    Text ((one.loading ? "loading " : "") + (one.stale ? "stale " : "") + one.?error.?message.orValue("fine"))
+    Button "b"
+        on click: set sid = "b"
+    Button "a"
+        on click: set sid = "a"
+    Button "again"
+        on click: reload one
+    """)
+    assert rt.troubles() == ""
+    assert rt.shown().starts_with("value:-|fresh:-|loading fine")
+    assert rt.answer("item_get", "{\"result\":{\"name\":\"A\"}}")
+    assert rt.shown().starts_with("value:A|fresh:A|fine")
+    move rt
+}
+
+test "while another record is asked for, the one before shows and says that it is stale" {
+    let rt = a_form()
+    assert rt.press("b")
+    // Also while the query waits for the typing to end.
+    assert rt.asked() == "" && rt.shown().starts_with("value:A|fresh:-|loading stale fine")
+    let _ = rt.tick(rt.now + 400)
+    rt.expand()
+    assert rt.asked().contains("\"b\"") && rt.shown().starts_with("value:A|fresh:-|loading stale fine")
+    assert rt.answer("item_get", "{\"result\":{\"name\":\"B\"}}")
+    assert rt.shown().starts_with("value:B|fresh:B|fine")
+    // Back to one that is known: that one, at once.
+    assert rt.press("a")
+    let _ = rt.tick(rt.now + 800)
+    rt.expand()
+    assert rt.shown().starts_with("value:A|fresh:A|loading fine")
+}
+
+test "a record that cannot be read does not show another" {
+    let rt = a_form()
+    assert rt.press("b")
+    let _ = rt.tick(rt.now + 400)
+    assert rt.answer("item_get", "{\"error\":{\"code\":-1,\"message\":\"broken\"}}")
+    assert rt.shown().starts_with("value:-|fresh:-|broken")
+    // And its error is not that of the next.
+    assert rt.press("a")
+    let _ = rt.tick(rt.now + 800)
+    rt.expand()
+    assert rt.shown().starts_with("value:A|fresh:A|loading fine")
+}
+
+test "the same question that fails keeps what it had" {
+    let rt = a_form()
+    assert rt.press("again")
+    let _ = rt.tick(rt.now + 400)
+    assert rt.answer("item_get", "{\"error\":{\"code\":-1,\"message\":\"broken\"}}")
+    assert rt.shown().starts_with("value:A|fresh:A|broken")
+}
+
+// ---- what was not saved ----
+
+priv fn a_writer() -> str {
+    """
+    component Jotter(name: string)
+        state text: string = ""
+        state saved: string = ""
+        guard text != saved ("Note " + name + " is not saved")
+        TextInput value<=>text placeholder=name
+        Button ("Save " + name)
+            on click: set saved = text
+    view main "T"
+    state page: string = "one"
+    state more: int = 0
+    Text ("page " + page + " " + string(more))
+    Button "Other"
+        on click: set page = "two"
+    Button "Count"
+        on click: set more = more + 1
+    Button "Next"
+        on click: go second
+    if page == "one"
+        Jotter "a"
+    view second "S"
+    state n: string = "x"
+    guard n != "x" "The number is not saved"
+    Text ("second " + n)
+    TextInput value<=>n placeholder="n"
+    Button "Back"
+        on click: go back
+    Button "Ahead"
+        on click: go forward
+    """
+}
+
+priv fn Rt.types(mut rt: Rt, hint: str, text: str) {
+    for i in 1..rt.nodes.len() { if rt.text(i, "placeholder") == hint { let act = rt.does(i, "@value"); let v = rt.str(text); rt.fire_value(act, v); rt.expand(); return } }
+    assert hint == "found"
+}
+
+/// The last button with this label: that of a question lies over the page.
+priv fn Rt.says(mut rt: Rt, label: str) -> bool {
+    let act: u64 = 0
+    for i in 1..rt.nodes.len() { if rt.text(i, "pos") == label && rt.does(i, "@click") > 0 { act = rt.does(i, "@click") } }
+    rt.fire(act, [])
+    rt.expand()
+    act > 0
+}
+
+priv fn writer() -> Rt {
+    let p = Prog.new()
+    p.read("kit", "$KIT$KIT_MORE")
+    let parts = std.text.replace(a_writer(), "view second", "\u{1}view second").split("\u{1}")
+    let first = parts[0].split("view main")
+    p.read("widgets/note", first[0].clone())
+    p.read("views/main", "import \"widgets/note\"\nview main${first[1]}")
+    p.read("views/second", parts[1].clone())
+    let rt = Rt.new(move p, "main", 1798761600000)
+    rt.expand()
+    move rt
+}
+
+test "a part of a page that is not saved does not go without a question" {
+    let rt = writer()
+    assert rt.troubles() == ""
+    // Nothing was typed: nothing is asked.
+    assert rt.press("Other") && rt.shown().starts_with("page two 0") && rt.question is .None
+    let rt = writer()
+    rt.types("a", "hello")
+    // What leaves it where it is does not ask.
+    assert rt.press("Count") && rt.shown().starts_with("page one 1") && rt.question is .None
+    assert rt.press("Other")
+    assert rt.shown().starts_with("page one 1") && rt.shown().contains("Note a is not saved")
+    assert rt.says("Cancel") && rt.question is .None && rt.shown().starts_with("page one 1")
+    for i in 1..rt.nodes.len() { if rt.text(i, "placeholder") == "a" { assert rt.text(i, "value") == "hello" } }
+    assert rt.press("Other") && rt.says("Leave")
+    assert rt.shown().starts_with("page two 1") && rt.question is .None
+    // Saved: free to go.
+    let rt = writer()
+    rt.types("a", "hello")
+    assert rt.press("Save a") && rt.press("Next") && rt.shown().starts_with("second x")
+}
+
+test "another view, back and forward ask first, and keep their states" {
+    let rt = writer()
+    rt.types("a", "hello")
+    assert rt.press("Next") && rt.shown().starts_with("page one") && rt.says("Leave") && rt.shown().starts_with("second x")
+    rt.types("n", "5")
+    assert rt.press("Back") && rt.shown().contains("The number is not saved") && rt.says("Cancel") && rt.shown().starts_with("second 5")
+    rt.browse("main")
+    rt.expand()
+    assert rt.shown().starts_with("second 5") && rt.says("Cancel")
+    rt.types("n", "x")
+    assert rt.press("Back") && rt.shown().starts_with("page one")
+    rt.leave(.Forward)
+    rt.expand()
+    assert rt.shown().starts_with("second x") && rt.ahead.is_empty() && rt.back.len() == 1
+}
+
+test "a window that shuts waits for the answer" {
+    let h = kitted("view main \"T\"\nstate t: string = \"\"\nguard t != \"\"\nTextInput value<=>t placeholder=\"t\"\n")
+    assert !h.model.app.holds()
+    h.model.app.rt.types("t", "x")
+    h.model.app.renew()
+    assert h.model.app.holds() && h.model.app.is_asking() && h.model.app.holds()
+    assert h.model.app.rt.says("Cancel") && !h.model.app.is_asking() && h.model.app.rt.want.is_empty()
+    assert h.model.app.holds() && h.model.app.rt.says("Leave")
+    assert h.model.app.rt.want == [.Close]
+}

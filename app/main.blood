@@ -1098,7 +1098,7 @@ impl ui.App<Msg> for Model {
             .RelaunchBloodOs => {
                 if !s.in_browser {
                     s.core_update_relaunch_pending = true
-                    cmds.quit()
+                    s.quitting = true
                 }
             }
             .SettingsAccentEvent { event } => {
@@ -1235,13 +1235,13 @@ impl ui.App<Msg> for Model {
                 cycle_app_tab(mut s, reverse)
             }
             .CloseAppTab { id } => {
-                close_app_tab(mut s, id)
+                leave_app_tab(mut s, id, false)
             }
             .ReopenLastClosedTab => {
                 let _ = reopen_last_closed_tab(mut s)
             }
             .PopOutAppTab { id } => {
-                pop_out_app_tab(mut s, id)
+                leave_app_tab(mut s, id, true)
             }
             .RetryTabOpen { id } => {
                 retry_unavailable_tab(mut s, id)
@@ -2028,6 +2028,7 @@ priv fn pump_app_tabs(
         }
     }
     let now_ms = millis()
+    let freed: Vec<u64> = []
     for j in 0..s.happ_tab_slots.len() {
         let tid = s.happ_tab_slots[j].id
         let hero_name = s.happ_tab_slots[j].hero_name.clone()
@@ -2039,6 +2040,7 @@ priv fn pump_app_tabs(
         if tab_tick { changed = true }
         let door = router_client.Door { socket: socket.clone(), hero: hero_name }
         let pending_wants = std.mem.take(mut s.happ_tab_slots[j].app.rt.want)
+        if pending_wants.contains(.Close) { freed.push(tid) }
         for w in move pending_wants {
             match w {
                 .Call { id, service, domain, method, params } => {
@@ -2079,6 +2081,7 @@ priv fn pump_app_tabs(
             }
         }
     }
+    for id in freed { freed_app_tab(mut s, id); changed = true }
     changed
 }
 
@@ -2689,7 +2692,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
                 last = next_last
                 if told { t.changed = true }
                 t
-            })
+            }, { mut s, asked => s.ends(asked) })
         // The place where the reader stopped is kept too.
         m.docs.keep()
         for ask in std.mem.replace(mut m.docs.asks, []) { if ask is .Keep(_) { let _ = doc_asks.send(ask.clone()) } }

@@ -511,6 +511,44 @@ pub fn close_app_tab_internal(mut s: Model, id: u64, record_history: bool) {
     }
 }
 
+/// Shuts a tab (`out`: it goes to a window of its own), after the question when something in it is not saved.
+pub fn leave_app_tab(mut s: Model, id: u64, out: bool) {
+    for j in 0..s.happ_tab_slots.len() {
+        if s.happ_tab_slots[j].id != id { continue }
+        s.pop_tab = if out { id } else { 0 }
+        if s.happ_tab_slots[j].app.holds() { show_app_tab(mut s, id); return }
+    }
+    if out { pop_out_app_tab(mut s, id) } else { close_app_tab(mut s, id) }
+}
+
+/// The question of a tab was answered: it may go.
+pub fn freed_app_tab(mut s: Model, id: u64) {
+    if s.pop_tab == id { s.pop_tab = 0; pop_out_app_tab(mut s, id) } else { close_app_tab(mut s, id) }
+}
+
+priv fn show_app_tab(mut s: Model, id: u64) {
+    if s.screen != .AppTab { s.last_nav_screen = s.screen }
+    s.active_tab_id = .Some(id)
+    s.screen = .AppTab
+    for tab in s.app_tabs { if tab.id == id { s.active_app_name = tab.title.clone() } }
+}
+
+/// Whether the window shuts. `asked`: somebody pressed its button. Each tab with something that is not saved asks first, one after the other.
+pub fn Model.ends(mut s: Model, asked: bool) -> bool {
+    if asked && !s.quitting { s.quitting = true; s.quit_tab = 0 }
+    if !s.quitting { return false }
+    for j in 0..s.happ_tab_slots.len() {
+        let id = s.happ_tab_slots[j].id
+        if s.happ_tab_slots[j].app.is_asking() || s.happ_tab_slots[j].app.rt.want.contains(.Close) { s.quit_tab = id; return false }
+        // It asked, and the answer was to stay.
+        if s.quit_tab == id { s.quitting = false; s.quit_tab = 0; s.core_update_relaunch_pending = false; return false }
+    }
+    for j in 0..s.happ_tab_slots.len() {
+        if s.happ_tab_slots[j].app.holds() { s.quit_tab = s.happ_tab_slots[j].id; s.pop_tab = 0; show_app_tab(mut s, s.quit_tab); return false }
+    }
+    true
+}
+
 pub fn close_app_tab(mut s: Model, id: u64) {
     close_app_tab_internal(mut s, id, true)
 }

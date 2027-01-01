@@ -416,7 +416,16 @@ priv fn declaration(mut p: Prog, mut r: Rd, i: u64) -> Option<u64> {
         "every" => d.kind = .Every
         "command" => d.kind = .Command
         "clock" => d.kind = .Clock
+        "guard" => d.kind = .Guard
         _ => return .None
+    }
+    if d.kind == .Guard {
+        // `guard text != saved "The text is not saved"`
+        d.ex = expr(mut p, mut r)
+        if !r.done() { d.when = expr(mut p, mut r) }
+        if !r.done() { bad(mut p, r, "not understood: ${r.rest()}") }
+        p.decls.push(d)
+        return .Some(p.decls.len() - 1)
     }
     if d.kind == .Every || d.kind == .Clock {
         d.every = r.time()
@@ -551,7 +560,7 @@ priv fn statement(mut p: Prog, mut r: Rd, i: u64) -> St {
         "emit" => { s.kind = .Emit; s.name = p.syms.id(r.word()); if r.is("(") { s.args = call_args(mut p, mut r, ")") } }
         "go" => {
             let v = r.word()
-            if v == "back" { s.kind = .Back } else { s.kind = .Go; s.name = p.syms.id(v); if r.is("(") { s.args = call_args(mut p, mut r, ")") } }
+            if v == "back" { s.kind = .Back } else if v == "forward" { s.kind = .Forward } else { s.kind = .Go; s.name = p.syms.id(v); if r.is("(") { s.args = call_args(mut p, mut r, ")") } }
         }
         "browse" if !calls => { s.kind = .Browse; s.ex = expr(mut p, mut r) }
         "launch" if !calls => { s.kind = .Launch; s.ex = expr(mut p, mut r) }

@@ -42,7 +42,9 @@ pub fn Rt.pair(mut rt: Rt, name: str, val: Val) -> Pair { Pair { key: rt.p.syms.
 
 /// Draws everything anew. The names of the time before are gone after this.
 pub fn Rt.expand(mut rt: Rt) {
-    if rt.h.size() > 2 * rt.packed + 4000000 { rt.pack() }
+    let before = rt.before.take()
+    let still = if before is .Some(b) { rt.still(b) } else { [] }
+    if before.is_none() && rt.h.size() > 2 * rt.packed + 4000000 { rt.pack() }
     rt.gen += 1
     rt.epoch += 1
     while rt.env.len() > 1 { let _ = rt.env.pop() ?? Env { up: 0, name: 0, slot: .V { v: .Nil } } }
@@ -64,6 +66,7 @@ pub fn Rt.expand(mut rt: Rt) {
         let env = rt.enter(i, rt.root_env, true)
         rt.kids(rt.p.defs[view].root, env, i, root, mix(7, view), false)
     }
+    if before is .Some(b) { if rt.undone(b, still) { rt.expand(); return } }
     if rt.question.take() is .Some(q) { let ask = q.ask; rt.question = .Some(move q); rt.show_question(ask, root) }
     for i in 0..rt.notices.len() { let id = rt.notices[i].id; let _ = rt.act(mix(97, id), .Own { what: .ToastAct, key: 0, arg: id, next: 0 }) }
     rt.sweep()
@@ -627,6 +630,7 @@ priv fn Rt.aim(mut rt: Rt, q: u64, d: Decl, env: u64) {
     if rt.queries[q].wanted == calls { return }
     let first = rt.queries[q].wanted.len() == 0
     rt.queries[q].wanted = move calls
+    rt.epoch += 1
     if !on { return }
     rt.queries[q].wanted_at = if first || d.debounce == 0 { rt.now } else { rt.now + d.debounce.to_i64() }
     if rt.queries[q].wanted_at <= rt.now { rt.ask(q) }
@@ -653,16 +657,18 @@ priv fn Rt.args_ex(mut rt: Rt, d: Decl) -> u64 {
 priv fn Rt.ask(mut rt: Rt, q: u64) {
     let calls = rt.queries[q].wanted.clone()
     rt.queries[q].wanted_at = 0
+    // What went wrong with other arguments says nothing of these.
+    if rt.queries[q].calls != calls { rt.queries[q].error = .Nil }
     rt.queries[q].calls = calls.clone()
     rt.queries[q].loading = true
     rt.queries[q].missing = calls.len()
     rt.queries[q].parts = Vec.filled<Val>(calls.len(), Val.Nil)
-    if calls.len() == 0 { rt.queries[q].loading = false; rt.queries[q].value = rt.h.list([]); return }
+    if calls.len() == 0 { rt.queries[q].loading = false; rt.queries[q].value = rt.h.list([]); rt.queries[q].of = []; return }
     // What was known the last time shows until the new answer is here.
-    if is_nil(rt.queries[q].value) {
+    if is_nil(rt.queries[q].value) || rt.queries[q].of != calls {
         let known: Vec<Val> = []
         for c in calls { if rt.cache.lookup_str(c) is .Some(v) { known.push(v) } }
-        if known.len() == calls.len() { rt.queries[q].value = if rt.p.decls[rt.queries[q].decl].each { rt.h.list(known) } else { known[0] } }
+        if known.len() == calls.len() { rt.queries[q].value = if rt.p.decls[rt.queries[q].decl].each { rt.h.list(known) } else { known[0] }; rt.queries[q].of = calls.clone() }
     }
     for c in calls { rt.send(c, .None) }
 }
@@ -723,8 +729,11 @@ pub fn Rt.reply(mut rt: Rt, id: u64, body: std.Result<str, str>) {
             // One that failed is null, so that the list has the order of what was asked for.
             for v in rt.queries[q].parts { out.push(if v is .Bool(false) { .Nil } else { v }) }
             rt.queries[q].value = rt.h.list(out)
+            rt.queries[q].of = rt.queries[q].calls.clone()
             if is_nil(error) { rt.queries[q].error = .Nil }
-        } else if is_nil(error) { rt.queries[q].value = result; rt.queries[q].error = .Nil }
+        } else if is_nil(error) { rt.queries[q].value = result; rt.queries[q].of = rt.queries[q].calls.clone(); rt.queries[q].error = .Nil }
+        // A value belongs to its arguments: what another record had is not shown, and not saved, as this one.
+        else if rt.queries[q].of != rt.queries[q].calls { rt.queries[q].value = .Nil; rt.queries[q].of = [] }
         rt.queries[q].next = if d.every > 0 { rt.now + d.every.to_i64() } else { 0 }
     }
 }
@@ -963,9 +972,10 @@ priv fn Rt.statement(mut rt: Rt, id: u64, env: u64) {
             let args: Vec<(u64, Val)> = []
             for i in s.args.at..s.args.at + s.args.n { let a = rt.p.args[i]; let v = rt.ev(a.ex, env); args.push((a.name, v)) }
             let name = rt.p.syms.names[s.name].clone()
-            if rt.p.view(name) is .Some(v) { rt.goto(v, args) } else { rt.p.trouble(rt.p.files.len(), s.line, "there is no view `$name`") }
+            if rt.p.view(name) is .Some(v) { rt.leave(.View { view: v, args }) } else { rt.p.trouble(rt.p.files.len(), s.line, "there is no view `$name`") }
         }
-        .Back => rt.go_back()
+        .Back => rt.leave(.Back)
+        .Forward => rt.leave(.Forward)
         .Browse => { let a = rt.ev_text(s.ex, env); rt.browse(a) }
         .Launch => { let a = rt.ev_text(s.ex, env); rt.want.push(.Launch { address: a }) }
         .Web => {
@@ -1011,6 +1021,7 @@ priv fn Rt.kept(mut rt: Rt, b: Span, env: u64) -> Vec<(u64, Val)> {
 pub fn Rt.fire(mut rt: Rt, act: u64, given: Vec<(u64, Val)>) {
     let .Some(a) = rt.acts.lookup(act) else { return }
     rt.look_at_clock()
+    rt.remember(act, given)
     rt.dirty = true
     match a {
         .Block { block, env, .. } => {
@@ -1037,9 +1048,18 @@ pub fn Rt.fire_value(mut rt: Rt, act: u64, v: Val) { let t = rt.p.syms.id("text"
 
 // ---- where the happ is ----
 
-priv fn Rt.goto(mut rt: Rt, view: u64, args: Vec<(u64, Val)>) {
-    let old = std.mem.replace(mut rt.place, Place { view, args: args.clone() })
-    // Back shows the states as they were.
+fn Rt.goto(mut rt: Rt, view: u64, args: Vec<(u64, Val)>) {
+    let old = rt.passed(Place { view, args: args.clone() })
+    if rt.serial > 0 { rt.back.push(move old) }
+    if rt.back.len() > 50 { let _ = try rt.back.remove(0) }
+    rt.ahead.clear()
+    rt.serial += 1
+    rt.dirty = true
+}
+
+/// Goes to another place, and gives the one that was left with its states, for who comes back.
+priv fn Rt.passed(mut rt: Rt, to: Place) -> Place {
+    let old = std.mem.replace(mut rt.place, to.clone())
     let key = mix(rt.serial, old.view + 1)
     if rt.inst_of.lookup(key) is .Some(i) && old.view < rt.p.defs.len() {
         let d = rt.p.defs[old.view].decls
@@ -1047,14 +1067,16 @@ priv fn Rt.goto(mut rt: Rt, view: u64, args: Vec<(u64, Val)>) {
         for k in 0..rt.insts[i].cells.len() { let q = rt.p.decls[rt.p.decl_ids[d.at + k]]; if q.kind == .State { seeds.push((q.name, rt.insts[i].cells[k])) } }
         old.args = move seeds
     }
-    if rt.serial > 0 { rt.back.push(move old) }
-    if rt.back.len() > 50 { let _ = try rt.back.remove(0) }
-    rt.serial += 1
-    rt.dirty = true
+    old
 }
 
-pub fn Rt.go_back(mut rt: Rt) {
-    if (try rt.back.pop()) is .Ok(b) { rt.place = move b; rt.serial += 1; rt.dirty = true }
+/// One page back, or ahead again.
+fn Rt.step(mut rt: Rt, ahead: bool) {
+    let .Ok(to) = (if ahead { try rt.ahead.pop() } else { try rt.back.pop() }) else { return }
+    let old = rt.passed(to)
+    if ahead { rt.back.push(move old) } else { rt.ahead.push(move old) }
+    rt.serial += 1
+    rt.dirty = true
 }
 
 /// Opens an address: `jobs?phase=failed`, or something outside the happ.
@@ -1075,7 +1097,7 @@ pub fn Rt.browse(mut rt: Rt, address: str) {
                 args.push((id, rt.str(value)))
             }
         }
-        rt.goto(v, args)
+        rt.leave(.View { view: v, args })
     } else if rt.serial == 0 {
         // The first view when the address names none.
         for i in 0..rt.p.defs.len() { if rt.p.defs[i].is_view { rt.goto(i, []); return } }
@@ -1135,9 +1157,9 @@ pub fn Rt.tick(mut rt: Rt, now: i64) -> bool {
 
 /// The same question once more; what is shown stays until the answer.
 priv fn Rt.again(mut rt: Rt, q: u64) {
-    let value = rt.queries[q].value
+    let (value, of) = (rt.queries[q].value, rt.queries[q].of.clone())
     rt.ask(q)
-    if !is_nil(value) { rt.queries[q].value = value }
+    if !is_nil(value) && of == rt.queries[q].calls { rt.queries[q].value = value }
 }
 
 // ---- streams ----
@@ -1248,7 +1270,7 @@ priv fn Rt.show_question(mut rt: Rt, ask: Val, root: u64) {
 
 priv fn Rt.own(mut rt: Rt, what: Own, key: u64, arg: u64, v: Val) {
     match what {
-        .Yes => if rt.question.take() is .Some(q) { if q.bulk > 0 { rt.bulk(q.bulk, q.keys, q.once) } else { rt.perform(q.doing, q.args) } }
+        .Yes => if rt.question.take() is .Some(q) { if q.way is .Some(w) { rt.before = .None; rt.depart(w) } else if q.bulk > 0 { rt.bulk(q.bulk, q.keys, q.once) } else { rt.perform(q.doing, q.args) } }
         .No => rt.question = .None
         .Dismiss => { let i: u64 = 0; while i < rt.notices.len() { if rt.notices[i].id == arg { let _ = try rt.notices.remove(i) } else { i += 1 } } }
         .ToastAct => {
