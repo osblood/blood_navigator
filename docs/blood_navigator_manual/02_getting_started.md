@@ -52,7 +52,7 @@ Press `Ctrl+K` (Linux) or `Cmd+K` (macOS) — or click **Commands** in the top b
 
 Under **Launch Native Blood Apps** or **Pinned h-Apps & Workspaces**, click any tile such as **Blood Business**, **System Metrics**, or **Open Blood Office (Doc)**:
 
-- With **Open apps in tabs** enabled (the default), the app opens in a browser-style tab along the top bar (`Desktop`, `Blood Business`, `Office`) so you can switch tabs with `Ctrl+Tab` and keep your Ask AI conversation attached.
+- With **Open apps in tabs** enabled (the default), the app opens in a browser-style tab along the top bar (`Desktop`, `Blood Business`, `System Metrics`) so you can switch tabs with `Ctrl+Tab` and keep your Ask AI conversation attached. Blood Office always opens in its own window.
 - Click the **Pop out** icon on any tab to detach it into its own standalone native window.
 
 ### Step 4: Summon the Docked Ask AI Drawer

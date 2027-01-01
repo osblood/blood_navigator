@@ -207,9 +207,6 @@ priv fn State.think(mut s: State) -> bool {
             prompt,
             ctx_label,
             ctx_detail,
-            s.m.office_tab.active_path.clone(),
-            if s.m.office_tab.selected_kind != .None { s.m.office_tab.selected_kind.label() } else { "" },
-            s.m.office_tab.active_id.clone(),
         ))
         s.go_on()
         return true

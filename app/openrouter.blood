@@ -189,9 +189,6 @@ pub enum AiAsk {
         cfg: OpenRouterConfig
         prior_messages_json: str
         prompt: str
-        active_office_file: str
-        active_office_kind: str
-        active_office_id: str
         active_context_label: str = ""
         active_context_detail: str = ""
         active_hero_node: str = "local"
@@ -1696,31 +1693,17 @@ priv fn agent_system_prompt() -> str {
 pub fn agent_system_prompt_with_context(
     active_context_label: str,
     active_context_detail: str,
-    active_office_file: str,
-    active_office_kind: str,
-    active_office_id: str,
 ) -> str {
     let base = agent_system_prompt()
     let ctx_label = std.text.trim(active_context_label)
     let ctx_detail = std.text.trim(active_context_detail)
-    let clean_file = std.text.trim(active_office_file)
-    let clean_id = std.text.trim(active_office_id)
     let out = base
     if !ctx_label.is_empty() || !ctx_detail.is_empty() {
         let head = if ctx_label.is_empty() { "Workspace" } else { ctx_label }
         let extra = if ctx_detail.is_empty() { "" } else { " ($ctx_detail)" }
         out = "$out\n\nActive workspace tab context: $head$extra."
     }
-    if !clean_file.is_empty() || !clean_id.is_empty() {
-        let kind_label = if std.text.trim(active_office_kind).is_empty() { "Office file" } else { std.text.trim(active_office_kind) }
-        let target = if !clean_file.is_empty() { clean_file } else { clean_id.clone() }
-        out = "$out\nActive [Office] tab context: $kind_label '$target' (id='$clean_id')."
-    }
     out
-}
-
-pub fn agent_system_prompt_with_office(active_office_file: str, active_office_kind: str, active_office_id: str) -> str {
-    agent_system_prompt_with_context("", "", active_office_file, active_office_kind, active_office_id)
 }
 
 priv fn replace_or_prepend_system_msg(messages_json: str, sys_content: str) -> str {
@@ -1774,32 +1757,15 @@ pub fn AgentRun.new_with_context(
     prompt: str,
     active_context_label: str,
     active_context_detail: str,
-    active_office_file: str,
-    active_office_kind: str,
-    active_office_id: str,
     active_hero_node: str = "local",
 ) -> AgentRun {
     let sys_prompt = agent_system_prompt_with_context(
         active_context_label,
         active_context_detail,
-        active_office_file,
-        active_office_kind,
-        active_office_id,
     )
     let msgs = replace_or_prepend_system_msg(prior_messages_json, sys_prompt)
     let hero_n = if std.text.trim(active_hero_node).is_empty() { "local" } else { std.text.trim(active_hero_node) }
     AgentRun { messages_json: append_json_message(msgs, make_role_msg_json("user", prompt)), model: model.clone(), hero_node: hero_n }
-}
-
-pub fn AgentRun.new_with_office(
-    model: str,
-    prior_messages_json: str,
-    prompt: str,
-    active_office_file: str,
-    active_office_kind: str,
-    active_office_id: str,
-) -> AgentRun {
-    AgentRun.new_with_context(model, prior_messages_json, prompt, "", "", active_office_file, active_office_kind, active_office_id, "local")
 }
 
 /// Goes on where a person was asked. The first call that is left is the one they decided about.
@@ -1908,9 +1874,6 @@ pub fn run_agent_turn_with_context(
     user_prompt: str,
     active_context_label: str,
     active_context_detail: str,
-    active_office_file: str,
-    active_office_kind: str,
-    active_office_id: str,
     active_hero_node: str = "local",
 ) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
     let clean_prompt = std.text.trim(user_prompt)
@@ -1923,26 +1886,12 @@ pub fn run_agent_turn_with_context(
         clean_prompt,
         active_context_label,
         active_context_detail,
-        active_office_file,
-        active_office_kind,
-        active_office_id,
         active_hero_node,
     ))
 }
 
-pub fn run_agent_turn_with_office(
-    cfg: OpenRouterConfig,
-    prior_messages_json: str,
-    user_prompt: str,
-    active_office_file: str,
-    active_office_kind: str,
-    active_office_id: str,
-) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
-    run_agent_turn_with_context(cfg, prior_messages_json, user_prompt, "", "", active_office_file, active_office_kind, active_office_id)
-}
-
 pub fn run_agent_turn(cfg: OpenRouterConfig, prior_messages_json: str, user_prompt: str) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
-    run_agent_turn_with_office(cfg, prior_messages_json, user_prompt, "", "", "")
+    run_agent_turn_with_context(cfg, prior_messages_json, user_prompt, "", "")
 }
 
 pub fn resume_agent_turn(cfg: OpenRouterConfig, pending: PendingConfirm, approved: bool) -> AgentTurnOutcome needs { OpenRouterIo, ToolBridge } {
@@ -1985,7 +1934,7 @@ pub fn dispatch_ai_ask_checked(move ask: AiAsk, cancel_gen: std.sync.Shared<std.
         .RunTurn { cfg, prior_messages_json, prompt } => {
             .TurnOutcome { outcome: run_agent_turn(cfg, prior_messages_json, prompt) }
         }
-        .RunTurnWithContext { cfg, prior_messages_json, prompt, active_office_file, active_office_kind, active_office_id, active_context_label, active_context_detail, active_hero_node } => {
+        .RunTurnWithContext { cfg, prior_messages_json, prompt, active_context_label, active_context_detail, active_hero_node } => {
             .TurnOutcome {
                 outcome: run_agent_turn_with_context(
                     cfg,
@@ -1993,9 +1942,6 @@ pub fn dispatch_ai_ask_checked(move ask: AiAsk, cancel_gen: std.sync.Shared<std.
                     prompt,
                     active_context_label,
                     active_context_detail,
-                    active_office_file,
-                    active_office_kind,
-                    active_office_id,
                     active_hero_node,
                 )
             }

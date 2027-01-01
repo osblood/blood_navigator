@@ -200,6 +200,11 @@ pub fn has_dock_dir_env(env_opt: Option<Vec<str>>) -> bool {
     false
 }
 
+pub fn without_dock_dir_env(env_opt: Option<Vec<str>>) -> Option<Vec<str>> {
+    let pairs = env_opt?
+    .Some([p.clone() for p in pairs if !p.starts_with("HERO_NAV_DOCK_DIR=")])
+}
+
 pub fn with_dock_dir_env(env_opt: Option<Vec<str>>, dock_dir: str) -> Option<Vec<str>> {
     let clean = dock_dir.trim()
     if clean.is_empty() {
@@ -270,7 +275,7 @@ pub fn launch_external(
     if app_name.starts_with("happ:") { return launch_happ(app_name[5..app_name.len()].clone(), at, dark, "", accent_hex) }
     let bin = match resolve_external_binary(app_name, at.home, at.own) {
         .Some(p) => p
-        .None => return "External app '$app_name' binary not found."
+        .None => return if app_name == "hoffice" || app_name == "blood_office" { "Blood Office is not installed here: there is no program hoffice" } else { "External app '$app_name' binary not found." }
     }
 
     if app_name == "hdb" || app_name == "db" || app_name == "hindex" || app_name == "indexer" || app_name == "hproc" || app_name == "proc" || app_name == "hembed" || app_name == "embedder" {
@@ -301,9 +306,10 @@ pub fn launch_external(
     }
     let whose = whose_args(app_name, at.hero, accent_hex)
     for a in whose { cmd.args.push(a.clone()) }
-    if takes_hero(app_name) && at.hidden != "" { cmd.args.push("--debug"); cmd.args.push("${at.hidden}_$app_name") }
+    if (takes_hero(app_name) || is_office_bin) && at.hidden != "" { cmd.args.push("--debug"); cmd.args.push("${at.hidden}_$app_name") }
 
-    spawn_window(app_name, mut cmd, ensure_dock_env(at), if whose.contains("--hero") { at.hero.trim() } else { "" })
+    // Office has no tab here to go back to.
+    spawn_window(app_name, mut cmd, if is_office_bin { without_dock_dir_env(at.child_env.clone()) } else { ensure_dock_env(at) }, if whose.contains("--hero") { at.hero.trim() } else { "" })
 }
 
 priv fn ensure_dock_env(at: Places) -> Option<Vec<str>> {

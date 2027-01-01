@@ -7,7 +7,7 @@ Blood Navigator integrates an AI assistant directly into the desktop shell so yo
 You can use **Ask AI** in two interchangeable layouts that share the same conversation history:
 
 - **Full-Screen Ask AI**: Click **Ask AI** in the left navigation rail for wide, readable multi-turn transcripts, code snippets, and tool-call inspection.
-- **Docked Right-Side Drawer**: Click the bottom-right Ask AI bubble or press `Ctrl+/` (`Cmd+/`) from any other screen or app tab. The drawer stays aware of your active context (for example, the open Blood Office document, active Files directory, or open happ tab) and refreshes Blood Office automatically after an AI edit.
+- **Docked Right-Side Drawer**: Click the bottom-right Ask AI bubble or press `Ctrl+/` (`Cmd+/`) from any other screen or app tab. The drawer stays aware of your active context (for example the active Files directory or the open happ tab).
 
 <!-- mdbooklet:image width="100%" align="center" caption="Full-screen Ask AI showing a completed Blood Business tool call (business_deal_list) and a Markdown response with formatted code block." -->
 ![Full-screen Ask AI with tool call and Markdown reply](img/ask_ai_markdown_light.png)
@@ -46,7 +46,7 @@ Open **Settings** from the navigation rail to customize appearance, window behav
 | **BloodRed accent** | Toggles between the signature BloodRed (`#DC2626`) and Default Blue (`#2563EB`) presets. |
 | **Accent Color swatches** | Picks from six live accents (BloodRed, Blue, Emerald, Amber, Violet, Cyan) propagated to buttons, active rail items, and spawned child apps. |
 | **Compact navigation rail** | Collapses the sidebar to icon-only width for smaller screens. |
-| **Open apps in tabs** | Opens happs, `.hflow` views, and Blood Office inside in-window tabs instead of separate OS windows. |
+| **Open apps in tabs** | Opens happs and `.hflow` views inside in-window tabs instead of separate OS windows. |
 | **Enable toast notifications** | Turns top-right status toasts on or off. |
 | **Show Welcome on startup** | Controls whether the first-run Welcome dialog appears at launch. |
 

@@ -1,0 +1,89 @@
+/// The documents, workbooks and presentations in a folder. hoffice opens them.
+namespace navigator
+
+@derive(Copy, Eq, Show)
+pub enum OfficeFileKind {
+    None
+    Word
+    Sheet
+    Slides
+}
+
+pub fn OfficeFileKind.label(k: OfficeFileKind) -> str {
+    match k {
+        .Word => "Word"
+        .Sheet => "Excel"
+        .Slides => "Slides"
+        .None => "File"
+    }
+}
+
+pub fn office_kind_from_path(path: str) -> OfficeFileKind {
+    let low = path.trim().lower()
+    if low.ends_with(".docx") {
+        return .Word
+    }
+    if low.ends_with(".xlsx") || low.ends_with(".xlsm") || low.ends_with(".csv") {
+        return .Sheet
+    }
+    if low.ends_with(".pptx") || low.ends_with(".pptm") || low.ends_with(".ppsx") || low.ends_with(".potx") {
+        return .Slides
+    }
+    .None
+}
+
+pub struct OfficeFileEntry {
+    pub name: str
+    pub path: str
+    pub kind: OfficeFileKind
+    pub size_label: str = ""
+    pub modified: str = ""
+}
+
+pub fn office_default_folder(home: str) -> str needs { std.sys.Fs } {
+    let clean_home = if home.trim().is_empty() { "/" } else { home.trim() }
+    let docs = std.path.join(clean_home, "Documents")
+    let docs_exists = try {
+        let st = std.sys.Fs.stat(docs)?
+        st.kind is .Dir
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    if docs_exists {
+        return docs
+    }
+    clean_home
+}
+
+pub fn scan_office_folder(folder: str) -> Vec<OfficeFileEntry> needs { std.sys.Fs } {
+    let listed = std.sys.Fs.list(folder) catch { std.sys.IoError { .. } => return [] }
+    let out: Vec<OfficeFileEntry> = []
+    for e in listed {
+        if e.name.is_empty() || e.name.starts_with(".") || e.name.starts_with("~$$") {
+            continue
+        }
+        let kind = office_kind_from_path(e.name)
+        if kind == .None {
+            continue
+        }
+        let full = std.path.join(folder, e.name)
+        let size_label = ""
+        let modified = ""
+        if (try std.sys.Fs.stat(full)) is .Ok(st) {
+            if !(st.kind is .File) {
+                continue
+            }
+            size_label = fs_format_bytes(st.len)
+            modified = fs_format_date(st.modified)
+        }
+        out.push(OfficeFileEntry {
+            name: e.name.clone()
+            path: full
+            kind: kind
+            size_label: size_label
+            modified: modified
+        })
+    }
+    out.sort_by { a, b => std.text.cmp(a.name.lower(), b.name.lower()) }
+    move out
+}

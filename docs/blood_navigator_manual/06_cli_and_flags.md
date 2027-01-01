@@ -27,7 +27,7 @@ hnav --hflow-sample metrics             # open a built-in .hflow sample full-scr
 | `--no-welcome` | Boolean flag | Suppress the first-run Welcome popup for this session. |
 | `--book <PATH>` / `--books <PATH>` | Directory or ebook path | Open a specific book directly in **Books**. |
 | `--alone` | | With `--books PATH` or `--page books`: a window with only the books, without the Navigator around it. |
-| `--open-office [FILE]` | Optional document path | Launch standalone `blood_office` (optionally with a file). |
+| `--open-office [FILE]` | Optional document path | Open `hoffice` (optionally with a file). |
 | `--open-business` / `--open-planner` | Boolean flag | Launch standalone `blood_business` or `blood_planner`. |
 | `--debug <NAME>` | Socket/instance name | Run with the `ui_debug` inspection hook enabled for automated testing. |
 
@@ -87,7 +87,7 @@ hnav --scene settings_loading --theme dark --frames 24 --strip loading_strip.png
 
 | Flag | Purpose |
 |---|---|
-| `--list-scenes` | Print all built-in capture scenes (`desktop`, `welcome`, `desktop_drawer`, `studio`, `dev_reflex`, `books`, `markdown`, `system`, `settings_*`, `ask_ai_*`, `office_tab`, `palette`, `notifications`, etc.). |
+| `--list-scenes` | Print all built-in capture scenes (`desktop`, `welcome`, `desktop_drawer`, `studio`, `dev_reflex`, `books`, `markdown`, `system`, `settings_*`, `ask_ai_*`, `palette`, `notifications`, etc.). |
 | `--scene <NAME>` | Select the pre-populated UI scene to render. |
 | `--theme light\|dark` | Select Light or Dark appearance for the capture. |
 | `--size WxH` / `--scale 1\|2` | Set viewport dimensions (default `1280x820`) and pixel density. |

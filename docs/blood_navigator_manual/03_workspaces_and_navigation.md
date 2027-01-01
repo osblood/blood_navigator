@@ -17,17 +17,14 @@ The Command Palette filters every workspace, sample `.hflow` app, and appearance
 <!-- mdbooklet:image width="100%" align="center" caption="The Command Palette overlay triggered with Ctrl+K / Cmd+K, providing keyboard-first navigation to every screen and sample app." -->
 ![Command Palette overlay](img/palette_dark.png)
 
-## Browser-Style App Tabs and Blood Office
+## Browser-Style App Tabs
 
-When **Open apps in tabs** is enabled in Settings, launching a happ, `.hflow` workspace, or **Blood Office** adds a tab bar across the top of the window (`Desktop`, plus one tab per open app):
+When **Open apps in tabs** is enabled in Settings, launching a happ or `.hflow` workspace adds a tab bar across the top of the window (`Desktop`, plus one tab per open app):
 
 - **Switch Tabs**: Click any tab or press `Ctrl+Tab` / `Ctrl+Shift+Tab`.
 - **Close a Tab**: Click its `×` button or press `Ctrl+W` (`Cmd+W` on macOS).
-- **Pop Out**: Click the pop-out icon on a tab to launch that app in its own dedicated window (`hoffice` for Blood Office, or a standalone `hnav --app` window for happs).
-- **Live Blood Office Bridge**: The native **Office** tab connects directly over `local/blood_office/rpc_bin.sock` to browse, create, and edit `.docx` documents, `.xlsx` spreadsheets, and `.pptx` presentations — refreshing automatically when Ask AI edits the active document.
-
-<!-- mdbooklet:image width="100%" align="center" caption="The in-window Blood Office tab displaying a live Word document over binary RPC, complete with outline headings, Markdown block appending, and one-click pop-out to hoffice." -->
-![Blood Office tab inside Blood Navigator](img/office_tab_light.png)
+- **Pop Out**: Click the pop-out icon on a tab to launch that app in its own dedicated window (`hnav --app` for happs).
+- **Blood Office has its own window**: a document, workbook or presentation opens in `hoffice`, from Files, a happ, the launcher or Ask AI. When `hoffice` is not installed, Navigator says so.
 
 ## Marketplace and Multi-Hero Switching
 
@@ -84,7 +81,7 @@ The **Books** workspace embeds the native `docs_view` reader to read every manua
 
 The **Files** workspace browses your local filesystem in **List** or **Grid** view with breadcrumb navigation, quick filtering, folder/Markdown creation, rename, duplicate, delete, and path copy. Selecting a file hands it directly to the matching tool:
 
-- `.docx`, `.xlsx`, `.pptx` → opens in **Blood Office**
+- `.docx`, `.xlsx`, `.pptx` → opens in **Blood Office** (`hoffice`), in its own window
 - `.md` → opens in **Markdown Studio**
 - Book folder (`booklet.toml`) → opens in **Books**
 - `.hflow` → opens in **UI Studio Playground**

@@ -374,7 +374,7 @@ priv fn draw_shortcuts_modal(s: Model, mut v: ui.View<Msg>) {
             draw_shortcut_row(mut v, "ask", "Ctrl+/ / Cmd+/", "Toggle Ask AI Drawer", t)
             draw_shortcut_row(mut v, "find", "Ctrl+F / Cmd+F", "Find or Filter in current view", t)
             draw_shortcut_row(mut v, "loc", "Ctrl+L / Cmd+L", "Focus Location or Filter bar", t)
-            draw_shortcut_row(mut v, "save", "Ctrl+S / Cmd+S", "Save active Markdown or Office document", t)
+            draw_shortcut_row(mut v, "save", "Ctrl+S / Cmd+S", "Save the Markdown document", t)
             draw_shortcut_row(mut v, "close_tab", "Ctrl+W / Cmd+W", "Close active App tab", t)
             draw_shortcut_row(mut v, "reopen", "Ctrl+Shift+T", "Reopen last closed App tab", t)
             draw_shortcut_row(mut v, "cycle", "Ctrl+Tab / Ctrl+Shift+Tab", "Cycle open tabs", t)
@@ -1284,8 +1284,6 @@ impl ui.App<Msg> for Model {
                     let _ = s.file_manager.apply(.FilterChanged { query: "" })
                 } else if s.screen == .Market && !s.market.find.is_empty() {
                     s.market.find = ""
-                } else if s.screen == .AppTab && s.office_tab.creating_kind != .None {
-                    s.office_tab.creating_kind = .None
                 } else if s.ai_drawer_open && s.screen != .AskAi {
                     s.ai_drawer_open = false
                     let st = s.to_ai_state()
@@ -1316,7 +1314,6 @@ impl ui.App<Msg> for Model {
                     .Files => cmds.focus(ws.child("stage_files").child("files_mgr").child("fm_toolbar").child("fm_search").child("edit"))
                     .Market => cmds.focus(ws.child("stage_scroll").child("market").child("head").child("find").child("edit"))
                     .Books => cmds.focus(ws.child("stage_books").child("reader").child("all").child("body").child("beside").child("search").child("find"))
-                    .AppTab => cmds.focus(shell_prefix.child("app_tab_stage").child("office_root").child("office_search").child("edit"))
                     _ => ()
                 }
             }
@@ -1341,13 +1338,6 @@ impl ui.App<Msg> for Model {
                     } else {
                         s.pending_md_save = .Some((s.markdown_editor.path.clone(), s.markdown_editor.source.clone()))
                     }
-                } else if s.screen == .AppTab && !s.office_tab.active_id.is_empty() && !s.office_tab.active_path.trim().is_empty() {
-                    s.office_tab.busy = true
-                    s.office_tab.pending_asks.push(.SaveActive {
-                        kind: s.office_tab.selected_kind
-                        id: s.office_tab.active_id.clone()
-                        path: s.office_tab.active_path.clone()
-                    })
                 }
             }
             .NavBackShortcut => {
@@ -1407,122 +1397,6 @@ impl ui.App<Msg> for Model {
                     }
                     break
                 }
-            }
-            .OpenOfficeTab { file } => {
-                open_or_focus_office_tab(mut s, file)
-            }
-            .OfficeTabRefresh => {
-                s.office_tab.busy = true
-                if s.office_tab.selected_kind != .None && !s.office_tab.active_id.is_empty() {
-                    s.office_tab.pending_asks.push(.ReloadActive {
-                        kind: s.office_tab.selected_kind
-                        id: s.office_tab.active_id.clone()
-                        path: s.office_tab.active_path.clone()
-                        sheet: s.office_tab.book_active_sheet.clone()
-                    })
-                } else {
-                    s.office_tab.pending_asks.push(.RefreshHome { folder: s.office_tab.folder.clone() })
-                }
-            }
-            .OfficeTabSearchChanged { value } => s.office_tab.search = value.clone()
-            .OfficeTabSelectFile { path, kind } => {
-                s.office_tab.busy = true
-                s.office_tab.pending_asks.push(.OpenFile { path: path.clone(), kind })
-            }
-            .OfficeTabSelectOpenBuffer { id, kind } => {
-                s.office_tab.busy = true
-                s.office_tab.pending_asks.push(.OpenBuffer { id: id.clone(), kind })
-            }
-            .OfficeTabSelectSheet { name } => {
-                s.office_tab.busy = true
-                s.office_tab.book_active_sheet = name.clone()
-                s.office_tab.pending_asks.push(.ReloadActive {
-                    kind: .Sheet
-                    id: s.office_tab.active_id.clone()
-                    path: s.office_tab.active_path.clone()
-                    sheet: name.clone()
-                })
-            }
-            .OfficeTabPrevSlide => {
-                if s.office_tab.show_slide_num > 1 {
-                    s.office_tab.show_slide_num -= 1
-                }
-            }
-            .OfficeTabNextSlide => {
-                if s.office_tab.show_slide_num < s.office_tab.show_slide_count {
-                    s.office_tab.show_slide_num += 1
-                }
-            }
-            .OfficeTabDocAppendChanged { value } => s.office_tab.doc_append_input = value.clone()
-            .OfficeTabDocAppendSubmit => {
-                if !s.office_tab.active_id.is_empty() && !s.office_tab.doc_append_input.trim().is_empty() {
-                    s.office_tab.busy = true
-                    s.office_tab.pending_asks.push(.AppendDocMarkdown {
-                        id: s.office_tab.active_id.clone()
-                        path: s.office_tab.active_path.clone()
-                        markdown: s.office_tab.doc_append_input.clone()
-                    })
-                }
-            }
-            .OfficeTabCellRefChanged { value } => s.office_tab.book_cell_ref = value.clone()
-            .OfficeTabCellValChanged { value } => s.office_tab.book_cell_val = value.clone()
-            .OfficeTabCellSubmit => {
-                if !s.office_tab.active_id.is_empty() && !s.office_tab.book_cell_ref.trim().is_empty() {
-                    s.office_tab.busy = true
-                    s.office_tab.pending_asks.push(.SetSheetCell {
-                        id: s.office_tab.active_id.clone()
-                        path: s.office_tab.active_path.clone()
-                        sheet: s.office_tab.book_active_sheet.clone()
-                        cell: s.office_tab.book_cell_ref.clone()
-                        value: s.office_tab.book_cell_val.clone()
-                    })
-                }
-            }
-            .OfficeTabSlideTitleChanged { value } => s.office_tab.show_new_title = value.clone()
-            .OfficeTabSlideBodyChanged { value } => s.office_tab.show_new_body = value.clone()
-            .OfficeTabSlideAddSubmit => {
-                if !s.office_tab.active_id.is_empty() {
-                    s.office_tab.busy = true
-                    s.office_tab.pending_asks.push(.AddPresentationSlide {
-                        id: s.office_tab.active_id.clone()
-                        path: s.office_tab.active_path.clone()
-                        title: s.office_tab.show_new_title.clone()
-                        text: s.office_tab.show_new_body.clone()
-                    })
-                }
-            }
-            .OfficeTabStartCreate { kind } => {
-                s.office_tab.creating_kind = kind
-                s.office_tab.create_name = ""
-                s.office_tab.create_content = ""
-            }
-            .OfficeTabCancelCreate => s.office_tab.creating_kind = .None
-            .OfficeTabCreateNameChanged { value } => s.office_tab.create_name = value.clone()
-            .OfficeTabCreateContentChanged { value } => s.office_tab.create_content = value.clone()
-            .OfficeTabCreateSubmit => {
-                if s.office_tab.creating_kind != .None {
-                    s.office_tab.busy = true
-                    s.office_tab.pending_asks.push(.CreateFile {
-                        kind: s.office_tab.creating_kind
-                        folder: s.office_tab.folder.clone()
-                        name: s.office_tab.create_name.clone()
-                        content: s.office_tab.create_content.clone()
-                    })
-                }
-            }
-            .OfficeTabSaveActive => {
-                if !s.office_tab.active_id.is_empty() && !s.office_tab.active_path.trim().is_empty() {
-                    s.office_tab.busy = true
-                    s.office_tab.pending_asks.push(.SaveActive {
-                        kind: s.office_tab.selected_kind
-                        id: s.office_tab.active_id.clone()
-                        path: s.office_tab.active_path.clone()
-                    })
-                }
-            }
-            .OfficeTabPopOut => {
-                let f: Option<str> = if !s.office_tab.active_path.trim().is_empty() { .Some(s.office_tab.active_path.clone()) } else { .None }
-                s.launches.push(Launch { app: "hoffice", file: f })
             }
             .OpenWelcome => {
                 s.overlay = .Welcome
@@ -2104,8 +1978,6 @@ priv struct RunChannels {
     tab_follows: std.sync.Sink<TabJob>
     tab_news: std.sync.Channel<TabCame>
     tab_left: std.sync.Mutex<Vec<(u64, u64)>>
-    office_asks: std.sync.Channel<OfficeAsk>
-    office_answers: std.sync.Channel<OfficeAnswer>
 }
 
 priv struct RunPaths {
@@ -2289,9 +2161,6 @@ priv fn run_window_turn(
     if pump_app_tabs(mut s, p.socket.clone(), p.at.home.clone(), p.at.kept_dir, p.at.chooser, ch.tab_open_asks, ch.tab_open_answers, ch.tab_jobs, ch.tab_follows, ch.tab_news, ch.tab_left) {
         changed = true
     }
-    if pump_office_tab(mut s, ch.office_asks, ch.office_answers) {
-        changed = true
-    }
     let (fs_changed, fs_copy) = run_pending_file_ops(mut s)
     if fs_changed { changed = true }
     if std.mem.replace(mut s.system_theme_refresh_pending, false) {
@@ -2380,21 +2249,6 @@ priv fn run_window_turn(
         let dl_done = ai_st.download_result.take()
         s.sync_ai_state(move ai_st)
         apply_pending_ai_open_apps(mut s)
-        if std.mem.replace(mut s.ai_pending_office_refresh, .None) is .Some(refresh_path) {
-            if !refresh_path.is_empty() && s.office_tab.active_path != refresh_path {
-                s.office_tab.pending_asks.push(.OpenFile { path: refresh_path.clone(), kind: office_kind_from_path(refresh_path) })
-            } else if s.office_tab.selected_kind != .None && !s.office_tab.active_id.is_empty() {
-                s.office_tab.pending_asks.push(.ReloadActive {
-                    kind: s.office_tab.selected_kind
-                    id: s.office_tab.active_id.clone()
-                    path: s.office_tab.active_path.clone()
-                    sheet: s.office_tab.book_active_sheet.clone()
-                })
-            } else {
-                s.office_tab.pending_asks.push(.RefreshHome { folder: s.office_tab.folder.clone() })
-            }
-            let _ = pump_office_tab(mut s, ch.office_asks, ch.office_answers)
-        }
         if dl_done is .Some(result) {
             s.voice_dl_busy = false
             s.local_stt_available = result.status.ready()
@@ -2611,8 +2465,6 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
     let tab_follows = std.sync.Channel.unbounded<TabJob>()
     let tab_news = std.sync.Channel.unbounded<TabCame>()
     let tab_left = std.sync.Mutex.new<Vec<(u64, u64)>>([])
-    let office_asks = std.sync.Channel.unbounded<OfficeAsk>()
-    let office_answers = std.sync.Channel.unbounded<OfficeAnswer>()
     if !m.in_browser {
         m.core_update_check_pending = true
     }
@@ -2634,8 +2486,6 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
         tab_follows: move tab_follows_sink
         tab_news: move tab_news
         tab_left: move tab_left
-        office_asks: move office_asks
-        office_answers: move office_answers
     }
     scope {
         // Books are found and read beside the window too.
@@ -2675,9 +2525,6 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
         let at_fetch = at.clone()
         let root_fetch = sockets_root.clone()
         let tab_fetch_task = fork { tab_fetch_work(tab_open_asks, move run_ch.tab_open_answers.sink(), socket_fetch.clone(), root_fetch.clone(), at_fetch.clone()) }
-        let at_office = at.clone()
-        let root_office = sockets_root.clone()
-        let office_task = fork { office_tab_worker(run_ch.office_asks, run_ch.office_answers, root_office.clone(), at_office.clone()) }
         let tab_workers = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
         for _ in 0..4u64 {
             tab_workers.push_linear(fork { tab_work(tab_jobs, move run_ch.tab_news.sink()) })
@@ -2722,7 +2569,6 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
         m.docs.keep()
         for ask in std.mem.replace(mut m.docs.asks, []) { if ask is .Keep(_) { let _ = doc_asks.send(ask.clone()) } }
         run_ch.tab_left.with { mut l => l.push((0u64, 0u64)) }
-        run_ch.office_asks.close()
         tab_open_asks.close()
         tab_jobs.close()
         tab_follows.close()
@@ -2736,7 +2582,6 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
         std.tasks.Task.join_ok(move reader)
         std.tasks.Task.join_ok(move or_task)
         std.tasks.Task.join_ok(move ai_task)
-        std.tasks.Task.join_ok(move office_task)
         std.tasks.Task.join_ok(move tab_fetch_task)
         for tw in move tab_workers { std.tasks.Task.join_ok(move tw) }
     }
@@ -2747,14 +2592,10 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
         tab_follows: tab_follows_sink,
         tab_news: tab_news,
         tab_left: tab_left,
-        office_asks: office_asks,
-        office_answers: office_answers,
     } = move run_ch
     std.sync.Sink.release(move tab_open_req_sink)
     std.sync.Sink.release(move tab_jobs_sink)
     std.sync.Sink.release(move tab_follows_sink)
-    std.sync.Channel.release(move office_asks)
-    std.sync.Channel.release(move office_answers)
     std.sync.Channel.release(move tab_open_asks)
     std.sync.Channel.release(move tab_open_answers)
     std.sync.Channel.release(move tab_jobs)
@@ -2900,7 +2741,6 @@ pub fn run() -> u8 needs { std.os.Libc, std.sys.Host, ui.WindowHost, std.tasks.T
         "ask_ai_markdown",
         "happ_business",
         "happ_drawer",
-        "office_tab",
         "palette",
         "notifications",
     ]
