@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """The planner happ does all that the native planner does: this runs the test of blood_planner itself,
-ui/test/window_test.py, on the happ, on the real planner of this Hero, in a window that is not on the screen.
+integration_test/window_test.py, on the happ, on the real planner of this Hero, in a window that is not on the screen.
 
     planner_test.py [HNAV] [FOLDER]     FOLDER: where pictures go
 
@@ -12,7 +12,7 @@ from tour_test import app
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 NATIVE = os.environ.get("BLOOD_PLANNER") or os.path.expanduser("~/hero/code/blood_planner")
-spec = importlib.util.spec_from_file_location("native", f"{NATIVE}/ui/test/window_test.py")
+spec = importlib.util.spec_from_file_location("native", f"{NATIVE}/integration_test/window_test.py")
 native = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(native)
 NAME = "test_planner_happ"
