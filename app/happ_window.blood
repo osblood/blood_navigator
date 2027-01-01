@@ -102,6 +102,8 @@ pub struct HappWin {
     pub dock_back_asked: bool = false
     pub should_quit: bool = false
     pub theme_mode: ThemeMode = .Dark
+    /// The color that the person chose. The theme has it a little lighter or darker.
+    pub accent: hero.core.PickerColor
     pub system_dark: bool = false
     pub theme_menu_open: bool = false
     pub system_theme_refresh_pending: bool = false
@@ -133,8 +135,10 @@ pub fn HappWin.new(hero_name: str, move app: happ.App, start_fullscreen: bool) -
     app.framed = true
     app.rt.home = if std.text.trim(hero_name).is_empty() { "local" } else { std.text.trim(hero_name) }
     let h = if std.text.trim(hero_name).is_empty() { "local" } else { std.text.trim(hero_name) }
+    let accent = hero.core.PickerColor.from_linear(app.theme.accent)
     HappWin {
         hero_name: hero_name.clone()
+        accent
         app: move app
         ai: AiState { active_hero_node: h }
         os_fullscreen: start_fullscreen
@@ -236,8 +240,7 @@ pub fn draw_happ_win(s: HappWin, mut v: ui.View<HappWinMsg>) {
 
 /// The happ and all around it, dark or light, in the same color as before.
 pub fn HappWin.shade_to(mut s: HappWin, dark: bool) {
-    let accent = hero.core.PickerColor.from_linear(s.app.theme.accent)
-    s.app.theme = resolve_theme(dark, is_blood_red_color(accent), accent)
+    s.app.theme = resolve_theme(dark, is_blood_red_color(s.accent), s.accent)
     s.app.rt.dark = dark
     s.app.renew()
 }
@@ -407,6 +410,7 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
     app.rt.service = if root == "" { carrier(resolved_dir) } else { "" }
     let win = HappWin.new(door.hero, move app, start_fullscreen)
     win.theme_mode = initial_mode
+    win.accent = accent
     win.system_dark = system_dark
     win.service = win.app.rt.service.clone()
     win.happ_name = happ_name.clone()
@@ -476,15 +480,14 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
                     }
                 }
                 if std.mem.replace(mut s.theme_save_pending, false) && theme_path != "" {
-                    let acc = hero.core.PickerColor.from_linear(s.app.theme.accent)
-                    let _ = save_theme_settings_with_mode(theme_path, s.theme_mode, s.app.rt.dark, acc)
+                    let _ = save_theme_settings_with_mode(theme_path, s.theme_mode, s.app.rt.dark, s.accent)
                 }
                 let changed = s.app.tick(millis())
                 if heard && s.app.rt.dirty { s.app.renew(); changed = true }
                 write_kept(kept, mut s.app)
                 for w in move std.mem.take(mut s.app.rt.want) {
                     if w is .Launch { address: target } {
-                        let accent_hex = hero.core.PickerColor.from_linear(s.app.theme.accent).to_hex()
+                        let accent_hex = s.accent.to_hex()
                         handle_happ_win_launch(mut s, target, root, door, at, accent_hex)
                         changed = true
                     } else if w is .Close { s.freed() } else if !send(w, jobs, follows, left) {
@@ -492,13 +495,13 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
                     }
                 }
                 if std.mem.replace(mut s.open_settings_pending, false) {
-                    let accent_hex = hero.core.PickerColor.from_linear(s.app.theme.accent).to_hex()
+                    let accent_hex = s.accent.to_hex()
                     s.app.rt.notify(launch_navigator_settings(at, s.app.rt.dark, accent_hex), "info")
                     changed = true
                 }
                 std.sync.Shared.with(voice_cancel_gen) { a => std.sync.Atomic.store(a, s.ai.voice_gen, .SeqCst) }
                 if pump_ai_state(mut s.ai, or_path, or_fallback.clone(), ai_asks, ai_answers) {
-                    let accent_hex = hero.core.PickerColor.from_linear(s.app.theme.accent).to_hex()
+                    let accent_hex = s.accent.to_hex()
                     for (app_req, page_req) in std.mem.take(mut s.ai.pending_open_apps) {
                         if resolve_navigator_app_spec(app_req, page_req) is .Some(spec) {
                             match spec.kind {

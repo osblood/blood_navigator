@@ -677,10 +677,6 @@ pub fn launch_app_request(mut s: Model, raw_app: str, file: Option<str>) {
             }
         }
         match std.text.trim(raw_app) {
-            "blood_business" | "hbiz" | "hbiz_ui" => {
-                open_navigator_app(mut s, "business", "")
-                return
-            }
             "blood_communicator" | "hero_communicator" | "communicator" | "hcommunicator" | "hchat" => {
                 open_navigator_app(mut s, "communicator", "")
                 return

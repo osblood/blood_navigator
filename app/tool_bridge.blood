@@ -477,8 +477,6 @@ pub fn resolve_navigator_app_spec(raw_app: str, raw_page: str) -> Option<Navigat
     }
     if happ_window_of(low) is .Some(w) { return .Some(NavigatorAppSpec { canonical: w.names[0].clone(), kind: "happ", target: w.happ.clone(), title: w.title(), page }) }
     match low {
-        "business" | "blood business" | "blood_business" | "hero.business" | "hbiz" | "crm" =>
-            .Some(NavigatorAppSpec { canonical: "business", kind: "happ", target: "blood_business/business", title: "Blood Business", page })
         "processes" | "process" | "proc" | "hero_proc" | "hero.proc" =>
             .Some(NavigatorAppSpec { canonical: "processes", kind: "happ", target: "hero_proc/proc", title: "Processes", page })
         "office" | "blood office" | "blood_office" | "hoffice" =>

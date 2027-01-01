@@ -464,7 +464,7 @@ test "desktop native blood app launcher buttons record launch requests" {
 
     assert h.click("root/shell/workspace/stage_scroll/desktop_root/native_apps_card/native_btns/launch_blood_business")
     h.redraw()
-    assert h.model.last_launch == "blood_business"
+    assert h.model.last_launch == "blood_business/business"
     assert h.model.launches.len() == 2
 }
 
