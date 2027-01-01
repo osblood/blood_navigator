@@ -541,7 +541,7 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
         .Button => button(a, i, w, mut v)
         .Menu => menu_button(a, n, i, w, mut v)
         .TextInput => input(a, i, w, mut v)
-        .TextArea => if a.rt.p.syms.names[node.name] == "CodeEditor" { for x in a.sources { if x.key == node.key { source(a, i, x, w, mut v) } } } else { for x in a.areas {
+        .TextArea => if a.rt.p.syms.names[node.name] == "CodeEditor" { for k in 0..a.sources.len() { if a.sources[k].key == node.key { source(a, i, a.sources[k], w, mut v) } } } else { for x in a.areas {
             if x.key != node.key { continue }
             if k.mono && !k.disabled { editor(a, i, x, w, mut v); continue }
             let act = change_of(a, i)

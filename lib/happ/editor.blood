@@ -8,7 +8,25 @@ priv const GROWS: u64 = 60
 priv const SPOKEN: u64 = 20000
 
 /// The text of a `CodeEditor`, and how it was last drawn.
-pub struct Source { pub key: u64, pub state: widgets.SyntaxEditorState, pub lie: Option<widgets.SyntaxEditorLie> = .None, pub seen: u64 = 0 }
+pub struct Source {
+    pub key: u64
+    pub state: widgets.SyntaxEditorState
+    pub lie: Option<widgets.SyntaxEditorLie> = .None
+    pub seen: u64 = 0
+    /// When nothing was typed until then, `on pause` is told. 0: nothing is waited for.
+    pub due: i64 = 0
+    /// The line to go to, from 1, as soon as the text has it and it was drawn once.
+    pub jump: i64 = 0
+    priv asked: i64 = 0
+    /// The columns and the height that it was last drawn with.
+    priv drawn: std.sync.Atomic<u64>
+}
+
+/// Columns in the upper half, height in the lower. 0: not drawn yet.
+priv fn Source.size(x: Source) -> u64 { std.sync.Atomic.load(x.drawn, .Relaxed) }
+
+/// So long nobody types before `on pause` comes.
+priv const PAUSE: i64 = 600
 
 /// The text as it is in the happ, and its language. What a person did in it stays while it says the same.
 fn App.sync_source(mut a: App, i: u64, g: u64) {
@@ -21,7 +39,7 @@ fn App.sync_source(mut a: App, i: u64, g: u64) {
     if lang == "" && (text.starts_with("{") || text.starts_with("[")) { lang = "json" }
     let at = a.sources.len()
     for k in 0..a.sources.len() { if a.sources[k].key == key { at = k } }
-    if at == a.sources.len() { a.sources.push(Source { key, state: widgets.SyntaxEditorState.new(text.clone(), lang) }) }
+    if at == a.sources.len() { a.sources.push(Source { key, state: widgets.SyntaxEditorState.new(text.clone(), lang), drawn: std.sync.Atomic.new(0u64) }) }
     else if a.sources[at].state.language != lang || a.sources[at].state.value() != text {
         let focus = a.sources[at].state.focus
         a.sources[at].state = widgets.SyntaxEditorState.new(text.clone(), lang)
@@ -30,6 +48,8 @@ fn App.sync_source(mut a: App, i: u64, g: u64) {
     let bad: Vec<u64> = []
     let faults = a.rt.get(i, "errors")
     for j in 0..a.rt.h.span(faults).n { bad.push(int(a.rt.h.at(faults, j)).to_u64()) }
+    let to = num(a.rt.get(i, "goto")).to_i64()
+    if to != a.sources[at].asked { a.sources[at].asked = to; if to > 0 { a.sources[at].jump = to } }
     a.sources[at].state.fixed = fixed
     a.sources[at].state.hint = hint_of(a, i)
     a.sources[at].state.faults = move bad
@@ -48,9 +68,33 @@ fn App.source_on(mut a: App, key: u64, act: u64, stroke: widgets.SyntaxEditorStr
         }
         let was = a.sources[i].state.rev()
         a.sources[i].state.stroke(stroke, lie)
-        if act > 0 && a.sources[i].state.rev() != was { let v = a.rt.str(a.sources[i].state.value()); a.rt.fire_value(act, v) }
+        if act > 0 && a.sources[i].state.rev() != was { a.sources[i].due = a.rt.now + PAUSE; let v = a.rt.str(a.sources[i].state.value()); a.rt.fire_value(act, v) }
         return
     }
+}
+
+/// Goes to lines that were asked for, and tells that the typing stopped. True when something changed.
+fn App.source_tick(mut a: App, now: i64) -> bool {
+    let changed = false
+    for i in 0..a.sources.len() {
+        let drawn = a.sources[i].size()
+        if a.sources[i].jump > 0 && drawn > 0 && a.sources[i].jump.to_u64() <= a.sources[i].state.line_count() {
+            a.sources[i].state.jump(a.sources[i].jump.to_u64(), drawn >> 32, (drawn & 0xffffffffu64).to_f32())
+            a.sources[i].jump = 0
+            changed = true
+            // Written back, so that the same line can be asked for again.
+            let n = a.node_of(a.sources[i].key)
+            let act = if n > 0 { a.rt.does(n, "@goto") } else { 0 }
+            if act > 0 { a.rt.fire_value(act, .Int(-1)) }
+        }
+        if a.sources[i].due > 0 && a.sources[i].due <= now {
+            a.sources[i].due = 0
+            let n = a.node_of(a.sources[i].key)
+            let act = if n > 0 { a.rt.does(n, "@pause") } else { 0 }
+            if act > 0 { let v = a.rt.str(a.sources[i].state.value()); a.rt.fire_value(act, v) }
+        }
+    }
+    changed
 }
 
 /// What was on the clipboard goes in the `CodeEditor` that asked for it. False when none did.
@@ -80,6 +124,7 @@ priv fn source(a: App, i: u64, x: Source, w: f32, mut v: ui.View<Msg>) {
     let high = if x.state.fixed { std.f32.min(own, if k.h > 0.0 { k.h } else if k.max_h > 0.0 { k.max_h } else { 420.0 }) }
         else if k.h > 0.0 { k.h }
         else { std.f32.max(if asked > 0.0 { asked * widgets.SYNTAX_STEP + 20.0 } else { 120.0 }, if x.state.line_count() <= GROWS { own } else { 480.0 }) }
+    std.sync.Atomic.store(x.drawn, widgets.syntax_editor_lie(mut v, x.state, w, high).cols << 32 | high.to_u64(), .Relaxed)
     let text = x.state.value()
     let g = v.open_col_ix(key, ui.Box { w: .Fixed(w), h: .Fixed(high) })
     widgets.syntax_editor_at(mut v, "text", source_name(title_of(a, i)), if text.len() > SPOKEN { "" } else { text }, x.state, w, high, a.theme) { move stroke, lie => .Source { key, act, stroke: move stroke, lie } }

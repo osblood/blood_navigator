@@ -699,10 +699,11 @@ component TextEditor(lang: string = "plain", title: string = "", readonly: bool 
         Row gap=3 align=start width="fill"
             if shown != "preview"
                 Column fill=true
-                    CodeEditor value<=>text lang=lang readonly=readonly height=string(math.greatest(240, ui.height - 300))
+                    CodeEditor value<=>text lang=lang readonly=readonly goto<=>goto height=string(math.greatest(240, ui.height - (full ? 120 : 300)))
                         on input: emit input(value=value)
+                        on pause: emit pause(value=value)
             if shown != "edit"
-                Column fill=true padding=3 surface=card max_height=string(math.greatest(240, ui.height - 300)) scroll=true
+                Column fill=true padding=3 surface=card max_height=string(math.greatest(240, ui.height - (full ? 120 : 300))) scroll=true
                     if lang == "markdown"
                         Markdown text
                     else

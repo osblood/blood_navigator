@@ -236,7 +236,7 @@ priv fn Look.css(mut k: Look, name: str, v: str, t: hero.theme.Theme) {
         "align-items" => k.align = side(v)
         "justify-content" => k.justify = side(v)
         "flex-wrap" => k.wrap = true
-        "opacity" => k.disabled = true
+        "opacity" => if k.color is .None && px < 1.0 { k.color = .Some(t.muted) }
         _ => {}
     }
 }

@@ -971,3 +971,52 @@ test "a tree has boxes that tick, and a menu for the right button that knows the
     assert h.model.app.rt.press("Delete")
     assert h.model.app.rt.shown().contains("<ayesgone b>")
 }
+
+test "an editor tells when the typing stops, and goes to a line that is asked for, twice too" {
+    let h = windowed("""
+    view main "T"
+    state text: string = "a\\nb\\nc\\nd"
+    state calm: string = ""
+    state line: int = 3
+    CodeEditor value<=>text goto<=>line height="200"
+        on pause: set calm = value
+    Text ("<" + calm + "> " + string(line))
+    """)
+    h.redraw()
+    let now = h.model.app.rt.now
+    let _ = h.model.app.tick(now + 20)
+    h.redraw()
+    let at = "${h.model.app.place_of(.TextArea)}/text"
+    assert h.model.app.rt.shown().contains("<> -1")
+    assert h.click(at)
+    h.input(.Commit { text: "x" })
+    h.redraw()
+    let _ = h.model.app.tick(now + 100)
+    assert h.model.app.rt.shown().contains("<> -1")
+    let _ = h.model.app.tick(now + 2000)
+    assert h.model.app.rt.shown().contains("x")
+    assert !h.model.app.rt.shown().contains("<>")
+}
+
+test "the caret stands at the line that was asked for" {
+    let s = widgets.SyntaxEditorState.new("one\ntwo\nthree", "plain")
+    s.jump(3, 80, 200.0)
+    s.stroke(.Put { text: ">" }, widgets.SyntaxEditorLie { cols: 80, high: 200.0, wide: 600.0, left: 30.0, letter: 7.8 })
+    assert s.value() == "one\ntwo\n>three"
+}
+
+test "what fades is not switched off, and an address is not saved as an empty file" {
+    let rt = started("""
+    view main "T"
+    state n: int = 0
+    El tag="button" label="faded" style="opacity:.5"
+        on click: set n = n + 1
+    Button "get"
+        on click: save {name="a.txt", node="/local/x/a.txt"}
+    Text ("n" + string(n))
+    """)
+    let t = hero.theme.Theme.skin(.Light, .Violet)
+    for k in looks(mut rt, t) { assert !k.disabled }
+    assert rt.press("get")
+    for w in rt.want { assert !(w is .Save { .. }) }
+}

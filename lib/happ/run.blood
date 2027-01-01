@@ -970,6 +970,8 @@ priv fn Rt.statement(mut rt: Rt, id: u64, env: u64) {
             let cut: Option<u64> = if data.starts_with("data:") { try data.find(",") } else { .None }
             if cut is .Some(c) { data = data[c + 1..data.len()].clone() }
             let base64 = text == ""
+            // An address is no file: to write an empty one and say "Saved" would be a lie.
+            if text == "" && data == "" && rt.show(rt.h.field(v, rt.p.syms.id("node"))) != "" { rt.notify("This window cannot download $name", "danger"); return }
             rt.want.push(.Save { name, text: if base64 { data } else { text }, base64 })
         }
         .Pick => { let path = rt.ev_text(s.ex, env); let at = rt.find(env, rt.p.syms.id("@files")); if at > 0 && rt.env[at].slot is .On(act) { rt.want.push(.Read { act, path }) } }

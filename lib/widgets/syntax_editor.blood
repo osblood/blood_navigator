@@ -722,6 +722,15 @@ priv fn SyntaxEditorState.to_bar(mut s: SyntaxEditorState, y: f32, lie: SyntaxEd
     s.keep_in(lie)
 }
 
+/// Puts the caret at the begin of a line, from 1, and shows it with some lines above it.
+pub fn SyntaxEditorState.jump(mut s: SyntaxEditorState, line: u64, cols: u64, high: f32) {
+    if line == 0 || line > s.starts.len() { return }
+    s.go(s.starts[line - 1], false)
+    s.goal = .None
+    let y = s.spot(s.caret, cols).0.to_f32() * SYNTAX_STEP
+    s.top = std.f32.max(0.0, std.f32.min(y - high / 3.0, std.f32.max(0.0, s.rows(cols).to_f32() * SYNTAX_STEP + 2.0 * SYNTAX_TOP - high)))
+}
+
 priv fn SyntaxEditorState.show(mut s: SyntaxEditorState, lie: SyntaxEditorLie) {
     let y = s.spot(s.caret, lie.cols).0.to_f32() * SYNTAX_STEP + SYNTAX_TOP
     if y - SYNTAX_TOP < s.top {

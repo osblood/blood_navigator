@@ -139,8 +139,9 @@ pub fn App.tick(mut a: App, now: i64) -> bool {
     let resized = a.rt.wide != std.sync.Atomic.load(a.width, .Relaxed).to_i64() || a.rt.tall != std.sync.Atomic.load(a.height, .Relaxed).to_i64()
     let screens = a.term_tick(now)
     let moves = a.space_tick(now)
-    if a.rt.tick(now) || resized { a.renew(); return true }
-    screens || moves
+    let jumps = a.source_tick(now)
+    if a.rt.tick(now) || resized || a.rt.dirty { a.renew(); return true }
+    screens || moves || jumps
 }
 
 pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
@@ -335,7 +336,8 @@ priv fn App.sync(mut a: App) {
     }
     a.picks.retain { x => x.seen == g }
     a.areas.retain { x => x.seen == g }
-    a.sources.retain { x => x.seen == g }
+    // Those that are out of sight for a moment, behind a preview or another file, keep their undo and their place.
+    if a.sources.len() > 12 { a.sources.retain { x => x.seen == g } }
     a.days.retain { x => x.seen == g }
     a.graphs.retain { x => x.seen == g }
     let k: u64 = 0

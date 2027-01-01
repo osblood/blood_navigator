@@ -590,7 +590,7 @@ priv fn machine(w: happ.Want, home: str, mut a: happ.App) needs { std.sys.Fs, st
         .Save { name, text, base64 } => {
             // Only a name: a happ cannot write anywhere else than among the downloads.
             let safe = name.replace("/", "_")
-            let path = "$home/Downloads/$safe"
+            let path = free_name("$home/Downloads", safe)
             let bytes = if base64 { std.enc.base64_decode_vec(std.bytes.of_str(text), .Standard) ?? [] } else { std.bytes.of_str(text) }
             try { std.sys.Fs.write_atomic(path, bytes)?; a.rt.notify("Saved as $path", "ok") } catch { std.sys.IoError { kind, .. } => a.rt.notify("Cannot save $path: $kind", "danger") }
         }
@@ -601,6 +601,15 @@ priv fn machine(w: happ.Want, home: str, mut a: happ.App) needs { std.sys.Fs, st
         }
         _ => {}
     }
+}
+
+/// A name that is not taken: `a.txt`, `a (2).txt`.
+priv fn free_name(dir: str, name: str) -> str needs { std.sys.Fs } {
+    let dot = if (try std.text.rfind(name, ".")) is .Ok(i) && i > 0 { i } else { name.len() }
+    let out = "$dir/$name"
+    let n: u64 = 2
+    while (std.sys.Fs.exists(out) ?? false) && n < 1000 { out = "$dir/${name[0..dot]} ($n)${name[dot..name.len()]}"; n += 1 }
+    out
 }
 
 priv fn shell(script: str, arg: str) -> bool needs { std.sys.Process } {
