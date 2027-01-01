@@ -590,8 +590,9 @@ pub fn write_kept(path: str, mut app: happ.App) needs { std.sys.Fs } {
 priv fn ahead(t: i64) -> i64 needs { std.sys.Clock } { std.sys.Clock.zone_offset(std.time.Timestamp { ns: t * 1_000_000_000 }) catch { std.sys.IoError { .. } => 0 } }
 
 /// The clock on the wall of this computer, with the changes to summer and winter time of 1990 to 2050.
-fn zone_here() -> happ.Zone needs { std.sys.Clock } {
-    let out = happ.Zone { now: ahead(std.sys.Clock.wall().ns / 1_000_000_000) }
+fn zone_here() -> happ.Zone needs { std.sys.Clock, std.sys.Fs } {
+    let link = std.sys.Fs.read_link("/etc/localtime") catch { std.sys.IoError { .. } => "/" }
+    let out = happ.Zone { now: ahead(std.sys.Clock.wall().ns / 1_000_000_000), name: happ.zone_name(link) }
     let (week, from): (i64, i64) = (604800, 631152000)
     let last = ahead(from)
     out.changes.push((from, last))

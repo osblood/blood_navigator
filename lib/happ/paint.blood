@@ -145,7 +145,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         for o in a.rt.overs { over(a, n, o, mut v) }
         if a.held is .Some(h) { carried(a, n, h, mut v) }
         if a.tip is .Some((text, rect)) { hero.tooltip(mut v, "tip", text, t, hero.Popover { anchor: rect, placement: .Top }, .NoTip) }
-        if a.rt.overs.len() == 0 { notices(a, mut v) }
+        notices(a, mut v)
         if a.top_panel() == 0 { for c in a.rt.commands { if c.over == 0 { shortcut(c, mut v) } } }
         // As in a browser. Ctrl+[ is Escape in a terminal, so Ctrl only where there is no Cmd.
         let main = if std.os.target() is .MacOs { ui.Mods { cmd: true } } else { ui.Mods { ctrl: true } }
@@ -169,7 +169,38 @@ priv fn notices(a: App, mut v: ui.View<Msg>) {
             }
         }
     }
-    hero.toast_region(mut v, "notices", list.view_of(), a.theme) { key => .Toast { key: key.clone() } }
+    // Over an open window too: there somebody waits for the answer. At the other side of a panel at the right, whose buttons are at its foot.
+    let top = a.top_panel()
+    let left = top > 0 && a.rt.nodes[top].el == .Drawer && a.rt.text(top, "side") != "left"
+    let w = std.f32.clamp(v.width() - 32.0, 1.0, 380.0)
+    let through = v.style(ui.Style { overlay: true, blocks_input: false })
+    // Beside a dialog it lies on the ground around it, where a press shuts the dialog: that one it keeps.
+    let beside = top > 0 && a.rt.nodes[top].el == .Modal && v.width() > (if a.looks[top].w > 0.0 { a.looks[top].w } else { 480.0 }) + 2.0 * w + 64.0
+    // On a page the button of the assistant is in the corner below.
+    v.col("notices", ui.Box { h: .Fill, align: if left { .Start } else { .End }, justify: .End, pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom: if top == 0 { 76.0 } else { 16.0 } }, style: through }) { mut v =>
+        v.col("messages", ui.Box { w: .Fixed(w), h: .Fill, justify: .End, gap: 8.0, style: through }) { mut v =>
+            for j in (if list.len() > 3 { list.len() - 3 } else { 0 })..list.len() { notice(list[j], a.theme, w, beside, mut v) }
+        }
+        // Over an open window Escape is for that window.
+        if top == 0 && list.len() > 0 { v.key(.Escape, ui.Mods {}, .Toast { key: list[list.len() - 1].key.clone() }) }
+    }
+}
+
+/// As `hero.toast`, but a press on it goes to what lies under it, unless it `holds` it. Only its cross is its own.
+priv fn notice(x: hero.Toast, t: hero.theme.Theme, w: f32, holds: bool, mut v: ui.View<Msg>) {
+    let ink = if x.color == .Default { t.foreground } else { t.soft_foreground(x.color) }
+    let look = ui.Style { overlay: true, blocks_input: holds, animate: true, fade_enter: true, enter_dy: 16.0, bg: .Some(hero.ink(t.overlay)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: t.radius * 3.0, shadow_blur: 18.0, shadow_dy: 6.0, shadow_alpha: 0.16 }
+    v.row(x.key, ui.Box { w: .Fixed(w), gap: 10.0, pad: sides(16.0, 12.0), align: .Start, style: v.style(look) }) { mut v =>
+        let sign: hero.theme.IconName = match x.color { .Success => .CircleCheck, .Warning => .TriangleAlert, .Danger => .CircleAlert, _ => .Info }
+        v.row("icon", ui.Box { pad: ui.Insets { top: 2.0 } }) { mut v => hero.hero_icon(mut v, "status", sign, 18.0, ink, "") }
+        let room = w - 32.0 - 18.0 - 24.0 - 20.0
+        v.col("message", ui.Box { w: .Fixed(room), gap: 4.0 }) { mut v =>
+            hero.text(mut v, "title", x.title, t, hero.Text { size: 14.0, face: ui.FACE_SEMIBOLD, color: .Some(ink), width: .Fixed(room) })
+            if x.detail != "" { hero.text(mut v, "detail", x.detail, t, hero.Text { size: 12.0, muted: true, width: .Fixed(room) }) }
+        }
+        hero.close_button(mut v, "close", "Dismiss notification", t, .Toast { key: x.key.clone() })
+    }
+    v.describe(ui.READ_ONLY, x.title)
 }
 
 /// The dialog, side sheet or palette that lies over all others, or 0. Only its shortcuts work.

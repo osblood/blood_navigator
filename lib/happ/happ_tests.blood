@@ -2405,3 +2405,65 @@ test "the question before leaving has the words of what is on the screen" {
     assert rt.says("Shut") && rt.question.is_some()
     assert rt.shown().contains("The project is not saved")
 }
+
+test "a notice is seen over an open window, and does not take the press of what lies under it" {
+    for (kind, side) in [("Modal", ""), ("Drawer", ""), ("Drawer", " side=\"left\"")] {
+        let h = kitted("view main \"T\"\nstate open: bool = true\nstate n: int = 0\nText (\"n \" + string(n))\nif open\n    $kind \"Add one\" open=true$side\n        on close: set open = false\n        Button \"Add\"\n            on click\n                set n = n + 1\n                toast danger \"It is not saved. What you typed is still here\"\n")
+        assert h.model.app.rt.says("Add")
+        h.model.app.renew()
+        h.redraw()
+        let _ = h.settle(200)
+        let at = "root/notices/messages/${h.model.app.rt.notices[0].id}"
+        let assert .Some(r) = h.find(at)
+        assert "$kind$side ${r.w > 100.0} ${r.x < 400.0}" == "$kind$side true ${kind == "Drawer" && side == ""}"
+        assert h.speak(at).contains("It is not saved")
+        // Its cross takes it away; the window stays.
+        assert h.click("$at/close/action")
+        h.redraw()
+        assert h.model.app.rt.notices.len() == 0 && h.model.app.top_panel() > 0
+        // Escape is for the window, also while a notice is there.
+        assert h.model.app.rt.says("Add")
+        h.model.app.renew()
+        h.redraw()
+        h.key(.Escape)
+        h.redraw()
+        assert h.model.app.top_panel() == 0 && h.model.app.rt.notices.len() == 1
+    }
+}
+
+test "a press on a notice beside a dialog does not shut the dialog" {
+    let f = open_texts([Text { path: "happ.otoml", text: "title = \"T\"" }, Text { path: "views/main.hview", text: "view main \"T\"\nstate open: bool = true\nif open\n    Modal \"Add one\" open=true\n        on close: set open = false\n        Text \"in\"\n" }])
+    let h = hero.scene.Harness.open<Shown, Msg>(Shown { app: App.new(move f, "main", 1798761600000, false) }, 1400.0, 800.0, false)
+    h.model.app.rt.notify("It is not saved", "danger")
+    h.redraw()
+    let _ = h.settle(200)
+    let assert .Some(r) = h.find("root/notices/messages/${h.model.app.rt.notices[0].id}/message")
+    h.input(.Down { x: r.x + 30.0, y: r.y + 8.0 })
+    h.input(.Up { x: r.x + 30.0, y: r.y + 8.0 })
+    h.redraw()
+    assert h.model.app.top_panel() > 0
+    h.input(.Down { x: 20.0, y: 20.0 })
+    h.input(.Up { x: 20.0, y: 20.0 })
+    h.redraw()
+    assert h.model.app.top_panel() == 0
+}
+
+test "a button under a notice can still be pressed" {
+    let h = windowed("view main \"T\"\nstate n: int = 0\nColumn height=\"fill\" width=\"fill\"\n    on click: set n = n + 1\n    Text (\"n \" + string(n))\n")
+    h.model.app.rt.notify("Look", "ok")
+    h.redraw()
+    let _ = h.settle(200)
+    let assert .Some(r) = h.find("root/notices/messages/${h.model.app.rt.notices[0].id}/message")
+    h.input(.Down { x: r.x + 30.0, y: r.y + 8.0 })
+    h.input(.Up { x: r.x + 30.0, y: r.y + 8.0 })
+    h.redraw()
+    assert h.model.app.rt.shown().contains("n 1") && h.model.app.rt.notices.len() == 1
+}
+
+test "the time zone has its name" {
+    for (link, name) in [("/var/db/timezone/zoneinfo/Europe/Brussels", "Europe/Brussels"), ("../usr/share/zoneinfo/America/New_York", "America/New_York"), ("/usr/share/zoneinfo/posix/UTC", "UTC"), ("/etc/other", ""), ("", "")] { assert zone_name(link) == name }
+    let rt = started("view main \"T\"\nText ui.time_zone\n")
+    rt.zone = Zone { name: "Europe/Brussels" }
+    rt.expand()
+    assert rt.shown() == "Europe/Brussels"
+}

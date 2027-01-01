@@ -115,6 +115,7 @@ Where a tone, `bg`, `border` or `color` is asked, `"#aa33ff"` or `"#a3f"` is goo
 
 - `time.offset(t)`: how many seconds the clock on the wall is ahead of UTC at the moment `t` (seconds, or a timestamp), with summer and winter time. So the local time of an event is `timestamp(t + time.offset(t))`.
 - `time.utc(local)`: the way back. `local` is what the clock says, written as if it were UTC: `time.utc(day + "T" + hour + ":00Z")` gives seconds. An hour that is there twice is the first one; one that is skipped is the hour after it.
+- `ui.time_zone` is the name of the zone of the person, as in `Europe/Brussels`. It is empty where the computer does not say it, so show it in a field that can be changed.
 - `ui.utc_offset` is the offset of now: right for now, and an hour wrong for an event on the other side of a clock change. `ui.today` is the day of the person, so the moment that it began is `time.utc(ui.today + "T00:00:00Z")`.
 
 ## What listens, and what does not

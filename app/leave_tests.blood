@@ -209,6 +209,7 @@ test "the clock of this computer, now and in other years" {
         let z = zone_here()
         let now = std.sys.Clock.wall().ns / 1_000_000_000
         assert z.changes.len() > 0 && z.at(now) == z.now
+        assert z.name == "" || z.name.contains("/") || z.name == "UTC"
         for t in [1_000_000_000i64, 1_774_745_000, 1_774_747_000, 1_790_000_000] { assert z.at(t) == ahead(t) }
     }
 }

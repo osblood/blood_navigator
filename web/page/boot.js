@@ -112,7 +112,7 @@ function bridge({ exports: e, handle }) {
     try { e.page_take(handle, p, n); return decoder.decode(new Uint8Array(e.memory.buffer, p, n)) } finally { e.blood_free(p, n) }
   }
   return {
-    start: () => lend([JSON.stringify({ theme: kept('theme'), prefs: kept('prefs'), hero: kept('hero'), role: kept('role'), zone: zone() }), app, query.get('page') ?? '', query.get('hero') ?? ''],
+    start: () => lend([JSON.stringify({ theme: kept('theme'), prefs: kept('prefs'), hero: kept('hero'), role: kept('role'), zone: zone(), zone_name: Intl.DateTimeFormat().resolvedOptions().timeZone ?? '' }), app, query.get('page') ?? '', query.get('hero') ?? ''],
       (...t) => e.page_start(handle, BigInt(-60 * new Date().getTimezoneOffset()), said, ...t)),
     note: (tab, text, bad = false) => lend([text], (...t) => e.page_note(handle, BigInt(tab), bad ? 1 : 0, ...t)),
     tick: () => !!e.page_tick(handle, BigInt(Date.now()), innerWidth, innerHeight),

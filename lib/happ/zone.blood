@@ -2,7 +2,15 @@
 namespace happ
 
 /// `changes`: from that second on the clock is so many seconds ahead, in order of time. Without them it is always `now` ahead.
-pub struct Zone { pub now: i64 = 0, pub changes: Vec<(i64, i64)> = [] }
+/// `name`: as in `Europe/Brussels`, or empty where the computer does not say it.
+pub struct Zone { pub now: i64 = 0, pub changes: Vec<(i64, i64)> = [], pub name: str = "" }
+
+/// The name in where `/etc/localtime` leads.
+pub fn zone_name(link: str) -> str {
+    let .Ok(i) = (try link.find("zoneinfo/")) else { return "" }
+    let at = link[i + 9..link.len()]
+    (if at.starts_with("posix/") { at[6..at.len()] } else { at }).clone()
+}
 
 /// How many seconds the clock is ahead of UTC at a moment.
 pub fn Zone.at(z: Zone, t: i64) -> i64 {
