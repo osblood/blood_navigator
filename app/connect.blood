@@ -159,7 +159,7 @@ pub fn plain_words(words: str) -> str {
 /// twelve letters, 60 bits, one from each byte of `chance`.
 pub fn secret_with(words: str, chance: [u8]) -> str {
     let said = plain_words(words)
-    let out = if said == "" { "hero".clone() } else { said }
+    let out = if said == "" { "hero" } else { said }
     for i in 0..chance.len() {
         if i % 4 == 0 { out.push("-") }
         let at = (chance[i] & 31).to_u64()
@@ -317,6 +317,9 @@ priv fn words_of(args: [str]) -> Vec<str> {
 }
 
 /// `hnav connect ...`. `.None`: the command line asks for something else.
+/// What those who join call a Hero: as was said, or its own name, or ours for it.
+priv fn name_for(called: str, d: router_client.Door, hero: str) -> str needs { std.sys.Env, std.sys.Process } { if called != "" { called.clone() } else if d.is_local() { own_name() } else { hero.clone() } }
+
 pub fn connect_from_args(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     if args.len() == 0 || args[0] != "connect" { return .None }
     let words = words_of(args[1..args.len()])
@@ -338,7 +341,7 @@ pub fn connect_from_args(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys
             for h in heroes {
                 let d = router_client.door_to(h)
                 if known_hero(d) is .Err(why) { worst = trouble(why); continue }
-                let name = if called != "" { called.clone() } else if d.is_local() { own_name() } else { h.clone() }
+                let name = name_for(called, d, h)
                 match invite(d, "hnav-${millis()}", secs, n, name, said) {
                     .Err(why) => worst = trouble("$h: $why")
                     .Ok(i) => say_line("$name\n  link    ${i.link()}\n  key     ${i.key}\n  secret  ${i.secret}\n")
@@ -403,7 +406,7 @@ pub fn take_links(auto: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Pro
     let mark = "${at.home}/.config/hero-blood/links"
     let mac = std.os.target() is .MacOs
     let app = if mac { "${at.home}/Applications/Hero Links.app" } else { "${at.home}/.local/share/applications/hnav-link.desktop" }
-    if auto && std.text.trim(std.sys.Fs.read_text(mark) catch { _ => "" }) == open && (try std.sys.Fs.stat(app)) is .Ok(_) { return 0 }
+    if auto && std.text.trim(std.sys.Fs.read_text(mark) ?? "") == open && (try std.sys.Fs.stat(app)) is .Ok(_) { return 0 }
     let done = if mac { mac_links(app, open) } else { linux_links(app, open) }
     if done is .Err(why) { return if auto { 0 } else { trouble(why) } }
     try { std.sys.Fs.make_dir_all("${at.home}/.config/hero-blood")?; std.sys.Fs.write_atomic(mark, std.bytes.of_str("$open\n"))? } catch { std.sys.IoError { path, kind } => return trouble("cannot write $path: $kind") }
