@@ -99,6 +99,101 @@ pub fn Market.heard(mut m: Market, move got: std.Result<Vec<Offer>, str>) {
 /// What [[Msg.LaunchExternalApp]] calls a happ.
 pub fn Offer.address(o: Offer) -> str { "happ:${o.service}/${o.happ.name}" }
 
+priv fn strip_app_prefix(s: str, prefix: str) -> str {
+    if s.starts_with(prefix) { s[prefix.len()..s.len()].clone() } else { s }
+}
+
+priv fn norm_app_token(raw: str) -> str {
+    let s = std.text.trim(raw).lower()
+    if s.is_empty() { return "" }
+    s = strip_app_prefix(s, "happ:")
+    s = strip_app_prefix(s, "hero.")
+    s = strip_app_prefix(s, "blood.")
+    s = strip_app_prefix(s, "blood_")
+    s = strip_app_prefix(s, "hero_")
+    s = strip_app_prefix(s, "blood ")
+    s = strip_app_prefix(s, "hero ")
+    s = s.replace(" ", "_")
+    s = s.replace("-", "_")
+    match s {
+        "chat" | "hchat" | "hcommunicator" | "communicator" => "communicator"
+        "processes" | "hproc" | "proc" => "proc"
+        "biz" | "hbiz" | "hbiz_ui" | "business" => "business"
+        "hplanner" | "hplanner_ui" | "planner" => "planner"
+        "hfoundry" | "hfoundry_ui" | "foundry" => "foundry"
+        "hcode" | "hcode_ui" | "code" => "code"
+        "hlab" | "hlab_ui" | "lab" => "lab"
+        "hoffice" | "office" => "office"
+        "board" | "hboard" | "hboard_ui" | "whiteboard" => "whiteboard"
+        "hdb" | "db" => "db"
+        "hembed" | "embedder" => "embedder"
+        "hindex" | "indexer" => "indexer"
+        "hvoice" | "htts" | "voice" => "voice"
+        "hphoto" | "hphoto_ui" | "photo" => "photo"
+        "hvector" | "hvector_ui" | "vector" => "vector"
+        "hcad" | "hcad_ui" | "cad" => "cad"
+        "hfilm" | "hfilm_ui" | "film" => "film"
+        "hmusic" | "hmusic_ui" | "music" => "music"
+        "hvideo" | "hvideo_ui" | "video_director" => "video_director"
+        _ => s
+    }
+}
+
+priv fn collect_store_app_tokens(a: StoreApp) -> Vec<str> {
+    let toks: Vec<str> = []
+    for raw in [a.id.clone(), a.name.clone(), a.launch_bin.clone()] {
+        let trimmed = std.text.trim(raw)
+        if trimmed.is_empty() || trimmed.starts_with("happ:") { continue }
+        let tok = norm_app_token(trimmed)
+        if !tok.is_empty() && !toks.contains(tok) { toks.push(tok) }
+    }
+    toks
+}
+
+priv fn offer_matches_store_app(o: Offer, a: StoreApp) -> bool {
+    let svc_tok = norm_app_token(o.service)
+    let svc_title_tok = norm_app_token(o.title)
+    let happ_tok = norm_app_token(o.happ.name)
+    let happ_id_tok = norm_app_token(o.happ.id)
+    let happ_title_tok = norm_app_token(o.happ.title)
+
+    let lbin = std.text.trim(a.launch_bin)
+    if lbin.starts_with("happ:") {
+        if of_program(lbin[5..lbin.len()].clone()) is .Some((l_svc, l_happ)) {
+            let ls = norm_app_token(l_svc)
+            let lh = norm_app_token(l_happ)
+            if !ls.is_empty() && svc_tok == ls && (happ_tok == lh || happ_id_tok == lh) {
+                return true
+            }
+        }
+    }
+
+    let app_toks = collect_store_app_tokens(a)
+    if app_toks.is_empty() { return false }
+
+    let svc_match = (!svc_tok.is_empty() && app_toks.contains(svc_tok))
+        || (!svc_title_tok.is_empty() && app_toks.contains(svc_title_tok))
+    if !svc_match { return false }
+
+    let happ_match = (!happ_tok.is_empty() && app_toks.contains(happ_tok))
+        || (!happ_id_tok.is_empty() && app_toks.contains(happ_id_tok))
+        || (!happ_title_tok.is_empty() && app_toks.contains(happ_title_tok))
+    if happ_match { return true }
+
+    let happ_generic = happ_tok.is_empty() || happ_tok == "main" || happ_tok == "default" || happ_tok == "app"
+    happ_generic && happ_id_tok.is_empty() && happ_title_tok.is_empty()
+}
+
+/// True when a `hero_router` happ `Offer` corresponds to an app already shown in `apps`.
+pub fn offer_covered_by_store(o: Offer, apps: Vec<StoreApp>) -> bool {
+    for a in apps {
+        if offer_matches_store_app(o, a) {
+            return true
+        }
+    }
+    false
+}
+
 // ---------------------------------------------------------------------------
 // Standalone Blood App Store (apps-manifest.json)
 // ---------------------------------------------------------------------------
@@ -1235,8 +1330,14 @@ priv fn draw_store_card(s: Model, app: StoreApp, mut v: ui.View<Msg>) {
 pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
     let (t, m, st) = (s.theme.clone(), s.market.clone(), s.store.clone())
     let shown_offers = m.shown()
+    let has_catalog = !st.apps.is_empty()
+    let visible_offers = if has_catalog {
+        [o.clone() for o in shown_offers if !offer_covered_by_store(o, st.apps)]
+    } else {
+        shown_offers.clone()
+    }
     let services: Vec<str> = []
-    for o in shown_offers { if !services.contains(o.service) { services.push(o.service.clone()) } }
+    for o in visible_offers { if !services.contains(o.service) { services.push(o.service.clone()) } }
 
     let shown_apps = st.shown_apps(m.find)
     let uninst_in_view = st.uninstalled_in_view(m.find)
@@ -1254,7 +1355,7 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
                 let sub = if st.known {
                     "${st.apps.len()} apps in the Blood OS catalog · ${all_uninst.len()} available to install."
                 } else if m.known {
-                    "${count(shown_offers.len(), "happ")} in ${count(services.len(), "program")} that run on ${if s.heroes.chosen == "local" { "this Hero" } else { "the Hero ${s.heroes.chosen}" }}."
+                    "${count(visible_offers.len(), "happ")} in ${count(services.len(), "program")} that run on ${if s.heroes.chosen == "local" { "this Hero" } else { "the Hero ${s.heroes.chosen}" }}."
                 } else {
                     "Install Creative, Core, and Infrastructure Blood apps with 1-click SHA256 verification."
                 }
@@ -1410,16 +1511,18 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
         // App Store grid
         if st.known || !st.apps.is_empty() {
             if shown_apps.is_empty() {
-                hero.empty_state(
-                    mut v,
-                    "store_none",
-                    t,
-                    hero.EmptyState {
-                        title: "No apps match your filter"
-                        description: "Switch categories or clear the search filter to browse all Blood OS apps."
-                        icon: .Some(.Package)
-                    },
-                ) { mut _v => () }
+                if services.is_empty() {
+                    hero.empty_state(
+                        mut v,
+                        "store_none",
+                        t,
+                        hero.EmptyState {
+                            title: "No apps match your filter"
+                            description: "Switch categories or clear the search filter to browse all Blood OS apps."
+                            icon: .Some(.Package)
+                        },
+                    ) { mut _v => () }
+                }
             } else {
                 hero.columns(mut v, "store_grid", hero.Columns { min_width: 290.0, gap: 14.0, most: 3 }) { mut v =>
                     for a in shown_apps { draw_store_card(s, a, mut v) }
@@ -1427,7 +1530,7 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
             }
         }
 
-        // Running Hero Happs section
+        // Running Hero Happs section (only non-catalog happs when store catalog is loaded)
         if m.trouble != "" && !m.known {
             if !st.known {
                 hero.alert(mut v, "trouble", t, hero.Alert { title: "There is no list", description: m.trouble.clone(), color: .Warning }, .None)
@@ -1436,17 +1539,19 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
             hero.alert(mut v, "trouble", t, hero.Alert { title: "The list may be old", description: m.trouble.clone(), color: .Warning }, .None)
         }
 
-        if show_legacy_empty && m.known && shown_offers.is_empty() {
+        if show_legacy_empty && m.known && visible_offers.is_empty() {
             hero.empty_state(mut v, "none", t, hero.EmptyState { title: if m.find.trim() == "" { "No apps installed on this Hero" } else { "Nothing matches '${m.find.trim()}'" }, description: if m.find.trim() == "" { "Start a Blood service or switch Heroes to browse available apps." } else { "Clear the search filter or refresh the list to see all apps." }, icon: .Some(.Package) }) { mut _v => () }
         }
 
         if !services.is_empty() {
             if st.known || !st.apps.is_empty() {
-                hero.separator(mut v, "happs_sep", .Horizontal, t)
-                hero.heading(mut v, "happs_heading", "Running Hero Happs", t, .H3)
+                if !shown_apps.is_empty() {
+                    hero.separator(mut v, "happs_sep", .Horizontal, t)
+                }
+                hero.heading(mut v, "happs_heading", "More Happs on This Hero", t, .H3)
             }
             for name in services {
-                let mine = [o.clone() for o in shown_offers if o.service == name]
+                let mine = [o.clone() for o in visible_offers if o.service == name]
                 v.col("of_$name", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
                     v.row("program", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
                         hero.hero_icon(mut v, "icon", .Package, 16.0, t.muted, "")

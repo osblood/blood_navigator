@@ -4712,3 +4712,140 @@ test "a link of a happ opens a page, and never a file or a program" {
     assert web_address("https://a.b/c") == Option.Some("https://a.b/c")
     for bad in ["file:///bin/sh", "//x/y", "Applications/Calculator.app", "-a Terminal", ""] { assert web_address(bad) is .None }
 }
+
+priv fn dedup_test_catalog() -> Vec<StoreApp> {
+    [
+        StoreApp { id: "business", name: "Blood Business", category: "Core", summary: "CRM", version: BLOOD_OS_VERSION, bins: ["hbiz", "hbiz_ui"], launch_bin: "hbiz_ui", bundled_in_os: true, status: .Bundled }
+        StoreApp { id: "planner", name: "Blood Planner", category: "Core", summary: "Projects", version: BLOOD_OS_VERSION, bins: ["hplanner", "hplanner_ui"], launch_bin: "hplanner_ui", bundled_in_os: true, status: .Bundled }
+        StoreApp { id: "foundry", name: "Blood Foundry", category: "Core", summary: "Repos", version: BLOOD_OS_VERSION, bins: ["hfoundry", "hfoundry_ui"], launch_bin: "hfoundry_ui", bundled_in_os: true, status: .Bundled }
+        StoreApp { id: "communicator", name: "Blood Communicator", category: "Core", summary: "Chat", version: BLOOD_OS_VERSION, bins: ["hcommunicator", "hchat"], launch_bin: "hchat", bundled_in_os: true, status: .Bundled }
+        StoreApp { id: "code", name: "Blood Code", category: "Core", summary: "IDE", version: BLOOD_OS_VERSION, bins: ["hcode", "hcode_ui"], launch_bin: "hcode_ui", bundled_in_os: true, status: .Bundled }
+        StoreApp { id: "proc", name: "Blood Proc", category: "Core", summary: "Processes", version: BLOOD_OS_VERSION, bins: ["hproc"], launch_bin: "hproc", bundled_in_os: true, status: .Bundled }
+        StoreApp { id: "lab", name: "Blood Lab", category: "Core", summary: "Lab", version: BLOOD_OS_VERSION, bins: ["hlab"], launch_bin: "happ:blood_lab/lab", bundled_in_os: true, status: .Bundled }
+        StoreApp { id: "office", name: "Blood Office", category: "Core", summary: "Office", version: BLOOD_OS_VERSION, bins: ["hoffice"], launch_bin: "hoffice", bundled_in_os: true, status: .Bundled }
+        StoreApp { id: "whiteboard", name: "Blood Whiteboard", category: "Creative", summary: "Canvas", version: BLOOD_OS_VERSION, bins: ["hboard", "hboard_ui"], launch_bin: "hboard_ui", bundled_in_os: false, status: .Available }
+    ]
+}
+
+priv fn test_offer(service: str, title: str, happ_name: str, happ_id: str, happ_title: str) -> Offer {
+    Offer {
+        service: service.clone()
+        title: title.clone()
+        hash: "abcdef0123"
+        happ: OfferedHapp { name: happ_name.clone(), id: happ_id.clone(), title: happ_title.clone(), line: "$happ_title workspace" }
+    }
+}
+
+test "offer_covered_by_store deduplicates catalog apps and preserves extra happs" {
+    let catalog = dedup_test_catalog()
+
+    // Core catalog matches across blood_<id> / hero_<id> / <id> / chat aliases
+    assert offer_covered_by_store(test_offer("blood_business", "Hero Business", "business", "hero.business", "Business"), catalog)
+    assert offer_covered_by_store(test_offer("hero_planner", "Hero Planner", "planner", "hero.planner", "Planner"), catalog)
+    assert offer_covered_by_store(test_offer("blood_planner", "Blood Planner", "planner", "hero.planner", "Planner"), catalog)
+    assert offer_covered_by_store(test_offer("blood_foundry", "Blood Foundry", "foundry", "hero.foundry", "Foundry"), catalog)
+    assert offer_covered_by_store(test_offer("blood_communicator", "Blood Communicator", "communicator", "hero.communicator", "Communicator"), catalog)
+    assert offer_covered_by_store(test_offer("blood_communicator", "Blood Communicator", "chat", "hero.chat", "Chat"), catalog)
+    assert offer_covered_by_store(test_offer("blood_code", "Blood Code", "code", "hero.code", "Code"), catalog)
+    assert offer_covered_by_store(test_offer("blood_proc", "Blood Proc", "proc", "hero.proc", "Processes"), catalog)
+    assert offer_covered_by_store(test_offer("hero_proc", "Hero Proc", "proc", "hero.proc", "Processes"), catalog)
+    assert offer_covered_by_store(test_offer("blood_lab", "Blood Lab", "lab", "hero.blood_lab", "Lab"), catalog)
+    assert offer_covered_by_store(test_offer("blood_office", "Blood Office", "office", "hero.office", "Office"), catalog)
+    assert offer_covered_by_store(test_offer("blood_whiteboard", "Blood Whiteboard", "whiteboard", "hero.whiteboard", "Whiteboard"), catalog)
+
+    // Extra / non-catalog Hero happs must NOT be filtered out
+    assert !offer_covered_by_store(test_offer("hero_router", "Hero Router", "router", "hero.router", "Router"), catalog)
+    assert !offer_covered_by_store(test_offer("hero_router", "Hero Router", "vaults", "hero.vaults", "Vaults"), catalog)
+    assert !offer_covered_by_store(test_offer("hero_proc", "Hero Proc", "terminal", "hero.terminal", "Terminal"), catalog)
+    assert !offer_covered_by_store(test_offer("blood_foundry", "Blood Foundry", "files", "hero.files", "Files"), catalog)
+    assert !offer_covered_by_store(test_offer("custom_org", "Custom Org", "crm", "custom_org.crm", "CRM"), catalog)
+    assert !offer_covered_by_store(test_offer("blood_business", "Hero Business", "business", "hero.business", "Business"), [])
+}
+
+test "market draw_market deduplicates catalog apps, shows extra under More Happs on This Hero, hides empty section, and falls back when catalog empty" {
+    let h = test_harness()
+    h.model.screen = .Market
+    h.model.store = StoreState {
+        known: true
+        wanted: false
+        apps: dedup_test_catalog()
+    }
+    h.model.market.heard(.Ok([
+        test_offer("blood_business", "Hero Business", "business", "hero.business", "Business")
+        test_offer("hero_planner", "Hero Planner", "planner", "hero.planner", "Planner")
+        test_offer("blood_foundry", "Blood Foundry", "foundry", "hero.foundry", "Foundry")
+        test_offer("hero_proc", "Hero Proc", "proc", "hero.proc", "Processes")
+        test_offer("hero_proc", "Hero Proc", "terminal", "hero.terminal", "Terminal")
+        test_offer("hero_router", "Hero Router", "router", "hero.router", "Router")
+        test_offer("custom_org", "Custom Org", "crm", "custom_org.crm", "CRM")
+    ]))
+    h.redraw()
+
+    let mkt = "root/shell/workspace/stage_scroll/market"
+    // Catalog cards are present
+    assert h.find("$mkt/store_grid/app_business").is_some()
+    assert h.find("$mkt/store_grid/app_planner").is_some()
+    assert h.find("$mkt/store_grid/app_foundry").is_some()
+    assert h.find("$mkt/store_grid/app_proc").is_some()
+
+    // Duplicate Hero offers are omitted, while extra happs appear under "More Happs on This Hero"
+    assert h.find("$mkt/of_blood_business").is_none()
+    assert h.find("$mkt/of_hero_planner").is_none()
+    assert h.find("$mkt/of_blood_foundry").is_none()
+    assert h.find("$mkt/of_hero_proc/happs/happ_proc").is_none()
+    assert h.find("$mkt/of_hero_proc/happs/happ_terminal").is_some()
+    assert h.find("$mkt/of_hero_router/happs/happ_router").is_some()
+    assert h.find("$mkt/of_custom_org/happs/happ_crm").is_some()
+    assert h.find("$mkt/happs_sep").is_some()
+    assert h.speak("$mkt/happs_heading").contains("More Happs on This Hero")
+
+    // When all Hero offers are already in the catalog, separator and heading disappear completely
+    h.model.market.heard(.Ok([
+        test_offer("blood_business", "Hero Business", "business", "hero.business", "Business")
+        test_offer("hero_planner", "Hero Planner", "planner", "hero.planner", "Planner")
+        test_offer("blood_foundry", "Blood Foundry", "foundry", "hero.foundry", "Foundry")
+    ]))
+    h.redraw()
+    assert h.find("$mkt/happs_sep").is_none()
+    assert h.find("$mkt/happs_heading").is_none()
+    assert h.find("$mkt/of_blood_business").is_none()
+
+    // Fallback: when st.apps is empty (catalog not loaded), all matching Hero offers remain visible
+    h.model.store = StoreState { known: false, wanted: false, apps: [] }
+    h.redraw()
+    assert h.find("$mkt/of_blood_business/happs/happ_business").is_some()
+    assert h.find("$mkt/of_hero_planner/happs/happ_planner").is_some()
+    assert h.find("$mkt/of_blood_foundry/happs/happ_foundry").is_some()
+}
+
+test "desktop Happs row omits apps covered by primary buttons or Installed row while keeping extra happs" {
+    let h = test_harness()
+    assert h.model.screen == .Desktop
+    h.model.store = StoreState {
+        known: true
+        wanted: false
+        apps: [
+            StoreApp { id: "foundry", name: "Blood Foundry", category: "Core", summary: "Repos", version: BLOOD_OS_VERSION, bins: ["hfoundry", "hfoundry_ui"], launch_bin: "hfoundry_ui", bundled_in_os: true, status: .Installed }
+            StoreApp { id: "vector", name: "Blood Vector", category: "Creative", summary: "Vector", version: BLOOD_OS_VERSION, bins: ["hvector", "hvector_ui"], launch_bin: "hvector_ui", bundled_in_os: false, status: .Installed }
+        ]
+    }
+    h.model.market.heard(.Ok([
+        test_offer("blood_business", "Hero Business", "business", "hero.business", "Business")
+        test_offer("hero_planner", "Hero Planner", "planner", "hero.planner", "Planner")
+        test_offer("blood_foundry", "Blood Foundry", "foundry", "hero.foundry", "Foundry")
+        test_offer("hero_router", "Hero Router", "router", "hero.router", "Router")
+        test_offer("hero_proc", "Hero Proc", "terminal", "hero.terminal", "Terminal")
+    ]))
+    h.redraw()
+
+    let base = "root/shell/workspace/stage_scroll/desktop_root/native_apps_card"
+    assert h.find("$base/native_btns/launch_blood_business").is_some()
+    assert h.find("$base/native_btns/launch_blood_planner").is_some()
+    assert h.find("$base/installed_apps_btns/installed_foundry").is_some()
+    assert h.find("$base/installed_apps_btns/installed_vector").is_some()
+    assert h.find("$base/happs_btns/happ_blood_business_business").is_none()
+    assert h.find("$base/happs_btns/happ_hero_planner_planner").is_none()
+    assert h.find("$base/happs_btns/happ_blood_foundry_foundry").is_none()
+    assert h.find("$base/happs_btns/happ_hero_router_router").is_some()
+    assert h.find("$base/happs_btns/happ_hero_proc_terminal").is_some()
+}

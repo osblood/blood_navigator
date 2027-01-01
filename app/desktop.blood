@@ -190,11 +190,12 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                 )
             }
             let installed_gui = s.store.installed_gui_apps()
+            let max_inst = if s.ai_drawer_open { 3u64 } else { 6u64 }
+            let shown_inst = std.num.min(installed_gui.len(), max_inst)
             if !installed_gui.is_empty() {
                 v.row("installed_apps_btns", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
                     hero.text(mut v, "installed_lbl", "Installed:", t, hero.Text { size: 13.0, muted: true })
-                    let max_inst = if s.ai_drawer_open { 3u64 } else { 6u64 }
-                    for i in 0..std.num.min(installed_gui.len(), max_inst) {
+                    for i in 0..shown_inst {
                         let a = installed_gui[i]
                         hero.button(
                             mut v,
@@ -213,12 +214,23 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     }
                 }
             }
-            // The happs in the programs that run here: each opens in a window of its own.
+            // The happs in the programs that run here (excluding primary buttons and Installed row): each opens in a window of its own.
+            let desktop_covered: Vec<StoreApp> = [
+                StoreApp { id: "business", name: "Blood Business", category: "Core", summary: "", version: "" }
+                StoreApp { id: "planner", name: "Blood Planner", category: "Core", summary: "", version: "" }
+            ]
+            if s.has(.Files) {
+                desktop_covered.push(StoreApp { id: "office", name: "Blood Office", category: "Core", summary: "", version: "" })
+            }
+            for i in 0..shown_inst {
+                desktop_covered.push(installed_gui[i].clone())
+            }
+            let desktop_happs = [o.clone() for o in s.market.offers if !offer_covered_by_store(o, desktop_covered)]
             let max_happs = if s.ai_drawer_open { 3u64 } else { 6u64 }
             v.row("happs_btns", ui.Box { w: .Fill, align: .Center, gap: 10.0 }) { mut v =>
                 hero.text(mut v, "happs_lbl", "Happs:", t, hero.Text { size: 13.0, muted: true })
-                for i in 0..std.num.min(s.market.offers.len(), max_happs) {
-                    let o = s.market.offers[i]
+                for i in 0..std.num.min(desktop_happs.len(), max_happs) {
+                    let o = desktop_happs[i]
                     hero.button(mut v, "happ_${o.service}_${o.happ.name}", o.happ.title, t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(happ.icon_of(o.happ.icon) ?? .LayoutGrid) }, .LaunchExternalApp { app: o.address(), file: .None })
                 }
                 hero.button(mut v, "happs_all", "Marketplace", t, hero.Button { variant: .Ghost, size: .Sm, icon: .Some(.Package) }, .Navigate { screen: .Market })
