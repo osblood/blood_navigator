@@ -187,3 +187,15 @@ test "the store opens Lab as a happ, also from a list that names the old window,
         assert apps[0].status is .Bundled && is_gui_store_app(apps[0])
     }
 }
+
+test "the store takes the happ that the list names, and the icon of a happ starts the hnav that runs" {
+    provide { std.sys.MemFs } {
+        let text = "{\"schema_version\":1,\"apps\":[{\"id\":\"new\",\"happ\":\"blood_new/new\",\"bins\":[\"hnew\"],\"launch_bin\":\"hnew\",\"platforms\":{\"macos_arm64\":{\"asset\":\"a\",\"url\":\"u\",\"sha256\":\"s\",\"size_bytes\":1}}},{\"id\":\"odd\",\"happ\":\"../x\",\"bins\":[\"hodd\"],\"launch_bin\":\"hodd\",\"platforms\":{\"macos_arm64\":{\"asset\":\"a\",\"url\":\"u\",\"sha256\":\"s\",\"size_bytes\":1}}}]}"
+        let apps = match parse_store_manifest_for(text, "macos_arm64", [], "/home/t/hero/bin", "/opt/none", "/app/hnav") { .Ok(a) => a, .Err(_) => [] }
+        assert apps.len() == 2 && apps[0].launch_bin == "happ:blood_new/new" && apps[0].bins == ["hnew"] && is_gui_store_app(apps[0])
+        assert apps[1].launch_bin == "hodd"
+    }
+    assert exec_line("hnav --app blood_lab/lab", "/home/t/hero/bin", "/opt/hero-blood/bin/hnav") == "Exec=/opt/hero-blood/bin/hnav --app blood_lab/lab"
+    assert exec_line("hphoto_ui %f", "/home/t/hero/bin", "/opt/hero-blood/bin/hnav") == "Exec=/home/t/hero/bin/hphoto_ui %f"
+    assert exec_line("hnavy", "/b", "/opt/hnav") == "Exec=/b/hnavy" && exec_line("/usr/bin/x", "/b", "/opt/hnav") == "Exec=/usr/bin/x"
+}

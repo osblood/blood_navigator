@@ -86,7 +86,7 @@ priv fn columns_of(a: App, n: Vec<f32>, i: u64, w: f32, mut v: ui.View<Msg>) -> 
             for j in 0..q.len() {
                 if name == "head" {
                     let k = a.looks[q[j]]
-                    out.push(if k.w > 0.0 { k.w } else if k.share > 0.0 { w * k.share } else { n[q[j]] + 22.0 })
+                    out.push(if k.w > 0.0 { k.w } else if k.share > 0.0 { shared_width(k, w) } else { n[q[j]] + 22.0 })
                     fixed.push(k.w > 0.0 || k.share > 0.0)
                     like.push(0.0)
                     let word = a.rt.text(q[j], "pos")
@@ -274,7 +274,7 @@ priv fn table_row(a: App, n: Vec<f32>, i: u64, c: u64, w: f32, widths: Vec<f32>,
         if j >= widths.len() { break }
         let cell = v.open_row_ix(j, ui.Box { w: .Fixed(widths[j]), gap: 6.0, align: .Center, justify: justify_of(a.looks[q[j]].align), pad: ui.Insets { right: 10.0 } })
         let room = widths[j] - 10.0
-        for (x, wide) in only(shared(a, n, q[j], room)) { one(a, n, x, wide, false, mut v) }
+        in_lines(a, n, q[j], room, 6.0, justify_of(a.looks[q[j]].align), mut v)
         v.end(move cell)
     }
     v.end(move g)
@@ -415,11 +415,9 @@ priv fn panel(a: App, n: Vec<f32>, o: u64, w: f32, tall: f32, full: bool, mut v:
     for c in cells(a, o) { if c != foot && !a.looks[c].hidden { one(a, n, c, if hugs(a.rt.nodes[c].el) { std.f32.min(n[c], w - 10.0) } else { set_width(a.looks[c], w - 10.0) }, false, mut v) } }
     v.end(move g)
     if foot > 0 {
-        let kids = cells(a, foot)
         let q = v.open_row("foot", ui.Box { w: .Fixed(w), gap: 8.0, align: .Center, justify: .End })
-        for (c, x) in only(shared(a, n, foot, w)) { one(a, n, c, x, false, mut v) }
+        in_lines(a, n, foot, w, 8.0, .End, mut v)
         v.end(move q)
-        let _ = kids
     }
 }
 
@@ -550,7 +548,19 @@ priv fn branch(a: App, i: u64, f: Forest, parent: str, deep: u64, w: f32, mut v:
 priv fn spot(ids: Vec<str>, id: str) -> Option<u64> { for i in 0..ids.len() { if ids[i] == id { return .Some(i) } }; .None }
 
 /// The first line: what does not wrap has one.
-priv fn only(lines: Vec<Vec<(u64, f32)>>) -> Vec<(u64, f32)> { if lines.len() == 0 { [] } else { lines[0].clone() } }
+/// What stands in `i`, in the row that is open, and under each other what does not fit beside each other.
+priv fn in_lines(a: App, n: Vec<f32>, i: u64, w: f32, gap: f32, justify: ui.Justify, mut v: ui.View<Msg>) {
+    let lines = shared(a, n, i, w)
+    if lines.len() == 1 { for (c, x) in lines[0] { one(a, n, c, x, false, mut v) } }
+    if lines.len() < 2 { return }
+    let g = v.open_col("lines", ui.Box { w: .Fixed(w), gap: 6.0 })
+    for l in 0..lines.len() {
+        let q = v.open_row_ix(l, ui.Box { w: .Fixed(w), gap, align: .Center, justify })
+        for (c, x) in lines[l] { one(a, n, c, x, false, mut v) }
+        v.end(move q)
+    }
+    v.end(move g)
+}
 
 /// A field of a record as text.
 priv fn of(a: App, x: Val, name: str) -> str { a.rt.show(a.rt.h.field(x, a.rt.p.syms.find_id(name))) }

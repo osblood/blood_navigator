@@ -228,11 +228,13 @@ priv fn stacked(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<
 }
 
 priv fn set_width(k: Look, w: f32) -> f32 {
-    let x = if k.w > 0.0 { std.f32.min(k.w, w) } else if k.share > 0.0 { w * k.share } else { w }
+    let x = if k.w > 0.0 { std.f32.min(k.w, w) } else if k.share > 0.0 { shared_width(k, w) } else { w }
     if k.max_w > 0.0 { std.f32.min(x, k.max_w) } else { x }
 }
 
-priv fn own_width(n: Vec<f32>, c: u64, k: Look, w: f32) -> f32 { if k.w < 0.0 { w } else if k.share > 0.0 { w * k.share } else { n[c] } }
+priv fn own_width(n: Vec<f32>, c: u64, k: Look, w: f32) -> f32 { if k.w < 0.0 { w } else if k.share > 0.0 { shared_width(k, w) } else { n[c] } }
+
+priv fn shared_width(k: Look, w: f32) -> f32 { std.f32.clamp(w * k.share + k.more, 0.0, w) }
 
 /// These are never pulled wide by a column.
 priv fn hugs(e: E) -> bool { match e { .Button | .Pill | .Switch | .Check | .Icon | .Menu | .Segmented | .Spinner => true, _ => false } }
@@ -240,7 +242,7 @@ priv fn hugs(e: E) -> bool { match e { .Button | .Pill | .Switch | .Check | .Ico
 /// These take the room that a row has left.
 priv fn stretches(a: App, c: u64) -> bool { let k = a.looks[c]; if k.w > 0.0 && !k.fill && !k.grow { return false }; k.fill || k.grow || k.w < 0.0 || (match a.rt.nodes[c].el { .Spacer | .Table | .Board | .Log | .Dag | .Space | .Terminal | .Days | .Diff => true, _ => false }) }
 
-priv fn softly(a: App, c: u64) -> bool { let k = a.looks[c]; if k.w > 0.0 || k.share > 0.0 { return false }; match a.rt.nodes[c].el { .TextInput | .TextArea | .Bar | .Chart | .Grid | .Code | .Markdown | .Skeleton => true, _ => false } }
+priv fn softly(a: App, c: u64) -> bool { let k = a.looks[c]; if k.w > 0.0 || k.share > 0.0 { return false }; if k.grid { return true }; match a.rt.nodes[c].el { .TextInput | .TextArea | .Bar | .Chart | .Grid | .Code | .Markdown | .Skeleton => true, _ => false } }
 
 /// The children of a row in lines, each with its width.
 priv fn shared(a: App, n: Vec<f32>, i: u64, w: f32) -> Vec<Vec<(u64, f32)>> {
@@ -248,7 +250,7 @@ priv fn shared(a: App, n: Vec<f32>, i: u64, w: f32) -> Vec<Vec<(u64, f32)>> {
     let lines: Vec<Vec<(u64, f32)>> = []
     let line: Vec<(u64, f32)> = []
     let used: f32 = 0.0
-    let wraps = k.wrap || only_buttons(a, n, i) > w + 0.5
+    let wraps = k.wrap || is_tight(a, n, i, w)
     let floor: Vec<f32> = []
     let floors: Vec<Vec<f32>> = []
     let c = a.rt.nodes[i].first
@@ -257,7 +259,7 @@ priv fn shared(a: App, n: Vec<f32>, i: u64, w: f32) -> Vec<Vec<(u64, f32)>> {
         let at = c
         c = a.rt.nodes[c].next
         if q.hidden { continue }
-        let x = if q.share > 0.0 { w * q.share } else if stretches(a, at) { std.f32.min(std.f32.max(q.min_w, q.w), w) } else { std.f32.min(n[at], if wraps { w } else { 100000.0 }) }
+        let x = if q.share > 0.0 { shared_width(q, w) } else if stretches(a, at) { std.f32.min(std.f32.max(q.min_w, q.w), w) } else { std.f32.min(n[at], if wraps { w } else { 100000.0 }) }
         let least = if !stretches(a, at) || a.rt.nodes[at].el == .Spacer { x } else { match a.rt.nodes[at].el { .Column | .Grid | .Table | .Log | .Dag | .Space => std.f32.max(x, std.f32.min(w, std.f32.clamp(n[at], 120.0, if holds_choices(a, at) { 600.0 } else { 260.0 }))), _ => std.f32.max(x, 120.0) } }
         let gap = if line.len() > 0 { k.gap } else { 0.0 }
         if wraps && line.len() > 0 && used + gap + least > w + 0.5 { lines.push(std.mem.replace(mut line, [])); floors.push(std.mem.replace(mut floor, [])); used = 0.0; gap = 0.0 }
@@ -273,15 +275,20 @@ priv fn shared(a: App, n: Vec<f32>, i: u64, w: f32) -> Vec<Vec<(u64, f32)>> {
     move lines
 }
 
-/// How wide the buttons of a row with nothing else in it are: they come under each other before they are cut. 0: there is something else.
-priv fn only_buttons(a: App, n: Vec<f32>, i: u64) -> f32 {
-    let (sum, count): (f32, u64) = (0.0, 0)
+/// Whether the buttons of a row would be cut: then it goes on in another line. What can be made shorter counts for little.
+priv fn is_tight(a: App, n: Vec<f32>, i: u64, w: f32) -> bool {
+    let (sum, count, buttons): (f32, u64, u64) = (0.0, 0, 0)
     let c = a.rt.nodes[i].first
     while c > 0 {
-        if !a.looks[c].hidden { if a.rt.nodes[c].el != .Button { return 0.0 }; sum += n[c] + (if count > 0 { a.looks[i].gap } else { 0.0 }); count += 1 }
+        let k = a.looks[c]
+        if !k.hidden {
+            if a.rt.nodes[c].el == .Button { buttons += 1 }
+            sum += if k.share > 0.0 { shared_width(k, w) } else if a.rt.nodes[c].el == .Spacer { 0.0 } else if yields(a, c) { std.f32.min(n[c], 80.0) } else if stretches(a, c) { std.f32.max(k.min_w, std.f32.max(k.w, 0.0)) } else { n[c] }
+            count += 1
+        }
         c = a.rt.nodes[c].next
     }
-    if count > 1 { sum } else { 0.0 }
+    buttons > 0 && count > 1 && sum + a.looks[i].gap * (count - 1).to_f32() > w + 0.5
 }
 
 /// A field around choices beside each other: these cannot be made narrower.
@@ -534,7 +541,7 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
     match node.el {
         .Row => row(a, n, i, w, tall, mut v)
         .Column | .Scroll => column(a, n, i, w, tall, mut v)
-        .Box => if k.sideways { boxed(a, n, i, w, tall, mut v) } else { column(a, n, i, w, tall, mut v) }
+        .Box => if k.grid { css_grid(a, n, i, w, tall, mut v) } else if k.sideways { boxed(a, n, i, w, tall, mut v) } else { column(a, n, i, w, tall, mut v) }
         .Stack => { v.stack(key, box_of(k, w, tall, t, mut v)) { mut v => stacked(a, n, i, w - k.left - k.right, tall, mut v) } }
         .Grid => grid(a, n, i, w, mut v)
         .Text => {

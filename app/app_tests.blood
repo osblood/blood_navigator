@@ -3795,7 +3795,7 @@ test "market_sha256_mismatch_rejected" {
         size_bytes: 128u64
         status: .Available
     }
-    let res = install_one_store_app(bad_app, "file://$src_dir/apps-manifest.json", var_apps, inst_bin) { _ => () }
+    let res = install_one_store_app(bad_app, "file://$src_dir/apps-manifest.json", var_apps, inst_bin, "/opt/hnav") { _ => () }
     assert res is .Err(_)
     let extracted_stat: std.Result<std.sys.Stat, std.sys.IoError> = try { std.sys.Fs.stat("$inst_bin/htestapp")? }
     assert extracted_stat is .Err(_)
@@ -3836,7 +3836,7 @@ test "market_local_manifest_install_e2e" {
     let apps = match move cat_res { .Ok(list) => list, .Err(_) => { assert false; empty_apps } }
     assert apps.len() == 1 && apps[0].status == .Available
 
-    let inst_res = install_one_store_app(apps[0].clone(), "file://$manifest_path", var_apps, inst_bin) { _ => () }
+    let inst_res = install_one_store_app(apps[0].clone(), "file://$manifest_path", var_apps, inst_bin, "/opt/hnav") { _ => () }
     assert inst_res is .Ok(_)
     let bin_stat = std.sys.Fs.stat("$inst_bin/hlocal_ui")?
     assert bin_stat.kind is .File

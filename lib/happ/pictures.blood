@@ -61,8 +61,11 @@ pub fn App.pictures(mut a: App, given: Vec<ui.ImageId>) -> (Vec<Canvas>, Vec<ui.
 
 fn Rt.canvas(rt: Rt, v: Val) -> Option<Canvas> {
     let b = rt.raw(v)?
-    let m = image.decode(b, image.Caps { max_pixels: 100_000_000 }) catch { _ => return .None }
-    if m.w.to_u64() > WIDEST { m = image.resample(m, WIDEST.to_u32(), std.num.max(m.h.to_u64() * WIDEST / m.w.to_u64(), 1).to_u32(), .Lanczos) catch { _ => return .None } }
+    let .Ok(m) = (try image.decode(b, image.Caps { max_pixels: 100_000_000 })) else { return .None }
+    if m.w.to_u64() > WIDEST {
+        let .Ok(less) = (try image.resample(m, WIDEST.to_u32(), std.num.max(m.h.to_u64() * WIDEST / m.w.to_u64(), 1).to_u32(), .Lanczos)) else { return .None }
+        m = less
+    }
     .Some(Canvas { rgba: m.pixels.clone(), wide: m.w.to_u64(), high: m.h.to_u64() })
 }
 

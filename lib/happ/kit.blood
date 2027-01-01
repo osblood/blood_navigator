@@ -457,10 +457,23 @@ component CronText(cron: string, next: int = 0, from: int = 0)
     let wrong = cron.error(cron)
     Text (wrong != "" ? wrong : cron.words(cron)) tone=(wrong != "" ? "danger" : "") title=cron
 
-# Tells once a moment that what is typed has come to rest.
+# Tells once that what is typed has come to rest: a moment after it is there, and after each change.
 component Debounce(value: string)
     event settle(value: string)
-    every 250ms: emit settle(value=value)
+    state seen: string = value
+    state told: bool = false
+    every 250ms
+        if value != seen
+            set seen = value
+            set told = false
+        elif !told
+            set told = true
+            emit settle(value=value)
+
+# Tells four times a second that it is still there.
+component Beat()
+    event beat()
+    every 250ms: emit beat()
 
 # ---- secrets and files ----
 
@@ -481,8 +494,8 @@ component Masked(value: string = "", lazy: bool = false, set: bool = true, revea
     let now = int(ui.now)
     # A secret that was fetched to be copied is never drawn.
     if (want && value != "") || (shown && value != "" && hide_after > 0)
-        Debounce "secret"
-            on settle
+        Beat
+            on beat
                 if want: copy value
                 if want: toast ok "Copied"
                 if want: emit hide()

@@ -103,3 +103,10 @@ Where a tone, `bg`, `border` or `color` is asked, `"#aa33ff"` or `"#a3f"` is goo
 ## Going back and forward
 
 `go back` and `go forward` go over the views that were open. Each comes back with its states as they were left. `go` to a view forgets what was ahead.
+
+## Sizes, columns and rest
+
+- **Heights and widths**: `12px`, `50%`, `65vh`, `40vw`, and `calc()` of these with `+` and `-`, as in `max-height:calc(100vh - 330px)`. Of a height, `%` knows only `100%`: all there is. Other sums in `calc()` are left out.
+- **`El style="display:grid;grid-template-columns:..."`**: `px`, `%`, `fr`, `auto`, `minmax(a, b)`, `repeat(n, ...)`, `repeat(auto-fit, ...)` and `repeat(auto-fill, ...)`; `gap`, `row-gap`, `column-gap`; `place-items:center`. A child takes more columns with `grid-column: span 2` or `1 / -1`. There are no rows with a height of their own and no named places. When a column with `fr` would be too narrow to read, all comes under each other. For equal columns `Grid columns=3 min=260` is shorter.
+- **A row with buttons** goes on in another line before a button is cut, also without `wrap=true`.
+- **`Debounce value`** tells `settle` once, a moment after it is there, and once after each change of `value` that came to rest. What has to go on while it is there is an `every`, or `Beat` with `on beat`, four times a second.

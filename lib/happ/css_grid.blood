@@ -1,0 +1,151 @@
+/// `display:grid` of a small bit of CSS: columns of a fixed width, of a part of the room, and of what is left.
+/// Not done: rows with a height of their own, named places, and a column that starts anywhere but after the one before.
+namespace happ
+
+/// What covers the whole row.
+pub const ALL_COLUMNS: u64 = 1000
+
+@derive(Copy)
+pub struct Track {
+    /// At least this wide.
+    pub least: f32 = 0.0
+    /// Its part of what is left. 0: it takes none.
+    pub part: f32 = 0.0
+    /// As wide as what stands in it.
+    pub hugs: bool = false
+}
+
+/// `a b(c, d) e` in its parts: a space or a comma between brackets does not cut.
+priv fn cut_at(s: str, comma: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    let (deep, from): (i64, u64) = (0, 0)
+    let b = std.bytes.of_str(s)
+    for i in 0..b.len() {
+        if b[i] == '(' { deep += 1 } else if b[i] == ')' { deep -= 1 }
+        if deep == 0 && (if comma { b[i] == ',' } else { b[i] == ' ' }) { if i > from { out.push(s[from..i].trim()) }; from = i + 1 }
+    }
+    if from < s.len() { out.push(s[from..s.len()].trim()) }
+    move out
+}
+
+/// What stands between the brackets of `name(...)`.
+priv fn within(s: str, name: str) -> Option<str> { if s.starts_with("$name(") && s.ends_with(")") { .Some(s[name.len() + 1..s.len() - 1].clone()) } else { .None } }
+
+priv fn track_of(s: str, room: f32, sight: Extent) -> Track {
+    if within(s, "minmax") is .Some(x) {
+        let two = cut_at(x, true)
+        if two.len() == 2 { let (a, b) = (track_of(two[0], room, sight), track_of(two[1], room, sight)); return Track { least: a.least, part: if b.part > 0.0 { b.part } else if two[1] == "auto" || b.least > a.least { 1.0 } else { 0.0 } } }
+    }
+    if s.ends_with("fr") { return Track { part: (std.num.parse_f64(s[0..s.len() - 2].trim()) ?? 1.0).to_f32() } }
+    if s == "auto" || s.ends_with("-content") { return Track { hugs: true } }
+    let (px, part) = size_of(s, sight)
+    Track { least: std.f32.max(0.0, px + part * room) }
+}
+
+/// The columns of `grid-template-columns`. `many`: how many things there are to place.
+pub fn tracks_of(text: str, room: f32, gap: f32, many: u64, sight: Extent) -> Vec<Track> {
+    let out: Vec<Track> = []
+    for s in cut_at(text.trim(), false) {
+        let .Some(x) = within(s, "repeat") else { out.push(track_of(s, room, sight)); continue }
+        let two = cut_at(x, true)
+        if two.len() != 2 { continue }
+        let each: Vec<Track> = []
+        for y in cut_at(two[1], false) { each.push(track_of(y, room, sight)) }
+        let times = (std.num.parse_u64(two[0]) ?? 0)
+        if two[0].starts_with("auto-") {
+            let wide = gap * each.len().to_f32()
+            for e in each { wide += e.least }
+            times = if wide <= gap * each.len().to_f32() { 1 } else { std.num.max(std.f32.floor((room + gap) / wide).to_u64(), 1) }
+            if two[0] == "auto-fit" && each.len() > 0 { times = std.num.min(times, std.num.max((many + each.len() - 1) / each.len(), 1)) }
+        }
+        for _ in 0..std.num.min(times, 100) { for e in each { out.push(e) } }
+    }
+    move out
+}
+
+/// How wide each column is. `own`: what stands in it wants this.
+pub fn track_widths(tracks: Vec<Track>, own: Vec<f32>, room: f32, gap: f32) -> Vec<f32> {
+    let out: Vec<f32> = []
+    let (left, parts): (f32, f32) = (room - gap * (std.num.max(tracks.len(), 1) - 1).to_f32(), 0.0)
+    let open: Vec<bool> = []
+    for j in 0..tracks.len() {
+        let w = if tracks[j].hugs { own[j] } else { tracks[j].least }
+        out.push(w)
+        open.push(tracks[j].part > 0.0)
+        if tracks[j].part > 0.0 { parts += tracks[j].part } else { left -= w }
+    }
+    // One whose part is less than its least gets that, and the others share the rest.
+    let again = true
+    while again && parts > 0.0 {
+        again = false
+        for j in 0..tracks.len() {
+            if open[j] && left * tracks[j].part / parts < tracks[j].least { open[j] = false; parts -= tracks[j].part; left -= tracks[j].least; again = true; break }
+        }
+    }
+    for j in 0..tracks.len() { if open[j] { out[j] = std.f32.max(0.0, left * tracks[j].part / parts) } }
+    move out
+}
+
+/// How many columns `grid-column` covers: `span 2`, `1 / 3`, `1 / -1`.
+pub fn span_of(s: str) -> u64 {
+    if s.ends_with("-1") { return ALL_COLUMNS }
+    if s.starts_with("span") { return std.num.max(std.num.parse_u64(s[4..s.len()].trim()) ?? 1, 1) }
+    let two = s.split("/")
+    if two.len() != 2 { return 1 }
+    let to = two[1].trim()
+    if to.starts_with("span") { return span_of(to) }
+    let (a, b) = (std.num.parse_u64(two[0].trim()) ?? 1, std.num.parse_u64(to) ?? 2)
+    if b > a { b - a } else { 1 }
+}
+
+priv fn css_grid(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>) {
+    let k = a.looks[i]
+    let inner = std.f32.max(1.0, w - k.left - k.right)
+    let kids: Vec<u64> = []
+    let c = a.rt.nodes[i].first
+    while c > 0 { if !a.looks[c].hidden { kids.push(c) }; c = a.rt.nodes[c].next }
+    let tracks = tracks_of(css_value(a.rt.text(i, "style"), "grid-template-columns"), inner, k.gap, kids.len(), a.rt.extent())
+    if tracks.len() == 0 { tracks = [Track { part: 1.0 }] }
+    // Where each one stands: its row, its first column, and how many it covers.
+    let places: Vec<(u64, u64, u64)> = []
+    let (row, col): (u64, u64) = (0, 0)
+    let own = Vec.filled<f32>(tracks.len(), 0.0)
+    for x in kids {
+        let many = std.num.min(std.num.max(a.looks[x].span, 1), tracks.len())
+        if col + many > tracks.len() { row += 1; col = 0 }
+        places.push((row, col, many))
+        if many == 1 { own[col] = std.f32.max(own[col], n[x]) }
+        col += many
+    }
+    let widths = track_widths(tracks, own, inner, k.gap)
+    // A column that could not be read: all of them under each other, as a page does on a narrow screen.
+    let narrow = false
+    for j in 0..tracks.len() { if tracks[j].part > 0.0 && widths[j] < 48.0 && tracks.len() < 7 { narrow = true } }
+    let b = box_of(k, w, tall, a.theme, mut v)
+    b.gap = k.row_gap
+    b.justify = .Start
+    b.align = .Start
+    let g = if k.scroll || k.rolls && (tall || k.h != 0.0) { v.open_scroll("s${a.rt.nodes[i].key}", b) } else { v.open_col_ix(a.rt.nodes[i].key, b) }
+    let at: u64 = 0
+    while at < kids.len() {
+        let (r, _, _) = places[at]
+        let q = v.open_row_ix(at, ui.Box { gap: k.gap, align: if k.align == 2u8 { .Center } else { .Start } })
+        while at < kids.len() {
+            let (r2, from, many) = places[at]
+            if r2 != r { break }
+            let x = kids[at]
+            let wide = k.gap * (many - 1).to_f32()
+            for j in from..from + many { wide += widths[j] }
+            if narrow { wide = inner }
+            let high = (k.align == 0u8 || k.align == 7u8) && (a.looks[x].card || a.looks[x].bg is .Some(_)) && !narrow
+            if k.centered || hugs(a.rt.nodes[x].el) {
+                v.row_ix(a.rt.nodes[x].key, ui.Box { w: .Fixed(wide), justify: if k.centered { .Center } else { .Start } }) { mut v => one(a, n, x, std.f32.min(wide, own_width(n, x, a.looks[x], wide)), high, mut v) }
+            } else { one(a, n, x, set_width(a.looks[x], wide), high, mut v) }
+            at += 1
+            if narrow { break }
+        }
+        v.end(move q)
+    }
+    v.end(move g)
+    presses(a, i, mut v)
+}

@@ -5,7 +5,10 @@ namespace happ
 @derive(Copy)
 pub struct Look {
     pub w: f32 = 0.0, pub h: f32 = 0.0, pub min_w: f32 = 0.0, pub max_w: f32 = 0.0, pub min_h: f32 = 0.0, pub max_h: f32 = 0.0
-    pub share: f32 = 0.0
+    /// A part of the width around it, and what comes to that: `calc(50% - 8px)`.
+    pub share: f32 = 0.0, pub more: f32 = 0.0
+    /// `display:grid`: see css_grid.blood. `span`: how many columns of the grid around it.
+    pub grid: bool = false, pub centered: bool = false, pub span: u64 = 0, pub row_gap: f32 = 0.0
     pub gap: f32 = 0.0, pub left: f32 = 0.0, pub top: f32 = 0.0, pub right: f32 = 0.0, pub bottom: f32 = 0.0
     pub grow: bool = false, pub fill: bool = false, pub wrap: bool = false, pub hidden: bool = false, pub nowrap: bool = false, pub airy: bool = false, pub scroll: bool = false, pub rolls: bool = false
     pub mono: bool = false, pub upper: bool = false, pub strike: bool = false, pub disabled: bool = false, pub pending: bool = false, pub center: bool = false
@@ -81,8 +84,53 @@ pub fn ground_of(name: str, t: hero.theme.Theme) -> Option<hero.core.RgbaColor> 
 }
 
 /// `90px`, `25%`, `12`: points, or a part of what there is.
-priv fn size_of(s: str) -> (f32, f32) {
+/// How large the page is that is looked at, for `vh` and `vw`.
+@derive(Copy)
+pub struct Extent { pub wide: f32, pub tall: f32 }
+
+fn Rt.extent(rt: Rt) -> Extent { Extent { wide: rt.wide.to_f32(), tall: rt.tall.to_f32() } }
+
+/// `calc(100vh - 330px)`: sizes that are added and taken off. `.None`: there is more in it.
+pub fn worked_out(s: str, sight: Extent) -> Option<(f32, f32)> {
+    let (sum, part, sign): (f32, f32, f32) = (0.0, 0.0, 1.0)
+    let size = true
+    let inside: str = s[5..s.len() - 1].clone()
+    for w in inside.split(" ") {
+        if w == "" { continue }
+        if !size { if w != "+" && w != "-" { return .None }; sign = if w == "+" { 1.0 } else { -1.0 }; size = true; continue }
+        if !is_size(w) { return .None }
+        let (px, p): (f32, f32) = if w == "100%" { (0.0, 1.0) } else if w == "100vh" { (sight.tall, 0.0) } else { size_of(w, sight) }
+        sum += sign * px
+        part += sign * p
+        size = false
+    }
+    if size { .None } else { .Some((sum, part)) }
+}
+
+/// `12px`, `4`, `50%`, `65vh`.
+pub fn is_size(s: str) -> bool {
+    for end in ["px", "%", "vh", "vw"] { if s.ends_with(end) { return (try std.num.parse_f64(s[0..s.len() - end.len()].trim())) is .Ok(_) } }
+    (try std.num.parse_f64(s)) is .Ok(_)
+}
+
+/// What one line of a small bit of CSS says.
+pub fn css_value(style: str, name: str) -> str {
+    let out = ""
+    for p in style.split(";") { let at = p.find(":") ?? { continue }; if p[0..at].trim() == name { out = p[at + 1..p.len()].trim() } }
+    out
+}
+
+/// A height. Of what is around it, only all of it can be had.
+priv fn height_of(s: str, sight: Extent) -> f32 { let (px, part) = size_of(s, sight); if part >= 0.99 { -1.0 } else { px } }
+
+/// At most this high. `100vh` is a height here, and all there is is no limit.
+priv fn most_of(s: str, sight: Extent) -> f32 { if s.trim() == "100vh" { return sight.tall }; let (px, part) = size_of(s, sight); if part > 0.0 { 0.0 } else { std.f32.max(0.0, px) } }
+
+/// In pixels, or as a part of the width around it. -1: all there is.
+priv fn size_of(s: str, sight: Extent) -> (f32, f32) {
     let x = s.trim()
+    if x.starts_with("calc(") && x.ends_with(")") { return worked_out(x, sight) ?? (0.0, 0.0) }
+    if x != "100vh" && (x.ends_with("vh") || x.ends_with("vw")) { let p: str = x[0..x.len() - 2].clone(); return ((std.num.parse_f64(p) ?? 0.0).to_f32() / 100.0 * (if x.ends_with("h") { sight.tall } else { sight.wide }), 0.0) }
     if x == "fill" || x == "100%" || x == "100vh" { return (-1.0, 0.0) }
     let digits = x.replace("px", "")
     if digits.ends_with("%") { let p: str = digits[0..digits.len() - 1].clone(); return (0.0, (std.num.parse_f64(p) ?? 0.0).to_f32() / 100.0) }
@@ -137,12 +185,12 @@ priv fn Rt.look(mut rt: Rt, i: u64, t: hero.theme.Theme, busy: bool) -> Look {
             "pad_y" => { let p = num(v).to_f32() * 4.0; k.top = p; k.bottom = p }
             "pad_top" => k.top = num(v).to_f32() * 4.0
             "pad_bottom" => k.bottom = num(v).to_f32() * 4.0
-            "width" | "w" => { let (a, b) = size_of(rt.show(v)); k.w = a; k.share = b }
-            "height" | "h" => { let (a, _) = size_of(rt.show(v)); k.h = a }
+            "width" | "w" => { let (a, b) = size_of(rt.show(v), rt.extent()); if b > 0.0 { k.share = b; k.more = a } else { k.w = a } }
+            "height" | "h" => k.h = height_of(rt.show(v), rt.extent())
             "min_w" => k.min_w = num(v).to_f32()
             "max_w" => k.max_w = num(v).to_f32()
             "min_h" => k.min_h = num(v).to_f32()
-            "max_h" | "max_height" => { let (a, _) = size_of(rt.show(v)); k.max_h = a }
+            "max_h" | "max_height" => k.max_h = most_of(rt.show(v), rt.extent())
             "grow" => k.grow = truthy(v) || num(v) > 0.0
             "fill" => k.fill = truthy(v) || num(v) > 0.0
             "wrap" => k.wrap = truthy(v)
@@ -182,8 +230,9 @@ priv fn Rt.look(mut rt: Rt, i: u64, t: hero.theme.Theme, busy: bool) -> Look {
         let colon = part.find(":") ?? { continue }
         let name: str = part[0..colon].trim().clone()
         let value: str = part[colon + 1..part.len()].trim().clone()
-        k.css(name, value, t)
+        k.css(name, value, t, rt.extent())
     }
+    if k.grid { k.sideways = false; if k.row_gap == 0.0 { k.row_gap = k.gap } }
     k
 }
 
@@ -225,23 +274,29 @@ priv fn css_color(v: str, t: hero.theme.Theme) -> Option<hero.core.RgbaColor> {
     .None
 }
 
-priv fn Look.css(mut k: Look, name: str, v: str, t: hero.theme.Theme) {
-    let (px, part) = size_of(v)
+priv fn Look.css(mut k: Look, name: str, v: str, t: hero.theme.Theme, sight: Extent) {
+    let (px, part) = size_of(v, sight)
     match name {
         "text-align" => match v { "right" | "end" => k.align = 3u8, "center" => { k.align = 2u8; k.center = true }, _ => {} }
         "display" => { if v == "none" { k.hidden = true }; if v.contains("flex") && k.sideways == false { k.sideways = true } }
         "flex-direction" => if v == "column" { k.sideways = false }
-        "flex" => { if v.starts_with("1") { k.fill = true; k.grow = true }; let w = v.split(" "); if w.len() == 3 { let (b, _) = size_of(w[2]); k.w = b } }
-        "gap" => k.gap = px
-        "width" => { k.w = px; k.share = part }
-        "height" => k.h = px
+        "flex" => { if v.starts_with("1") { k.fill = true; k.grow = true }; let w = v.split(" "); if w.len() == 3 { let (b, _) = size_of(w[2], sight); k.w = b } }
+        "grid-template-columns" => k.grid = v != "none"
+        "grid-column" => k.span = span_of(v)
+        "place-items" => if v.starts_with("center") { k.centered = true; k.align = 2u8 }
+        "justify-items" => if v == "center" { k.centered = true }
+        "gap" | "grid-gap" => { let w = v.split(" "); let (a, _) = size_of(w[0], sight); k.row_gap = a; k.gap = a; if w.len() > 1 { let (b, _) = size_of(w[1], sight); k.gap = b } }
+        "row-gap" => k.row_gap = px
+        "column-gap" => k.gap = px
+        "width" => if part > 0.0 { k.share = part; k.more = px } else { k.w = px }
+        "height" => k.h = height_of(v, sight)
         "max-width" => k.max_w = px
-        "max-height" => { k.max_h = px; k.scroll = true }
+        "max-height" => { k.max_h = most_of(v, sight); k.scroll = true }
         "padding" => {
             let w = v.split(" ")
-            let (a, _) = size_of(w[0])
-            let (b, _) = size_of(if w.len() > 1 { w[1] } else { w[0] })
-            let (c, _) = size_of(if w.len() > 2 { w[2] } else { w[0] })
+            let (a, _) = size_of(w[0], sight)
+            let (b, _) = size_of(if w.len() > 1 { w[1] } else { w[0] }, sight)
+            let (c, _) = size_of(if w.len() > 2 { w[2] } else { w[0] }, sight)
             k.top = a; k.right = b; k.left = b; k.bottom = c
         }
         "font-size" => { k.size = px; k.hands = true }

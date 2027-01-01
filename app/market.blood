@@ -191,6 +191,8 @@ pub struct StorePlatformsJson {
 @derive(std.Json)
 pub struct StoreAppJson {
     pub id: str
+    /// Its screens are this happ, `blood_lab/lab`: it has no program with a window.
+    pub happ: str = ""
     pub name: str = ""
     pub category: str = "Other"
     pub summary: str = ""
@@ -652,6 +654,7 @@ pub fn parse_store_manifest_for(
         let .Some(plat) = plat_opt else { continue }
         // A list of before may still name the program that had the window.
         if happ_window_of(a.launch_bin) is .Some(w) { a.bins = [w.server.clone()]; a.launch_bin = "happ:${w.happ}" }
+        if of_program(a.happ) is .Some(_) { a.launch_bin = "happ:${a.happ}" }
         let rec_opt: Option<InstalledAppRecord> = .None
         for r in installed {
             if r.id == a.id {
@@ -840,7 +843,15 @@ priv fn chmod_exec(path: str) -> std.Result<(), str> needs { std.sys.Process } {
     .Ok(())
 }
 
-priv fn install_stage_desktop_assets(stage_dir: str, install_bin: str) needs { std.sys.Env, std.sys.Fs } {
+/// The command of an icon with the whole path of its program. hnav stands where it runs now, and not with what the store installs.
+pub fn exec_line(command: str, install_bin: str, own_exe: str) -> str {
+    let val = command.trim()
+    if val == "" || val.starts_with("/") { return "Exec=$val" }
+    if (val == "hnav" || val.starts_with("hnav ")) && own_exe.starts_with("/") { return "Exec=$own_exe${val[4..val.len()]}" }
+    "Exec=${std.path.join(install_bin, val)}"
+}
+
+priv fn install_stage_desktop_assets(stage_dir: str, install_bin: str, own_exe: str) needs { std.sys.Env, std.sys.Fs } {
     if !(std.os.target() is .Linux) { return }
     let share_dir = std.path.join(stage_dir, "share")
     if !(std.sys.Fs.exists(share_dir) ?? false) { return }
@@ -875,14 +886,7 @@ priv fn install_stage_desktop_assets(stage_dir: str, install_bin: str) needs { s
                 if maybe_body is .Some(body) {
                     let out_lines: Vec<str> = []
                     for line in body.split("\n") {
-                        if line.starts_with("Exec=") {
-                            let val = line[5..line.len()].trim().clone()
-                            if !val.is_empty() && !val.starts_with("/") {
-                                out_lines.push("Exec=${std.path.join(install_bin, val)}")
-                                continue
-                            }
-                        }
-                        out_lines.push(line.clone())
+                        out_lines.push(if line.starts_with("Exec=") { exec_line(line[5..line.len()].clone(), install_bin, own_exe) } else { line.clone() })
                     }
                     let dst = std.path.join(dst_desk_dir, e.name)
                     let _ = try std.sys.Fs.write_atomic(dst, std.bytes.of_str(std.text.join(out_lines, "\n")))
@@ -897,6 +901,7 @@ pub fn install_one_store_app(
     manifest_url: str,
     var_apps: str,
     install_bin: str,
+    own_exe: str,
     on_phase: (str) -> (),
 ) -> std.Result<(), str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
     let dl_dir = std.path.join(var_apps, "downloads")
@@ -984,7 +989,7 @@ pub fn install_one_store_app(
             }
         }
     }
-    install_stage_desktop_assets(stage_dir, install_bin)
+    install_stage_desktop_assets(stage_dir, install_bin, own_exe)
     let _ = try std.sys.Fs.remove_tree(stage_dir)
 
     let inst_path = std.path.join(var_apps, "installed.json")
@@ -1081,7 +1086,7 @@ pub fn serve_store_worker(
                     let app = apps[i]
                     let step_num = i + 1u64
                     let _ = answers.send(.InstallProgress { index: step_num, total: total, app_name: app.name.clone(), phase: "downloading" })
-                    let res = install_one_store_app(app, manifest_url, var_apps, install_bin) { phase =>
+                    let res = install_one_store_app(app, manifest_url, var_apps, install_bin, own_exe) { phase =>
                         let _ = answers.send(.InstallProgress { index: step_num, total: total, app_name: app.name.clone(), phase: phase.clone() })
                     }
                     match res {

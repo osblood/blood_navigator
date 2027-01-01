@@ -1901,3 +1901,136 @@ test "a query that stops asking has nothing fresh, and still says what went wron
     assert rt.press("again") && rt.answer("item_get", "{\"error\":{\"code\":-1,\"message\":\"broken\"}}")
     assert rt.press("stop") && rt.shown().contains("<broken A ->")
 }
+
+/// Lets the timers run: `n` times a quarter of a second.
+priv fn App.quarters(mut a: App, n: u64) { for _ in 0..n { let _ = a.rt.tick(a.rt.now + 250); a.rt.expand() } }
+
+test "Debounce settles once after it is there, and once after each change that came to rest" {
+    let h = kitted("""
+    view main "T"
+    state word: string = "a"
+    state told: string = ""
+    Debounce word
+        on settle: set told = told + value + ";"
+    Text ("<" + told + ">")
+    Button "b"
+        on click: set word = "b"
+    Button "c"
+        on click: set word = "c"
+    """)
+    assert h.model.app.rt.troubles() == ""
+    h.model.app.quarters(8)
+    assert h.model.app.rt.shown().contains("<a;>")
+    // Typing that goes on is not at rest.
+    assert h.model.app.rt.press("b")
+    h.model.app.quarters(1)
+    assert h.model.app.rt.press("c")
+    h.model.app.quarters(1)
+    assert h.model.app.rt.shown().contains("<a;>")
+    h.model.app.quarters(8)
+    assert h.model.app.rt.shown().contains("<a;c;>")
+}
+
+test "a secret that is shown hides by itself" {
+    let h = kitted("""
+    view main "T"
+    Masked "abc" hide_after=3
+    """)
+    assert h.model.app.rt.troubles() == "" && h.model.app.rt.press("Show")
+    h.model.app.quarters(4)
+    assert h.model.app.rt.shown().contains("abc")
+    h.model.app.quarters(16)
+    assert !h.model.app.rt.shown().contains("abc")
+}
+
+test "the columns of a CSS grid" {
+    let on = Extent { wide: 1000.0, tall: 800.0 }
+    let none = [0.0f32, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+    for (text, many, want) in [
+        ("minmax(0, 1fr) 360px", 2u64, "628,360")
+        ("1fr 2fr 1fr", 3, "244,488,244")
+        ("repeat(auto-fit, minmax(340px, 1fr))", 2, "494,494")
+        ("repeat(auto-fill,minmax(340px,1fr))", 1, "494,494")
+        ("50% 1fr", 2, "500,488")
+        ("minmax(600px, 1fr) 1fr", 2, "600,388")
+        ("repeat(2, 100px 1fr)", 4, "100,382,100,382")
+    ] {
+        let got = track_widths(tracks_of(text, 1000.0, 12.0, many, on), none.to_vec(), 1000.0, 12.0)
+        let said = ""
+        for x in got { if said != "" { said.push(",") }; said.push("${x.to_i64()}") }
+        assert said == want
+    }
+    assert span_of("span 8") == 8 && span_of("1 / -1") == ALL_COLUMNS && span_of("2 / 4") == 2 && span_of("2") == 1
+}
+
+test "calc() and vh of sizes that are added and taken off" {
+    let on = Extent { wide: 1000.0, tall: 800.0 }
+    assert worked_out("calc(100vh - 330px)", on) == .Some((470.0, 0.0))
+    assert worked_out("calc(100% - 40px + 10px)", on) == .Some((0.0 - 30.0, 1.0))
+    assert worked_out("calc(100vh / 2)", on) is .None && worked_out("calc(100vh -)", on) is .None
+}
+
+test "a grid is drawn in its columns, and calc and vh are heights" {
+    let h = kitted("""
+    view main "T"
+    El style="display:grid;grid-template-columns:minmax(0, 1fr) 300px;gap:20px 10px"
+        Text "one"
+        Text "two"
+        El style="grid-column: 1 / -1"
+            Text "all"
+        Text "three"
+    El style="max-height:calc(100vh - 700px);overflow:auto"
+        for i in lists.range(60) key i
+            Text ("line " + string(i))
+    CodeEditor "x" height="50vh"
+    """)
+    assert h.model.app.rt.troubles() == ""
+    let one = h.model.app.says_at("one")
+    let assert .Some((grid, _)) = where_is(h, h.model.app.rt.nodes[one].up)
+    let at: Vec<ui.Rect> = []
+    let all = h.model.app.rt.nodes[h.model.app.says_at("all")].up
+    for (row, i, mark) in [(0u64, one, "k"), (0u64, h.model.app.says_at("two"), "k"), (3u64, h.model.app.says_at("three"), "k"), (2u64, all, "#")] { if h.find("$grid/#$row/$mark${h.model.app.rt.nodes[i].key}") is .Some(r) { at.push(r) } }
+    assert at.len() == 4
+    assert at[0].y == at[1].y && at[1].w == 300.0 && at[1].x == at[0].x + at[0].w + 10.0
+    assert at[2].x == at[0].x && at[2].y > at[3].y && std.f32.abs(at[3].y - at[0].y - at[0].h - 20.0) < 0.1
+    let code = where_is(h, h.model.app.node(.TextArea))
+    let long = where_is(h, h.model.app.rt.nodes[h.model.app.says_at("line 0")].up)
+    let tall = h.model.app.rt.tall.to_f32()
+    let assert .Some((_, l)) = long
+    assert l.h == tall - 700.0
+    let assert .Some((_, c)) = code
+    assert c.h == tall / 2.0
+}
+
+/// Every button is as wide as its words ask, and inside its row.
+priv fn uncut(h: hero.scene.Harness<Shown, Msg>, want: u64) -> bool {
+    let found: u64 = 0
+    for i in 1..h.model.app.rt.nodes.len() {
+        if h.model.app.rt.nodes[i].el != .Button { continue }
+        let .Some((up, row)) = where_is(h, h.model.app.rt.nodes[i].up) else { return false }
+        for line in ["", "/#0", "/#1", "/#2", "/#3"] {
+            if h.find("$up$line/k${h.model.app.rt.nodes[i].key}") is .Some(r) { if r.w < 30.0 + h.model.app.rt.text(i, "pos").len().to_f32() * 4.0 || r.x + r.w > row.x + row.w + 0.5 { return false }; found += 1 }
+        }
+    }
+    found == want
+}
+
+test "the buttons of a full row come in another line and are not cut" {
+    let h = kitted("""
+    view main "T"
+    Box width=330
+        Row gap=2
+            Text "A title that is quite long and can be cut" nowrap=true
+            Button "Delete for ever"
+            Button "Rename it now"
+            Button "Move"
+    Box width=330
+        Row gap=2 wrap=true
+            Text "Some words"
+            Spacer
+            Button "Delete for ever"
+            Button "Rename it now"
+    """)
+    assert h.model.app.rt.troubles() == ""
+    assert uncut(h, 5)
+}
