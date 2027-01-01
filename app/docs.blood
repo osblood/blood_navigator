@@ -85,7 +85,8 @@ pub fn docs_places(args: [str]) -> docs_view.Places needs { std.sys.Env, std.sys
     let own = std.sys.Process.self_path() ?? ""
     let env_books = std.sys.Env.var("HERO_BOOKS_DIR") ?? ""
     let bundled = bundled_books_dirs(home, own, env_books)
-    docs_view.Places { code: "$home/hero/code", made: ["$home/Downloads"], home, memory, bundled }
+    // No ebooks: those are HTML that was made of the same books, which are read here from their source.
+    docs_view.Places { code: "$home/hero/code", made: [], home, memory, bundled }
 }
 
 /// From the root. The shell gives the folder in which it was started.

@@ -17,7 +17,7 @@ The reader is not in this repo. It is `docs_view` of `blood_lib`, and `hdocs_ui`
 
 | You want | Do this |
 |---|---|
-| a book | choose it on the shelf. It lists every `.collection_docs` folder below `~/hero/code`, and the ebooks in `~/Downloads` |
+| a book | choose it on the shelf. It lists every `.collection_docs` folder below `~/hero/code`, those of the Blood repos (`blood*`) first. Ebooks are HTML and are not listed |
 | a book from another place | `hnav --books PATH`: a folder, a `.md` file or an ebook |
 | go on where you stopped | **Continue reading** on the shelf. Any book opens at the last place |
 | a bookmark | the star in the bar, or Cmd+D. It marks the heading you are at |

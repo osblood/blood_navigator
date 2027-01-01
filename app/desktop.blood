@@ -141,9 +141,9 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                 mut v,
                 KpiSpec {
                     key: "kpi_tabs"
-                    title: if s.in_browser { "Apps in Tabs" } else { "Browser Tabs" }
-                    value: "${if s.in_browser { s.app_tabs.len() } else { s.browser.tabs.len() }} Open"
-                    subtitle: if s.in_browser { "WebAssembly" } else { "Zero-WebView" }
+                    title: "Apps in Tabs"
+                    value: "${s.app_tabs.len()} Open"
+                    subtitle: if s.in_browser { "WebAssembly" } else { "Native" }
                     chip_tone: .Neutral
                     spark_color: .Default
                 },
@@ -304,25 +304,13 @@ pub fn draw_desktop(s: Model, mut v: ui.View<Msg>) {
                     TileSpec {
                         key: "app_books"
                         title: "Books Library"
-                        subtitle: "All books of this Hero, from source and ebooks, with bookmarks and search."
+                        subtitle: "All books of this Hero, those of Blood first, with bookmarks and search."
                         tag: "Native"
                         icon: .BookOpen
                     },
                     t,
                     .Navigate { screen: .Books },
                 )
-                if s.has(.Browser) { draw_app_tile(
-                    mut v,
-                    TileSpec {
-                        key: "app_browser"
-                        title: "Hero Browser"
-                        subtitle: "Multi-tab native reader for hero:// pages and cleaned HTML."
-                        tag: "Native"
-                        icon: .Globe
-                    },
-                    t,
-                    .Navigate { screen: .Browser },
-                ) }
                 draw_app_tile(
                     mut v,
                     TileSpec {

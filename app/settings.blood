@@ -754,7 +754,7 @@ priv fn draw_settings_about(s: Model, avail: f32, t: hero.theme.Theme, mut v: ui
             hero.description(
                 mut v,
                 "about_body",
-                "Pure native Blood desktop shell unifying declarative .hflow apps, Books handbook reader, Hero Browser, and external Rust hero_router / hero_proc inspection.",
+                "Pure native Blood desktop shell unifying declarative .hflow apps, Books handbook reader, and external Rust hero_router / hero_proc inspection.",
                 t,
             )
             if !s.in_browser {
@@ -841,7 +841,6 @@ priv fn draw_settings_about(s: Model, avail: f32, t: hero.theme.Theme, mut v: ui
                         draw_blood_badge(mut v, "about_widgets", "widgets ${widgets.version()}", .Neutral, .Sm, .None, false, t)
                     }
                     v.row("about_chips_2", ui.Box { gap: 8.0 }) { mut v =>
-                        draw_blood_badge(mut v, "about_browser", "browser ${browser.version()}", .Neutral, .Sm, .None, false, t)
                         draw_blood_badge(mut v, "about_router", "router_client ${router_client.version()}", .Neutral, .Sm, .None, false, t)
                     }
                 }
@@ -849,7 +848,6 @@ priv fn draw_settings_about(s: Model, avail: f32, t: hero.theme.Theme, mut v: ui
                 v.row("about_chips", ui.Box { gap: 8.0 }) { mut v =>
                     draw_blood_badge(mut v, "about_hflow", "hflow_ui ${hflow_ui.version()}", .Neutral, .Sm, .None, false, t)
                     draw_blood_badge(mut v, "about_widgets", "widgets ${widgets.version()}", .Neutral, .Sm, .None, false, t)
-                    draw_blood_badge(mut v, "about_browser", "browser ${browser.version()}", .Neutral, .Sm, .None, false, t)
                     draw_blood_badge(mut v, "about_router", "router_client ${router_client.version()}", .Neutral, .Sm, .None, false, t)
                 }
             }

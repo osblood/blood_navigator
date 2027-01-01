@@ -19,7 +19,7 @@ hnav --hflow-sample metrics             # open a built-in .hflow sample full-scr
 
 | Flag | Values / Syntax | Description |
 |---|---|---|
-| `--page <NAME>` | `desktop`, `ask-ai` (`ai`, `ask`), `market`, `heroes`, `studio`, `files`, `markdown`, `books`, `browser`, `system`, `settings` | Open directly on the specified Navigator screen. |
+| `--page <NAME>` | `desktop`, `ask-ai` (`ai`, `ask`), `market`, `heroes`, `studio`, `files`, `markdown`, `books`, `system`, `settings` | Open directly on the specified Navigator screen. |
 | `--light` / `--dark` | Boolean flag | Light or dark for this window only, and for what you open from it. The shared setting stays as it is until you use the switch in the window. |
 | `--accent <COLOR>` | Hex (`#DC2626`) or preset (`blood-red`, `default-blue`, `emerald`, `rose`, `amber`, `violet`, `cyan`) | Override the saved accent color. |
 | `--hero <NAME>` | Hero name (e.g. `local`, `berlin`) | Set the target Hero for Marketplace and happs. |
@@ -86,7 +86,7 @@ hnav --scene settings_loading --theme dark --frames 24 --strip loading_strip.png
 
 | Flag | Purpose |
 |---|---|
-| `--list-scenes` | Print all 31 built-in capture scenes (`desktop`, `welcome`, `desktop_drawer`, `studio`, `dev_reflex`, `books`, `browser`, `markdown`, `system`, `settings_*`, `ask_ai_*`, `office_tab`, `palette`, `notifications`, etc.). |
+| `--list-scenes` | Print all built-in capture scenes (`desktop`, `welcome`, `desktop_drawer`, `studio`, `dev_reflex`, `books`, `markdown`, `system`, `settings_*`, `ask_ai_*`, `office_tab`, `palette`, `notifications`, etc.). |
 | `--scene <NAME>` | Select the pre-populated UI scene to render. |
 | `--theme light\|dark` | Select Light or Dark appearance for the capture. |
 | `--size WxH` / `--scale 1\|2` | Set viewport dimensions (default `1280x820`) and pixel density. |

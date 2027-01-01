@@ -10,7 +10,7 @@ Every workspace package (`hflow_ui`, `browser`, `router_client`, `app`) ships `*
 - **Books**: the reader is tested in `blood_lib` (`docs_view`), and in the window by `examples/test/books_test.py`.
 - **`browser`**: Multi-tab lifecycle (new/switch/close), back/forward history stack, bookmark toggling, HTML/Markdown cleaning, and interactive address bar workflows in `hero.scene.Harness`.
 - **`router_client`**: Socket path resolution, offline fallback behavior, and RPC envelope serialization.
-- **`app`**: Full end-to-end Navigator workflows in `hero.scene.Harness` — switching across Desktop, UI Studio, Books, Browser, System Explorer, and Settings; toggling Light/Dark themes; opening and selecting from the Command Palette; opening and closing the Notifications Drawer; editing and running a live `.hflow` view.
+- **`app`**: Full end-to-end Navigator workflows in `hero.scene.Harness` — switching across Desktop, UI Studio, Books, System Explorer, and Settings; toggling Light/Dark themes; opening and selecting from the Command Palette; opening and closing the Notifications Drawer; editing and running a live `.hflow` view.
 
 ## Tier 2: Headless GPU PNG Snapshots (`hero.capture`)
 
@@ -20,7 +20,6 @@ The `blood_navigator` binary supports `--scene <name> --theme <light|dark> --sna
   - `desktop` (Dark & Light)
   - `studio` (BloodHeroUI Component Showcase & hflow Playground)
   - `books` (the shelf of the Books reader)
-  - `browser` (Multi-tab Browser)
   - `system` (External Router/Proc Explorer)
   - `settings` (Appearance & Configuration)
 - Every generated PNG is visually inspected to verify alignment, contrast, typography, chart rendering, and absence of clipping or overlap.

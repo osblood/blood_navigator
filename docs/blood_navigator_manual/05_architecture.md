@@ -16,7 +16,6 @@ The diagram below maps the packages and responsibilities inside `blood_navigator
 - Native Libraries (lib/)
   - happ (happs2 / .hview Engine)
   - hflow_ui (Declarative UI Runtime)
-  - browser (Zero-JS Native Reader)
   - router_client & hero_capture
 - External Hero Services
   - hero_router (Routing, Peers, AI)

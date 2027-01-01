@@ -8,7 +8,7 @@ priv fn test_harness() -> hero.scene.Harness<Model, Msg> {
     move h
 }
 
-test "switch across all six navigator screens" {
+test "switch across the navigator screens" {
     let h = test_harness()
     assert h.model.screen == .Desktop
 
@@ -19,10 +19,6 @@ test "switch across all six navigator screens" {
     assert h.click("root/shell/nav_rail/nav_books")
     h.redraw()
     assert h.model.screen == .Books
-
-    assert h.click("root/shell/nav_rail/nav_browser")
-    h.redraw()
-    assert h.model.screen == .Browser
 
     assert h.click("root/shell/nav_rail/nav_system")
     h.redraw()
@@ -205,30 +201,26 @@ test "a book is opened from the shelf, read, and gets a bookmark inside the full
     assert h.model.docs.skin.dark != dark
 }
 
-test "navigate browser inside full navigator shell" {
+test "the books happ of this computer opens the native Books screen, in tabs and in windows" {
+    for tabs in [true, false] {
+        let h = test_harness()
+        h.model.open_apps_in_tabs = tabs
+        launch_app_request(mut h.model, "happ:blood_doc_generator/books", .None)
+        assert h.model.screen == .Books && h.model.tab_open_queue.is_empty() && h.model.launches.is_empty()
+    }
+    // The books of another Hero are not on this computer.
     let h = test_harness()
-    assert h.click("root/shell/nav_rail/nav_browser")
-    h.redraw()
-    assert h.model.screen == .Browser
-    assert h.model.browser.tabs.len() == 1
+    h.model.open_apps_in_tabs = true
+    h.model.heroes.chosen = "berlin"
+    launch_app_request(mut h.model, "happ:blood_doc_generator/books", .None)
+    assert h.model.screen != .Books && h.model.tab_open_queue.len() == 1
+}
 
-    // Click a link on hero://start -> hero://docs
-    assert h.click("root/shell/workspace/stage_browser/browser_root/browser_viewport/page_wrap/page_body/blk_link_card_5/blk_link_5")
-    h.redraw()
-    assert h.model.browser.address_input == "hero://docs"
-    assert h.model.browser.can_go_back()
-
-    // Open a new tab
-    assert h.click("root/shell/workspace/stage_browser/browser_root/tab_strip/tab_new")
-    h.redraw()
-    assert h.model.browser.tabs.len() == 2
-
-    // Switch back to first tab and click Back
-    assert h.click("root/shell/workspace/stage_browser/browser_root/tab_strip/tab_pill_1/tab_row_1/tab_select_1")
-    h.redraw()
-    assert h.click("root/shell/workspace/stage_browser/browser_root/nav_toolbar/nav_row/nav_back")
-    h.redraw()
-    assert h.model.browser.address_input == "hero://start"
+test "there is no Browser in the rail, the commands or the tools" {
+    let h = test_harness()
+    assert h.find("root/shell/nav_rail/nav_browser").is_none() && h.find("root/shell/nav_rail/nav_books").is_some()
+    for c in build_command_items() { assert c.key != "go_browser" }
+    assert resolve_navigator_app_spec("browser", "") is .None
 }
 
 test "system explorer standalone status and json-rpc builder" {
@@ -1327,7 +1319,7 @@ test "ask ai 4-state x theme x size harness matrix and hero.hero command routing
             let _ = h.settle(30)
             h.input(.Commit { text: "Ask Hero" })
             h.redraw()
-            assert h.click("root/cmd_palette/place/panel/results/rows/#13/line")
+            assert h.click("root/cmd_palette/place/panel/results/rows/#12/line")
             h.redraw()
             assert h.model.screen == .AskAi
 
@@ -2738,7 +2730,7 @@ test "official Blood OS palette uses Warm Gold, Crimson, Stone Neutral, and Deep
         assert h.speak("$desk/welcome_banner/banner_top/banner_chips/mode_chip").contains("Router Connected")
         assert h.speak("$desk/kpi_grid/kpi_services/hdr/chip").contains("Live")
         assert h.speak("$desk/kpi_grid/kpi_books/hdr/chip").contains("Native")
-        assert h.speak("$desk/kpi_grid/kpi_tabs/hdr/chip").contains("Zero-WebView")
+        assert h.speak("$desk/kpi_grid/kpi_tabs/hdr/chip").contains("Native")
         assert h.speak("$desk/apps_section/apps_grid/app_business/top/tag").contains(".hflow")
     }
 }

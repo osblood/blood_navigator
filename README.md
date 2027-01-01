@@ -5,8 +5,7 @@ A clean-slate native GPU Hero Navigator written in **Blood (`0.0.29`)** and buil
 - **No backwards compatibility** with the legacy Rust/Blitz HTML/CSS DOM or legacy El/hview HTML lowering: hview itself runs, drawn natively by `happ`.
 - **Full BloodHeroUI coverage**: Display, Buttons & Navigation, Forms & Inputs, Overlays & Pickers, Colors, Dates & Time, and Charts & DataViz.
 - **New `hflow_ui` language**: Declarative UI & flow language mapping directly to BloodHeroUI components.
-- **Books**: reads all books of this Hero, from source and from ebooks, with all macros, search, bookmarks and reading progress. The reader is `docs_view` of `blood_lib`.
-- **Redone `browser` library**: Native multi-tab Blood Browser with zero untrusted client JS, clean HTML/Markdown reader, history, and bookmarks.
+- **Books**: reads all books of this Hero, from source, those of Blood repos first, with all macros, search, bookmarks and reading progress. The reader is `docs_view` of `blood_lib`.
 - **External `hero_router` & `hero_proc`**: Relies on the system Rust daemons via `router_client` with graceful standalone fallback.
 - **No Office components**: Office editing lives in [`blood_office`](https://forge.ourworld.tf/blood_code/blood_office).
 
@@ -19,7 +18,7 @@ A clean-slate native GPU Hero Navigator written in **Blood (`0.0.29`)** and buil
 | `lib/hflow_ui` | Clean-slate hflow UI language parser, reactive runtime, and BloodHeroUI renderer |
 | `lib/graph3d` | A graph in space without a window: where all of it lies, the camera, what is seen and what the pointer hits |
 | `lib/happ` | Runs a happ (a folder with `happ.otoml` and `.hview` screens) natively: language, queries, streams, tables, boards, terminal |
-| `lib/browser` | Native Blood multi-tab Browser, HTML/Markdown cleaner, history, and bookmarks |
+| `lib/browser` | Native Blood multi-tab Browser, HTML/Markdown cleaner, history, and bookmarks. The Navigator does not use it for now |
 | `lib/router_client` | Socket discovery and JSON-RPC client for external Rust `hero_router` & `hero_proc` |
 | `lib/widgets`, `lib/code_color` | Composite widgets; the colors of code |
 | `lib/hero_capture` | Screenshots without a screen: BloodHeroUI's own, with our options |
@@ -53,7 +52,7 @@ Ask AI goes through the domain `aimodels` of hero_router, which has the keys: no
 
 A happ and its data come from the running service, by the calls `/local/<service>/api/<domain>/rpc` of the router that served the page. Through an open door of `hproxy` everybody is a stranger, and the router gives happs only to its own Hero and its admins. From elsewhere it needs a door with a password: `hproxy guard admin.example.com blood_navigator USER`, with the password on standard input. Who has it may do all that this Hero may, in the terminal too.
 
-Not in the browser: voice, files and Markdown, the Hero Browser, and starting other programs. *Books* opens the happ of `blood_doc_generator`.
+Not in the browser: voice, files and Markdown, and starting other programs. *Books* opens the happ of `blood_doc_generator`.
 
 ## Start from a folder
 

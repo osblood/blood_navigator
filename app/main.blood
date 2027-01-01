@@ -148,8 +148,8 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
 
         v.spacer("brand_sp", .Hug, .Fixed(10.0))
 
-        let nav_keys = ["nav_desktop", "nav_market", "nav_heroes", "nav_studio", "nav_files", "nav_markdown", "nav_books", "nav_browser", "nav_system", "nav_settings"]
-        let nav_labels = ["Desktop", "Marketplace", "Heroes", "UI Studio", "Files", "Markdown", "Books", "Browser", "System", "Settings"]
+        let nav_keys = ["nav_desktop", "nav_market", "nav_heroes", "nav_studio", "nav_files", "nav_markdown", "nav_books", "nav_system", "nav_settings"]
+        let nav_labels = ["Desktop", "Marketplace", "Heroes", "UI Studio", "Files", "Markdown", "Books", "System", "Settings"]
         let nav_icons = [
             hero.theme.IconName.LayoutDashboard,
             .Package,
@@ -158,7 +158,6 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
             .Folder,
             .FileText,
             .BookOpen,
-            .Globe,
             .Server,
             .Settings,
         ]
@@ -170,7 +169,6 @@ priv fn draw_sidebar(s: Model, mut v: ui.View<Msg>) {
             .Files,
             .Markdown,
             .Books,
-            .Browser,
             .System,
             .Settings,
         ]
@@ -326,11 +324,6 @@ priv fn draw_stage(s: Model, mut v: ui.View<Msg>) {
                 }
             }
         }
-        .Browser => {
-            v.col("stage_browser", ui.Box { w: .Fill, h: .Fill }) { mut v =>
-                browser.draw(s.browser, s.theme, mut v) { move ev => .BrowserEvent { event: move ev } }
-            }
-        }
         .Files => {
             let files_clip_st = v.style(ui.Style { clip_children: true })
             v.scroll("stage_files", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 16.0, right: 16.0, top: 16.0, bottom: 72.0 }, style: files_clip_st }) { mut v =>
@@ -382,10 +375,10 @@ priv fn draw_shortcuts_modal(s: Model, mut v: ui.View<Msg>) {
             draw_shortcut_row(mut v, "find", "Ctrl+F / Cmd+F", "Find or Filter in current view", t)
             draw_shortcut_row(mut v, "loc", "Ctrl+L / Cmd+L", "Focus Location or Filter bar", t)
             draw_shortcut_row(mut v, "save", "Ctrl+S / Cmd+S", "Save active Markdown or Office document", t)
-            draw_shortcut_row(mut v, "close_tab", "Ctrl+W / Cmd+W", "Close active App or Browser tab", t)
+            draw_shortcut_row(mut v, "close_tab", "Ctrl+W / Cmd+W", "Close active App tab", t)
             draw_shortcut_row(mut v, "reopen", "Ctrl+Shift+T", "Reopen last closed App tab", t)
             draw_shortcut_row(mut v, "cycle", "Ctrl+Tab / Ctrl+Shift+Tab", "Cycle open tabs", t)
-            draw_shortcut_row(mut v, "nav", "Alt+Left / Alt+Right", "Back / Forward (Files, Browser, Books)", t)
+            draw_shortcut_row(mut v, "nav", "Alt+Left / Alt+Right", "Back / Forward (Files, Books)", t)
             draw_shortcut_row(mut v, "newline", "Shift+Enter (Ask AI)", "Insert newline without sending", t)
             draw_shortcut_row(mut v, "esc", "Escape", "Dismiss one layer at a time", t)
             draw_shortcut_row(mut v, "help", "?", "Show Keyboard Shortcuts", t)
@@ -666,11 +659,6 @@ impl ui.App<Msg> for Model {
                             let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
                             v.key(.Char(119), mods, .CloseAppTab { id: tid })
                         }
-                    } else if s.screen == .Browser && s.browser.tabs.len() > 1 {
-                        for i in 0..2 {
-                            let mods = ui.Mods { cmd: i == 0, ctrl: i == 1 }
-                            v.key(.Char(119), mods, .BrowserEvent { event: .CloseTab(s.browser.active_tab) })
-                        }
                     }
                     for i in 0..2 {
                         let mods = ui.Mods { cmd: i == 0, ctrl: i == 1, shift: true }
@@ -831,7 +819,6 @@ impl ui.App<Msg> for Model {
                                     }
                                 }
                                 "books" => s.screen = .Books
-                                "browser" => s.screen = .Browser
                                 "system" => s.screen = .System
                                 "settings" => s.screen = .Settings
                                 _ => push_toast(mut s, "Navigate", target, .Accent)
@@ -849,21 +836,6 @@ impl ui.App<Msg> for Model {
             }
 
             .DocsEvent { event } => s.docs.on(event)
-            .BrowserEvent { event } => {
-                let effects = s.browser.apply(event.clone())
-                for eff in effects {
-                    match eff {
-                        .FetchUrl { tab_id, url } => {
-                            let html = "<html><head><title>$url</title></head><body><h1>$url</h1><p>Offline native preview in Blood Navigator. Connect hero_router to proxy remote HTTP fetches.</p></body></html>"
-                            s.browser.load_html(tab_id, url.clone(), html)
-                            push_notification(mut s, "[Browser] Loaded offline preview for $url")
-                        }
-                        .Toast(text) => {
-                            push_toast(mut s, "Browser", text.clone(), .Accent)
-                        }
-                    }
-                }
-            }
             .FileManagerEvent { event } => {
                 let effects = s.file_manager.apply(event.clone())
                 for eff in move effects {
@@ -1253,17 +1225,7 @@ impl ui.App<Msg> for Model {
                 }
             }
             .CycleAppTab { reverse } => {
-                if s.screen == .Browser && s.app_tabs.is_empty() && s.browser.tabs.len() > 1 {
-                    let cur_idx: u64 = 0u64
-                    for i in 0..s.browser.tabs.len() {
-                        if s.browser.tabs[i].id == s.browser.active_tab { cur_idx = i; break }
-                    }
-                    let n = s.browser.tabs.len()
-                    let nxt = if reverse { if cur_idx == 0 { n - 1 } else { cur_idx - 1 } } else { (cur_idx + 1) % n }
-                    let _ = s.browser.apply(.SelectTab(s.browser.tabs[nxt].id))
-                } else {
-                    cycle_app_tab(mut s, reverse)
-                }
+                cycle_app_tab(mut s, reverse)
             }
             .CloseAppTab { id } => {
                 close_app_tab(mut s, id)
@@ -1302,8 +1264,6 @@ impl ui.App<Msg> for Model {
                     s.heroes.menu = false
                 } else if s.screen == .Files && s.file_manager.context_menu_path is .Some(_) {
                     s.file_manager.context_menu_path = .None
-                } else if s.screen == .Browser && s.browser.active_panel != .Page {
-                    let _ = s.browser.apply(.SwitchPanel(.Page))
                 } else if s.screen == .Studio && (s.studio_picker.overlay.open || s.studio_dropdown.overlay.open) {
                     s.studio_picker.overlay.open = false
                     s.studio_dropdown.overlay.open = false
@@ -1347,7 +1307,6 @@ impl ui.App<Msg> for Model {
                 let ws = shell_prefix.child("workspace")
                 match s.screen {
                     .Files => cmds.focus(ws.child("stage_files").child("files_mgr").child("fm_toolbar").child("fm_search").child("edit"))
-                    .Browser => cmds.focus(ws.child("stage_browser").child("browser_root").child("nav_bar").child("nav_address").child("edit"))
                     .Market => cmds.focus(ws.child("stage_scroll").child("market").child("head").child("find").child("edit"))
                     .Books => cmds.focus(ws.child("stage_books").child("reader").child("all").child("body").child("beside").child("search").child("find"))
                     .AppTab => cmds.focus(shell_prefix.child("app_tab_stage").child("office_root").child("office_search").child("edit"))
@@ -1362,7 +1321,6 @@ impl ui.App<Msg> for Model {
                 }
                 let ws = shell_prefix.child("workspace")
                 match s.screen {
-                    .Browser => cmds.focus(ws.child("stage_browser").child("browser_root").child("nav_bar").child("nav_address").child("edit"))
                     .Files => cmds.focus(ws.child("stage_files").child("files_mgr").child("fm_toolbar").child("fm_search").child("edit"))
                     .Market => cmds.focus(ws.child("stage_scroll").child("market").child("head").child("find").child("edit"))
                     _ => ()
@@ -1388,7 +1346,6 @@ impl ui.App<Msg> for Model {
             .NavBackShortcut => {
                 match s.screen {
                     .Files => { let _ = s.file_manager.apply(.GoBack) }
-                    .Browser => { let _ = s.browser.apply(.Back) }
                     .Books => s.docs.on(.Back)
                     _ => ()
                 }
@@ -1396,7 +1353,6 @@ impl ui.App<Msg> for Model {
             .NavForwardShortcut => {
                 match s.screen {
                     .Files => { let _ = s.file_manager.apply(.GoForward) }
-                    .Browser => { let _ = s.browser.apply(.Forward) }
                     .Books => s.docs.on(.Step { ahead: true })
                     _ => ()
                 }
@@ -2092,7 +2048,7 @@ priv fn pump_app_tabs(
                     } else {
                         match resolve_open_other(target, .Ok(s.market.offers.clone())) {
                             .Happ { from: hf, page: hp } => {
-                                if s.open_apps_in_tabs {
+                                if s.open_apps_in_tabs || of_program(hf) is .Some((bs, bh)) && is_books_here(s, bs, bh) {
                                     if of_program(hf) is .Some((svc, hname)) {
                                         queue_happ_tab_open(mut s, svc, hname, "", hp)
                                     }
@@ -2854,7 +2810,6 @@ pub fn run() -> u8 needs { std.os.Libc, std.sys.Host, ui.WindowHost, std.tasks.T
                 "files" => m.screen = .Files
                 "markdown" => m.screen = .Markdown
                 "books" => m.screen = .Books
-                "browser" => m.screen = .Browser
                 "system" => m.screen = .System
                 _ => ()
             }
@@ -2883,7 +2838,6 @@ pub fn run() -> u8 needs { std.os.Libc, std.sys.Host, ui.WindowHost, std.tasks.T
         "files",
         "markdown",
         "books",
-        "browser",
         "system",
         "settings",
         "settings_empty",

@@ -1,12 +1,12 @@
 # Workspaces, Views, and Shortcuts
 
-Blood Navigator organizes every daily task into eleven focused screens along the left navigation rail, backed by browser-style app tabs, a global Command Palette, and a session Notifications drawer.
+Blood Navigator organizes every daily task into ten focused screens along the left navigation rail, backed by browser-style app tabs, a global Command Palette, and a session Notifications drawer.
 
 ## Navigation Rail and Top Bar
 
 The shell has three permanent landmarks:
 
-- **Left Navigation Rail**: Switches between **Desktop**, **Ask AI**, **Marketplace**, **Heroes**, **UI Studio**, **Files**, **Markdown**, **Books**, **Browser**, **System**, and **Settings**. The bottom section provides quick access to **Commands**, **Notifications** (with an unread count badge), and the **Dark / Light mode** toggle. Enable **Compact navigation rail** in Settings to collapse the rail to icons.
+- **Left Navigation Rail**: Switches between **Desktop**, **Ask AI**, **Marketplace**, **Heroes**, **UI Studio**, **Files**, **Markdown**, **Books**, **System**, and **Settings**. The bottom section provides quick access to **Commands**, **Notifications** (with an unread count badge), and the **Dark / Light mode** toggle. Enable **Compact navigation rail** in Settings to collapse the rail to icons.
 - **Top Breadcrumb & Hero Bar**: Displays your current location (`Blood Navigator > Screen`), the active Hero pill (**This Hero (local)** or **Hero `<name>`** — click to switch Heroes), and the **Commands** button.
 - **Floating Ask AI Bubble**: Appears in the bottom-right corner on every screen except full-screen Ask AI, opening the docked Ask AI drawer in place.
 
@@ -51,7 +51,7 @@ The **Heroes** screen manages remote Hero connections through `hero_router`'s re
 
 ### Books
 
-The **Books** workspace embeds the native `docs_view` reader (shared with `hdocs_ui`) to read every manual, spec, and ebook on your Hero directly from Markdown source or compiled ebooks.
+The **Books** workspace embeds the native `docs_view` reader (shared with `hdocs_ui`) to read every manual and spec on your Hero directly from its Markdown source. The books of the Blood repos are first. Nothing is shown as HTML: made ebooks are not listed, and *Books (Blood)* on the Desktop opens this screen too. `hnav --books FILE` still opens an ebook.
 
 - Browse all collections by repo or filter by title.
 - Read with a collapsible chapter sidebar, **Search this book** full-text filter, per-page reading progress tracker, bookmark star, and zoom controls (`-`, `100%`, `+`).
@@ -59,16 +59,6 @@ The **Books** workspace embeds the native `docs_view` reader (shared with `hdocs
 
 <!-- mdbooklet:image width="100%" align="center" caption="The built-in Books reader displaying the Blood Navigator Specifications with chapter sidebar, search filter, reading progress, bookmark toggle, and zoom controls." -->
 ![Built-in Books reader](img/books_reader_light.png)
-
-### Hero Browser
-
-**Hero Browser** is a native multi-tab reader for `hero://` internal pages and cleaned HTML/Markdown documents.
-
-- **Zero Untrusted Client JavaScript**: External HTML has `<script>` and `<style>` stripped and is rendered strictly with native BloodHeroUI typography, cards, lists, and links.
-- Includes back/forward/reload navigation, bookmarks bar (`Hero Start`, `Hero Docs`, `Hero Router`, `About Navigator`), browsing history, and a **Site Info** shield indicator.
-
-<!-- mdbooklet:image width="100%" align="center" caption="Native multi-tab Hero Browser displaying hero://start with zero client JavaScript, active tracker shield, and Quick Launch bookmarks." -->
-![Native Hero Browser](img/browser_light.png)
 
 ### Markdown Studio
 

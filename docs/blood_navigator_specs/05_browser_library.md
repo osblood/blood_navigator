@@ -1,5 +1,7 @@
 # Browser Library Specification
 
+> **Not in the Navigator for now.** Since January 2027 `hnav` has no Browser screen. The library and its tests stay in `lib/browser`.
+
 The `browser` package is a **complete ground-up rewrite** of the Navigator web browser in pure Blood (`caps: []`) rendered natively on BloodHeroUI (`hero.*`).
 
 ## Design Principles

@@ -422,7 +422,7 @@ pub fn agent_tools_json() -> str {
     tool_def(
         mut w,
         "navigator_open_app",
-        "Open any Blood OS app or Navigator screen (`business`, `planner`, `office`, `foundry`, `chat`, `mail`, `calendar`, `contacts`, `files`, `books`, `markdown`, `settings`, `marketplace`, `processes`, `lab`, `desktop`, `browser`, `studio`, `system`, `heroes`, or `<service>/<happ>`).",
+        "Open any Blood OS app or Navigator screen (`business`, `planner`, `office`, `foundry`, `chat`, `mail`, `calendar`, `contacts`, `files`, `books`, `markdown`, `settings`, `marketplace`, `processes`, `lab`, `desktop`, `studio`, `system`, `heroes`, or `<service>/<happ>`).",
         [
             ("app", "string", "Target app or screen name (required)."),
             ("page", "string", "Optional page or view inside the app."),
@@ -508,8 +508,6 @@ pub fn resolve_navigator_app_spec(raw_app: str, raw_page: str) -> Option<Navigat
             .Some(NavigatorAppSpec { canonical: "marketplace", kind: "screen", target: "market", title: "Marketplace", page })
         "desktop" | "home" =>
             .Some(NavigatorAppSpec { canonical: "desktop", kind: "screen", target: "desktop", title: "Desktop", page })
-        "browser" =>
-            .Some(NavigatorAppSpec { canonical: "browser", kind: "screen", target: "browser", title: "Browser", page })
         "studio" | "ui studio" =>
             .Some(NavigatorAppSpec { canonical: "studio", kind: "screen", target: "studio", title: "UI Studio", page })
         "system" | "system explorer" =>

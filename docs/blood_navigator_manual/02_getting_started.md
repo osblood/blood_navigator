@@ -42,7 +42,7 @@ Follow these five steps to experience the core Blood Navigator workflow from sta
 When **Desktop** opens, glance at the top bar and hero banner:
 
 - The top-right Hero button shows **This Hero (local)** (or the remote Hero you last selected) alongside the **Router Connected** or **Standalone Mode** status badge.
-- Three KPI cards summarize **Active Services**, **Books on this Hero**, and open **Browser Tabs** with live sparklines.
+- Three KPI cards summarize **Active Services**, **Books on this Hero**, and **Apps in Tabs** with live sparklines.
 
 ### Step 2: Jump Anywhere with the Command Palette
 

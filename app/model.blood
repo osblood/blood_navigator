@@ -17,7 +17,6 @@ pub enum Screen {
     Files
     Markdown
     Books
-    Browser
     System
     Settings
     Market
@@ -88,9 +87,8 @@ pub enum Msg {
     ApplyHflowSource
     HflowEvent { event: hflow_ui.Event }
 
-    // Books, Browser, Files, Markdown & External Apps
+    // Books, Files, Markdown & External Apps
     DocsEvent { event: docs_view.Event }
-    BrowserEvent { event: browser.BrowserEvent }
     FileManagerEvent { event: widgets.FileManagerEvent }
     MarkdownEditorEvent { event: widgets.MarkdownEditorEvent }
     /// `app`: a program of Hero, or `happ:SERVICE/HAPP` for one of the marketplace.
@@ -312,7 +310,6 @@ pub struct Model {
     pub last_dock_poll_ms: i64 = 0
 
     pub docs: docs_view.Reader
-    pub browser: browser.BrowserState
     pub file_manager: widgets.FileManagerState
     pub pending_file_ops: Vec<widgets.FileManagerEffect> = []
     pub pending_md_save: Option<(str, str)> = .None
@@ -494,7 +491,7 @@ pub struct Model {
 
 /// Whether this Navigator has the screen. A page of a browser cannot do all that a program can.
 pub fn Model.has(s: Model, screen: Screen) -> bool {
-    !s.in_browser || match screen { .Files | .Markdown | .Browser => false, _ => true }
+    !s.in_browser || match screen { .Files | .Markdown => false, _ => true }
 }
 
 priv fn context_path_basename(path: str) -> str {
@@ -606,7 +603,6 @@ pub fn screen_title(screen: Screen) -> str {
         .Files => "Files"
         .Markdown => "Markdown Studio"
         .Books => "Books"
-        .Browser => "Browser"
         .System => "System Explorer"
         .Settings => "Settings"
         .Market => "Marketplace"
@@ -811,9 +807,8 @@ pub fn build_command_items() -> Vec<hero.Item> {
         hero.Item { key: "go_desktop", label: "Go Desktop", detail: "App launcher and live KPI overview", icon: .Some(.LayoutDashboard), hint: "1" }
         hero.Item { key: "go_studio", label: "Open UI Studio", detail: "BloodHeroUI gallery and live .hflow runner", icon: .Some(.Sparkles), hint: "2" }
         hero.Item { key: "go_books", label: "Open Books", detail: "Read the books of this Hero, with bookmarks", icon: .Some(.BookOpen), hint: "3" }
-        hero.Item { key: "go_browser", label: "Open Browser", detail: "Multi-tab native Hero page browser", icon: .Some(.Globe), hint: "4" }
-        hero.Item { key: "go_system", label: "System Explorer", detail: "Inspect hero_router and hero_proc", icon: .Some(.Server), hint: "5" }
-        hero.Item { key: "go_settings", label: "Settings", detail: "Theme, skin, notifications and about", icon: .Some(.Settings), hint: "6" }
+        hero.Item { key: "go_system", label: "System Explorer", detail: "Inspect hero_router and hero_proc", icon: .Some(.Server), hint: "4" }
+        hero.Item { key: "go_settings", label: "Settings", detail: "Theme, skin, notifications and about", icon: .Some(.Settings), hint: "5" }
         hero.Item { key: "toggle_theme", label: "Toggle Theme", detail: "Switch between Dark and Light appearance", icon: .Some(.SunMoon), hint: "T" }
         hero.Item { key: "app_metrics", label: "Load Metrics App", detail: "Open System Metrics .hflow in Playground", icon: .Some(.Activity) }
         hero.Item { key: "app_tasks", label: "Load Tasks App", detail: "Open Task Board .hflow in Playground", icon: .Some(.Check) }
@@ -851,7 +846,7 @@ priv fn make_line_chart_data() -> hero.ChartData {
 
 priv fn make_bar_chart_data() -> hero.ChartData {
     hero.ChartData.new(
-        ["Router", "Proc", "Books", "Browser", "Flows"],
+        ["Router", "Proc", "Books", "Files", "Flows"],
         [
             hero.ChartSeries { label: "Requests", values: [86.0, 64.0, 48.0, 72.0, 94.0], color: .Some(blood_hex("#DC2626")) }
             hero.ChartSeries { label: "Cache Hits", values: [62.0, 51.0, 44.0, 58.0, 80.0], color: .Some(blood_hex("#D97706")) }
@@ -956,7 +951,6 @@ pub fn Model.new(dark: bool, blood_red: bool, router: router_client.RouterSnapsh
         active_app_name: "System Metrics"
 
         docs: docs_reader(resolved_theme, dark)
-        browser: browser.BrowserState.new()
         file_manager: widgets.FileManagerState.empty("")
         markdown_editor: widgets.MarkdownEditorState.sample()
         last_launch: ""
@@ -1157,9 +1151,6 @@ pub fn Model.for_scene(o: hero.capture.Options, router: router_client.RouterSnap
                     ]
                 }
             }
-        }
-        "browser" => {
-            m.screen = .Browser
         }
         "system" => {
             m.screen = .System
@@ -1631,23 +1622,22 @@ pub fn execute_command(mut s: Model, index: u64, mut cmds: ui.Cmds<Msg>) {
         0 => go_to(mut s, .Desktop)
         1 => go_to(mut s, .Studio)
         2 => go_to(mut s, .Books)
-        3 => go_to(mut s, .Browser)
-        4 => go_to(mut s, .System)
-        5 => go_to(mut s, .Settings)
-        6 => {
+        3 => go_to(mut s, .System)
+        4 => go_to(mut s, .Settings)
+        5 => {
             let next_mode: ThemeMode = if s.dark { .Light } else { .Dark }
             set_theme_mode(mut s, next_mode)
             push_toast(mut s, "Appearance updated", if s.dark { "Switched to Dark mode." } else { "Switched to Light mode." }, .Accent)
         }
-        7 => load_hflow_app(mut s, "System Metrics", hflow_ui.sample_metrics())
-        8 => load_hflow_app(mut s, "Task Board", hflow_ui.sample_tasks())
-        9 => load_hflow_app(mut s, "Deploy Checklist", hflow_ui.sample_deploy())
-        10 => go_to(mut s, .Files)
-        11 => go_to(mut s, .Markdown)
-        12 => go_to(mut s, .Market)
-        13 => go_to(mut s, .AskAi)
-        14 => go_to(mut s, .Heroes)
-        15 => {
+        6 => load_hflow_app(mut s, "System Metrics", hflow_ui.sample_metrics())
+        7 => load_hflow_app(mut s, "Task Board", hflow_ui.sample_tasks())
+        8 => load_hflow_app(mut s, "Deploy Checklist", hflow_ui.sample_deploy())
+        9 => go_to(mut s, .Files)
+        10 => go_to(mut s, .Markdown)
+        11 => go_to(mut s, .Market)
+        12 => go_to(mut s, .AskAi)
+        13 => go_to(mut s, .Heroes)
+        14 => {
             s.overlay = .ShortcutsHelp
             s.layer.open = true
         }

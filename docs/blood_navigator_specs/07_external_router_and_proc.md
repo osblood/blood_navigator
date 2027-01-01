@@ -28,5 +28,5 @@ When `blood_navigator` runs in a clean environment or test container where `hero
 
 - The app **never crashes or blocks** on startup.
 - The status chip clearly reports `Standalone (No Router)` with a `Retry Connection` action.
-- Built-in `.hflow` apps, the UI Studio, Books, Browser, and Settings remain 100% functional.
+- Built-in `.hflow` apps, the UI Studio, Books, and Settings remain 100% functional.
 - Once `hero_router` / `hero_proc` starts on the system, clicking `Refresh` in the System Explorer connects live.

@@ -13,7 +13,7 @@ This is **not** a line-by-line port of the Rust `hero_navigator`. It is a clean-
 | Declarative UI Language | `hview` / El lowering to HTML/SVG `VNode` | New **hflow UI language (`hflow_ui`)** mapping natively to BloodHeroUI specs |
 | Office Suite | Embedded `hero_office_components` | **Excluded** — handled by standalone `blood_office` |
 | Books / Reader | Blitz HTML single-document renderer | The native reader `docs_view` of `blood_lib`, shared with `hdocs_ui` |
-| Web Browser | Embedded JS runner + Blitz HTML | **Completely redone** native Blood library (`browser`) on BloodHeroUI |
+| Web Browser | Embedded JS runner + Blitz HTML | **Completely redone** native Blood library (`browser`) on BloodHeroUI; not in the Navigator for now |
 | Router & Process Manager | Embedded router client + tight Rust SDK coupling | **External system services** — relies on Rust `hero_router` and `hero_proc` over system sockets via `router_client`, with graceful offline fallback |
 
 ## Scope Boundaries
@@ -22,10 +22,10 @@ This is **not** a line-by-line port of the Rust `hero_navigator`. It is a clean-
 
 1. **BloodHeroUI Runtime & Full Component Coverage**: Every component family in BloodHeroUI (`display`, `buttons`, `forms`, `overlays`, `colors`, `dates`, `charts`, layout, themes, skins, icons) is first-class in both Blood code and the declarative `hflow_ui` language.
 2. **New `hflow_ui` Package**: Clean-slate lexer, parser, AST, reactive state store, expression evaluator, action dispatcher, and direct BloodHeroUI renderer.
-3. **Books**: the reader `docs_view` of `blood_lib`: all books of this Hero from source and from ebooks, all macros, search, reading progress and bookmarks.
-4. **New `browser` Library**: Multi-tab navigation, address bar, history, bookmarks, site controls, and clean native page reader (Markdown/HTML/Hero pages) rendered with BloodHeroUI widgets.
+3. **Books**: the reader `docs_view` of `blood_lib`: all books of this Hero from source, those of Blood repos first, all macros, search, reading progress and bookmarks.
+4. **New `browser` Library**: Multi-tab navigation, address bar, history, bookmarks, site controls, and clean native page reader (Markdown/HTML/Hero pages) rendered with BloodHeroUI widgets. Not in the Navigator for now.
 5. **External `router_client` Library**: Connects to the system's Rust `hero_router` and `hero_proc` via `$PATH_SOCKETS/local/hero_router/` and `lib/rpcbin` (or JSON-RPC), with clean offline mode when no daemon is running.
-6. **Navigator Desktop Application (`app/`)**: Unified AppShell, sidebar navigation, Desktop/App Launcher, Command Palette, live hflow UI Studio & Component Showcase, Books, Browser, System Explorer, Settings, and Notifications.
+6. **Navigator Desktop Application (`app/`)**: Unified AppShell, sidebar navigation, Desktop/App Launcher, Command Palette, live hflow UI Studio & Component Showcase, Books, System Explorer, Settings, and Notifications.
 
 ### Explicitly Excluded
 

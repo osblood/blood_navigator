@@ -629,6 +629,12 @@ pub fn apply_launch_outcome(mut s: Model, launch: Launch, res: str) {
     }
 }
 
+/// The books happ of the chosen Hero, when that is this computer: the Books screen draws the same books natively.
+pub fn is_books_here(s: Model, service: str, happ_name: str) -> bool {
+    let hero_node = std.text.trim(s.heroes.chosen)
+    !s.in_browser && happ_name == "books" && (service == "blood_doc_generator" || service == "hero_doc_generator") && (hero_node.is_empty() || hero_node == "local")
+}
+
 pub fn queue_happ_tab_open(
     mut s: Model,
     service: str,
@@ -636,6 +642,7 @@ pub fn queue_happ_tab_open(
     title_override: str,
     page: str,
 ) {
+    if is_books_here(s, service, happ_name) { go_to(mut s, .Books); return }
     let hero_node = if std.text.trim(s.heroes.chosen).is_empty() { "local" } else { std.text.trim(s.heroes.chosen) }
     let app_key = "happ:$service/$happ_name"
     let key = canonical_tab_key(hero_node, app_key, page)
@@ -673,6 +680,10 @@ pub fn launch_app_request(mut s: Model, raw_app: str, file: Option<str>) {
         s.last_launch = desc.clone()
         push_notification(mut s, "[Launcher] $desc")
         s.launches.push(Launch { app: raw_app.clone(), file: file.clone() })
+        return
+    }
+    if raw_app.starts_with("happ:") && of_program(raw_app[5..raw_app.len()].clone()) is .Some((svc, hname)) && is_books_here(s, svc, hname) {
+        go_to(mut s, .Books)
         return
     }
     if s.open_apps_in_tabs {
@@ -827,9 +838,10 @@ pub fn process_dock_requests(mut s: Model, dock_dir: str) -> bool needs { std.sy
                 let prev_hero = s.heroes.chosen.clone()
                 let target_hero = if std.text.trim(req.hero).is_empty() { "local" } else { std.text.trim(req.hero) }
                 s.heroes.chosen = target_hero
+                let books = is_books_here(s, svc, hname)
                 queue_happ_tab_open(mut s, svc.clone(), hname.clone(), "", "")
                 s.heroes.chosen = prev_hero
-                s.screen = .AppTab
+                if !books { s.screen = .AppTab }
                 let (title, _) = title_for_happ(svc, hname, s.market.offers)
                 push_toast(mut s, "Docked Back", "Docked $title back into Blood OS", .Success)
                 handled = true
@@ -860,7 +872,6 @@ pub fn screen_of(target: str) -> Screen {
         "files" => .Files
         "markdown" => .Markdown
         "books" => .Books
-        "browser" => .Browser
         "system" => .System
         "settings" => .Settings
         "market" => .Market
@@ -899,7 +910,7 @@ pub fn open_navigator_app(mut s: Model, raw_app: str, page: str) {
         }
         "happ" => {
             let .Some((svc, hname)) = of_program(spec.target) else { return }
-            if s.open_apps_in_tabs {
+            if s.open_apps_in_tabs || is_books_here(s, svc, hname) {
                 queue_happ_tab_open(mut s, svc, hname, spec.title, spec.page)
             } else {
                 s.last_launch = spec.target.clone()

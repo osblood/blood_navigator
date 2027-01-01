@@ -90,7 +90,6 @@ snap: build ## Capture headless PNG screenshots of key workflows
 	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene desktop --theme dark --snap target/snaps/desktop_dark.png
 	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene studio --theme light --snap target/snaps/studio_light.png
 	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene books --theme dark --snap target/snaps/books_dark.png
-	@$(wildcard $(UI_HOME)/bin/ui-run) $(PROGRAM) --scene browser --theme light --snap target/snaps/browser_light.png
 
 ui-qa: build ## Capture light and dark Settings + Ask AI QA PNGs and strips and validate each PNG
 	@mkdir -p target/snaps

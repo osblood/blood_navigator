@@ -1,6 +1,6 @@
 # Navigator Shell and Core Non-Office Components
 
-The `app` package (`namespace navigator`) assembles the complete **Blood Navigator** desktop workspace using BloodHeroUI (`hero.*`) and the workspace libraries (`hflow_ui`, `browser`, `router_client`) and the shared reader `docs_view`.
+The `app` package (`namespace navigator`) assembles the complete **Blood Navigator** desktop workspace using BloodHeroUI (`hero.*`) and the workspace libraries (`hflow_ui`, `router_client`) and the shared reader `docs_view`.
 
 ## Shell Layout
 
@@ -11,7 +11,6 @@ Blood Navigator uses a cohesive multi-pane desktop shell:
      - **Desktop** (App Launcher, Quick Stats, Active Node status, Recent items)
      - **UI Studio** (Interactive BloodHeroUI Component Showcase covering all 7 categories + live `.hflow` editor & runner)
      - **Books** (the reader `docs_view`)
-     - **Browser** (Native `browser` multi-tab web & Hero page reader)
      - **System** (External `hero_router` & `hero_proc` Explorer: services, domains, OpenRPC inspector, jobs)
      - **Settings** (Appearance/Theme/Skin, Heroes/Peers, Notifications, Desktop, About)
    - Theme quick-toggle (Light / Dark / BloodRed / Default accent).
@@ -26,7 +25,7 @@ Blood Navigator uses a cohesive multi-pane desktop shell:
    - **Command Palette** (`hero.command_palette`) for instant screen switching, theme toggling, opening books, or launching `.hflow` views.
    - **Notifications Drawer** (`hero.drawer`) showing system alerts, router events, and action history.
    - **Toasts** (`hero.toast`) for non-blocking feedback on every user action.
-   - **Confirmation Alert Dialog** (`hero.alert_dialog`) for destructive actions (e.g. clearing browser history).
+   - **Confirmation Alert Dialog** (`hero.alert_dialog`) for destructive actions.
 
 ## Remade Non-Office Components
 
