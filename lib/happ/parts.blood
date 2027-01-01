@@ -391,6 +391,9 @@ priv fn over(a: App, n: Vec<f32>, o: u64, mut v: ui.View<Msg>) {
     }
 }
 
+/// Where somebody types in an open palette.
+pub fn palette_field(palette: ui.Id) -> ui.Id { palette.child("place").child("panel").child("box").child("query").child("edit") }
+
 /// What somebody looks for, and what was found. The palette of the kit of windows always filters by itself, also what a happ found already.
 priv fn palette(a: App, o: u64, key: str, x: Choices, mut v: ui.View<Msg>) {
     let t = a.theme

@@ -291,7 +291,7 @@ priv fn App.look_at(mut a: App, mut cmds: ui.Cmds<Msg>) {
         if !fresh && !asked { continue }
         let top = if a.inside is .Some(b) { b.child("root") } else { ui.key("root") }
         let id = top.child("o${n.key}")
-        if n.el == .Palette { cmds.focus(id.child("place").child("panel").child("box").child("query").child("edit")); continue }
+        if n.el == .Palette { cmds.focus(palette_field(id)); continue }
         if a.field_of(o, id.child("place").child("panel").child("form")) is .Some(f) { cmds.focus(f) }
     }
     a.opened = move now

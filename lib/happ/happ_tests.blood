@@ -2224,3 +2224,49 @@ test "a number that is not taken says so" {
         assert all.contains(says)
     }
 }
+
+test "a number and its two buttons stand in one line" {
+    let h = kitted("view main \"T\"\nstate n: int = 5\nNumberInput value<=>n\n")
+    let a = h.model.app
+    let row: u64 = 0
+    for i in 1..a.rt.nodes.len() { if a.rt.nodes[i].el == .Row { row = i } }
+    let n: Vec<f32> = [if x.el == .TextInput { 200.0 } else if x.el == .Button { 32.0 } else { 0.0 } for x in a.rt.nodes]
+    assert shared(a, n, row, 150.0).len() == 1
+}
+
+test "the check gives advice on what nobody listens to, and nothing on what is right" {
+    let p = Prog.new()
+    p.read("kit", "component Card(title: string)\n    event opened()\n    Text title\n")
+    p.read("widgets/a", "let lost = 1\nfn twice(n: int) -> int = n * 2\ncomponent A(x: int)\n    event done(n: int)\n    Button \"b\"\n        on click: emit done(n=x)\n")
+    p.read("views/main", """
+    import "widgets/a"
+    view main "T"
+    state open: bool = false
+    let early = later
+    let later = [1, 2].map(x, x + twice(x))
+    let t = cel.bind(q, 1, q + 1)
+    let d = json.decode("1", Row)
+    Column gap=2 frobnicate=3 style="min-width: 3px; padding: 4px 8px; width: calc(100% * 2)"
+        for i, x in later key i
+            Text string(x + i) tone=mut icon=plus
+        Divider
+            on click: set open = true
+        Text nowhere
+        Button "go"
+            on click
+                go elsewhere
+                unheard(a=1)
+                emit nothing()
+        A 1
+            on done: set open = n > 1
+        TextInput value<=>open placeholder="x"
+            on change: set open = value == "x"
+    """)
+    p.link()
+    assert p.problems.len() == 0
+    let told = [x.text.clone() for x in p.advise()]
+    for (word, n) in [("`lost` stands outside", 1u64), ("`later` is not known", 1), ("nothing with `frobnicate`", 1), ("`min-width` is not drawn", 1), ("`calc(100% * 2)`", 1), ("`Divider` cannot be clicked", 1), ("`nowhere` is not known", 1), ("no view `elsewhere`", 1), ("no action `unheard`", 1), ("no event `nothing`", 1)] {
+        assert [s.clone() for s in told if s.contains(word)].len() == n
+    }
+    assert told.len() == 10
+}

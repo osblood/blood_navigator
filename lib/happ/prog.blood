@@ -154,6 +154,8 @@ pub struct Prog {
     pub defs: Vec<Def> = []
     pub files: Vec<File> = []
     pub problems: Vec<Problem> = []
+    /// Seen while reading; `advise` gives all.
+    pub advice: Vec<Problem> = []
 }
 
 /// Number 0 of every list means "none".

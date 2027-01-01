@@ -286,7 +286,7 @@ priv fn is_tight(a: App, n: Vec<f32>, i: u64, w: f32) -> bool {
         let k = a.looks[c]
         if !k.hidden {
             if a.rt.nodes[c].el == .Button { buttons += 1 }
-            sum += if k.share > 0.0 { shared_width(k, w) } else if a.rt.nodes[c].el == .Spacer { 0.0 } else if yields(a, c) { std.f32.min(n[c], 80.0) } else if stretches(a, c) { std.f32.max(k.min_w, std.f32.max(k.w, 0.0)) } else { n[c] }
+            sum += if k.share > 0.0 { shared_width(k, w) } else if a.rt.nodes[c].el == .Spacer { 0.0 } else if yields(a, c) { std.f32.min(n[c], if a.rt.nodes[c].el == .TextInput { 60.0 } else { 80.0 }) } else if stretches(a, c) { std.f32.max(k.min_w, std.f32.max(k.w, 0.0)) } else { n[c] }
             count += 1
         }
         c = a.rt.nodes[c].next

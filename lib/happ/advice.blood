@@ -1,0 +1,230 @@
+/// What `hnav --check` tells besides faults: what a happ says and nobody listens to. It can be meant so, so it never fails a check.
+namespace happ
+
+/// The names that are known in a place, the file it is in, and what is found.
+priv struct Reader { file: u64, names: Vec<u64>, out: Vec<Problem> }
+
+priv fn Reader.say(mut r: Reader, p: Prog, line: u64, text: str) {
+    let x = Problem { file: p.files[r.file].name.clone(), line, text: text.clone() }
+    if r.out.len() < 400 && !r.out.contains(x) { r.out.push(x) }
+}
+
+/// Advice for the whole happ, without the kit. `link` comes first.
+pub fn Prog.advise(mut p: Prog) -> Vec<Problem> {
+    let given = [p.syms.id(w) for w in GIVEN.split(" ")]
+    let root = p.syms.id("ui")
+    let r = Reader { file: 0, names: [], out: [x.clone() for x in p.advice if x.file != "kit"] }
+    for f in 1..p.files.len() {
+        r.file = f
+        // A function also sees the names of who calls it, and that is mostly its own file.
+        let all: Vec<u64> = [root]
+        for d in p.files[f].defs { p.names_of(p.defs[d], mut all) }
+        for d in p.defs { if d.is_view && d.file == f { p.names_of(d, mut all) } }
+        for k in p.files[f].fns {
+            r.names = all.clone()
+            p.add_params(p.decls[k].params, mut r.names)
+            p.look_ex(p.decls[k].ex, mut r)
+        }
+    }
+    for d in p.defs { if d.file > 0 { r.file = d.file; r.names = [root]; p.look_def(d, given, mut r) } }
+    move r.out
+}
+
+/// What a handler can be given by the element itself.
+priv const GIVEN: str = "value key text id group index row rows keys day hour minute start end from to x y n name on open files sel selection error event data item line level result err elapsed over calendar source seconds multi page href address state title column position"
+
+priv fn Prog.add_params(p: Prog, s: Span, mut names: Vec<u64>) { for i in s.at..s.at + s.n { names.push(p.params[i].name) } }
+
+priv fn Prog.names_of(p: Prog, d: Def, mut names: Vec<u64>) {
+    p.add_params(d.params, mut names)
+    for i in d.decls.at..d.decls.at + d.decls.n { names.push(p.decls[p.decl_ids[i]].name) }
+}
+
+priv fn Prog.look_def(p: Prog, d: Def, given: Vec<u64>, mut r: Reader) {
+    for i in d.params.at..d.params.at + d.params.n { p.look_ex(p.params[i].ex, mut r); r.names.push(p.params[i].name) }
+    // A state and a `let` know what stands above them; all others know the whole part.
+    for i in d.decls.at..d.decls.at + d.decls.n {
+        let q = p.decls[p.decl_ids[i]]
+        if q.kind == .State || q.kind == .Let || q.kind == .Bind { p.look_ex(q.ex, mut r) }
+        r.names.push(q.name)
+    }
+    for i in d.decls.at..d.decls.at + d.decls.n {
+        let q = p.decls[p.decl_ids[i]]
+        if q.kind == .State || q.kind == .Let || q.kind == .Bind || q.kind == .Event { continue }
+        let n = r.names.len()
+        p.add_params(q.params, mut r.names)
+        for e in [q.ex, q.when, q.confirm] { p.look_ex(e, mut r) }
+        for g in given { r.names.push(g) }
+        for a in q.args.at..q.args.at + q.args.n { p.look_ex(p.args[a].ex, mut r) }
+        p.look_block(q.ok, d, mut r)
+        p.look_block(q.err, d, mut r)
+        for o in q.ons.at..q.ons.at + q.ons.n { p.look_block(p.ons[o].block, d, mut r) }
+        r.names.truncate(n)
+    }
+    p.look_nodes(d.root, d, given, mut r)
+}
+
+priv fn Prog.look_ex(p: Prog, e: u64, mut r: Reader) {
+    if e == 0 { return }
+    match p.exs[e] {
+        .Lit { .. } => {}
+        .Name { name } => if !r.names.contains(name) { r.say(p, p.ex_line[e].to_u64(), "`${p.syms.names[name]}` is not known here, so it is empty") }
+        .Field { of, .. } => p.look_ex(of, mut r)
+        .At { of, ix } => { p.look_ex(of, mut r); p.look_ex(ix, mut r) }
+        .Not { of } => p.look_ex(of, mut r)
+        .Neg { of } => p.look_ex(of, mut r)
+        .Bin { a, b, .. } => { p.look_ex(a, mut r); p.look_ex(b, mut r) }
+        .If { c, a, b } => { p.look_ex(c, mut r); p.look_ex(a, mut r); p.look_ex(b, mut r) }
+        .List { args } => p.look_args(args, 0, mut r)
+        .Rec { args } => p.look_args(args, 0, mut r)
+        .Join { args } => p.look_args(args, 0, mut r)
+        .Fun { args, .. } => p.look_args(args, 0, mut r)
+        // `json.decode(text, Type)`: a type is for who reads it.
+        .Call { f, args, .. } if f == .Decode => if args.n > 0 { p.look_ex(p.args[args.at].ex, mut r) }
+        .Call { f, args, .. } => p.look_args(args, if f == .Bind { 1 } else { 0 }, mut r)
+        .Method { of, f, args, .. } => {
+            p.look_ex(of, mut r)
+            let own: u64 = match f { .Map | .Filter | .All | .Exists | .ExistsOne | .SortBy | .CountBy => 1, .Reduce | .TransformList | .TransformEntry => 2, _ => 0 }
+            p.look_args(args, own, mut r)
+        }
+    }
+}
+
+/// `own`: so many arguments at the start are names that the others can use.
+priv fn Prog.look_args(p: Prog, args: Span, own: u64, mut r: Reader) {
+    let n = r.names.len()
+    for i in 0..args.n {
+        let e = p.args[args.at + i].ex
+        if i < own && p.exs[e] is .Name { name } { r.names.push(name); continue }
+        p.look_ex(e, mut r)
+    }
+    r.names.truncate(n)
+}
+
+priv fn Prog.look_block(p: Prog, b: Span, d: Def, mut r: Reader) {
+    for i in b.at..b.at + b.n {
+        let s = p.sts[p.st_ids[i]]
+        let word = p.syms.names[s.name].clone()
+        p.look_ex(s.ex, mut r)
+        p.look_ex(s.to, mut r)
+        p.look_args(s.args, 0, mut r)
+        match s.kind {
+            .Call => if word != "shade" && !r.names.contains(s.name) { r.say(p, s.line, "there is no action `$word`") }
+            .Reload => if !r.names.contains(s.name) { r.say(p, s.line, "there is no query `$word` to reload") }
+            .Go => if p.view(word) is .None { r.say(p, s.line, "there is no view `$word`") }
+            .Emit => {
+                let known = false
+                for k in d.decls.at..d.decls.at + d.decls.n { let q = p.decls[p.decl_ids[k]]; if q.kind == .Event && q.name == s.name { known = true } }
+                if !known { r.say(p, s.line, "`${p.syms.names[d.name]}` has no event `$word` to emit") }
+            }
+            _ => {}
+        }
+        p.look_block(s.then, d, mut r)
+        p.look_block(s.other, d, mut r)
+    }
+}
+
+priv fn Prog.look_nodes(p: Prog, s: Span, d: Def, given: Vec<u64>, mut r: Reader) {
+    for j in s.at..s.at + s.n {
+        let at = p.kids[j] + 1
+        // `if`, and its `elif` and `else`.
+        while at > 0 { let x = p.nodes[at - 1]; p.look_node(x, d, given, mut r); at = if x.kind == .If { x.other } else { 0 } }
+    }
+}
+
+priv fn Prog.look_node(p: Prog, x: Nd, d: Def, given: Vec<u64>, mut r: Reader) {
+    let n = r.names.len()
+    // What stands between `{}` of a pattern is a value, as in `match`.
+    p.look_ex(x.pos, mut r)
+    if x.var > 0 { r.names.push(x.var) }
+    if x.index > 0 { r.names.push(x.index) }
+    if x.kind == .For { p.look_ex(x.key, mut r); p.look_ex(x.max, mut r) }
+    let name = p.syms.names[x.name].clone()
+    let drawn = x.kind == .El && x.def == 0 && el_of(name) != .Unknown && name != "Col"
+    for i in x.props.at..x.props.at + x.props.n {
+        let q = p.props[i]
+        let word = p.syms.names[q.name].clone()
+        let bare = q.kind == .Set && (p.exs[q.ex] is .Name { .. })
+        if bare {
+            if p.exs[q.ex] is .Name { name: w } { if !r.names.contains(w) && !is_choice(word, p.syms.names[w]) && !is_word_of(word) { r.say(p, x.line, "`${p.syms.names[w]}` is not known here, so `$word` is the word \"${p.syms.names[w]}\"") } }
+        } else { p.look_ex(q.ex, mut r) }
+        if drawn && !(" $PROPS ").contains(" $word ") || name == "Col" && !(" width by sort filter field options align ").contains(" $word ") { r.say(p, x.line, "`$name` does nothing with `$word`") }
+        if word == "style" { for s in p.styles_of(q.ex) { for t in css_advice(s) { r.say(p, x.line, t) } } }
+    }
+    for i in x.ons.at..x.ons.at + x.ons.n {
+        let o = p.ons[i]
+        let word = p.syms.names[o.name].clone()
+        if drawn {
+            if word == "click" && !(" $CLICKS ").contains(" $name ") { r.say(p, x.line, "`$name` cannot be clicked") }
+            else if !(" $EVENTS ").contains(" $word ") && !p.is_bound(x, o.name) { r.say(p, x.line, "`$name` never tells `$word`") }
+        }
+        let m = r.names.len()
+        for g in given { r.names.push(g) }
+        if x.def > 0 {
+            let of = p.defs[x.def - 1]
+            for k in of.decls.at..of.decls.at + of.decls.n { let q = p.decls[p.decl_ids[k]]; if q.kind == .Event && q.name == o.name { p.add_params(q.params, mut r.names) } }
+        }
+        p.look_block(o.block, d, mut r)
+        r.names.truncate(m)
+    }
+    // A lane and a block of rows have names of their own.
+    if x.kind == .Arm { for g in given { r.names.push(g) } }
+    p.look_nodes(x.kids, d, given, mut r)
+    p.look_nodes(x.none, d, given, mut r)
+    r.names.truncate(n)
+}
+
+/// `selection<=>sel` with `on selection`.
+priv fn Prog.is_bound(p: Prog, x: Nd, name: u64) -> bool { for i in x.props.at..x.props.at + x.props.n { if p.props[i].kind == .Bind && p.props[i].name == name { return true } }; false }
+
+/// These take any word without quotes.
+priv fn is_word_of(prop: str) -> bool { match prop { "icon" | "tone" | "kind" | "unit" | "type" | "lang" | "tag" | "look" | "mode" => true, _ => false } }
+
+/// The texts that an expression can be, as far as they are written there. `\u{1}` is what is known only later.
+priv fn Prog.styles_of(p: Prog, e: u64) -> Vec<str> {
+    match p.exs[e] {
+        .Lit { v } => if v is .Str(_) { [p.h.s(v).to_owned()] } else { [] }
+        .If { a, b, .. } => { let out = p.styles_of(a); out.append_move(p.styles_of(b)); move out }
+        .Bin { a, b, .. } => p.joined(p.styles_of(a), p.styles_of(b))
+        .Join { args } => {
+            let out: Vec<str> = [""]
+            for i in args.at..args.at + args.n { out = p.joined(out, p.styles_of(p.args[i].ex)) }
+            move out
+        }
+        _ => []
+    }
+}
+
+priv fn Prog.joined(p: Prog, a: Vec<str>, b: Vec<str>) -> Vec<str> {
+    let none: Vec<str> = ["\u{1}"]
+    let (a, b) = (if a.len() == 0 { none.clone() } else { a.clone() }, if b.len() == 0 { none } else { b.clone() })
+    let out: Vec<str> = []
+    for i in 0..std.num.max(a.len(), b.len()) { out.push("${a[i % a.len()]}${b[i % b.len()]}") }
+    move out
+}
+
+/// What of a small bit of CSS is not drawn.
+pub fn css_advice(style: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for part in style.split(";") {
+        let at = part.find(":") ?? { continue }
+        let name = part[0..at].trim().clone()
+        let value = part[at + 1..part.len()].trim().clone()
+        if name.contains("\u{1}") || value.contains("\u{1}") || name == "" { continue }
+        if !(" $CSS ").contains(" $name ") { out.push("the style `$name` is not drawn"); continue }
+        let sizes = name == "width" || name == "height" || name == "max-width" || name == "max-height" || name == "gap" || name == "padding" || name == "font-size" || name == "border-radius"
+        if !sizes || value == "auto" || value == "none" || value == "inherit" || value == "fit-content" || value == "max-content" { continue }
+        if value.starts_with("calc(") { if worked_out(value, Extent { wide: 1000.0, tall: 800.0 }) is .None { out.push("`$value` is not worked out: only sizes that are added and taken off") }; continue }
+        for w in value.split(" ") { if w != "" && !is_size(w) { out.push("the size `$w` of `$name` is not understood") } }
+    }
+    move out
+}
+
+priv const CSS: str = "text-align display flex-direction flex grid-template-columns grid-column place-items justify-items gap grid-gap row-gap column-gap width height max-width max-height padding font-size font-weight font-family color background border-color border-radius text-transform text-overflow white-space align-items justify-content flex-wrap opacity"
+
+priv const CLICKS: str = "Row Column Form Box El Scroll Text Button Image"
+
+/// What the elements of the engine read, all together: a word that is not here is read by none.
+priv const PROPS: str = "a accept actions adds after align alt animate app at auto before bg blockquote bold border bulk busy busylabel card card_h center change checked checks chosen class click color colors columns commands component confirm context created dashed data days description detail direction disabled dismiss domain down edges elif else empty err error errors expanded failed failed_step false fill filters find focus font_size foot for from from_hour full gap goto group groups grow h has_menu head health height hidden hint hover_bg hover_border href icon icon_only id if import input invalid item items justify key kind label labels lang lazy level line lines links loading look many marker match max max_h max_height max_w menu message method min min_h min_w mixed mode modified mono month moves multi multiple name node nowrap null ok ol on once only open opened opens options p pad pad_bottom pad_top pad_x pad_y padding page page_size pages params parent path placeholder popup pos pre query radius readonly route row rows run_sid scroll search selected selection series server service sid side size sizes slot solid sort stacked state status strike style sub summary surface tab table tag test text theme ticked ticks time tip title to to_hour today tone tools tooltip total transition true type unit updated use utc_offset value view w week weight whole width wire wrap x y"
+
+priv const EVENTS: str = "all annually cancel change check click close confirm daily enter exit expand expanded files filters find go goto hourly input link midnight monthly more move next open pause place prev query resize retry run select selection slot sort text tick title value weekly yearly"

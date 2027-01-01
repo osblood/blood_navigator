@@ -761,6 +761,14 @@ pub fn Prog.read(mut p: Prog, name: str, src: str) {
     if is_view || view.len() > 0 {
         inside(mut p, mut r, view, mut d)
         if is_view { p.defs.push(d) }
+        else {
+            for k in d.decls.at..d.decls.at + d.decls.n {
+                let q = p.decls[p.decl_ids[k]]
+                let text = "`${p.syms.names[q.name]}` stands outside a component, so nobody can use it: make it a `fn`"
+                p.advice.push(Problem { file: name.clone(), line: q.line, text })
+            }
+            if d.root.n > 0 { p.advice.push(Problem { file: name.clone(), line: p.nodes[p.kids[d.root.at]].line, text: "an element outside a component is never shown" }) }
+        }
     }
     p.files[file].exs = Span { at: first_ex, n: p.exs.len() - first_ex }
     p.files[file].nodes = Span { at: first_node, n: p.nodes.len() - first_node }

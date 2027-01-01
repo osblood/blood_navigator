@@ -116,3 +116,11 @@ Where a tone, `bg`, `border` or `color` is asked, `"#aa33ff"` or `"#a3f"` is goo
 - `time.offset(t)`: how many seconds the clock on the wall is ahead of UTC at the moment `t` (seconds, or a timestamp), with summer and winter time. So the local time of an event is `timestamp(t + time.offset(t))`.
 - `time.utc(local)`: the way back. `local` is what the clock says, written as if it were UTC: `time.utc(day + "T" + hour + ":00Z")` gives seconds. An hour that is there twice is the first one; one that is skipped is the hour after it.
 - `ui.utc_offset` is the offset of now: right for now, and an hour wrong for an event on the other side of a clock change. `ui.today` is the day of the person, so the moment that it began is `time.utc(ui.today + "T00:00:00Z")`.
+
+## What listens, and what does not
+
+- `hnav --check FOLDER` also gives lines with `ADVICE`. They never fail the check: a property, an event or a bit of CSS that nobody reads; a name that is not known where it is used; an action, a query, a view or an event that is not there; a `let` outside a component. A `let` and the start value of a `state` know only what stands above them.
+- `command` keys belong to the panel that is on top: those of a component that is a dialog or a side sheet, or of a part inside it. The page and the panels below do not hear them.
+- `guard` of a component reads its properties anew when somebody leaves, so what the same handler has just saved counts.
+- `CommandPalette` with a bound `query` shows all that `groups` and `commands` give: the happ has looked already. Without one it filters by itself. `placeholder` is the hint in its field. Up, down and enter choose while somebody types on; `on close` runs when it is shut without a choice.
+- `NumberInput` says under the field why a number is not taken, and which one stays.

@@ -168,5 +168,5 @@ test "the bar stands above a happ, and what opens in it still gets the keys" {
     let _ = h.settle(120)
     assert h.model.a.rt.overs.len() == 1
     let palette = h.model.a.rt.nodes[h.model.a.rt.overs[0]].key
-    assert h.scene.focused() == hero.command_query_id(hero.scene.id("window/happ/root/o$palette"))
+    assert h.scene.focused() == happ.palette_field(hero.scene.id("window/happ/root/o$palette"))
 }

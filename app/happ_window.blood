@@ -791,6 +791,8 @@ pub fn check_happ(dir: str) -> u64 needs { std.sys.Fs, std.sys.Stdio } {
         std.Malformed { .. } => { say_line("$dir: a file in it is not text"); return 1 }
     }
     for x in f.prog.problems { say_line("$dir/${x.file}.hview:${x.line} ${x.text}") }
+    // No fault, but nobody listens to it.
+    for x in f.prog.advise() { say_line("ADVICE $dir/${x.file}.hview:${x.line} ${x.text}") }
     if f.prog.problems.len() == 0 { say_line("ok: $dir") }
     f.prog.problems.len()
 }
