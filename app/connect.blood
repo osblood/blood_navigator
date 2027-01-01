@@ -435,6 +435,9 @@ pub fn mac_script(open: str) -> Vec<str> {
     ["on open location u", "do shell script quoted form of \"$path\" & \" \" & quoted form of u & \" > /dev/null 2>&1 &\"", "end open location"]
 }
 
+/// Makes the small app the one that macOS opens for `hero://`.
+priv const MAC_DEFAULT: str = "ObjC.import('CoreServices'); const no = $$.LSSetDefaultHandlerForURLScheme($$('hero'), $$('tf.ourworld.hero.links')); if (no) throw new Error('macOS says ' + no)"
+
 priv fn mac_links(app: str, open: str) -> std.Result<bool, str> needs { std.sys.Fs, std.sys.Process } {
     let dir = app[0..app.rfind("/") ?? 0].clone()
     try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { path, kind } => return .Err("cannot make $path: $kind") }
@@ -449,6 +452,8 @@ priv fn mac_links(app: str, open: str) -> std.Result<bool, str> needs { std.sys.
         // Its Info.plist is part of what is signed.
         ("/usr/bin/codesign", ["--force", "--sign", "-", app.clone()]),
         ("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-f", app.clone()]),
+        // When another app had these links before, such as the Navigator in Rust, macOS goes on with that one until it is told.
+        ("/usr/bin/osascript", ["-l", "JavaScript", "-e", MAC_DEFAULT]),
     ]
     for (program, args) in steps { if did(program, args) is .Err(why) { return .Err(why) } }
     .Ok(true)
