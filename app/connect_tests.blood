@@ -17,6 +17,14 @@ test "an invitation is read as a link, as the line of hero_router and as two wor
     assert c.link() == "hero://pair/v1/$KEY/ABCD"
 }
 
+test "the link of a broker is read whole, and a happ of it is named with its service" {
+    let link = "hero://pair/v1/a9dbee49261758c17058bd8449941331ac9d3b214b982a43fd74a28aea3b8a02/K9R6QVJ62J7S54NVBDP91H0CJRM?name=mybroker"
+    let .Ok(a) = read_invitation(link) else { assert false; return }
+    assert a.secret == "K9R6QVJ62J7S54NVBDP91H0CJRM" && a.name == "mybroker" && a.link() == link && clicked_link([link.clone()]) == link
+    let .Some((h, rest)) = split_hero("mybroker:blood_aibroker/aibroker") else { assert false; return }
+    assert h == "mybroker" && rest == "blood_aibroker/aibroker"
+}
+
 test "what is no invitation is refused, and a name that is none is left out" {
     for x in ["", KEY, "hero://pair/v1/$KEY", "hero://pair/v1/a9ed/ABCD", "https://x/y", "$KEY a b"] { assert read_invitation(x) is .Err(_) }
     let .Ok(a) = read_invitation("hero://pair/v1/$KEY/AB?name=../x") else { assert false; return }
