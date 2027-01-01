@@ -570,8 +570,9 @@ pub fn kept_file(dir: str, hero: str, service: str, happ_name: str) -> str {
 
 pub fn read_kept(path: str, mut app: happ.App) needs { std.sys.Fs } {
     if path == "" || !(std.sys.Fs.exists(path) ?? false) { return }
-    let text = try { std.text.from_utf8_lossy(std.sys.Fs.read(path)?) } catch { std.sys.IoError { .. } => "" }
-    app.keep(text)
+    // One that cannot be read is as one that is not there.
+    let got = std.sys.Fs.read(path) catch { std.sys.IoError { .. } => return }
+    app.keep(std.text.from_utf8_lossy(got))
 }
 
 /// Writes what is kept, when it changed.
@@ -747,7 +748,11 @@ pub fn happ_from_args(args: [str]) -> Option<u8> needs { std.os.Libc, ui.WindowH
         .PassedOver => { std.sys.Stdio.eprintln("$dir: a name that starts with . or _ is passed over. Rename it to run it."); return .Some(1) }
         .Folder { root: r, picked } => { root = r.clone(); if page == "" && picked != "" { page = "main?picked=${quoted(picked)}" } }
         // `SERVICE/HAPP` only after `--app`: anything else can be a book.
-        .Other => if (named is .None && far is .None) || path_exists(dir) || is_dir(dir) || of_program(dir) is .None { return .None }
+        .Other => {
+            // `--app lab`, and the name of the program that had the window before.
+            if named is .Some(_) && !path_exists(dir) && !is_dir(dir) && happ_window_of(dir) is .Some(w) { dir = w.happ.clone() }
+            if (named is .None && far is .None) || path_exists(dir) || is_dir(dir) || of_program(dir) is .None { return .None }
+        }
     }
     let door = router_client.door_to(hero_name)
     if known_hero(door) is .Err(why) { std.sys.Stdio.eprintln("hnav: $why"); return .Some(1) }

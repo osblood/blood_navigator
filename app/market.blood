@@ -292,7 +292,7 @@ pub fn format_bytes_mb(bytes: u64) -> str {
 
 pub fn is_gui_store_app(app: StoreApp) -> bool {
     let b = app.launch_bin.trim()
-    b.ends_with("_ui") || b == "hoffice" || b == "hchat" || b == "hnav"
+    b.ends_with("_ui") || b.starts_with("happ:") || b == "hoffice" || b == "hchat" || b == "hnav"
 }
 
 pub fn store_app_icon(app: StoreApp) -> hero.theme.IconName {
@@ -642,13 +642,16 @@ pub fn parse_store_manifest_for(
         std.json.Bad { .. } => return .Err("Invalid apps-manifest.json format.")
     }
     let out: Vec<StoreApp> = []
-    for a in parsed.apps {
+    for listed in parsed.apps {
+        let a = listed.clone()
         let plat_opt: Option<StorePlatformJson> = if platform_key == "macos_arm64" {
             a.platforms.macos_arm64.clone()
         } else {
             a.platforms.linux_x86_64.clone()
         }
         let .Some(plat) = plat_opt else { continue }
+        // A list of before may still name the program that had the window.
+        if happ_window_of(a.launch_bin) is .Some(w) { a.bins = [w.server.clone()]; a.launch_bin = "happ:${w.happ}" }
         let rec_opt: Option<InstalledAppRecord> = .None
         for r in installed {
             if r.id == a.id {

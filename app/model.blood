@@ -776,6 +776,13 @@ priv fn resolve_theme(dark: bool, _blood_red: bool, accent_color: hero.core.Pick
 }
 
 pub fn build_command_items() -> Vec<hero.Item> {
+    let items = own_command_items()
+    for w in happ_windows() { items.push(hero.Item { key: "open_${w.server}", label: "Open ${w.word}", detail: "${w.title()}, of the chosen Hero", icon: .Some(w.icon) }) }
+    move items
+}
+
+/// `execute_command` knows these by their place.
+priv fn own_command_items() -> Vec<hero.Item> {
     [
         hero.Item { key: "go_desktop", label: "Go Desktop", detail: "App launcher and live KPI overview", icon: .Some(.LayoutDashboard), hint: "1" }
         hero.Item { key: "go_studio", label: "Open UI Studio", detail: "BloodHeroUI gallery and live .hflow runner", icon: .Some(.Sparkles), hint: "2" }
@@ -1595,6 +1602,9 @@ pub fn execute_command(mut s: Model, index: u64, mut cmds: ui.Cmds<Msg>) {
             if s.in_browser { push_toast(mut s, "Launcher", "This opens a program, and a page in a browser cannot do that.", .Warning); return }
             launch_app_request(mut s, ["hmail", "hcal", "hcontacts"][index - 15].clone(), .None)
         }
-        _ => ()
+        _ => {
+            let apps = happ_windows()
+            if index - 18 < apps.len() { open_navigator_app(mut s, apps[index - 18].names[0], "") }
+        }
     }
 }

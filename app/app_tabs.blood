@@ -667,6 +667,7 @@ pub fn launch_app_request(mut s: Model, raw_app: str, file: Option<str>) {
         go_to(mut s, .Books)
         return
     }
+    if happ_window_of(raw_app) is .Some(w) { open_navigator_app(mut s, w.names[0], ""); return }
     if s.open_apps_in_tabs {
         if raw_app.starts_with("happ:") {
             let rest = raw_app[5..raw_app.len()].clone()
@@ -684,16 +685,8 @@ pub fn launch_app_request(mut s: Model, raw_app: str, file: Option<str>) {
                 open_navigator_app(mut s, "planner", "")
                 return
             }
-            "blood_foundry" | "hfoundry" | "hfoundry_ui" => {
-                open_navigator_app(mut s, "foundry", "")
-                return
-            }
             "blood_communicator" | "hero_communicator" | "communicator" | "hcommunicator" | "hchat" => {
                 open_navigator_app(mut s, "communicator", "")
-                return
-            }
-            "blood_lab" | "hlab" | "hlab_ui" => {
-                open_navigator_app(mut s, "lab", "")
                 return
             }
             "blood_proc" | "hproc" => {
@@ -912,9 +905,12 @@ pub fn fetch_tab_open(move req: TabOpenReq, socket: str, sockets_root: str, at: 
     }
     let hnode = if std.text.trim(req.hero_name).is_empty() { "local" } else { std.text.trim(req.hero_name) }
     if hnode == "local" {
-        if ensure_live_service(sockets_root, req.service, at) is .Ok(live_svc) {
-            req.service = live_svc.clone()
-            req.key = canonical_tab_key(hnode, "happ:$live_svc/${req.happ_name}", req.page)
+        match ensure_live_service(sockets_root, req.service, at) {
+            .Ok(live_svc) => {
+                req.service = live_svc.clone()
+                req.key = canonical_tab_key(hnode, "happ:$live_svc/${req.happ_name}", req.page)
+            }
+            .Err(why) => if happ_window_of("happ:${req.service}/${req.happ_name}") is .Some(w) && why == "socket_absent" && resolve_daemon_binary(w.server, at) is .None { return .Failed { req: move req, error: w.missing() } }
         }
     }
     let door = router_client.Door { socket: socket.clone(), hero: hnode.clone() }

@@ -21,15 +21,44 @@ priv fn user_home() -> str needs { std.sys.Env } {
     "/"
 }
 
+/// An app whose window is a happ in its own server. `server` is the program that has to be here; `window` was the program with the window before, and is never started.
+pub struct HappWindow {
+    pub server: str
+    pub window: str
+    pub happ: str
+    pub word: str
+    pub icon: hero.theme.IconName
+    /// What it is called too: the first one is its name for Ask AI.
+    pub names: Vec<str>
+}
+
+/// One line moves an app from a program of its own to its happ: in the launcher, the store, the palette, the tabs, Ask AI and `--app`.
+pub fn happ_windows() -> Vec<HappWindow> {
+    [
+        HappWindow { server: "hlab", window: "hlab_ui", happ: "blood_lab/lab", word: "Lab", icon: .Wrench, names: ["lab", "blood_lab", "blood lab", "hero.blood_lab"] }
+        HappWindow { server: "hfoundry", window: "hfoundry_ui", happ: "blood_foundry/foundry", word: "Foundry", icon: .GitBranch, names: ["foundry", "blood_foundry", "blood foundry", "hero.foundry", "repos", "repositories"] }
+    ]
+}
+
+pub fn HappWindow.title(w: HappWindow) -> str { "Blood ${w.word}" }
+
+pub fn HappWindow.missing(w: HappWindow) -> str { "${w.title()} is not installed here: there is no program ${w.server}" }
+
+/// The app that has this name, also when it is asked for with the name of a program or as `happ:<service>/<happ>`.
+pub fn happ_window_of(app_name: str) -> Option<HappWindow> {
+    let low = app_name.trim().lower()
+    for w in happ_windows() { if low == w.server || low == w.window || low == "happ:${w.happ}" || w.names.contains(low) { return .Some(w.clone()) } }
+    .None
+}
+
 priv fn binary_candidates(app_name: str) -> (Vec<str>, str) {
+    if happ_window_of(app_name) is .Some(w) { return ([w.server.clone()], "") }
     match app_name {
         "hoffice" | "office" | "blood_office" => (["hoffice"], "hero/code/blood_office/target/hoffice")
         "hbiz" | "hbiz_ui" | "business" | "blood_business" => (["hbiz_ui", "hbiz"], "hero/code/blood_business/target/biz_ui")
         "hplanner" | "hplanner_ui" | "planner" | "blood_planner" => (["hplanner_ui", "hplanner"], "hero/code/blood_planner/target/planner_ui")
         "hcode" | "hcode_ui" | "code" | "blood_code" => (["hcode_ui", "hcode"], "hero/code/blood_code/target/hcode_ui")
         "hboard" | "hboard_ui" | "whiteboard" | "blood_whiteboard" => (["hboard_ui", "hboard"], "hero/code/blood_whiteboard/target/hboard_ui")
-        "hfoundry" | "hfoundry_ui" | "foundry" | "blood_foundry" => (["hfoundry_ui", "hfoundry"], "")
-        "hlab" | "hlab_ui" | "lab" | "blood_lab" => (["hlab_ui", "hlab"], "")
         "hdocs" | "blood_doc_generator" => (["hdocs"], "")
         "hphoto" | "hphoto_ui" | "photo" | "blood_photo" => (["hphoto_ui", "hphoto"], "")
         "hvector" | "hvector_ui" | "vector" | "blood_vector" => (["hvector_ui", "hvector"], "")
@@ -258,7 +287,7 @@ pub fn whose_args(app_name: str, hero: str, accent_hex: str) -> Vec<str> {
 }
 
 /// Launch a standalone native Blood desktop binary (`hoffice`, `hbiz_ui`, `hplanner_ui`,
-/// `hfoundry_ui`, `hchat`, `hmail`, `hcal`, `hcontacts`, `hlab_ui`, `hboard_ui`, `hcode_ui`,
+/// `hchat`, `hmail`, `hcal`, `hcontacts`, `hboard_ui`, `hcode_ui`,
 /// `hphoto_ui`, `hvector_ui`, `hcad_ui`, `hfilm_ui`, `hmusic_ui`, `hvideo_ui`).
 /// Standalone binaries open as maximized desktop windows by default (never borderless
 /// fullscreen unless explicitly requested) and receive `--dark` / `--light` matching Navigator.
@@ -271,6 +300,10 @@ pub fn launch_external(
 ) -> str needs { std.sys.Fs, std.sys.Process } {
     if app_name == "hero.hero" || app_name == "happ:hero.hero" {
         return launch_navigator_ai(at, dark, accent_hex)
+    }
+    if happ_window_of(app_name) is .Some(w) {
+        if at.hero == "local" && resolve_daemon_binary(w.server, at) is .None { return w.missing() }
+        return launch_happ(w.happ, at, dark, "", accent_hex)
     }
     if app_name.starts_with("happ:") { return launch_happ(app_name[5..app_name.len()].clone(), at, dark, "", accent_hex) }
     let bin = match resolve_external_binary(app_name, at.home, at.own) {

@@ -126,6 +126,64 @@ test "a Hero that the router does not know is an error, and no window" {
         let at = places()
         at.hidden = "test_far"
         at.hero = "test_no_such_hero"
-        if resolve_external_binary("hmail", at.home, at.own) is .Some(_) { assert launch_external("hmail", .None, at, true, "#DC2626").contains("does not know that name") }
+        let here = resolve_external_binary("hmail", at.home, at.own) is .Some(_)
+        assert launch_external("hmail", .None, at, true, "#DC2626").contains(if here { "does not know that name" } else { "not found" })
+    }
+}
+
+test "Lab and Foundry are the happs in their servers, under every name, in tabs and in windows" {
+    for (names, happ_path, service) in [(["hlab_ui", "hlab", "lab", "blood_lab", "happ:blood_lab/lab"], "blood_lab/lab", "blood_lab"), (["hfoundry_ui", "hfoundry", "foundry", "blood_foundry", "happ:blood_foundry/foundry"], "blood_foundry/foundry", "blood_foundry")] {
+        for n in names {
+            let m = Model.new(true, true, router_client.standalone_snapshot("/none"))
+            m.open_apps_in_tabs = true
+            launch_app_request(mut m, n, .None)
+            assert m.launches.len() == 0 && m.tab_open_queue.len() == 1 && m.tab_open_queue[0].service == service
+            m.open_apps_in_tabs = false
+            launch_app_request(mut m, n, .None)
+            assert m.launches.len() == 1 && m.launches[0].app == "happ:$happ_path"
+            if !n.starts_with("happ:") { assert resolve_navigator_app_spec(n, "") is .Some(spec) && spec.kind == "happ" && spec.target == happ_path }
+        }
+    }
+    // The other happ of Foundry is its own.
+    let m = Model.new(true, true, router_client.standalone_snapshot("/none"))
+    launch_app_request(mut m, "happ:blood_foundry/files", .None)
+    assert m.tab_open_queue.len() == 1 && m.tab_open_queue[0].happ_name == "files"
+    // The others keep their program for now.
+    for n in ["hbiz_ui", "hplanner_ui", "hcode_ui", "hoffice"] { assert happ_window_of(n) is .None }
+}
+
+test "the palette opens Lab and Foundry" {
+    let items = build_command_items()
+    let none = ui.Cmds.new<Msg>()
+    for (label, service) in [("Open Lab", "blood_lab"), ("Open Foundry", "blood_foundry")] {
+        let m = Model.new(true, true, router_client.standalone_snapshot("/none"))
+        for i in 0..items.len() { if items[i].label == label { execute_command(mut m, i, mut none) } }
+        assert m.tab_open_queue.len() == 1 && m.tab_open_queue[0].service == service
+    }
+}
+
+test "an old program with the window of Lab is never started, and without the server it says so" {
+    provide { std.sys.Host } {
+        let at = Places { home: "/none", own: "/none/hnav" }
+        for n in ["hlab_ui", "lab", "happ:blood_lab/lab"] { assert launch_external(n, .None, at, true, "") == "Blood Lab is not installed here: there is no program hlab" }
+        assert launch_external("hfoundry_ui", .None, at, true, "").contains("there is no program hfoundry")
+    }
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/t/hero/bin")?
+        std.sys.write_text("/home/t/hero/bin/hlab_ui", "old")?
+        assert resolve_external_binary("hlab", "/home/t", "/app/hnav") is .None
+        std.sys.write_text("/home/t/hero/bin/hlab", "server")?
+        assert resolve_external_binary("hlab_ui", "/home/t", "/app/hnav") == .Some("/home/t/hero/bin/hlab")
+    }
+}
+
+test "the store opens Lab as a happ, also from a list that names the old window, and needs only the server" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/t/hero/bin")?
+        std.sys.write_text("/home/t/hero/bin/hlab", "server")?
+        let text = "{\"schema_version\":1,\"apps\":[{\"id\":\"lab\",\"name\":\"Blood Lab\",\"bins\":[\"hlab\",\"hlab_ui\"],\"launch_bin\":\"hlab_ui\",\"bundled_in_os\":true,\"platforms\":{\"macos_arm64\":{\"asset\":\"a\",\"url\":\"u\",\"sha256\":\"s\",\"size_bytes\":1}}}]}"
+        let apps = match parse_store_manifest_for(text, "macos_arm64", [], "/home/t/hero/bin", "/opt/none", "/app/hnav") { .Ok(a) => a, .Err(_) => [] }
+        assert apps.len() == 1 && apps[0].bins == ["hlab"] && apps[0].launch_bin == "happ:blood_lab/lab"
+        assert apps[0].status is .Bundled && is_gui_store_app(apps[0])
     }
 }
