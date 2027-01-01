@@ -1,0 +1,111 @@
+/// Files and folders that are ticked in a tree. A folder that is ticked stands for all that is in it, also what was not read yet.
+namespace happ
+
+@derive(Copy, Eq, Show)
+pub enum Ticked { No, Some, Yes }
+
+/// What stands below what, by id.
+pub struct Woods { pub up: Map<str, str> = Map.new(), pub kids: Map<str, Vec<str>> = Map.new() }
+
+pub fn Woods.add(mut f: Woods, id: str, parent: str) {
+    f.up.insert(id.clone(), parent.clone())
+    let all = f.kids.lookup(parent) ?? []
+    all.push(id.clone())
+    f.kids.insert(parent.clone(), all)
+}
+
+/// Is `id` a path below `top`?
+priv fn is_under(id: str, top: str) -> bool { top != "" && id.len() > top.len() && id.starts_with(top) && id.byte(top.len()) == 47u8 }
+
+/// All above `id`, the nearest first.
+fn Woods.above(f: Woods, id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at = f.up.lookup(id) ?? ""
+    while at != "" && !out.contains(at) { out.push(at.clone()); at = f.up.lookup(at) ?? "" }
+    out
+}
+
+pub fn Woods.ticked(f: Woods, on: Vec<str>, id: str) -> Ticked {
+    let above = f.above(id)
+    for c in on { if c == id || is_under(id, c) || above.contains(c) { return .Yes } }
+    for c in on { if is_under(c, id) || f.above(c).contains(id) { return .Some } }
+    .No
+}
+
+/// The ticked ids after a press on the box of `id`. A tick takes the place of those below it, and a folder that is complete
+/// that of its parts. Without a tick under one that has it, the others in that folder keep theirs.
+pub fn Woods.press(f: Woods, on: Vec<str>, id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if f.ticked(on, id) == .Yes {
+        for c in on { if c != id { out.push(c.clone()) } }
+        if out.len() < on.len() { return out }
+        let above = f.above(id)
+        let top = ""
+        for c in above { if top == "" && on.contains(c) { top = c.clone() } }
+        if top == "" { for c in on { if top == "" && is_under(id, c) { top = c.clone() } } }
+        out.retain { c => c != top }
+        // From that folder down to `id`: all beside the way stay.
+        let step = id.clone()
+        for p in if above.contains(top) { above } else { [] } {
+            for k in f.kids.lookup(p) ?? [] { if k != step && !out.contains(k) { out.push(k.clone()) } }
+            if p == top { break }
+            step = p.clone()
+        }
+        return out
+    }
+    for c in on { if !is_under(c, id) && !f.above(c).contains(id) { out.push(c.clone()) } }
+    out.push(id.clone())
+    for p in f.above(id) {
+        let kids = f.kids.lookup(p) ?? []
+        for k in kids { if !out.contains(k) { return out } }
+        out.retain { c => !kids.contains(c) }
+        out.push(p.clone())
+    }
+    out
+}
+
+/// The tree with this key, as its records say.
+fn Rt.woods(rt: Rt, i: u64) -> Woods {
+    let f = Woods {}
+    let list = rt.get(i, "pos")
+    let (id, up) = (rt.p.syms.find_id("id"), rt.p.syms.find_id("parent"))
+    for j in 0..rt.h.span(list).n { let x = rt.h.at(list, j); f.add(rt.show(rt.h.field(x, id)), rt.show(rt.h.field(x, up))) }
+    f
+}
+
+/// What is ticked in a tree: what the happ says, else what the tree remembers.
+fn Rt.ticks_of(rt: Rt, i: u64) -> Vec<str> {
+    let own: Vec<str> = []
+    for m in rt.mems { if m.key == rt.nodes[i].key { own = m.ticked.clone() } }
+    rt.words(rt.get(i, "checked"), own)
+}
+
+/// A press on the box of `id`.
+fn Rt.tick_in(mut rt: Rt, i: u64, id: str) {
+    let key = rt.nodes[i].key
+    let out = rt.woods(i).press(rt.ticks_of(i), id)
+    let told = rt.does(i, "@check")
+    let m = rt.memory(key)
+    rt.keep_words(m, key, true, "checked", out)
+    if told > 0 { let v = rt.str(id); rt.fire_value(told, v) }
+    rt.dirty = true
+}
+
+/// The menu of one record of a tree, while it is open: what stands under `menu n`, with that record as `n`.
+fn Rt.tree_menu(mut rt: Rt, n: Nd, i: u64, env: u64, inst: u64, key: u64) {
+    let .Some(arm) = rt.arm(n, "menu") else { return }
+    rt.props_add(i, "has_menu", .Bool(true))
+    let mk = mix(key, 12)
+    let m = rt.memory(mk)
+    if !rt.mems[m].open { return }
+    let list = rt.get(i, "pos")
+    for j in 0..rt.h.span(list).n {
+        let x = rt.h.at(list, j)
+        if rt.word_of(x, "id") != rt.mems[m].find { continue }
+        let e = if arm.var > 0 { rt.bind(env, arm.var, .V { v: x }) } else { env }
+        let o = rt.add(0, .Menu, n.name, mk, [])
+        rt.kids(arm.kids, e, inst, o, mix(mk, 11), false)
+        rt.overs.push(o)
+        return
+    }
+}

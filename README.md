@@ -105,7 +105,7 @@ Drawn natively here, and more than in the browser version:
 - `LogView`: find in the lines, wrap, follow, copy, keys and wheel.
 - `DagGraph`: zoom, drag, fit, arrows and states.
 - `Graph3D`: a graph in space that finds its own shape: lit spheres in three ranks, links with sparks along them, a card beside the pointer. Drag turns it, Shift or the right button moves it, the wheel zooms, a click picks and a double one opens. A node also takes `ring`, `tip`, `marker` and `muted`. The engine is `lib/graph3d`; `examples/test/graph3d_test.py` uses it on the map of hero_reflex.
-- `CodeEditor`: the colors of the language (Markdown, hflow, hview, TOML, Makefile, Blood and others), line numbers, undo, copy and paste. `Tree`: folders open with a press, also those that are read only then (`lazy`, `expanded`).
+- `CodeEditor`: the colors of the language (Markdown, hflow, hview, TOML, Makefile, Blood and others), line numbers, undo, copy and paste. `Tree`: folders open with a press, also those that are read only then (`lazy`, `expanded`). `checks=true` gives boxes, where a folder stands for all in it, and `menu n` a menu for the right button.
 - `SearchSelect`: type to find, one or many.
 - `Table` with `multi=true`: a `bulk` section says what can be done with the ticked rows.
 - `lines="open"` on a box: the lines of all texts in it stand further apart.

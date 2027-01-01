@@ -860,16 +860,16 @@ test "a folder of a tree opens before anything in it was read, and shuts again" 
     """)
     let tree = h.model.app.place_of(.Tree)
     assert h.find("$tree/nui") is .None
-    assert h.click("$tree/tui")
+    assert h.click("$tree/mui/tui")
     h.redraw()
     assert h.model.app.rt.shown().contains("ui;ui")
-    assert h.find("$tree/nui").is_some() && (h.flags("$tree/tui") ?? 0) & ui.EXPANDED != 0
-    assert h.click("$tree/tui")
+    assert h.find("$tree/nui").is_some() && (h.flags("$tree/mui/tui") ?? 0) & ui.EXPANDED != 0
+    assert h.click("$tree/mui/tui")
     h.redraw()
     assert h.model.app.rt.shown().contains(";ui") && !h.model.app.rt.shown().contains("ui;ui")
     assert h.find("$tree/nui") is .None
     // A file is only chosen.
-    assert h.click("$tree/ta.md")
+    assert h.click("$tree/ma.md/ta.md")
     assert h.model.app.rt.shown().contains(";a.md")
 }
 
@@ -921,4 +921,53 @@ test "a tree that nobody keeps the open folders of keeps them itself" {
     assert a.rt.mems[m].opened == ["-x"]
     a.rt.fold(key, "x", true)
     assert a.rt.mems[m].opened == ["+x"]
+}
+
+test "a ticked folder stands for what is in it" {
+    let f = Woods {}
+    for (id, up) in [("a", ""), ("a/x", "a"), ("a/y", "a"), ("a/y/1", "a/y"), ("a/y/2", "a/y"), ("b", "")] { f.add(id, up) }
+    let one = f.press([], "a/y/1")
+    assert one == ["a/y/1"] && f.ticked(one, "a") == .Some && f.ticked(one, "a/y") == .Some && f.ticked(one, "b") == .No
+    // Both in it: the folder. And the last one of the folder above: that one.
+    let two = f.press(one, "a/y/2")
+    assert two == ["a/y"] && f.ticked(two, "a/y/1") == .Yes
+    assert f.press(two, "a/x") == ["a"]
+    // One out of it: all others stay.
+    let less = f.press(["a", "b"], "a/y/1")
+    assert less.len() == 3 && less.contains("b") && less.contains("a/x") && less.contains("a/y/2")
+    assert f.press(["a"], "a").is_empty()
+    // What was not read yet is in its folder.
+    assert f.ticked(["c"], "c/d/e") == .Yes && f.ticked(["c/d/e"], "c") == .Some
+}
+
+test "a tree has boxes that tick, and a menu for the right button that knows the record" {
+    let h = windowed("""
+    view main "T"
+    state on: [string] = []
+    state told: string = ""
+    state did: string = ""
+    Tree [{id="a", label="a", parent="", folder=true}, {id="b", label="b", parent="", folder=false}] lazy=true checks=true checked<=>on
+        on check: set told = "yes"
+        menu n
+            if n.folder
+                Button "New file"
+                    on click: set did = n.id
+            else
+                Button "Delete"
+                    on click: set did = "gone " + n.id
+    Text ("<" + on.join(",") + told + did + ">")
+    """)
+    let tree = h.model.app.place_of(.Tree)
+    assert h.click("$tree/ma/ta/box")
+    h.redraw()
+    assert h.model.app.rt.shown().contains("<ayes>")
+    // What a press of the right button on `b` does.
+    let m = h.model.app.rt.memory(mix(h.model.app.rt.nodes[h.model.app.node(.Tree)].key, 12))
+    h.model.app.rt.mems[m].open = true
+    h.model.app.rt.mems[m].find = "b"
+    h.model.app.renew()
+    h.redraw()
+    assert h.model.app.rt.shown().contains("Delete") && !h.model.app.rt.shown().contains("New file")
+    assert h.model.app.rt.press("Delete")
+    assert h.model.app.rt.shown().contains("<ayesgone b>")
 }

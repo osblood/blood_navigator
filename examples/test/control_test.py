@@ -14,7 +14,7 @@ FORM, RUN, PLAN = "test_happ_form", "test_happ_run", "test_happ_plan"
 def button(name): return rf'^(\w+)\s+button "(?:{name})"'
 def part(name): return rf'^(\w+)\s+button "" = "{name}"'
 def field(name): return rf'^(\w+)\s+text field "{name}'
-def code(name): return rf'^(\w+)\s+group ""(?: = |.* = )"(?:{name})"'  # the editor draws its text itself
+def code(name): return rf'^(\w+)\s+group "(?:{name}), code editor"'  # the editor draws its text itself
 def switch(name): return rf'^(\w+)\s+switch "{name}"'
 
 

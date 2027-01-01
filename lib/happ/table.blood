@@ -368,7 +368,7 @@ priv fn Rt.bound_words(mut rt: Rt, key: u64, name: str, own: Vec<str>) -> Vec<st
     own.clone()
 }
 
-priv fn Rt.keep_words(mut rt: Rt, m: u64, key: u64, ticks: bool, name: str, out: Vec<str>) {
+fn Rt.keep_words(mut rt: Rt, m: u64, key: u64, ticks: bool, name: str, out: Vec<str>) {
     let all: Vec<Val> = []
     for x in out { all.push(rt.str(x)) }
     let list = rt.h.list(all)

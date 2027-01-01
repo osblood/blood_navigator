@@ -13,6 +13,10 @@ pub enum Msg {
     Source { key: u64, act: u64, stroke: widgets.SyntaxEditorStroke, lie: widgets.SyntaxEditorLie }
     /// A folder of a tree opens or shuts. `pick`: and it is chosen; `asks`: what it has in it is asked for.
     Fold { key: u64, id: str, open: bool, pick: u64, asks: u64 }
+    /// A press on the box of a record of a tree.
+    Box { key: u64, id: str }
+    /// The menu of a record of a tree.
+    MenuOf { key: u64, id: str, rect: ui.Rect }
     Day { key: u64, act: u64, event: hero.DateEvent }
     Chart { key: u64, event: hero.ChartEvent }
     /// A card of a board is dragged.
@@ -204,6 +208,15 @@ pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let was = a.rt.mems[m].open
             for i in 0..a.rt.mems.len() { a.rt.mems[i].open = false }
             a.rt.mems[m].open = !was
+            a.rt.dirty = true
+        }
+        .Box { key, id } => { let i = a.node_of(key); if i > 0 { a.rt.tick_in(i, id) } }
+        .MenuOf { key, id, rect } => {
+            a.menu_at = rect
+            for i in 0..a.rt.mems.len() { a.rt.mems[i].open = false }
+            let m = a.rt.memory(mix(key, 12))
+            a.rt.mems[m].open = true
+            a.rt.mems[m].find = id.clone()
             a.rt.dirty = true
         }
         .Shut { key } => { let m = a.rt.memory(key); a.rt.mems[m].open = false; a.rt.dirty = true }

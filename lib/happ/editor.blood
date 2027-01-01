@@ -68,6 +68,9 @@ fn App.source_pasted(mut a: App, key: u64, bytes: [u8]) -> bool {
     false
 }
 
+/// The toolkit says "text field" only of its own fields: that this is one is in the name.
+pub fn source_name(title: str) -> str { if title == "" { "Code editor" } else { "$title, code editor" } }
+
 priv fn source(a: App, i: u64, x: Source, w: f32, mut v: ui.View<Msg>) {
     let k = a.looks[i]
     let key = a.rt.nodes[i].key
@@ -79,7 +82,7 @@ priv fn source(a: App, i: u64, x: Source, w: f32, mut v: ui.View<Msg>) {
         else { std.f32.max(if asked > 0.0 { asked * widgets.SYNTAX_STEP + 20.0 } else { 120.0 }, if x.state.line_count() <= GROWS { own } else { 480.0 }) }
     let text = x.state.value()
     let g = v.open_col_ix(key, ui.Box { w: .Fixed(w), h: .Fixed(high) })
-    widgets.syntax_editor_at(mut v, "text", title_of(a, i), if text.len() > SPOKEN { "" } else { text }, x.state, w, high, a.theme) { move stroke, lie => .Source { key, act, stroke: move stroke, lie } }
+    widgets.syntax_editor_at(mut v, "text", source_name(title_of(a, i)), if text.len() > SPOKEN { "" } else { text }, x.state, w, high, a.theme) { move stroke, lie => .Source { key, act, stroke: move stroke, lie } }
     v.end(move g)
 }
 

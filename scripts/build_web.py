@@ -22,10 +22,14 @@ def tools():
     ui = Path(env.get("BLOOD_UI_HOME") or home / ".local/blood-ui")
     if "BLOOD_WASM_LD" not in env and not shutil.which("wasm-ld"):
         found = sorted(ui.glob("root/usr/lib/llvm-*/bin/wasm-ld"))
-        if not found: sys.exit("no wasm-ld: run `make setup`, or say with BLOOD_WASM_LD where it is")
-        env["BLOOD_WASM_LD"] = str(found[-1])
-        libs = [str(found[-1].parents[1] / "lib"), *map(str, ui.glob("root/usr/lib/*-linux-gnu"))]
-        env["LD_LIBRARY_PATH"] = ":".join(libs + [x for x in [env.get("LD_LIBRARY_PATH")] if x])
+        # On a Mac: the one that comes with Rust.
+        rust = sorted(Path(env.get("RUSTUP_HOME") or home / ".rustup").glob("toolchains/*/lib/rustlib/*/bin/gcc-ld/wasm-ld"))
+        if not found and rust: env["BLOOD_WASM_LD"] = str(rust[-1])
+        elif not found: sys.exit("no wasm-ld: run `make setup`, or say with BLOOD_WASM_LD where it is")
+        else: env["BLOOD_WASM_LD"] = str(found[-1])
+        if found:
+            libs = [str(found[-1].parents[1] / "lib"), *map(str, ui.glob("root/usr/lib/*-linux-gnu"))]
+            env["LD_LIBRARY_PATH"] = ":".join(libs + [x for x in [env.get("LD_LIBRARY_PATH")] if x])
     if (ui / "bin/ui-clang").exists(): env.setdefault("BLOOD_CC", str(ui / "bin/ui-clang"))
     return str(blood), env
 
