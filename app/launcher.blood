@@ -438,6 +438,25 @@ pub fn launch_happ(from: str, at: Places, dark: bool, page: str, accent_hex: str
     spawn_window(name, mut cmd, ensure_dock_env(at))
 }
 
+/// What the window of a book is started with. `reading`: the file with the bookmarks, the same one as here.
+pub fn book_launch_args(path: str, reading: str, own_window: bool, look: str, hidden: str) -> Vec<str> {
+    let args: Vec<str> = if own_window { [path.clone()] } else { ["--books", path.clone()] }
+    if reading != "" { args.push("--reading"); args.push(reading.clone()) }
+    if look != "" { args.push(look.clone()) }
+    if hidden != "" { args.push("--debug"); args.push("${hidden}_book") }
+    args
+}
+
+/// A book in a window of its own: that of `hdocs_ui`, or when it is not installed another window of this program.
+/// The answer is whether it was started, and what to say.
+pub fn launch_book(path: str, reading: str, at: Places, dark: bool) -> (bool, str) needs { std.sys.Fs, std.sys.Process } {
+    let found = resolve_daemon_binary("hdocs_ui", at)
+    let cmd = std.sys.command(found ?? at.own)
+    for a in book_launch_args(path, reading, found is .Some(_), at.look(dark), at.hidden) { cmd.args.push(a.clone()) }
+    let said = spawn_window(last_part(path), mut cmd, at.child_env)
+    (said.starts_with("Launched"), said)
+}
+
 /// A happ or a screen of a folder, in a window of its own.
 pub fn launch_path(root: str, path: str, at: Places, dark: bool) -> str needs { std.sys.Process } {
     if !is_inside(path) { return "$path is not in this folder" }

@@ -216,6 +216,35 @@ test "the books happ of this computer opens the native Books screen, in tabs and
     assert h.model.screen != .Books && h.model.tab_open_queue.len() == 1
 }
 
+test "a book over the full width has no rail and no bar around it, and Escape brings them back" {
+    let h = test_harness()
+    assert h.click("root/shell/nav_rail/nav_books")
+    h.model.docs.on(.Open("/small"))
+    h.model.docs.heard(.Book { path: "/small", book: small_book() })
+    let _ = h.model.docs.arrange(docs_room(h.model, 1280.0, 1000.0), .Even)
+    h.redraw()
+    let bar = "root/shell/workspace/stage_books/reader/all/bar"
+    assert h.click("$bar/wide")
+    let room = docs_room(h.model, 1280.0, 1000.0)
+    assert room.w == 1280.0 && room.h == 1000.0
+    let _ = h.model.docs.arrange(room, .Even)
+    h.redraw()
+    assert h.find("root/shell/nav_rail").is_none() && h.find("root/shell/workspace/topbar").is_none()
+    assert h.click("$bar/window")
+    assert h.model.docs.asks[h.model.docs.asks.len() - 1] is .Window(path) && path == "/small"
+    h.key(.Escape)
+    let _ = h.model.docs.arrange(docs_room(h.model, 1280.0, 1000.0), .Even)
+    h.redraw()
+    assert h.find("root/shell/nav_rail").is_some() && h.find("root/shell/workspace/topbar").is_some()
+}
+
+test "the window of a book gets the same bookmarks, and is hidden when this one is" {
+    let own: Vec<str> = ["/b", "--reading", "/r.json"]
+    assert book_launch_args("/b", "/r.json", true, "", "") == own
+    let other: Vec<str> = ["--books", "/b", "--dark", "--debug", "t_book"]
+    assert book_launch_args("/b", "", false, "--dark", "t") == other
+}
+
 test "there is no Browser in the rail, the commands or the tools" {
     let h = test_harness()
     assert h.find("root/shell/nav_rail/nav_browser").is_none() && h.find("root/shell/nav_rail/nav_books").is_some()
@@ -3587,17 +3616,17 @@ test "gate_escape_peels_one_layer" {
     assert h.model.screen == .AppTab && h.model.ai_drawer_open && h.model.overlay == .ShortcutsHelp && h.model.notices.len() == 1
 
     // Escape #1: dismisses ONLY the Modal (Drawer + Active Tab + Toast stay intact)
-    h.input(.Key { key: .Escape, mods: ui.Mods {} })
+    h.key(.Escape)
     let _ = h.settle(10)
     assert h.model.overlay == .None && h.model.ai_drawer_open && h.model.screen == .AppTab && h.model.notices.len() == 1
 
     // Escape #2: dismisses ONLY the Ask AI Drawer (Active Tab stays intact; Toast did not intercept Escape)
-    h.input(.Key { key: .Escape, mods: ui.Mods {} })
+    h.key(.Escape)
     let _ = h.settle(10)
     assert !h.model.ai_drawer_open && h.model.screen == .AppTab && h.model.notices.len() == 1
 
     // Escape #3: exits Active App Tab to Desktop (preserving tab in tab bar)
-    h.input(.Key { key: .Escape, mods: ui.Mods {} })
+    h.key(.Escape)
     let _ = h.settle(10)
     assert h.model.screen == .Desktop && h.model.app_tabs.len() == 1
 }

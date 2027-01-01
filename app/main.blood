@@ -576,17 +576,20 @@ priv fn draw_shell_row(s: Model, mut v: ui.View<Msg>) {
         if s.screen == .AppTab {
             draw_active_app_tab(s, mut v)
         } else {
-            draw_sidebar(s, mut v)
+            let wide = docs_wide(s)
+            if !wide { draw_sidebar(s, mut v) }
             let ws_clip_st = v.style(ui.Style { clip_children: true })
-            let rw = rail_width(s.compact_rail, v.width())
+            let rw: f32 = if wide { 0.0 } else { rail_width(s.compact_rail, v.width()) }
             let ws_max_w: f32 = if s.ai_drawer_open && s.screen != .AskAi {
                 std.f32.max(240.0, v.width() - rw - ASK_DRAWER_WIDTH)
             } else {
                 0.0
             }
             v.col("workspace", ui.Box { w: .Fill, min_w: 0.0, max_w: ws_max_w, h: .Fill, style: ws_clip_st }) { mut v =>
-                draw_topbar(s, mut v)
-                hero.separator(mut v, "top_sep", .Horizontal, s.theme)
+                if !wide {
+                    draw_topbar(s, mut v)
+                    hero.separator(mut v, "top_sep", .Horizontal, s.theme)
+                }
                 draw_stage(s, mut v)
             }
         }
@@ -835,7 +838,10 @@ impl ui.App<Msg> for Model {
                 }
             }
 
-            .DocsEvent { event } => s.docs.on(event)
+            .DocsEvent { event } => {
+                s.docs.on(event)
+                if docs_wide(s) { s.theme_menu_open = false; s.heroes.menu = false }
+            }
             .FileManagerEvent { event } => {
                 let effects = s.file_manager.apply(event.clone())
                 for eff in move effects {
@@ -1290,7 +1296,7 @@ impl ui.App<Msg> for Model {
                         s.os_fullscreen = false
                         cmds.fullscreen()
                     }
-                } else if s.screen == .Books && (s.docs.large is .Some(_) || !s.docs.find.is_empty()) {
+                } else if s.screen == .Books && (s.docs.large is .Some(_) || !s.docs.find.is_empty() || s.docs.is_wide()) {
                     s.docs.on(.Close)
                 } else if s.screen == .AppTab {
                     s.screen = .Desktop
@@ -2104,6 +2110,8 @@ priv struct RunPaths {
     voice_models_ov: str
     dock_dir: str
     gtk_theme: str
+    /// The file with the bookmarks and what was read.
+    reading: str
 }
 
 priv fn apply_store_answer(mut s: Model, move ans: StoreAnswer) {
@@ -2487,12 +2495,20 @@ priv fn run_window_turn(
             .Web(to) => show_in_browser(to),
             .Copy(text) => copy = .Some(text.clone()),
             .Dark => {},
+            .Window(path) => {
+                let (ok, said) = launch_book(path, p.reading, base_from, s.dark)
+                // The book is in the other window now; here are the others.
+                if ok { s.docs.on(.Shelf) } else { push_toast(mut s, "Books", said, .Warning) }
+                push_notification(mut s, "[Books] $said")
+                changed = true
+            },
             _ => { let _ = doc_asks.send(ask.clone()) },
         }
     }
     while doc_answers.try_recv() is .Ok(got) { s.docs.heard(got); changed = true }
     // Nothing is laid out for a screen that nobody sees.
     let room = docs_room(s, news.w, news.h)
+    s.docs.lead = docs_lead(s)
     let t = if s.screen == .Books { s.docs.turn(news, room) } else { ui_debug.Turn {} }
     if take_ai_scroll_input(mut s, news.w, news.h) is .Some(wheel) {
         t.then = .Some(wheel)
@@ -2643,6 +2659,7 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
         let last: i64 = 0
         let run_paths = RunPaths {
             at: at.clone()
+            reading: reading.memory.clone()
             socket: socket.clone()
             theme_path: theme_path
             welcome_path: welcome_path

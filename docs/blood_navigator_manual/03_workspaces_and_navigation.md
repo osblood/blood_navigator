@@ -55,6 +55,9 @@ The **Books** workspace embeds the native `docs_view` reader (shared with `hdocs
 
 - Browse all collections by repo or filter by title.
 - Read with a collapsible chapter sidebar, **Search this book** full-text filter, per-page reading progress tracker, bookmark star, and zoom controls (`-`, `100%`, `+`).
+- **Full width** gives the page the whole window: no rail, no contents. Press it again, or Escape, to go back.
+- **Open in window** moves the book to a window of its own, at the same place, so you can go on with something else here.
+- Books of `lhumina_code` and `geomind_code` are not in the list until you press **Show them** at its end.
 - Your last reading position is automatically preserved when you close `hnav`.
 
 <!-- mdbooklet:image width="100%" align="center" caption="The built-in Books reader displaying the Blood Navigator Specifications with chapter sidebar, search filter, reading progress, bookmark toggle, and zoom controls." -->

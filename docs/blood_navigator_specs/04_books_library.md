@@ -22,6 +22,9 @@ The reader is not in this repo. It is `docs_view` of `blood_lib`, and `hdocs_ui`
 | go on where you stopped | **Continue reading** on the shelf. Any book opens at the last place |
 | a bookmark | the star in the bar, or Cmd+D. It marks the heading you are at |
 | find words in the book | the field at the top left |
+| only the book, over the whole window | **Full width** in the bar. Again, or Escape: back |
+| the book in a window of its own | **Open in window**. It opens in `hdocs_ui` at the same place, and the list of books is here again |
+| books of `lhumina_code` and `geomind_code` | **Show them**, at the end of the list. They are not shown by default |
 | the next page, or the one before | the arrow keys right and left |
 
 A page counts as read when its end was in sight.

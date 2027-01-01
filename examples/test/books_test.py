@@ -9,7 +9,7 @@ import json, os, re, sys, time
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, (os.environ.get("BLOOD_LIB") or os.path.expanduser("~/hero/code/blood_lib")) + "/testing")
-from blood_ui import Ui
+from blood_ui import Refused, Ui
 
 HNAV = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else f"{REPO}/target/hnav"
 PICTURES = sys.argv[2] if len(sys.argv) > 2 else ""
@@ -27,13 +27,17 @@ def main():
                 if ok(): return
                 time.sleep(0.1)
             raise AssertionError(f"{what}\n{all()[:3000]}")
+        def in_own_window():
+            # It takes a moment to start.
+            try: return "Search this book" in ui("ui_elements", window=f"{NAME}_book")
+            except Refused: return False
         def click(start):
             until(f"no button {start!r}", lambda: ids(start))
             ui("ui_click", on=ids(start)[0])
         def picture(name):
             data = ui.picture("ui_screenshot")
             if PICTURES: open(f"{PICTURES}/hnav_{name}.png", "wb").write(data)
-        def start(*args): ui("ui_start", window=NAME, command=[HNAV, "--no-welcome", "--reading", KEPT, *args])
+        def start(*args): ui("ui_start", window=NAME, command=[HNAV, "--no-welcome", "--debug", NAME, "--reading", KEPT, *args])
         start("--books", BOOK)
         try:
             until("the book did not open", lambda: "Search this book" in all())
@@ -56,7 +60,21 @@ def main():
             until("not at the bookmark", lambda: "Search this book" in all() and ids("Remove the bookmark"))
             time.sleep(0.5)
             picture("again")
+            click("Full width")
+            until("the rail is still there", lambda: not ids("Marketplace") and ids("Back to the normal width"))
+            time.sleep(0.5)
+            picture("wide")
+            click("Back to the normal width")
+            until("the rail did not come back", lambda: ids("Marketplace"))
+            click("Open in a window of its own")
+            until("the list of books is not here again", lambda: "Find a book" in all())
+            until("the book is not in its own window", in_own_window)
+            time.sleep(0.5)
+            data = ui.picture("ui_screenshot", window=f"{NAME}_book")
+            if PICTURES: open(f"{PICTURES}/hnav_own_window.png", "wb").write(data)
         finally:
+            try: ui("ui_stop", window=f"{NAME}_book")
+            except Refused: pass
             ui("ui_stop", window=NAME)
             if os.path.exists(KEPT): os.remove(KEPT)
     print("books: all good")

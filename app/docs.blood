@@ -6,10 +6,19 @@ pub const TOPBAR: f32 = 56.0
 /// How wide the rail at the left is. In a narrow window it has no words.
 pub fn rail_width(compact: bool, window: f32) -> f32 { if compact || window < 860.0 { 68.0 } else { 206.0 } }
 
-/// What is left for the reader: right of the rail, and under the bar with its line.
+/// A book has the full width: no rail and no bar of the Navigator around it.
+pub fn docs_wide(s: Model) -> bool { s.screen == .Books && s.docs.is_wide() }
+
+/// What is left for the reader: right of the rail, and under the bar with its line. Tabs and Ask AI take their part too.
 pub fn docs_room(s: Model, w: f32, h: f32) -> ui.Size {
-    ui.Size { w: std.num.max(w - rail_width(s.compact_rail, w), 240.0), h: std.num.max(h - TOPBAR - 1.0, 160.0) }
+    let wide = docs_wide(s)
+    let beside = (if wide { 0.0 } else { rail_width(s.compact_rail, w) }) + (if s.ai_drawer_open { ASK_DRAWER_WIDTH } else { 0.0 })
+    let above = (if wide { 0.0 } else { TOPBAR + 1.0 }) + (if s.app_tabs.len() > 0 && !s.alone { 43.0 + s.control_height } else { 0.0 })
+    ui.Size { w: std.num.max(w - beside, 240.0), h: std.num.max(h - above, 160.0) }
 }
+
+/// Room at the left of the reader's bar: the buttons of the window of macOS are there when nothing is above or beside it.
+pub fn docs_lead(s: Model) -> f32 { if docs_wide(s) && s.app_tabs.is_empty() && s.control_height > 0.0 { 80.0 } else { 12.0 } }
 
 pub fn docs_skin(t: hero.theme.Theme, dark: bool) -> docs_view.Skin {
     docs_view.Skin {
@@ -31,11 +40,12 @@ pub fn docs_reader(t: hero.theme.Theme, dark: bool) -> docs_view.Reader {
     let r = docs_view.Reader.new(docs_skin(t, dark))
     r.themes = false
     r.lead = 12.0
+    r.windows = true
     r
 }
 
 /// How many books there are, once somebody looked.
-pub fn docs_count(s: Model) -> str { if s.docs.shelf is .Some(all) { "${all.len()}" } else { "…" } }
+pub fn docs_count(s: Model) -> str { if s.docs.on_shelf() is .Some(n) { "$n" } else { "…" } }
 
 /// Opens an address with the program that the system has for it.
 pub fn show_in_browser(to: str) needs { std.sys.Process } {
