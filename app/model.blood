@@ -275,6 +275,9 @@ pub struct Model {
     pub notifications: Vec<str>
     pub notices: Vec<hero.Toast>
     pub notice_timers: Vec<NoticeTimer> = []
+    /// The tab whose picture the window is asked to keep, and the pictures of tabs that are gone.
+    pub picturing: u64 = 0
+    pub loose: Vec<ui.ImageId> = []
     pub next_toast_id: u64
 
     pub hflow_source: str

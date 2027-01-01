@@ -76,6 +76,7 @@ priv fn natural(a: App, n: Vec<f32>, i: u64, k: Look, mut v: ui.View<Msg>) -> f3
         .Bar => 120.0
         .Avatar | .Ring => if k.size > 0.0 { k.size } else { 36.0 }
         .Spark => 100.0
+        .Image => { let (wide, _) = a.shot_size(i, 2000.0); if wide > 0.0 { wide } else { 240.0 } }
         .Table | .Board | .Log | .Dag | .Space | .Terminal | .Days | .Diff => 2000.0
         .Code => 600.0
         .Markdown | .Chart | .Skeleton | .Tree => 320.0
@@ -528,7 +529,7 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
     let node = a.rt.nodes[i]
     let k = a.looks[i]
     if k.hidden { return }
-    let t = a.theme
+    let t = a.skin(i)
     let key = "k${node.key}"
     match node.el {
         .Row => row(a, n, i, w, tall, mut v)
@@ -615,6 +616,7 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
         }
         .Pill => hero.chip(mut v, key, fit(mut v, label_of(a, i), ui.Font { size_pt: 12.0, face: ui.FACE_MEDIUM, explicit_face: true }, std.f32.max(12.0, w - (if k.size > 13.0 { 16.0 } else { 8.0 }) + 0.1)), t, hero.Chip { color: k.tone, size: if k.size > 13.0 { .Md } else { .Sm } })
         .Bar => bar(a, i, w, mut v)
+        .Image => picture(a, i, w, mut v)
         .Avatar => hero.avatar(mut v, key, a.rt.text(i, "pos"), t, hero.Avatar { size: if k.size > 0.0 { k.size } else { 36.0 }, color: .Accent, soft: true })
         .Ring => {
             let size = if k.size > 0.0 { k.size } else { 36.0 }
@@ -688,7 +690,7 @@ priv fn name_of(a: App, i: u64, other: str) -> str { let s = a.rt.text(i, "label
 priv fn change_of(a: App, i: u64) -> u64 { let b = a.rt.does(i, "@value"); if b > 0 { b } else { let c = a.rt.does(i, "@change"); if c > 0 { c } else { a.rt.does(i, "@input") } } }
 
 priv fn variant_of(a: App, i: u64) -> hero.core.Variant {
-    match a.rt.text(i, "tone") { "primary" | "accent" => .Primary, "danger" => if a.rt.text(i, "solid") == "true" { .Danger } else { .DangerSoft }, "quiet" | "ghost" | "mut" | "faint" => .Ghost, "outline" => .Outline, "soft" => .Secondary, _ => .Tertiary }
+    match a.rt.text(i, "tone") { "primary" | "accent" => .Primary, "danger" => if a.rt.text(i, "solid") == "true" { .Danger } else { .DangerSoft }, "quiet" | "ghost" | "mut" | "faint" => .Ghost, "outline" => .Outline, "soft" => .Secondary, _ => if a.looks[i].own is .Some(_) { .Primary } else { .Tertiary } }
 }
 
 priv fn button(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
@@ -702,8 +704,8 @@ priv fn button(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
     let label = if bare { name_of(a, i, if word == "" { name } else { word }) } else { word }
     let act: Msg = if in_menu(a, i) { .Chosen { act: k.act } } else { .Do { act: k.act } }
     let spec = hero.Button { variant: variant_of(a, i), size: if small { .Sm } else if k.size > 15.0 { .Lg } else { .Md }, disabled: k.disabled || k.act == 0, pending: k.pending, icon, icon_only: bare, full_width: truthy(a.rt.get(i, "full")) }
-    if spec.full_width { v.row("w${a.rt.nodes[i].key}", ui.Box { w: .Fixed(w) }) { mut v => hero.button(mut v, "do", label, a.theme, spec, act.clone()) } }
-    else { hero.button(mut v, "k${a.rt.nodes[i].key}", label, a.theme, spec, act) }
+    if spec.full_width { v.row("w${a.rt.nodes[i].key}", ui.Box { w: .Fixed(w) }) { mut v => hero.button(mut v, "do", label, a.skin(i), spec, act.clone()) } }
+    else { hero.button(mut v, "k${a.rt.nodes[i].key}", label, a.skin(i), spec, act) }
     if k.disabled { let why = a.rt.get(i, "disabled"); if why is .Str(_) { let s = a.rt.show(why); hero.hover_target(mut v, a.tip.is_some()) { e => match e { .Enter { rect } => .Tip { text: s.clone(), rect }, .Leave => .NoTip } }; return } }
     tips(a, i, mut v)
 }
@@ -777,8 +779,11 @@ priv fn tabs(a: App, i: u64, w: f32, small: bool, mut v: ui.View<Msg>) {
     hero.tabs(mut v, "tabs${a.rt.nodes[i].key}", items.view_of(), at, a.theme, hero.Tabs { size: if small { .Sm } else { .Md }, disabled: a.looks[i].disabled, secondary: a.rt.text(i, "look") == "line" }) { nav => .Nav { act, v: vals[std.num.min(nav.index, vals.len() - 1)], nav } }
 }
 
+/// The theme for one element: with its own color as the accent, when its tone is one.
+priv fn App.skin(a: App, i: u64) -> hero.theme.Theme { if a.looks[i].own is .Some(c) { dyed(a.theme, c) } else { a.theme.clone() } }
+
 priv fn bar(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
-    let t = a.theme
+    let t = a.skin(i)
     let k = a.looks[i]
     let max = num(a.rt.get(i, "max")).to_f32()
     let value = a.rt.get(i, "value")

@@ -1,0 +1,104 @@
+/// Pictures of `Image`: bytes, or base64. Read here once, and kept by the window for as long as they show.
+namespace happ
+
+/// Pixels for the window to keep.
+pub struct Canvas { pub rgba: Vec<u8>, pub wide: u64, pub high: u64 }
+
+/// `id`: as the window has it. `why`: what is wrong with it.
+pub struct Shot { pub key: u64, pub wide: f32 = 0.0, pub high: f32 = 0.0, pub id: Option<ui.ImageId> = .None, pub why: str = "", pub seen: u64 = 0, pub node: u64 = 0, pub asked: bool = false, pub tries: u64 = 0 }
+
+/// More than a screen is wide, and a photo of a camera is not kept whole.
+priv const WIDEST: u64 = 2400
+priv const MOST_SHOTS: u64 = 24
+
+/// Every `Image` with its picture. One that is there already is not read again.
+fn App.sync_shot(mut a: App, i: u64, g: u64) {
+    let v = a.rt.get(i, "pos")
+    if is_nil(v) { v = a.rt.get(i, "data") }
+    let key: u64 = 11
+    if v is .List(_) { for j in 0..a.rt.h.span(v).n { key = mix(key, std.num.max(0, int(a.rt.h.at(v, j))).to_u64()) } } else if v is .Str(_) { key = mix_text(key, a.rt.show(v)) } else { return }
+    for k in 0..a.shots.len() { if a.shots[k].key == key { a.shots[k].seen = g; a.shots[k].node = i; a.shot_at.insert(i, k); return } }
+    let s = Shot { key, seen: g, node: i }
+    if v is .Str(_) {
+        let w = a.rt.show(v)
+        if w == "" { s.why = " " } else if w.starts_with("http://") || w.starts_with("https://") || w.starts_with("/") { s.why = "A picture at an address is not shown here" }
+    }
+    if s.why == "" {
+        match a.rt.raw(v) {
+            .Some(b) => { if image.probe(b, image.Caps { max_pixels: 100_000_000 }) is .Some(h) { s.wide = h.w.to_f32(); s.high = h.h.to_f32() } else { s.why = "This kind of picture is not shown here" } }
+            .None => s.why = "This is no picture"
+        }
+    }
+    a.shot_at.insert(i, a.shots.len())
+    a.shots.push(s)
+}
+
+/// What the window has to take and to let go of. `given`: what became of the pictures of the round before. One at a time, so that the window stays quick.
+pub fn App.pictures(mut a: App, given: Vec<ui.ImageId>) -> (Vec<Canvas>, Vec<ui.ImageId>) {
+    let out: Vec<Canvas> = []
+    let gone: Vec<ui.ImageId> = []
+    for k in 0..a.shots.len() { if a.shots[k].asked { a.shots[k].asked = false; if given.len() > 0 { a.shots[k].id = .Some(given[0]) } else if a.shots[k].tries > 2 { a.shots[k].why = "The window could not show this picture" } } }
+    if a.shots.len() > MOST_SHOTS {
+        let kept: Vec<Shot> = []
+        for s in std.mem.replace(mut a.shots, []) { if s.seen == a.rt.gen { kept.push(s.clone()) } else if s.id is .Some(id) { gone.push(id) } }
+        a.shots = kept
+        a.shot_at.clear()
+        for i in 1..a.rt.nodes.len() { if a.rt.nodes[i].el == .Image { a.sync_shot(i, a.rt.gen) } }
+    }
+    // The window goes round twelve times at most before it draws: what it took in the last round would be lost.
+    a.in_a_row = if given.len() > 0 { a.in_a_row + 1 } else { 0 }
+    if a.in_a_row > 7 { a.in_a_row = 0; return (out, gone) }
+    for k in 0..a.shots.len() {
+        if a.shots[k].id.is_some() || a.shots[k].why != "" || a.shots[k].seen != a.rt.gen { continue }
+        let i = a.shots[k].node
+        let v = a.rt.get(i, "pos")
+        if is_nil(v) { v = a.rt.get(i, "data") }
+        match a.rt.canvas(v) { .Some(c) => { a.shots[k].asked = true; a.shots[k].tries += 1; out.push(c) }, .None => a.shots[k].why = "This picture is broken" }
+        break
+    }
+    (out, gone)
+}
+
+fn Rt.canvas(rt: Rt, v: Val) -> Option<Canvas> {
+    let b = rt.raw(v)?
+    let m = image.decode(b, image.Caps { max_pixels: 100_000_000 }) catch { _ => return .None }
+    if m.w.to_u64() > WIDEST { m = image.resample(m, WIDEST.to_u32(), std.num.max(m.h.to_u64() * WIDEST / m.w.to_u64(), 1).to_u32(), .Lanczos) catch { _ => return .None } }
+    .Some(Canvas { rgba: m.pixels.clone(), wide: m.w.to_u64(), high: m.h.to_u64() })
+}
+
+/// All that the window keeps for this app, when it goes.
+pub fn App.let_go(mut a: App) -> Vec<ui.ImageId> {
+    let out: Vec<ui.ImageId> = []
+    for s in std.mem.replace(mut a.shots, []) { if s.id is .Some(id) { out.push(id) } }
+    a.shot_at.clear()
+    out
+}
+
+fn App.shot(a: App, i: u64) -> Option<Shot> { let k = a.shot_at.lookup(i)?; if k < a.shots.len() { .Some(a.shots[k].clone()) } else { .None } }
+
+/// How large it stands in `w`: as large as it is, or as `width` and `height` say, and never out of shape.
+fn App.shot_size(a: App, i: u64, w: f32) -> (f32, f32) {
+    let k = a.looks[i]
+    let .Some(s) = a.shot(i) else { return (0.0, 0.0) }
+    if s.wide <= 0.0 || s.high <= 0.0 { return (0.0, 0.0) }
+    let wide = if k.w != 0.0 || k.share > 0.0 { w } else if k.h > 0.0 { std.f32.min(w, k.h * s.wide / s.high) } else { std.f32.min(w, s.wide) }
+    let high = wide * s.high / s.wide
+    let most = if k.h > 0.0 { k.h } else { k.max_h }
+    if most > 0.0 && high > most { (wide * most / high, most) } else { (wide, high) }
+}
+
+fn picture(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let k = a.looks[i]
+    let t = a.theme
+    let alt = a.rt.text(i, "alt")
+    if alt == "" { alt = a.rt.text(i, "label") }
+    let .Some(s) = a.shot(i) else { return }
+    if s.why == " " { return }
+    let (wide, high) = a.shot_size(i, w)
+    v.col("k${a.rt.nodes[i].key}", ui.Box { w: if wide > 0.0 { .Fixed(wide) } else { .Fixed(w) } }) { mut v =>
+        if k.act > 0 { v.on_click(.Do { act: k.act }); v.describe_click_label(if alt == "" { "Picture" } else { alt }) }
+        if s.id is .Some(id) { v.image("picture", ui.Size { w: wide, h: high }, id); v.describe_image(if alt == "" { "Picture" } else { alt }) }
+        else if s.why != "" { hero.text(mut v, "why", if alt == "" { s.why.clone() } else { "${s.why}: $alt" }, t, hero.Text { size: 12.5, muted: true }) }
+        else { v.col("room", ui.Box { w: .Fixed(wide), h: .Fixed(high), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(hero.ink(t.default)), radius: 8.0 }) }) { mut v => if high > 20.0 { hero.text(mut v, "alt", if alt == "" { "…" } else { alt }, t, hero.Text { size: 12.5, muted: true }) } } }
+    }
+}

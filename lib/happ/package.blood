@@ -15,5 +15,6 @@ Package {
         Dep { name: "widgets", source: .Path { path: "../widgets" } }
         Dep { name: "rpcbin" }
         Dep { name: "graph3d" }
+        Dep { name: "image", source: .Blood }
     ]
 }

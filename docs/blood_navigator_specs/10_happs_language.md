@@ -86,6 +86,12 @@ A link to `http`, `https` opens in the web browser, and the address of a `mailto
 
 The button opens the chooser of the system. `accept=".csv,.txt"` says which files, `multiple=true` lets somebody choose more than one. `FilePicker` and `DropZone` give all of them at once (`on files`), `Upload` one after the other (`on file`). A file is at most 64 MB; a larger one is said, and the others come. In a window for a test, and where there is no chooser, the path is typed. Nothing can be dropped on a window yet, so `DropZone` has the button too.
 
+## Colors of your own, and pictures
+
+Where a tone, `bg`, `border` or `color` is asked, `"#aa33ff"` or `"#a3f"` is good too: `Badge`, `Button`, `Progress`, `Text`, `Box`. `color` is that color exactly; a `tone` is made lighter or darker until it can be read. `solid_#aa33ff` and `tint_#aa33ff` are grounds. `ColorInput` shows its colors, and another one can be typed.
+
+`Image x alt="…"` shows bytes (the list of a service, or base64, or a `data:` address): PNG, JPEG, GIF, WebP and BMP. It is as large as the picture, or as `width` or `height` say, and never out of shape. A picture at an address of the web is not fetched, an SVG is not drawn, and the page in a browser shows only the `alt`.
+
 ## Saving a file
 
 `save {name=, text=}` writes a text, `save {name=, data=}` bytes: base64, a `data:…;base64,` address, or a list of numbers as a service gives `obin`. What is neither writes nothing, and a toast says so. A file with that name stays: the new one gets a number. `text.bytes(s)` and `base64.bytes(s)` give such a list; `base64.of(x)` and `base64.text(x)` take one too. Never make a text of a file that is not text and save that: what it cannot show is lost.

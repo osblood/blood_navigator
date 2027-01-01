@@ -19,6 +19,8 @@ pub struct Look {
     pub bg: Option<hero.core.RgbaColor> = .None, pub hover: Option<hero.core.RgbaColor> = .None, pub rim: Option<hero.core.RgbaColor> = .None, pub border: Option<hero.core.RgbaColor> = .None, pub color: Option<hero.core.RgbaColor> = .None
     pub radius: f32 = 0.0, pub size: f32 = 0.0, pub line: f32 = 0.0, pub face: u8 = ui.FACE_REGULAR
     pub tone: hero.core.Color = .Default
+    /// The tone is a color of its own, `#aa33ff`: see `dyed`.
+    pub own: Option<hero.core.RgbaColor> = .None
     pub act: u64 = 0
 }
 
@@ -32,13 +34,30 @@ pub fn color_of(tone: str) -> hero.core.Color {
     }
 }
 
+/// `#aa33ff`, or `#a3f`.
+pub fn hex_color(s: str) -> Option<hero.core.RgbaColor> {
+    if !s.starts_with("#") { return .None }
+    let c = graph3d.Rgb.parse(s.trim())?
+    let x = ui.Color.srgb(c.r, c.g, c.b, 1.0)
+    .Some(hero.core.RgbaColor { r: x.r, g: x.g, b: x.b, a: 1.0 })
+}
+
+/// The theme in which `.Accent` is this color: so a control takes it, with a ground and an ink that can be read on it.
+pub fn dyed(t: hero.theme.Theme, c: hero.core.RgbaColor) -> hero.theme.Theme {
+    let out = t.clone()
+    out.accent = c
+    out.accent_foreground = hero.core.readable_color(c)
+    out.accent_hover = .None
+    out
+}
+
 /// The ink of a text with this tone.
 pub fn ink_of(tone: str, t: hero.theme.Theme) -> Option<hero.core.RgbaColor> {
     match tone {
         "" | "text" => .None
         "mut" | "neutral" | "default" | "quiet" => .Some(t.muted)
         "faint" => .Some(hero.core.soft_mix(t.muted, 0.8))
-        _ => if tone.starts_with("solid_") { .Some(t.role(color_of(tone[6..tone.len()].clone())).color) } else { .Some(t.soft_foreground(color_of(tone))) }
+        _ => if hex_color(tone) is .Some(c) { .Some(dyed(t, c).soft_foreground(.Accent)) } else if tone.starts_with("solid_") { .Some(t.role(color_of(tone[6..tone.len()].clone())).color) } else { .Some(t.soft_foreground(color_of(tone))) }
     }
 }
 
@@ -54,7 +73,8 @@ pub fn ground_of(name: str, t: hero.theme.Theme) -> Option<hero.core.RgbaColor> 
         "soft" => .Some(t.soft(.Accent, false))
         "border" => .Some(t.border)
         "solid_neutral" | "solid_" => .Some(t.muted)
-        _ => if name.starts_with("solid_") { .Some(t.role(color_of(name[6..name.len()].clone())).color) }
+        _ => if hex_color(name.replace("solid_", "").replace("tint_", "")) is .Some(c) { .Some(if name.starts_with("tint_") { hero.core.soft_mix(dyed(t, c).soft(.Accent, false), 0.6) } else { c }) }
+            else if name.starts_with("solid_") { .Some(t.role(color_of(name[6..name.len()].clone())).color) }
             // Under a line of text, where the full tint would shout.
             else if name.starts_with("tint_") { .Some(hero.core.soft_mix(t.soft(color_of(name[5..name.len()].clone()), false), 0.6)) } else { .Some(t.soft(color_of(name), false)) }
     }
@@ -139,12 +159,12 @@ priv fn Rt.look(mut rt: Rt, i: u64, t: hero.theme.Theme, busy: bool) -> Look {
             "justify" => k.justify = side(rt.show(v))
             "bg" | "surface" => { let s = rt.show(v); k.bg = ground_of(s, t); if name == "surface" { k.card = s == "card"; k.radius = if k.card { t.capped(t.radius * 3.0) } else { 12.0 } } }
             "hover_bg" => { let s = rt.show(v); k.hover = if s == "soft" { .Some(t.soft(.Accent, true)) } else { ground_of(s, t) } }
-            "hover_border" => k.rim = .Some(t.role(color_of(rt.show(v))).color)
-            "border" => { let s = rt.show(v); k.border = if s == "true" { .Some(t.border) } else if s == "false" || s == "" { .None } else { .Some(t.role(color_of(s)).color) } }
+            "hover_border" => { let s = rt.show(v); k.rim = .Some(hex_color(s) ?? t.role(color_of(s)).color) }
+            "border" => { let s = rt.show(v); k.border = if s == "true" { .Some(t.border) } else if s == "false" || s == "" { .None } else if hex_color(s) is .Some(c) { .Some(c) } else { .Some(t.role(color_of(s)).color) } }
             "radius" => k.radius = num(v).to_f32()
             "line" => k.line = num(v).to_f32()
-            "color" => k.color = ink_of(rt.show(v), t)
-            "tone" => { let s = rt.show(v); k.tone = color_of(s); if texts || n.el == .Box { k.color = ink_of(s, t) } }
+            "color" => { let s = rt.show(v); k.color = if hex_color(s) is .Some(c) { .Some(c) } else { ink_of(s, t) } }
+            "tone" => { let s = rt.show(v); k.own = hex_color(s); k.tone = if k.own is .Some(_) { .Accent } else { color_of(s) }; if texts || n.el == .Box { k.color = ink_of(s, t) } }
             "size" => if v is .Str(_) { let s = rt.show(v); k.size = match s { "sm" => 12.5, "xs" => 11.5, "lg" => 16.0, _ => 14.0 } } else { k.size = num(v).to_f32() }
             "weight" => { let s = rt.show(v); k.face = if s == "bold" || int(v) >= 700 { ui.FACE_BOLD } else if s == "medium" || int(v) >= 500 { ui.FACE_MEDIUM } else { ui.FACE_REGULAR } }
             "bold" => if truthy(v) { k.face = ui.FACE_BOLD }
@@ -193,7 +213,7 @@ priv fn Look.class(mut k: Look, c: str, t: hero.theme.Theme) {
 }
 
 priv fn css_color(v: str, t: hero.theme.Theme) -> Option<hero.core.RgbaColor> {
-    if v.starts_with("#") { return if graph3d.Rgb.parse(v.trim()) is .Some(c) { let x = ui.Color.srgb(c.r, c.g, c.b, 1.0); .Some(hero.core.RgbaColor { r: x.r, g: x.g, b: x.b, a: 1.0 }) } else { .None } }
+    if v.starts_with("#") { return hex_color(v) }
     if v.contains("danger-bg") { return .Some(hero.core.soft_mix(t.soft(.Danger, false), 0.6)) }
     if v.contains("warn-bg") { return .Some(hero.core.soft_mix(t.soft(.Warning, false), 0.6)) }
     if v.contains("danger") { return .Some(t.soft_foreground(.Danger)) }

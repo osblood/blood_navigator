@@ -443,16 +443,27 @@ component RangeInput(min: number = 0, max: number = 1, step: number = 0.01, labe
                 set value = near(value + step)
         Text (suffix == "%" ? string(int(math.round(value * 100))) + "%" : string(near(value)) + suffix) size=12.5 mono=true
 
+fn is_color(s: string) -> bool = s.matches("^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+
 component ColorInput(colors: [string] = [])
     bind value: string = ""
     event change(value: string)
+    state typed: string = ""
     let offered = size(colors) > 0 ? colors : ["#7461ee", "#4cc38a", "#9cc0ff", "#ffb48e", "#f1cf7a", "#ff8a80", "#eef0f3", "#717378"]
     Row gap=1.5 align=center wrap=true
         for c in offered key c max 40
             Box width=24 height=24 radius=12 bg=c border=(c == value ? "accent" : "default") label=c tip=c
                 on click
                     set value = c
+                    set typed = ""
                     emit change(value=c)
+        Box width=24 height=24 radius=12 bg=value border="default" tip="The color that is chosen" hidden=(!is_color(value) || value in offered)
+        Box width="112px"
+            TextInput value<=>typed placeholder=(value == "" ? "#aa33ff" : value) label="Another color" width="fill"
+                on input
+                    if is_color(typed.trim())
+                        set value = typed.trim()
+                        emit change(value=typed.trim())
 
 component EditableText(placeholder: string = "", size: number = 14, weight: string = "")
     bind value: string = ""

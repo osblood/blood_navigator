@@ -409,6 +409,7 @@ pub fn cycle_app_tab(mut s: Model, reverse: bool) {
 priv fn remove_happ_slot(mut s: Model, id: u64) {
     for j in 0..s.happ_tab_slots.len() {
         if s.happ_tab_slots[j].id == id {
+            s.loose.append_move(s.happ_tab_slots[j].app.let_go())
             let _ = try s.happ_tab_slots.remove(j)
             break
         }

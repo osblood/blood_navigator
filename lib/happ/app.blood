@@ -92,6 +92,11 @@ pub struct App {
     pub held: Option<Held> = .None
     pub weeks: Vec<Week> = []
     pub diffs: Vec<Compared> = []
+    pub shots: Vec<Shot> = []
+    /// Pictures that the window took without drawing in between.
+    priv in_a_row: u64 = 0
+    /// Which of them an `Image` shows, by its node.
+    pub shot_at: Map<u64, u64> = Map.new()
     /// The event of a calendar that is dragged.
     pub grip: Option<Grip> = .None
     pub first_lane: Map<u64, u64> = Map.new()
@@ -317,8 +322,10 @@ pub fn unmask(was: str, text: str) -> str {
 /// Gives each control its state, and what the happ says now.
 priv fn App.sync(mut a: App) {
     let g = a.rt.gen
+    a.shot_at.clear()
     for i in 1..a.rt.nodes.len() {
         match a.rt.nodes[i].el {
+            .Image => a.sync_shot(i, g)
             .Select => a.sync_pick(i, g)
             .Palette => a.sync_palette(i, g)
             .TextArea => {

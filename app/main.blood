@@ -2527,6 +2527,22 @@ priv fn run_window_turn(
         t.then = .Some(wheel)
         changed = true
     }
+    // The pictures of the happs in the tabs: of one tab at a time, and never together with those of Books.
+    let there = false
+    for j in 0..s.happ_tab_slots.len() { if s.happ_tab_slots[j].id == s.picturing { there = true } }
+    if s.picturing != 0 && !there { s.picturing = 0; t.wish.release.append_copy(news.images) }
+    if s.screen != .Books {
+        for j in 0..s.happ_tab_slots.len() {
+            let given: Vec<ui.ImageId> = if s.picturing == s.happ_tab_slots[j].id { news.images.clone() } else { [] }
+            if s.picturing != 0 && s.picturing != s.happ_tab_slots[j].id || t.wish.images.len() > 0 { continue }
+            if given.len() > 0 { changed = true }
+            s.picturing = 0
+            let (canvases, release) = s.happ_tab_slots[j].app.pictures(given)
+            t.wish.release.append_copy(release)
+            if canvases.len() > 0 { t.wish.images = pixels_of(canvases); s.picturing = s.happ_tab_slots[j].id }
+        }
+    }
+    t.wish.release.append_move(std.mem.replace(mut s.loose, []))
     if changed { t.changed = true }
     t.wish.copy = copy
     if wish_theme is .Some(_) { t.wish.theme = wish_theme }

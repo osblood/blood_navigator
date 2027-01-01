@@ -527,7 +527,9 @@ pub fn run_happ_with_mode(door: router_client.Door, dir: str, root: str, address
                         changed = true
                     }
                 }
-                ui_debug.Turn { changed: changed || heard, then, wish: ui_debug.Wish { theme: if shade.dark != was { .Some(ui_debug.chrome(shade.dark)) } else { .None } } }
+                let (canvases, release) = s.app.pictures(win_news.images)
+                if win_news.images.len() > 0 { changed = true }
+                ui_debug.Turn { changed: changed || heard, then, wish: ui_debug.Wish { images: pixels_of(canvases), release, theme: if shade.dark != was { .Some(ui_debug.chrome(shade.dark)) } else { .None } } }
             }, { mut s, asked => s.ends(asked) })
         left.with { mut l => l.push(0) }
         going.with { mut g => g.series = "" }
@@ -641,6 +643,8 @@ priv fn machine(w: happ.Want, home: str, mut a: happ.App) needs { std.sys.Fs, st
         _ => {}
     }
 }
+
+pub fn pixels_of(c: Vec<happ.Canvas>) -> Vec<ui_debug.Pixels> { [ui_debug.Pixels { rgba: x.rgba.clone(), wide: x.wide, high: x.high } for x in c] }
 
 /// Where a link of a happ leads. One that begins with `/` is a page of the router here. A happ never opens a file or a program.
 pub fn web_address(link: str) -> Option<str> {

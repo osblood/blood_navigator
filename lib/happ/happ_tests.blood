@@ -1741,3 +1741,67 @@ test "save writes the bytes as they are, and nothing at all when they are none" 
     let rt = opened("view main \"T\"\nButton \"Go\"\n    on click: save {name=\"a.txt\", text=\"\"}\n").rt
     assert rt.press("Go") && rt.want == [.Save { name: "a.txt", text: "", base64: false }]
 }
+
+test "a color of its own is taken where a tone, a ground or an ink is" {
+    let h = windowed("""
+    view main "T"
+    Box width=20 height=20 bg="#aa33ff" border="#3f0"
+    Text "a" color="#aa33ff"
+    Text "b" tone="#aa33ff"
+    Pill "c" tone="#aa33ff"
+    Progress 40 tone="#aa33ff"
+    Button "d" tone="#aa33ff"
+    Row bg="tint_#aa33ff"
+        Text "e"
+    Box width=20 height=20 bg="#zz"
+    """)
+    let c = hex_color("#aa33ff") ?? hero.core.RgbaColor {}
+    let (texts, boxes): (Vec<u64>, Vec<u64>) = ([], [])
+    for i in 1..h.model.app.rt.nodes.len() { match h.model.app.rt.nodes[i].el { .Text => texts.push(i), .Box => boxes.push(i), .Pill => { assert h.model.app.looks[i].own == .Some(c) && h.model.app.looks[i].tone == .Accent }, _ => {} } }
+    let k = h.model.app.looks.clone()
+    assert k[boxes[0]].bg == .Some(c) && k[boxes[0]].border == hex_color("#33ff00") && k[boxes[1]].bg != .Some(c)
+    // An ink is exact as `color`, and one that can be read as `tone`.
+    assert k[texts[0]].color == .Some(c) && !(k[texts[1]].color is .None) && k[texts[1]].color != .Some(c)
+    assert hex_color("aa33ff").is_none() && hex_color("#aa33f").is_none() && hex_color("#a3f") == .Some(c)
+}
+
+test "a color is chosen with a press, or typed" {
+    let h = kitted("view main \"T\"\nstate c: string = \"#123456\"\nColorInput value<=>c\nText (\"<\" + c + \">\")\n")
+    for (typed, want) in [("#aa33", "<#123456>"), ("#aa33ff", "<#aa33ff>")] {
+        h.model.app.rt.types("#123456", typed)
+        let box = h.model.app.node(.TextInput)
+        h.model.app.rt.fire(h.model.app.rt.does(box, "@input"), [])
+        h.model.app.rt.expand()
+        assert h.model.app.rt.troubles() == "" && h.model.app.rt.shown().contains(want)
+    }
+}
+
+test "a picture is read once, goes to the window one at a time, and stands in its shape" {
+    let dot = std.enc.base64_str(image.png_encode(image.Image { w: 4, h: 2, pixels: Vec.filled<u8>(32, 255u8) })?, .Standard)
+    let bytes = std.text.join(["$x" for x in image.png_encode(image.Image { w: 2, h: 2, pixels: Vec.filled<u8>(16, 9u8) })?], ", ")
+    let h = windowed("""
+    view main "T"
+    state on: bool = true
+    if on
+        Image "data:image/png;base64,$dot" alt="A dot" width=200
+    Image [$bytes]
+    Image "https://x.org/a.png" alt="Far"
+    Image "AAAA"
+    Button "Off"
+        on click: set on = false
+    """)
+    let none: Vec<ui.ImageId> = []
+    let (first, _) = h.model.app.pictures(none)
+    assert first.len() == 1 && first[0].wide == 4 && first[0].high == 2 && first[0].rgba.len() == 32
+    let (second, _) = h.model.app.pictures([ui.ImageId { raw: 7 }])
+    assert second.len() == 1 && second[0].wide == 2
+    let (third, _) = h.model.app.pictures([ui.ImageId { raw: 8 }])
+    assert third.is_empty()
+    let i = h.model.app.node(.Image)
+    assert h.model.app.shot_size(i, 200.0) == (200.0, 100.0)
+    h.redraw()
+    assert h.model.app.shots[2].why.contains("address") && h.model.app.shots[3].why.contains("kind")
+    h.model.app.renew()
+    assert h.model.app.pictures(none).0.is_empty() && h.model.app.shots.len() == 4
+    assert h.model.app.let_go() == [ui.ImageId { raw: 7 }, ui.ImageId { raw: 8 }]
+}
