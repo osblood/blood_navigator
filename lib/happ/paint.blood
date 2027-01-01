@@ -76,7 +76,7 @@ priv fn natural(a: App, n: Vec<f32>, i: u64, k: Look, mut v: ui.View<Msg>) -> f3
         .Bar => 120.0
         .Avatar | .Ring => if k.size > 0.0 { k.size } else { 36.0 }
         .Spark => 100.0
-        .Table | .Board | .Log | .Dag | .Space | .Terminal => 2000.0
+        .Table | .Board | .Log | .Dag | .Space | .Terminal | .Days | .Diff => 2000.0
         .Code => 600.0
         .Markdown | .Chart | .Skeleton | .Tree => 320.0
         _ => 0.0
@@ -234,7 +234,7 @@ priv fn own_width(n: Vec<f32>, c: u64, k: Look, w: f32) -> f32 { if k.w < 0.0 { 
 priv fn hugs(e: E) -> bool { match e { .Button | .Pill | .Switch | .Check | .Icon | .Menu | .Segmented | .Spinner => true, _ => false } }
 
 /// These take the room that a row has left.
-priv fn stretches(a: App, c: u64) -> bool { let k = a.looks[c]; if k.w > 0.0 && !k.fill && !k.grow { return false }; k.fill || k.grow || k.w < 0.0 || (match a.rt.nodes[c].el { .Spacer | .Table | .Board | .Log | .Dag | .Space | .Terminal => true, _ => false }) }
+priv fn stretches(a: App, c: u64) -> bool { let k = a.looks[c]; if k.w > 0.0 && !k.fill && !k.grow { return false }; k.fill || k.grow || k.w < 0.0 || (match a.rt.nodes[c].el { .Spacer | .Table | .Board | .Log | .Dag | .Space | .Terminal | .Days | .Diff => true, _ => false }) }
 
 priv fn softly(a: App, c: u64) -> bool { let k = a.looks[c]; if k.w > 0.0 || k.share > 0.0 { return false }; match a.rt.nodes[c].el { .TextInput | .TextArea | .Bar | .Chart | .Grid | .Code | .Markdown | .Skeleton => true, _ => false } }
 
@@ -615,6 +615,8 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
         .Dag => dag(a, n, i, w, mut v)
         .Space => in_space(a, n, i, w, mut v)
         .Terminal => terminal(a, i, w, mut v)
+        .Days => calendar(a, i, w, mut v)
+        .Diff => difference(a, i, w, mut v)
         .Unknown => {
             v.col(key, ui.Box { w: .Fixed(w), gap: 6.0, pad: ui.Insets.all(8.0), style: v.style(ui.Style { border: .Some(hero.ink(t.danger)), border_w: 1.0, radius: 8.0 }) }) { mut v =>
                 hero.text(mut v, "what", "${a.rt.p.syms.names[node.name]}: not in this version", t, hero.Text { size: 12.0, muted: true })

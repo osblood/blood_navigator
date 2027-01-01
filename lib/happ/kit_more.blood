@@ -668,17 +668,9 @@ component JsonView(value: any, open: int = 1, mode: string = "fields", height: s
     else
         Code (json.encode(v)) lang="json" max_height=most
 
-# A unified diff, or two texts of which the lines that are only in one are marked.
+# A unified diff of one or more files, or two texts that are compared. `mode="split"`: both sides beside each other.
 component DiffView(before: string = "", after: string = "", diff: string = "", mode: string = "unified", context: int = 3, lang: string = "", height: string = "")
-    let was = before.split("\n")
-    let now = after.split("\n")
-    let lines = diff != "" ? diff.split("\n").map(l, {t=l, k=(l.startsWith("+++") || l.startsWith("---") || l.startsWith("diff ") || l.startsWith("index ") ? "head" : l.startsWith("@@") ? "at" : l.startsWith("+") ? "add" : l.startsWith("-") ? "del" : "")}) : before == after ? [] : was.filter(l, !(l in now)).map(l, {t="-" + l, k="del"}) + now.map(l, {t=(l in was ? " " : "+") + l, k=(l in was ? "" : "add")})
-    Column gap=0 radius=10 bg="sunken" pad_x=2 pad_y=2 width="fill" max_height=(height == "" ? "560px" : height) scroll=true
-        for i, l in lines key i max 1500
-            Row pad_x=2 pad_y=0.25 width="fill" bg=(l.k == "add" ? "tint_success" : l.k == "del" ? "tint_danger" : "")
-                Text (l.t == "" ? " " : l.t) mono=true size=12 fill=true tone=(l.k == "head" || l.k == "at" ? "mut" : "")
-        if size(lines) == 0
-            Text "Nothing changed" tone=mut size=12.5
+    DiffLines diff before=before after=after mode=mode context=context lang=lang width="fill" max_height=(height == "" ? "560px" : height)
 
 component TextEditor(lang: string = "plain", title: string = "", readonly: bool = false, preview: bool = false, base: string = "", link: string = "editor")
     bind text: string = ""
@@ -844,46 +836,20 @@ component MiniMonth(month: string, today: string = "", picked: string = "", mark
                         on click: emit pick(day=plus(start, w * 7 + i))
                         Text string(int(plus(start, w * 7 + i).substring(8, 10))) size=12 center=true fill=true weight=(plus(start, w * 7 + i) in marked ? "bold" : "regular") tone=(plus(start, w * 7 + i).substring(0, 7) == month.substring(0, 7) ? "" : "faint")
 
-# Days beside each other, or a month. Every event shows with its hour, in the order of the day.
-component Calendar(events: [{}], key: string = "id", week: string = "", days: int = 7, month: bool = false, from_hour: int = 8, to_hour: int = 19, today: string = "", selected: string = "", colors: {} = {}, width: number = 0)
+# Days beside each other with their hours, or a month. Events are dragged to another time or day, and longer or shorter at their lower edge.
+# The times are those of the events as they are written; `utc_offset`: the seconds that they are ahead of UTC, for the line of now.
+component Calendar(events: [{}], key: string = "id", week: string = "", days: int = 7, month: bool = false, from_hour: int = 8, to_hour: int = 19, today: string = "", selected: string = "", colors: {} = {}, width: number = 0, utc_offset: int = 0)
     event select(id: string)
     event slot(day: string, hour: int)
     event move(id: string, day: string, hour: int, minute: int, start: string, end: string)
     event resize(id: string, start: string, end: string)
-    fn plus(d: string, n: int) -> string = string(timestamp(d + "T00:00:00Z") + duration(string(n * 24) + "h")).substring(0, 10)
-    let names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-    let anchor = month ? week.substring(0, 8) + "01" : week
-    let start = month ? plus(anchor, -((timestamp(anchor + "T00:00:00Z").getDayOfWeek() + 6) % 7)) : anchor
-    let across = month ? 7 : days
-    fn on_day(es: any, d: string) -> any = es.filter(e, e.?allday.orValue(false) ? string(e.start).substring(0, 10) <= d && (string(e.end).substring(0, 10) > d || string(e.start).substring(0, 10) == d) : string(e.start).substring(0, 10) == d).sortBy(e, string(e.start))
-    Column gap=1.5 width="fill"
-        for w in lists.range(month ? 6 : 1) key w
-            Row gap=1.5 width="fill" align=stretch
-                for i in lists.range(across) key i
-                    CalendarDay plus(start, w * 7 + i) events=on_day(events, plus(start, w * 7 + i)) key=key across=across month=month today=today selected=selected in_month=(!month || plus(start, w * 7 + i).substring(0, 7) == anchor.substring(0, 7)) name=names[timestamp(plus(start, w * 7 + i) + "T00:00:00Z").getDayOfWeek()]
-                        on select: emit select(id=id)
-                        on slot: emit slot(day=plus(start, w * 7 + i), hour=from_hour)
-                        menu ev
-                            slot menu (ev)
-
-component CalendarDay(day: string, events: [{}], key: string = "id", across: int = 7, month: bool = false, today: string = "", selected: string = "", in_month: bool = true, name: string = "")
-    event select(id: string)
-    event slot()
-    Column gap=1 pad_x=1.5 pad_y=1.5 radius=10 bg=(day == today ? "raised" : "surface") hover_bg="hover" width=(string(100.0 / across - 0.6) + "%") min_h=(month ? 92 : 420) label=("New on " + day)
-        on click: emit slot()
-        Row gap=1 align=center width="fill"
-            Text (month ? string(int(day.substring(8, 10))) : name + " " + string(int(day.substring(8, 10)))) size=12.5 weight=(day == today ? "bold" : "medium") tone=(!in_month ? "faint" : day == today ? "accent" : "") fill=true
-        for e in events key string(e[key]) max (month ? 4 : 60)
-            ContextMenu key=string(e[key])
-                Column gap=0 pad_x=1.5 pad_y=1 radius=7 width="fill" bg=(string(e[key]) == selected ? "accent" : "default") hover_bg="hover" label=e.title
-                    on click: emit select(id=string(e[key]))
-                    Text e.title size=12.5 weight=medium nowrap=true
-                    if !month && !e.?allday.orValue(false)
-                        Text (string(e.start).substring(11, 16) + " – " + string(e.end).substring(11, 16)) size=11.5 tone=mut nowrap=true
-                menu
-                    slot menu (e)
-        if month && size(events) > 4
-            Text ("and " + string(size(events) - 4) + " more") size=11.5 tone=mut
+    CalendarGrid events key=key week=week days=days month=month from_hour=from_hour to_hour=to_hour today=today selected=selected colors=colors utc_offset=utc_offset width=(width > 0 ? string(width) + "px" : "fill")
+        on select: emit select(id=id)
+        on slot: emit slot(day=day, hour=hour)
+        on move: emit move(id=id, day=day, hour=hour, minute=minute, start=start, end=end)
+        on resize: emit resize(id=id, start=start, end=end)
+        menu ev
+            slot menu (ev)
 
 component Gantt(items: [{}], from: string, to: string, today: string = "")
     event select(key: string)

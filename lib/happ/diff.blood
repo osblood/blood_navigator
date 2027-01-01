@@ -1,0 +1,369 @@
+/// `DiffLines`: what changed between two texts, or a unified diff of one or more files, with numbers, colors and folds.
+namespace happ
+
+@derive(Copy, Eq, Show)
+pub enum Turn { Same, Gone, New }
+
+/// A line of a comparison. `was` and `now`: its number on both sides, 0 for none.
+pub struct Changed { pub turn: Turn, pub text: str, pub was: u64 = 0, pub now: u64 = 0, pub spans: Vec<syntax.Span> = [] }
+
+/// What stands under one `@@`.
+pub struct Chunk { pub head: str = "", pub lines: Vec<Changed> = [] }
+
+pub struct Sheet { pub name: str = "", pub note: str = "", pub chunks: Vec<Chunk> = [], pub more: u64 = 0, pub less: u64 = 0 }
+
+pub struct Compared { pub key: u64, pub stamp: u64, pub sheets: Vec<Sheet> = [], pub seen: u64 = 0 }
+
+/// A row as it is drawn: places in the lines of a chunk, or a fold.
+pub enum Strip { One { at: u64 }, Two { was: Option<u64>, now: Option<u64> }, Fold { from: u64, n: u64 } }
+
+/// Rows that show before a press on the button for more, and how many changes two texts are compared for.
+priv const ROWS: u64 = 600
+priv const MOST: u64 = 1500
+/// Narrower than this, two columns cannot be read.
+priv const TWO_W: f32 = 480.0
+
+// ---- what changed ----
+
+/// The lines of two texts as the shortest way from the one to the other (Myers). What goes stands before what comes.
+pub fn compared(was: str, now: str) -> Vec<Changed> {
+    if was == now { return [] }
+    let (a, b) = (split_lines(was), split_lines(now))
+    if a.len() > 0 && b.len() > 0 && a[a.len() - 1] == "" && b[b.len() - 1] == "" { let _ = try a.pop(); let _ = try b.pop() }
+    let ids: Map<str, u64> = Map.new()
+    let (x, y) = (numbered(a, mut ids), numbered(b, mut ids))
+    let (top, tail): (u64, u64) = (0, 0)
+    while top < x.len() && top < y.len() && x[top] == y[top] { top += 1 }
+    while top + tail < x.len() && top + tail < y.len() && x[x.len() - 1 - tail] == y[y.len() - 1 - tail] { tail += 1 }
+    let out: Vec<Changed> = []
+    for i in 0..top { out.push(Changed { turn: .Same, text: a[i].clone(), was: i + 1, now: i + 1 }) }
+    let (i, j) = (top, top)
+    let (to_i, to_j) = (x.len() - tail, y.len() - tail)
+    for (p, q) in matches_of(x[top..to_i].to_vec(), y[top..to_j].to_vec()) {
+        while i < top + p { out.push(Changed { turn: .Gone, text: a[i].clone(), was: i + 1 }); i += 1 }
+        while j < top + q { out.push(Changed { turn: .New, text: b[j].clone(), now: j + 1 }); j += 1 }
+        out.push(Changed { turn: .Same, text: a[i].clone(), was: i + 1, now: j + 1 })
+        i += 1
+        j += 1
+    }
+    while i < to_i { out.push(Changed { turn: .Gone, text: a[i].clone(), was: i + 1 }); i += 1 }
+    while j < to_j { out.push(Changed { turn: .New, text: b[j].clone(), now: j + 1 }); j += 1 }
+    while i < a.len() { out.push(Changed { turn: .Same, text: a[i].clone(), was: i + 1, now: j + 1 }); i += 1; j += 1 }
+    out
+}
+
+priv fn split_lines(s: str) -> Vec<str> { if s == "" { [] } else { [l.clone() for l in s.split("\n")] } }
+
+priv fn numbered(lines: Vec<str>, mut ids: Map<str, u64>) -> Vec<u64> {
+    let out: Vec<u64> = []
+    for l in lines { let n = if ids.lookup(l) is .Some(k) { k } else { let k = ids.len() + 1; ids.insert(l.clone(), k); k }; out.push(n) }
+    out
+}
+
+/// The pairs that stay the same, in order. None when more changed than is worth the search.
+priv fn matches_of(x: Vec<u64>, y: Vec<u64>) -> Vec<(u64, u64)> {
+    let (n, m) = (x.len().to_i64(), y.len().to_i64())
+    if n == 0 || m == 0 { return [] }
+    let most = std.num.min(n + m, MOST.to_i64())
+    let mid = most + 1
+    let v = Vec.filled<i64>((2 * most + 3).to_u64(), 0)
+    // For each number of changes, how far each diagonal came.
+    let trace: Vec<Vec<i64>> = []
+    let found: i64 = -1
+    for d in 0..most + 1 {
+        for s in 0..d + 1 {
+            let k = 2 * s - d
+            let at = (mid + k).to_u64()
+            let i = if k == 0 - d || k != d && v[at - 1] < v[at + 1] { v[at + 1] } else { v[at - 1] + 1 }
+            let j = i - k
+            while i < n && j < m && i >= 0 && j >= 0 && x[i.to_u64()] == y[j.to_u64()] { i += 1; j += 1 }
+            v[at] = i
+            if i >= n && j >= m { found = d }
+        }
+        trace.push([v[k] for k in (mid - d).to_u64()..(mid + d + 1).to_u64()])
+        if found >= 0 { break }
+    }
+    if found < 0 { return [] }
+    let out: Vec<(u64, u64)> = []
+    let (i, j) = (n, m)
+    let d = found
+    while d >= 0 {
+        let k = i - j
+        let start: i64 = 0
+        let from = 0i64
+        if d > 0 {
+            // Row `d - 1` holds its diagonals from `1 - d` on.
+            let row = trace[(d - 1).to_u64()]
+            let down = k == 0 - d || k != d && far_on(row, d, k - 1) < far_on(row, d, k + 1)
+            from = if down { far_on(row, d, k + 1) } else { far_on(row, d, k - 1) }
+            start = if down { from } else { from + 1 }
+        }
+        while i > start && j > 0 { i -= 1; j -= 1; out.push((i.to_u64(), j.to_u64())) }
+        if d > 0 { if start == from { j -= 1 } else { i -= 1 } }
+        d -= 1
+    }
+    out.reverse()
+    out
+}
+
+priv fn far_on(row: Vec<i64>, d: i64, k: i64) -> i64 { if k < 1 - d || k > d - 1 { -1 } else { row[(k + d - 1).to_u64()] } }
+
+// ---- a unified diff ----
+
+/// `-12,5` or `+12`: where it begins, and how many.
+priv fn range_of(s: str) -> Option<(u64, u64)> {
+    let x: str = s[1..s.len()].clone()
+    let c = x.find(",") ?? x.len()
+    let from: Option<u64> = try std.num.parse_u64(x[0..c])
+    let n: Option<u64> = if c < x.len() { try std.num.parse_u64(x[c + 1..x.len()]) } else { .Some(1u64) }
+    .Some((from?, n?))
+}
+
+priv fn head_ranges(l: str) -> Option<(u64, u64, u64, u64)> {
+    let w = [x.clone() for x in l.split(" ")]
+    if w.len() < 3 || !w[1].starts_with("-") || !w[2].starts_with("+") { return .None }
+    let (a, n) = range_of(w[1])?
+    let (b, m) = range_of(w[2])?
+    .Some((a, n, b, m))
+}
+
+/// `a/src/x.rs` is `src/x.rs`; nothing for `/dev/null`.
+priv fn file_name(s: str) -> str {
+    let x: str = s[0..s.find("\t") ?? s.len()].trim().clone()
+    let x = x.replace("\"", "")
+    if x == "/dev/null" { return "" }
+    if x.starts_with("a/") || x.starts_with("b/") { x[2..x.len()].clone() } else { x }
+}
+
+/// The files of a unified diff. The counts of an `@@` say what belongs to it, so a line that was `-- x` and is gone is no head.
+pub fn sheets_of(diff: str) -> Vec<Sheet> {
+    let out: Vec<Sheet> = []
+    let (was, now): (u64, u64) = (1, 1)
+    let (left_was, left_now): (u64, u64) = (0, 0)
+    let counted = true
+    for l in diff.split("\n") {
+        let inside = left_was > 0 || left_now > 0
+        if !inside {
+            if l.starts_with("diff ") {
+                out.push(Sheet { name: if (try l.rfind(" b/")) is .Ok(i) { file_name(l[i + 1..l.len()]) } else { "" } })
+                continue
+            }
+            if l.starts_with("--- ") {
+                // One after the other, also without a line `diff`.
+                if out.len() == 0 || out[out.len() - 1].chunks.len() > 0 { out.push(Sheet {}) }
+                let name = file_name(l[4..l.len()])
+                if name != "" { out[out.len() - 1].name = name }
+                continue
+            }
+            let k = out.len()
+            if k > 0 && out[k - 1].chunks.len() == 0 {
+                let note = if l.starts_with("new file") { "new" } else if l.starts_with("deleted file") { "deleted" } else if l.starts_with("rename from ") { "was ${l[12..l.len()]}" } else if l.starts_with("copy from ") { "copy of ${l[10..l.len()]}" } else if l.starts_with("Binary files") || l.starts_with("GIT binary") { "not text" } else { "" }
+                if note != "" { out[k - 1].note = note; continue }
+                if l.starts_with("+++ ") { let name = file_name(l[4..l.len()]); if name != "" { out[k - 1].name = name }; continue }
+            }
+            if l.starts_with("@@") {
+                if k == 0 { out.push(Sheet {}) }
+                let r = head_ranges(l)
+                counted = r.is_some()
+                let (a, n, b, m) = r ?? (1u64, 0u64, 1u64, 0u64)
+                was = a; left_was = n; now = b; left_now = m
+                out[out.len() - 1].chunks.push(Chunk { head: l.clone() })
+                continue
+            }
+        }
+        if l.starts_with("\\") { continue }
+        let turn: Turn = if l.starts_with("+") { .New } else if l.starts_with("-") { .Gone } else if l.starts_with(" ") || l == "" && inside { .Same } else { continue }
+        // Lines without any head are a diff too.
+        if out.len() == 0 { out.push(Sheet {}); counted = false }
+        let s = out.len() - 1
+        if out[s].chunks.len() == 0 { out[s].chunks.push(Chunk {}) }
+        let c = out[s].chunks.len() - 1
+        let x = Changed { turn, text: if l == "" { "" } else { l[1..l.len()].clone() } }
+        if turn != .New { if counted { x.was = was }; was += 1; left_was = left_was.saturating_sub(1) }
+        if turn != .Gone { if counted { x.now = now }; now += 1; left_now = left_now.saturating_sub(1) }
+        if turn == .New { out[s].more += 1 } else if turn == .Gone { out[s].less += 1 }
+        out[s].chunks[c].lines.push(x)
+    }
+    out
+}
+
+/// The colors of the lines: each side is read as the file that it is.
+priv fn Sheet.paint(mut s: Sheet, lang: str) {
+    let word = if lang != "" { lang.clone() } else { code_color.of_path(s.name) }
+    for c in 0..s.chunks.len() {
+        let (was, now) = (code_color.start(word), code_color.start(word))
+        for i in 0..s.chunks[c].lines.len() {
+            let text = plain_text(s.chunks[c].lines[i].text).replace("\t", "    ")
+            let spans: Vec<syntax.Span> = []
+            if s.chunks[c].lines[i].turn != .New { was.line(text, mut spans) }
+            if s.chunks[c].lines[i].turn != .Gone { now.line(text, mut spans) }
+            s.chunks[c].lines[i].text = text
+            s.chunks[c].lines[i].spans = move spans
+        }
+    }
+}
+
+/// The rows of a chunk. Of what stayed the same only `context` lines around a change are kept; `open`: the folds that were opened.
+pub fn strips(lines: Vec<Changed>, context: u64, two: bool, open: |u64| -> bool) -> Vec<Strip> {
+    let out: Vec<Strip> = []
+    let i: u64 = 0
+    while i < lines.len() {
+        let from = i
+        if lines[i].turn == .Same {
+            while i < lines.len() && lines[i].turn == .Same { i += 1 }
+            let a = if from == 0 { from } else { std.num.min(i, from + context) }
+            let b = if i == lines.len() { i } else { std.num.max(a, i.saturating_sub(context)) }
+            // To fold one line gains nothing.
+            let folds = b > a + 1 && !open(a)
+            for j in from..i {
+                if folds && j >= a && j < b { if j == a { out.push(.Fold { from: a, n: b - a }) }; continue }
+                out.push(if two { .Two { was: .Some(j), now: .Some(j) } } else { .One { at: j } })
+            }
+            continue
+        }
+        let (gone, new): (Vec<u64>, Vec<u64>) = ([], [])
+        while i < lines.len() && lines[i].turn != .Same { if lines[i].turn == .Gone { gone.push(i) } else { new.push(i) }; i += 1 }
+        if !two { for j in from..i { out.push(.One { at: j }) }; continue }
+        for j in 0..std.num.max(gone.len(), new.len()) { out.push(.Two { was: if j < gone.len() { .Some(gone[j]) } else { .None }, now: if j < new.len() { .Some(new[j]) } else { .None } }) }
+    }
+    out
+}
+
+// ---- in the window ----
+
+fn App.sync_diff(mut a: App, i: u64, g: u64) {
+    let key = a.rt.nodes[i].key
+    let _ = a.rt.memory(key)
+    let (diff, was, now, lang) = (a.rt.text(i, "pos"), a.rt.text(i, "before"), a.rt.text(i, "after"), a.rt.text(i, "lang"))
+    let stamp = mix_text(mix_text(mix_text(mix_text(11, diff), was), now), lang)
+    let at = a.diffs.len()
+    for k in 0..a.diffs.len() { if a.diffs[k].key == key { at = k } }
+    if at == a.diffs.len() { a.diffs.push(Compared { key, stamp: 0 }) }
+    a.diffs[at].seen = g
+    if a.diffs[at].stamp == stamp { return }
+    a.diffs[at].stamp = stamp
+    let sheets: Vec<Sheet> = if diff != "" { sheets_of(diff) } else { let lines = compared(was, now); if lines.len() > 0 { one_sheet(move lines) } else { [] } }
+    for s in 0..sheets.len() { sheets[s].paint(lang) }
+    a.diffs[at].sheets = move sheets
+}
+
+priv fn one_sheet(move lines: Vec<Changed>) -> Vec<Sheet> { let out: Vec<Sheet> = []; out.push(Sheet { chunks: [Chunk { lines: move lines }] }); out }
+
+/// Opens or folds `id`; `more`: shows more rows.
+fn App.diff_on(mut a: App, key: u64, id: str) {
+    let m = a.rt.memory(key)
+    if id == "more" { a.rt.mems[m].page += 1 }
+    else if a.rt.mems[m].opened.contains(id) { a.rt.mems[m].opened.retain { x => x != id } }
+    else { a.rt.mems[m].opened.push(id.clone()) }
+    a.rt.dirty = true
+}
+
+/// What the lines of a comparison are drawn with.
+@derive(Copy)
+priv struct Gauge { w: f32, digits: f32, columns: u64 }
+
+priv fn difference(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let key = a.rt.nodes[i].key
+    let k = a.looks[i]
+    let (opened, page): (Vec<str>, u64) = if a.rt.mem_of.lookup(key) is .Some(m) { (a.rt.mems[m].opened.clone(), a.rt.mems[m].page) } else { ([], 0u64) }
+    let context = std.num.max(0, int(a.rt.get(i, "context"))).to_u64()
+    let inner = w - 2.0
+    let two = a.rt.text(i, "mode") == "split" && inner >= TWO_W
+    let b = ui.Box { w: .Fixed(w), h: if k.h > 0.0 { .Fixed(k.h) } else { .Hug }, max_h: k.max_h, pad: ui.Insets.all(1.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: 10.0, clip_children: true }) }
+    let g = v.open_scroll("s$key", b)
+    for x in a.diffs {
+        if x.key != key { continue }
+        if x.sheets.len() == 0 { v.row("none", ui.Box { pad: sides(12.0, 10.0) }) { mut v => hero.text(mut v, "t", "Nothing changed", t, hero.Text { size: 12.5, muted: true }) } }
+        let top: u64 = 0
+        for s in x.sheets { for c in s.chunks { for l in c.lines { top = std.num.max(top, std.num.max(l.was, l.now)) } } }
+        let one = v.measure_text("0", ui.Font { size_pt: 12.0, face: ui.FACE_MONO, explicit_face: true })
+        // Numbers that nobody knows take no room.
+        let digits = if top == 0 { 0.0 } else { one * std.text.show(top).len().to_f32() + 12.0 }
+        let half = if two { std.f32.floor(inner / 2.0) } else { inner }
+        let room = half - digits * (if two { 1.0 } else { 2.0 }) - one * 2.0 - 12.0
+        let sight = Gauge { w: half, digits, columns: columns_in(room, 12.0, mut v) }
+        let (left, rest) = (ROWS * (page + 1), 0u64)
+        for n in 0..x.sheets.len() {
+            let s = x.sheets[n]
+            let shut = opened.contains("f$n")
+            if x.sheets.len() > 1 || s.chunks.len() == 0 { if left > 0 { sheet_head(a, key, n, s, shut, inner, mut v) } }
+            if shut { continue }
+            for c in 0..s.chunks.len() {
+                let chunk = s.chunks[c]
+                if left == 0 { rest += chunk.lines.len(); continue }
+                if chunk.head != "" { v.row("h$n.$c", ui.Box { w: .Fixed(inner), pad: sides(10.0, 2.0), style: v.style(ui.Style { bg: .Some(hero.ink(t.background_secondary())) }) }) { mut v => hero.text(mut v, "t", fit(mut v, chunk.head, ui.Font { size_pt: 11.5, face: ui.FACE_MONO, explicit_face: true }, inner - 20.0), t, hero.Text { size: 11.5, face: ui.FACE_MONO, muted: true, line_height: 18.0 }) } }
+                for r in strips(chunk.lines, context, two, { at => opened.contains("$n.$c.$at") }) {
+                    if left == 0 { rest += 1; continue }
+                    left -= 1
+                    match r {
+                        .Fold { from, n: many } => {
+                            let look = v.style(ui.Style { bg: .Some(hero.ink(t.background_secondary())), hover_bg: .Some(hero.ink(t.surface_hover())) })
+                            v.row("f$n.$c.$from", ui.Box { w: .Fixed(inner), h: .Fixed(24.0), gap: 6.0, pad: sides(10.0, 0.0), align: .Center, style: look }) { mut v =>
+                                hero.hero_icon(mut v, "i", .ChevronsUpDown, 13.0, t.muted, "")
+                                hero.text(mut v, "t", "$many lines are the same", t, hero.Text { size: 12.0, muted: true })
+                            }
+                            v.on_click(.Unfold { key, id: "$n.$c.$from" })
+                            v.describe_click_label("Show $many lines that are the same")
+                        }
+                        .One { at } => compared_line("l$n.$c.$at", chunk.lines[at], false, false, 0.0, sight, t, mut v)
+                        .Two { was, now } => {
+                            let id = was ?? now ?? 0u64
+                            v.row("l$n.$c.$id", ui.Box { w: .Fixed(inner)}) { mut v =>
+                                // The side that needs more lines sets the height of both.
+                                let high: f32 = 18.0
+                                for side in [was, now] { if side is .Some(at) { high = std.f32.max(high, sight.lines(chunk.lines[at]).len().to_f32() * 18.0) } }
+                                for (name, side, old) in [("a", was, true), ("b", now, false)] {
+                                    if side is .Some(at) { compared_line(name, chunk.lines[at], true, old, high, sight, t, mut v) }
+                                    else { v.rect(name, ui.Box { w: .Fixed(half), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(hero.ink(t.background_secondary())) }) }) }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if rest > 0 { v.row("more", ui.Box { pad: sides(10.0, 8.0) }) { mut v => hero.button(mut v, "do", "Show more, $rest lines are left", t, hero.Button { size: .Sm }, .Unfold { key, id: "more" }) } }
+    }
+    v.end(move g)
+}
+
+priv fn sheet_head(a: App, key: u64, n: u64, s: Sheet, shut: bool, w: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let look = v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), hover_bg: .Some(hero.ink(t.surface_hover())) })
+    let name = if s.name == "" { "A file" } else { s.name.clone() }
+    v.row("s$n", ui.Box { w: .Fixed(w), h: .Fixed(34.0), gap: 8.0, pad: sides(10.0, 0.0), align: .Center, style: look }) { mut v =>
+        hero.hero_icon(mut v, "i", if shut { .ChevronRight } else { .ChevronDown }, 14.0, t.muted, "")
+        let font = ui.Font { size_pt: 13.0, face: ui.FACE_MEDIUM, explicit_face: true }
+        hero.text(mut v, "n", fit(mut v, name, font, std.f32.max(60.0, w * 0.6)), t, hero.Text { size: 13.0, face: ui.FACE_MEDIUM })
+        if s.note != "" { hero.text(mut v, "k", fit(mut v, s.note, ui.Font { size_pt: 12.0, explicit_face: true }, w * 0.2), t, hero.Text { size: 12.0, muted: true }) }
+        v.spacer("s", .Fill, .Hug)
+        if s.more > 0 { hero.text(mut v, "a", "+${s.more}", t, hero.Text { size: 12.0, face: ui.FACE_MONO, color: .Some(turn_ink(.New, t)) }) }
+        if s.less > 0 { hero.text(mut v, "d", "−${s.less}", t, hero.Text { size: 12.0, face: ui.FACE_MONO, color: .Some(turn_ink(.Gone, t)) }) }
+    }
+    if s.chunks.len() > 0 { v.on_click(.Unfold { key, id: "f$n" }) }
+    v.describe_label("$name ${s.note}, ${s.more} lines new, ${s.less} gone, ${if shut { "folded" } else { "open" }}")
+}
+
+priv fn Gauge.lines(g: Gauge, l: Changed) -> Vec<Vec<(str, syntax.Tone)>> { let out: Vec<Vec<(str, syntax.Tone)>> = []; wrapped(l.text, l.spans, g.columns, mut out); out }
+
+/// Green and red in every theme: in some, those of the theme itself are hard to tell apart.
+priv fn turn_ink(x: Turn, t: hero.theme.Theme) -> hero.core.RgbaColor {
+    match x { .New => hero.core.rgba32(if t.is_dark() { 0x3fb950ff } else { 0x1a7f37ff }), .Gone => hero.core.rgba32(if t.is_dark() { 0xf85149ff } else { 0xcf222eff }), .Same => t.muted }
+}
+
+/// One line with its number, or with both when the sides are not apart.
+priv fn compared_line(key: str, l: Changed, apart: bool, old: bool, high: f32, sight: Gauge, t: hero.theme.Theme, mut v: ui.View<Msg>) {
+    let ground: Option<hero.core.RgbaColor> = match l.turn { .Same => .None, x => .Some(hero.core.mix(t.surface, turn_ink(x, t), if t.is_dark() { 0.05 } else { 0.16 })) }
+    let rows = sight.lines(l)
+    v.row(key, ui.Box { w: .Fixed(sight.w), min_h: high, align: .Start, pad: ui.Insets { right: 6.0 }, style: if ground is .Some(c) { v.style(ui.Style { bg: .Some(hero.ink(c)) }) } else { ui.StyleId.none() } }) { mut v =>
+        if sight.digits > 0.0 {
+            for (name, n, on) in [("w", l.was, !apart || old), ("n", l.now, !apart || !old)] {
+                if on { hero.text(mut v, name, if n > 0 { "$n" } else { " " }, t, hero.Text { size: 11.5, face: ui.FACE_MONO, line_height: 18.0, width: .Fixed(sight.digits - 6.0), align: .Right, muted: true }); v.spacer("s$name", .Fixed(6.0), .Hug) }
+            }
+        }
+        let sign = match l.turn { .New => "+", .Gone => "−", .Same => " " }
+        hero.text(mut v, "sign", sign, t, hero.Text { size: 12.0, face: ui.FACE_MONO, line_height: 18.0, width: .Fixed(14.0), color: .Some(turn_ink(l.turn, t)) })
+        v.col("code", ui.Box {}) { mut v => code_lines(rows, std.f32.max(20.0, sight.w - 20.0 - sight.digits * (if apart { 1.0 } else { 2.0 })), 12.0, t, mut v) }
+    }
+}

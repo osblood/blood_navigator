@@ -1,0 +1,11 @@
+view texts "Texts that are compared"
+
+state shown: string = "unified"
+let before = "fn total(items: Vec<u64>) -> u64 {\n    let sum = 0u64\n    for i in items { sum += i }\n    sum\n}\n\n// one\n// two\n// three\n// four\n// five\n// six\n// seven\n// eight\n\nfn name() -> str { \"old\" }\n"
+let after = "/// Adds them.\nfn total(items: Vec<u64>) -> u64 {\n    let sum = 0u64\n    for i in items { if i > 0 { sum += i } }\n    sum\n}\n\n// one\n// two\n// three\n// four\n// five\n// six\n// seven\n// eight\n\nfn name() -> str { \"a new name that is so long that it does not fit on one line of a comparison with both sides beside each other\" }\n"
+let files = "diff --git a/src/a.rs b/src/a.rs\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -10,3 +10,3 @@ fn x\n let a = 1;\n-let b = \"old\"; // gone\n+let b = \"new\";\n let c = 3;\ndiff --git a/notes.md b/notes.md\nnew file mode 100644\n--- /dev/null\n+++ b/notes.md\n@@ -0,0 +1,2 @@\n+# Notes\n+Some **words**\ndiff --git a/logo.png b/logo.png\nBinary files a/logo.png and b/logo.png differ\n"
+
+Column gap=3 padding=4 width="fill"
+    Segmented ["unified", "split"] labels=["Under each other", "Beside each other"] value<=>shown
+    DiffView before=before after=after lang="rust" mode=shown
+    DiffView diff=files mode=shown

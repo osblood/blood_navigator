@@ -263,25 +263,29 @@ pub fn code_rows(lines: Vec<str>, lang: str, columns: u64) -> Vec<Vec<(str, synt
     for raw in lines {
         let l = raw.replace("\t", "    ")
         pen.line(l, mut spans)
-        let row: Vec<(str, syntax.Tone)> = []
-        let left = columns
-        for s in spans {
-            let at = s.start
-            while at < s.end {
-                let part = l[at..s.end].clone()
-                let n = std.text.grapheme_count(part)
-                if n <= left { row.push((part, s.tone)); left -= n; break }
-                let to = std.num.max(at + 1, l.floor_char_boundary(std.num.min(at + left, s.end)))
-                while to < s.end && l.floor_char_boundary(to) != to { to += 1 }
-                if left > 0 { row.push((l[at..to].clone(), s.tone)); at = to }
-                out.push(row)
-                row = [("  ", .Plain)]
-                left = std.num.max(columns, 6) - 2
-            }
-        }
-        out.push(row)
+        wrapped(l, spans, columns, mut out)
     }
     out
+}
+
+priv fn wrapped(l: str, spans: Vec<syntax.Span>, columns: u64, mut out: Vec<Vec<(str, syntax.Tone)>>) {
+    let row: Vec<(str, syntax.Tone)> = []
+    let left = columns
+    for s in spans {
+        let at = s.start
+        while at < s.end {
+            let part = l[at..s.end].clone()
+            let n = std.text.grapheme_count(part)
+            if n <= left { row.push((part, s.tone)); left -= n; break }
+            let to = std.num.max(at + 1, l.floor_char_boundary(std.num.min(at + left, s.end)))
+            while to < s.end && l.floor_char_boundary(to) != to { to += 1 }
+            if left > 0 { row.push((l[at..to].clone(), s.tone)); at = to }
+            out.push(row)
+            row = [("  ", .Plain)]
+            left = std.num.max(columns, 6) - 2
+        }
+    }
+    out.push(row)
 }
 
 /// The colors are those of the editor of files.

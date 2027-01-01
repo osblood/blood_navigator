@@ -4,7 +4,7 @@ namespace happ
 @derive(Copy, Eq)
 pub enum E {
     None, Row, Column, Grid, Box, Stack, Scroll, Text, Icon, Spacer, Divider, Button, TextInput, TextArea, Check, Switch, Select, Segmented, DateInput
-    Pill, Bar, Spinner, Skeleton, Chart, Spark, Markdown, Code, Log, Over, Drawer, Modal, Palette, Table, Tree, Dag, Image, Terminal, Menu, Tabs, Board, Avatar, Ring, Space, Unknown
+    Pill, Bar, Spinner, Skeleton, Chart, Spark, Markdown, Code, Log, Over, Drawer, Modal, Palette, Table, Tree, Dag, Image, Terminal, Menu, Tabs, Board, Avatar, Ring, Space, Days, Diff, Unknown
 }
 
 pub fn el_of(name: str) -> E {
@@ -14,7 +14,7 @@ pub fn el_of(name: str) -> E {
         "Checkbox" => .Check, "Switch" => .Switch, "Select" => .Select, "Segmented" => .Segmented, "DateInput" => .DateInput
         "Pill" => .Pill, "Progress" => .Bar, "Spinner" => .Spinner, "Skeleton" => .Skeleton, "Chart" => .Chart, "Sparkline" => .Spark, "Markdown" => .Markdown, "Code" => .Code, "TermOutput" => .Code
         "LogView" => .Log, "Popup" => .Menu, "MenuButton" => .Menu, "ContextMenu" => .Menu, "Drawer" => .Drawer, "Modal" => .Modal, "CommandPalette" => .Palette
-        "Table" => .Table, "Tree" => .Tree, "DagGraph" => .Dag, "Space3D" => .Space, "Image" => .Image, "Terminal" => .Terminal, "Tabs" => .Tabs, "Board" => .Board, "Avatar" => .Avatar, "Ring" => .Ring
+        "Table" => .Table, "Tree" => .Tree, "DagGraph" => .Dag, "Space3D" => .Space, "CalendarGrid" => .Days, "DiffLines" => .Diff, "Image" => .Image, "Terminal" => .Terminal, "Tabs" => .Tabs, "Board" => .Board, "Avatar" => .Avatar, "Ring" => .Ring
         _ => .Unknown
     }
 }

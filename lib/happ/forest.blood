@@ -91,9 +91,11 @@ fn Rt.tick_in(mut rt: Rt, i: u64, id: str) {
     rt.dirty = true
 }
 
-/// The menu of one record of a tree, while it is open: what stands under `menu n`, with that record as `n`.
+/// The menu of one record of a tree or a calendar, while it is open: what stands under `menu n`, with that record as `n`.
 fn Rt.tree_menu(mut rt: Rt, n: Nd, i: u64, env: u64, inst: u64, key: u64) {
     let .Some(arm) = rt.arm(n, "menu") else { return }
+    // A component that passes it on, and nobody gave one.
+    if arm.kids.n == 1 { let k = rt.p.nodes[rt.p.kids[arm.kids.at]]; if k.kind == .Hole && rt.find(env, k.name) == 0 { return } }
     rt.props_add(i, "has_menu", .Bool(true))
     let mk = mix(key, 12)
     let m = rt.memory(mk)
@@ -101,7 +103,7 @@ fn Rt.tree_menu(mut rt: Rt, n: Nd, i: u64, env: u64, inst: u64, key: u64) {
     let list = rt.get(i, "pos")
     for j in 0..rt.h.span(list).n {
         let x = rt.h.at(list, j)
-        if rt.word_of(x, "id") != rt.mems[m].find { continue }
+        if rt.word_of(x, rt.key_field(i)) != rt.mems[m].find { continue }
         let e = if arm.var > 0 { rt.bind(env, arm.var, .V { v: x }) } else { env }
         let o = rt.add(0, .Menu, n.name, mk, [])
         rt.kids(arm.kids, e, inst, o, mix(mk, 11), false)

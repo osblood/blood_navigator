@@ -430,8 +430,8 @@ pub fn Rt.props_of(mut rt: Rt, n: Nd, env: u64, inst: u64, key: u64) -> Vec<Pair
             let l = rt.lens(x.ex, env)
             out.push(Pair { key: x.name, val: rt.through_or(l) })
             let m = rt.mark(x.name)
-            // What is typed to look for an option is not yet a choice.
-            let also = if rt.p.syms.names[x.name] == "text" { 0 } else { rt.on_change(n, x.name, env, inst, key) }
+            // What is typed to look for an option is not yet a choice, and a jump to a line is no typing.
+            let also = if rt.p.syms.names[x.name] == "text" || rt.p.syms.names[x.name] == "goto" { 0 } else { rt.on_change(n, x.name, env, inst, key) }
             out.push(Pair { key: m, val: .Action(rt.act(mix(key, m), .Write { lens: l, next: also })) })
         } else { let v = rt.prop(x.name, x.ex, env); out.push(Pair { key: x.name, val: v }) }
     }
@@ -501,7 +501,8 @@ priv fn Rt.element(mut rt: Rt, nd: u64, env: u64, inst: u64, up: u64, key: u64) 
     let i = rt.add(up, el, n.name, key, props)
     rt.nodes[i].line = n.line
     if el == .Log || el == .Dag || el == .Tree { let _ = rt.memory(key) }
-    if el == .Tree { rt.tree_menu(n, i, env, inst, key) }
+    if el == .Tree || el == .Days { rt.tree_menu(n, i, env, inst, key) }
+    if el == .Days { for (name, on) in [("moves", "@move"), ("sizes", "@resize"), ("adds", "@slot")] { rt.props_add(i, name, .Bool(rt.leads(rt.does(i, on)))) } }
     if el == .Dag || el == .Space {
         // What a graph says under it, or when there is none.
         let some = rt.h.span(value_of(props, rt.p.syms.id("pos"))).n > 0
@@ -509,6 +510,16 @@ priv fn Rt.element(mut rt: Rt, nd: u64, env: u64, inst: u64, up: u64, key: u64) 
         if rt.arm(n, word) is .Some(x) { let k = mix(key, 51); let under = rt.add(i, .Column, rt.p.syms.id(word), k, []); rt.kids(x.kids, env, inst, under, k, false) }
     }
     rt.kids(n.kids, env, inst, i, key, el != .Unknown)
+}
+
+/// Whether somebody hears this: an event that a component only passes on may have no one behind it.
+fn Rt.leads(mut rt: Rt, act: u64) -> bool {
+    let .Some(.Block { block, env, .. }) = rt.acts.lookup(act) else { return act > 0 }
+    if block.n != 1 { return block.n > 0 }
+    let s = rt.p.sts[rt.p.st_ids[block.at]]
+    if s.kind != .Emit { return true }
+    let at = rt.find(env, rt.mark(s.name))
+    if at > 0 && rt.env[at].slot is .On { act: next } { rt.leads(next) } else { false }
 }
 
 pub fn value_of(v: Vec<Pair>, key: u64) -> Val { for x in v { if x.key == key { return x.val } }; .Nil }

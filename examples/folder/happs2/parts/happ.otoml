@@ -1,0 +1,16 @@
+O:
+format = "hero.happ/1"
+name   = "parts"
+id     = "example.parts"
+title  = "Parts"
+line   = "A calendar, a comparison of texts and a grid, without a service."
+stage  = "demo"
+entry  = "views/calendar.hview"
+icon   = "calendar"
+group  = "Examples"
+
+[needs]
+services = []
+rpc      = []
+flows    = []
+mutating = false

@@ -998,6 +998,20 @@ test "an editor tells when the typing stops, and goes to a line that is asked fo
     assert !h.model.app.rt.shown().contains("<>")
 }
 
+test "a jump to a line is no typing: the text stays" {
+    let h = windowed("""
+    view main "T"
+    state text: string = "a\\nb\\nc"
+    state line: int = 2
+    CodeEditor value=text goto<=>line height="200"
+        on input: set text = value
+    Text ("<" + text + "> " + string(line))
+    """)
+    h.redraw()
+    let _ = h.model.app.tick(h.model.app.rt.now + 20)
+    assert h.model.app.rt.shown().contains("<a\nb\nc> -1")
+}
+
 test "the caret stands at the line that was asked for" {
     let s = widgets.SyntaxEditorState.new("one\ntwo\nthree", "plain")
     s.jump(3, 80, 200.0)
@@ -1032,4 +1046,232 @@ test "a happ that speaks of the Heroes knows their keys, and another does not as
     assert rt.answer("info_get", "{\"result\":{\"pubkey\":\"11\",\"profile\":{\"name\":\"Me\"}}}")
     assert rt.shown() == "local=11/Bee=22"
     assert started("view main \"T\"\nText \"x\"\n").asked() == ""
+}
+
+// ---- a calendar ----
+
+/// The same with the whole kit.
+priv fn kitted(view: str) -> hero.scene.Harness<Shown, Msg> {
+    let f = open_texts([Text { path: "happ.otoml", text: "title = \"T\"" }, Text { path: "views/main.hview", text: view.clone() }])
+    let h = hero.scene.Harness.open<Shown, Msg>(Shown { app: App.new(move f, "main", 1798761600000, false) }, 1000.0, 800.0, false)
+    h.redraw()
+    move h
+}
+
+priv fn a_week(more: str) -> str {
+    """
+    view main "T"
+    state told: string = ""
+    state last: string = ""
+    Calendar [{uid="a", title="Plan", start="2026-09-14T09:00:00Z", end="2026-09-14T10:00:00Z"}, {uid="f", title="Fair", start="2026-09-15", end="2026-09-17", allday=true}] key="uid" week="2026-09-14" from_hour=8 today="2026-09-14" $more
+        on select: set told = "select " + id
+        on slot: set told = "slot " + day + " " + string(hour)
+        on move
+            set told = "move " + id + " " + day + " " + string(hour) + ":" + string(minute)
+            set last = start + " " + end
+        on resize: set told = "resize " + id + " " + end
+    Text ("<" + told + "|" + last + ">")
+    """
+}
+
+/// Presses at the middle of `path`, goes that far, and lets go; `escape`: after giving up.
+priv fn dragged(mut h: hero.scene.Harness<Shown, Msg>, path: str, dx: f32, dy: f32, escape: bool) {
+    let .Some(r) = h.find(path) else { assert path == "found"; return }
+    let (x, y) = (r.x + r.w * 0.5, r.y + r.h * 0.5)
+    h.input(.Move { x, y })
+    h.input(.Down { x, y })
+    for k in 1..5 { h.input(.Move { x: x + dx * k.to_f32() / 4.0, y: y + dy * k.to_f32() / 4.0 }); h.redraw() }
+    if escape { h.key(.Escape); h.redraw() }
+    h.input(.Up { x: x + dx, y: y + dy })
+    h.redraw()
+}
+
+priv fn Shown.tells(s: Shown) -> str { let t = s.app.rt.shown(); t[(t.find("<") ?? 0)..t.len()].clone() }
+
+test "events of a calendar that are at the same time stand beside each other" (seed: u64) {
+    assert beside([(0, 60), (30, 90), (60, 120), (200, 210)]) == [(0, 2), (1, 2), (0, 2), (0, 1)]
+    assert beside([(0, 10), (10, 20)]) == [(0, 1), (0, 1)]
+    let r = seed
+    let spans: Vec<(i64, i64)> = []
+    for _ in 0..40 { r = mix(r, 5); let f = (r % 1000).to_i64(); r = mix(r, 7); spans.push((f, f + (r % 200).to_i64() + 1)) }
+    let at = beside(spans)
+    for a in 0..40u64 {
+        assert at[a].0 < at[a].1
+        for b in a + 1..40 {
+            let (x, y) = (spans[a], spans[b])
+            if x.0 < y.1 && y.0 < x.1 { assert at[a].0 != at[b].0 && at[a].1 == at[b].1 }
+        }
+    }
+}
+
+test "an event moves in steps, keeps its length, and never ends before it begins" {
+    let day: i64 = 20710 * 1440
+    let e = Event { id: "a", title: "", from: day + 540, to: day + 600 }
+    let m = e.shifted(2, 45, false)
+    assert m.from == day + 2 * 1440 + 585 && m.to - m.from == 60
+    assert e.shifted(0, -2000, false).from == day && e.shifted(0, 9999, false).from == day + 1425
+    assert e.shifted(0, -300, true).to == day + 555 && e.shifted(0, 9999, true).to == day + 1440
+    assert Event { id: "", title: "", from: day, to: day + 2880, whole: true }.days() == (20710, 20711)
+}
+
+test "a calendar is used with the pointer: an event is pressed, dragged and made longer" {
+    let h = kitted(a_week(""))
+    let at = "${h.model.app.place_of(.Days)}/hours"
+    let .Some(e) = h.find("$at/e0 a/m/e") else { assert false; return () }
+    let .Some(hours) = h.find(at) else { assert false; return () }
+    // It begins at 9, an hour below the first one that shows.
+    assert std.f32.abs(e.y - hours.y - HOUR_H) < 2.0 && std.f32.abs(e.h - HOUR_H) < 4.0
+    let wide = (hours.w - HOURS_W) / 7.0
+    assert h.click("$at/e0 a/m/e")
+    h.redraw()
+    assert h.model.tells() == "<select a|>"
+    dragged(mut h, "$at/e0 a/m/e", 2.0, 2.0, false)
+    assert h.model.tells() == "<select a|>"
+    dragged(mut h, "$at/e0 a/m/e", wide * 2.0, 37.0, false)
+    assert h.model.tells() == "<move a 2026-09-16 9:45|2026-09-16T09:45:00Z 2026-09-16T10:45:00Z>"
+    dragged(mut h, "$at/e0 a/m/edge/foot", 0.0, 24.0, false)
+    assert h.model.tells().starts_with("<resize a 2026-09-14T10:30:00Z|")
+    // An empty place: a new one there.
+    let (x, y) = (hours.x + HOURS_W + wide * 3.5, hours.y + HOUR_H * 2.5)
+    h.input(.Down { x, y })
+    h.input(.Up { x, y })
+    h.redraw()
+    assert h.model.tells().starts_with("<slot 2026-09-17 10|")
+}
+
+test "a drag in a calendar is given up with Escape, and outside the window" {
+    let h = kitted(a_week(""))
+    let at = "${h.model.app.place_of(.Days)}/hours/e0 a/m/e"
+    dragged(mut h, at, 200.0, 50.0, true)
+    assert h.model.tells() == "<|>" && h.model.app.grip is .None
+    dragged(mut h, at, 5000.0, 50.0, false)
+    assert h.model.tells() == "<|>"
+}
+
+test "what is about whole days lies on top, and goes to another day" {
+    let h = kitted(a_week(""))
+    let at = h.model.app.place_of(.Days)
+    let .Some(r) = h.find("$at/days/all/ef/m/e") else { assert false; return () }
+    let wide = (h.find("$at/hours").unwrap_or(r).w - HOURS_W) / 7.0
+    assert std.f32.abs(r.w - wide * 2.0) < 6.0
+    assert h.speak("$at/days/all/ef/m/e").contains("Fair, Tue 15 Sep to Wed 16 Sep")
+    dragged(mut h, "$at/days/all/ef/m/e", 0.0 - wide, 0.0, false)
+    assert h.model.tells() == "<move f 2026-09-14 0:0|2026-09-14T00:00:00Z 2026-09-16T00:00:00Z>"
+}
+
+test "a day of a month takes an event, which keeps its time" {
+    let h = kitted(a_week("month=true"))
+    let at = h.model.app.place_of(.Days)
+    // Monday the 14th is the third week.
+    let (.Some(a), .Some(b)) = (h.find("$at/w2/d14"), h.find("$at/w3/d22")) else { assert false; return () }
+    dragged(mut h, "$at/w2/d14/e0 a/e", b.x - a.x, b.y - a.y, false)
+    assert h.model.tells() == "<move a 2026-09-22 9:0|2026-09-22T09:00:00Z 2026-09-22T10:00:00Z>"
+    assert h.click("$at/w0/d1")
+    h.redraw()
+    assert h.model.tells().starts_with("<slot 2026-09-01 8|")
+}
+
+test "a calendar is used with the keys, and what nobody hears is not offered" {
+    let h = kitted(a_week(""))
+    let key = h.model.app.rt.nodes[h.model.app.node(.Days)].key
+    for (does, want) in [
+        (WeekDo.Step { id: "a", days: 1, minutes: 0, foot: false }, "<move a 2026-09-15 9:0|")
+        (.Step { id: "a", days: 0, minutes: 15, foot: true }, "<resize a 2026-09-14T10:15:00Z|")
+        (.Choose { id: "f" }, "<select f|")
+    ] {
+        h.model.app.calendar_on(key, does.clone())
+        h.model.app.renew()
+        assert h.model.tells().starts_with(want)
+    }
+    h.redraw()
+    // The first arrow shows the place, the next go on from there.
+    let ground = "${h.model.app.place_of(.Days)}/hours/ground"
+    let .Some(r) = h.find(ground) else { assert false; return () }
+    h.input(.Down { x: r.x + 200.0, y: r.y + 300.0 })
+    h.input(.Up { x: r.x + 200.0, y: r.y + 300.0 })
+    h.redraw()
+    for k in [ui.KeyIn.Down, .Down, .Right, .Enter] { h.key(k); h.redraw() }
+    assert h.model.tells().starts_with("<slot 2026-09-15 9|")
+    let q = kitted("view main \"T\"\nCalendar [] week=\"2026-09-14\"\n    on select: toast \"x\"\n")
+    let i = q.model.app.node(.Days)
+    for name in ["moves", "sizes", "adds", "has_menu"] { assert !truthy(q.model.app.rt.get(i, name)) }
+}
+
+test "the line of now is in a calendar that has today" {
+    // 2027-01-01, midnight; two and a half hours ahead.
+    let h = kitted("view main \"T\"\nCalendar [] week=\"2026-12-28\" from_hour=0 utc_offset=9000\n")
+    let at = h.model.app.place_of(.Days)
+    let (.Some(a), .Some(b)) = (h.find("$at/hours"), h.find("$at/hours/now/r")) else { assert false; return () }
+    assert std.f32.abs(b.y + b.h * 0.5 - a.y - HOUR_H * 2.5) < 2.0
+    assert kitted("view main \"T\"\nCalendar [] week=\"2026-12-20\" from_hour=0\n").find("$at/hours/now/r") is .None
+}
+
+// ---- comparing texts ----
+
+priv fn turns_of(lines: Vec<Changed>) -> str { let out = ""; for l in lines { out.push("${match l.turn { .New => "+", .Gone => "-", .Same => "=" }}${l.text}:${l.was}:${l.now} ") }; out }
+
+test "lines that are there more than once are compared by their place" {
+    assert turns_of(compared("a\nx\nb\nx\n", "a\nx\nb\n")) == "=a:1:1 =x:2:2 =b:3:3 -x:4:0 "
+    assert turns_of(compared("}\n}\nend", "}\nnew\n}\nend")) == "=}:1:1 +new:0:2 =}:2:3 =end:3:4 "
+    assert turns_of(compared("one\ntwo", "one\n2")) == "=one:1:1 -two:2:0 +2:0:2 "
+    assert turns_of(compared("", "a\nb")) == "+a:0:1 +b:0:2 " && turns_of(compared("a", "")) == "-a:1:0 " && compared("a", "a").is_empty()
+}
+
+test "a comparison gives both texts back, in the fewest changes" (seed: u64) {
+    let r = seed
+    let texts: Vec<Vec<str>> = [[], []]
+    for side in 0..2u64 { r = mix(r, 3); let n = r % 14 + 1; for _ in 0..n { r = mix(r, 5); texts[side].push("l${r % 4}") } }
+    let (a, b) = (texts[0].clone(), texts[1].clone())
+    let got = compared(std.text.join(a, "\n"), std.text.join(b, "\n"))
+    if a == b { assert got.is_empty(); return }
+    assert [l.text.clone() for l in got if l.turn != .New] == a && [l.text.clone() for l in got if l.turn != .Gone] == b
+    // The longest that both have, counted the slow way.
+    let best = Vec.filled<Vec<u64>>(a.len() + 1, Vec.filled<u64>(b.len() + 1, 0))
+    for i in 0..a.len() { for j in 0..b.len() { best[i + 1][j + 1] = if a[i] == b[j] { best[i][j] + 1 } else { std.num.max(best[i][j + 1], best[i + 1][j]) } } }
+    assert [1u64 for l in got if l.turn == .Same].len() == best[a.len()][b.len()]
+}
+
+priv fn two_files() -> str { "diff --git a/src/a.rs b/src/a.rs\nindex 1..2 100644\n--- a/src/a.rs\n+++ b/src/a.rs\n@@ -10,3 +10,3 @@ fn x\n one\n--- old\n+new\n two\n\\ No newline at end of file\ndiff --git a/b.txt b/b.txt\nnew file mode 100644\n--- /dev/null\n+++ b/b.txt\n@@ -0,0 +1,2 @@\n+1\n+2\ndiff --git a/c.png b/c.png\nBinary files a/c.png and b/c.png differ\n" }
+
+test "a diff of several files, with a line that looks like a head" {
+    let s = sheets_of(two_files())
+    assert s.len() == 3 && s[0].name == "src/a.rs" && s[1].name == "b.txt" && s[1].note == "new" && s[2].name == "c.png" && s[2].note == "not text"
+    assert turns_of(s[0].chunks[0].lines) == "=one:10:10 --- old:11:0 +new:0:11 =two:12:12 "
+    assert s[0].more == 1 && s[0].less == 1 && s[1].more == 2 && s[1].chunks[0].lines[1].now == 2
+    // Files without a line `diff`, a head without counts, and no head at all.
+    assert sheets_of("--- a/x\n+++ b/x\n@@ -1 +1 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n").len() == 2
+    assert turns_of(sheets_of("@@ here @@\n-a\n+b")[0].chunks[0].lines) == "-a:0:0 +b:0:0 "
+    assert turns_of(sheets_of("+a\n-b")[0].chunks[0].lines) == "+a:0:0 -b:0:0 "
+}
+
+test "what stayed the same is folded, and both sides stand beside each other" {
+    let lines = compared(std.text.join([for_line(i, 0) for i in 0..40u64], "\n"), std.text.join([for_line(i, 20) for i in 0..40u64], "\n"))
+    assert std.text.join([strip_word(r) for r in strips(lines, 2, false, { _ => false })], " ") == "[0+18] 18 19 20 21 22 23 [24+17]"
+    assert strips(lines, 2, false, { at => at == 0 }).len() == 25
+    assert std.text.join([strip_word(r) for r in strips(lines, 0, true, { _ => false })], " ") == "[0+20] 20|21 [22+19]"
+    assert std.text.join([strip_word(r) for r in strips(compared("a\nb", "c"), 3, true, { _ => false })], " ") == "0|2 1|99"
+}
+
+priv fn strip_word(r: Strip) -> str { match r { .One { at } => "$at", .Fold { from, n } => "[$from+$n]", .Two { was, now } => "${was ?? 99u64}|${now ?? 99u64}" } }
+
+priv fn for_line(i: u64, changed: u64) -> str { if changed > 0 && i == changed { "changed" } else { "line $i" } }
+
+test "a comparison unfolds with a press, and a file shuts" {
+    let h = kitted("view main \"T\"\nlet d = json.decode(${std.json.encode(std.json.encode(two_files()))})\nDiffView diff=d context=0\n")
+    let at = h.model.app.place_of(.Diff)
+    let key = h.model.app.rt.nodes[h.model.app.node(.Diff)].key
+    let here = "${at[0..at.rfind("/") ?? 0]}/s$key"
+    assert h.find("$here/l0.0.1") is .Some(_) && h.find("$here/l1.0.0") is .Some(_)
+    assert h.click("$here/s0")
+    h.redraw()
+    assert h.find("$here/l0.0.1") is .None && h.find("$here/l1.0.0") is .Some(_)
+    assert h.speak("$here/s1").contains("b.txt")
+    let q = kitted("view main \"T\"\nlet a = lists.range(30).map(i, string(i)).join(\"\\n\")\nDiffView before=a after=(a + \"\\nend\") mode=\"split\"\n")
+    let at = q.model.app.place_of(.Diff)
+    let key = q.model.app.rt.nodes[q.model.app.node(.Diff)].key
+    let here = "${at[0..at.rfind("/") ?? 0]}/s$key"
+    assert q.find("$here/l0.0.5") is .None
+    assert q.click("$here/f0.0.0")
+    q.redraw()
+    assert q.find("$here/l0.0.5") is .Some(_)
 }

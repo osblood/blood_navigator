@@ -1,0 +1,628 @@
+/// `CalendarGrid`: days beside each other with the hours under them, or a month. Events are dragged to another time or day.
+namespace happ
+
+/// The height of an hour, the room for the hours at the left, a line of the row on top, and a day and an event of a month.
+pub const HOUR_H: f32 = 48.0
+pub const HOURS_W: f32 = 52.0
+priv const BAR_H: f32 = 24.0
+priv const CHIP_H: f32 = 22.0
+priv const CELL_GAP: f32 = 6.0
+priv const DAY: i64 = 1440
+/// An event goes in steps of so many minutes.
+pub const STEP: i64 = 15
+/// Chips of a day in a month, before it says how many more there are.
+priv const CHIPS: u64 = 4
+
+/// An event in minutes since 1970. `whole`: it is about days, not about hours.
+pub struct Event { pub id: str, pub title: str, pub from: i64, pub to: i64, pub whole: bool = false, pub kind: str = "" }
+
+/// The days that an event touches: the first, and the last. One that ends at midnight is not on the day after it.
+pub fn Event.days(e: Event) -> (i64, i64) { let first = day_of(e.from); (first, std.num.max(first, day_of(e.to - 1))) }
+
+priv fn day_of(minutes: i64) -> i64 { std.i64.div_floor(minutes, DAY) }
+
+/// What of an event is dragged.
+@derive(Copy, Eq)
+pub enum Part { All, Foot, Row, Chip }
+
+/// A drag that is under way. Places are those of the window; `left` and `top` are where the days begin.
+pub struct Grip {
+    pub key: u64
+    pub id: str
+    pub part: Part
+    /// The day, counted from the first one, at which it was taken.
+    pub day: i64
+    pub grid: Lattice
+    pub left: f32
+    pub top: f32
+    pub rolled: f32
+    pub x0: f32
+    pub y0: f32
+    pub x: f32
+    pub y: f32
+    pub moved: bool = false
+    /// Escape was pressed: what the pointer still does counts for nothing.
+    pub off: bool = false
+}
+
+/// The cells under a drag: how large one is, how many stand beside each other and under each other, and how high all that shows is.
+@derive(Copy)
+pub struct Lattice { pub w: f32, pub h: f32, pub across: i64, pub down: i64, pub high: f32 }
+
+/// What a person does in a calendar.
+pub enum WeekDo {
+    Take { id: str, part: Part, day: i64, grid: Lattice, x: f32, y: f32, event: ui.DragEvent }
+    Choose { id: str }
+    /// Another time or another end, from the keyboard.
+    Step { id: str, days: i64, minutes: i64, foot: bool }
+    Add { day: i64, hour: i64 }
+    Roll { by: f32, most: f32 }
+    Walk { days: i64, hours: i64, across: i64, high: f32 }
+    Drop
+}
+
+/// What a calendar remembers: how far it is rolled, and the hour that the keys are at.
+pub struct Week { pub key: u64, pub y: f32, pub from: i64, pub day: i64 = 0, pub hour: i64, pub walks: bool = false, pub seen: u64 = 0 }
+
+// ---- where things lie ----
+
+/// For each of these times its place beside those at the same time, and how many places there are: `(place, of)`.
+pub fn beside(spans: Vec<(i64, i64)>) -> Vec<(u64, u64)> {
+    let order = [n for n in 0..spans.len()]
+    order.sort_by { a, b => {
+        let ((f, t), (g, u)) = (spans[a], spans[b])
+        if f != g { f.cmp(g) } else if t != u { u.cmp(t) } else { a.cmp(b) }
+    } }
+    let out = Vec.filled<(u64, u64)>(spans.len(), (0, 1))
+    let group: Vec<u64> = []
+    let ends: Vec<i64> = []
+    let last: i64 = std.i64.MIN
+    for n in order {
+        let (from, to) = spans[n]
+        if from >= last {
+            for g in group { out[g].1 = ends.len() }
+            group.clear()
+            ends.clear()
+        }
+        let at = ends.len()
+        for k in 0..ends.len() { if ends[k] <= from { at = k; break } }
+        if at == ends.len() { ends.push(to) } else { ends[at] = to }
+        out[n].0 = at
+        group.push(n)
+        last = std.num.max(last, to)
+    }
+    for g in group { out[g].1 = ends.len() }
+    out
+}
+
+/// How many days and minutes further a drag would put its event. Nothing outside the window.
+pub fn Grip.by(g: Grip, rolled: f32, wide: f32, tall: f32) -> (i64, i64) {
+    if g.off || !g.moved || g.x < 0.0 || g.y < 0.0 || g.x > wide || g.y > tall { return (0, 0) }
+    let column = std.num.clamp(std.f32.floor((g.x - g.left) / g.grid.w).to_i64(), 0, g.grid.across - 1)
+    let minutes = std.f32.round((g.y - g.y0 + rolled - g.rolled) / HOUR_H * 60.0 / STEP.to_f32()).to_i64() * STEP
+    match g.part {
+        .All => (column - g.day, minutes)
+        .Foot => (0, minutes)
+        .Row => (column - g.day, 0)
+        .Chip => (std.num.clamp(std.f32.floor((g.y - g.top) / g.grid.h).to_i64(), 0, g.grid.down - 1) * g.grid.across + column - g.day, 0)
+    }
+}
+
+/// The event after that. It begins on the day that it is brought to, and lasts at least one step.
+pub fn Event.shifted(e: Event, days: i64, minutes: i64, foot: bool) -> Event {
+    let out = e.clone()
+    if foot { out.to = std.num.max(e.from + STEP, std.num.min(e.to + minutes, (e.days().1 + 1) * DAY)); return out }
+    let day = (day_of(e.from) + days) * DAY
+    let from = std.num.clamp(e.from - day_of(e.from) * DAY + minutes, 0, DAY - STEP)
+    // What begins in the last minutes of a day stays there when only the day changes.
+    if minutes == 0 { from = e.from - day_of(e.from) * DAY }
+    out.from = day + from
+    out.to = out.from + e.to - e.from
+    out
+}
+
+// ---- what the happ gives ----
+
+/// The events of a `CalendarGrid`, and the name of the field that is their key.
+fn Rt.events_of(rt: Rt, i: u64) -> Vec<Event> {
+    let list = rt.get(i, "pos")
+    let key = rt.p.syms.find_id(rt.key_field(i))
+    let (title, start, end, allday, calendar) = (rt.p.syms.find_id("title"), rt.p.syms.find_id("start"), rt.p.syms.find_id("end"), rt.p.syms.find_id("allday"), rt.p.syms.find_id("calendar"))
+    let out: Vec<Event> = []
+    for j in 0..rt.h.span(list).n {
+        let x = rt.h.at(list, j)
+        let (s, t) = (rt.show(rt.h.field(x, start)), rt.show(rt.h.field(x, end)))
+        if s == "" { continue }
+        let from = std.i64.div_floor(moment(s), 60)
+        let whole = truthy(rt.h.field(x, allday))
+        let to = if t == "" { from + (if whole { DAY } else { 60 }) } else { std.num.max(from, std.i64.div_floor(moment(t), 60)) }
+        out.push(Event { id: rt.show(rt.h.field(x, key)), title: rt.show(rt.h.field(x, title)), from, to, whole: whole || to - from >= DAY, kind: rt.show(rt.h.field(x, calendar)) })
+    }
+    out
+}
+
+fn Rt.key_field(rt: Rt, i: u64) -> str { let k = rt.text(i, "key"); if k == "" { "id" } else { k } }
+
+/// The first day that shows, and how many there are. A month is whole weeks from Monday.
+fn Rt.days_shown(rt: Rt, i: u64) -> (i64, i64) {
+    let day = day_number(rt.text(i, "week")) ?? rt.today()
+    if !truthy(rt.get(i, "month")) { return (day, std.num.clamp(int(rt.get(i, "days")), 1, 14)) }
+    let (_, _, d) = date_of(day)
+    let first = day - d + 1
+    (first - std.i64.rem_floor(first + 3, 7), 42)
+}
+
+/// The hours that show first, and how high the part with the hours is.
+fn App.hours_of(a: App, i: u64) -> (i64, i64, f32) {
+    let from = std.num.clamp(int(a.rt.get(i, "from_hour")), 0, 23)
+    let to = std.num.clamp(int(a.rt.get(i, "to_hour")), from + 1, 24)
+    let most = std.f32.max(280.0, a.rt.tall.to_f32() - 260.0)
+    (from, to, if a.looks[i].h > 0.0 { a.looks[i].h } else { std.f32.clamp((to - from).to_f32() * HOUR_H, 200.0, most) })
+}
+
+fn App.sync_week(mut a: App, i: u64, g: u64) {
+    let key = a.rt.nodes[i].key
+    let (from, _, high) = a.hours_of(i)
+    let y = std.f32.min(from.to_f32() * HOUR_H, 24.0 * HOUR_H - high)
+    for k in 0..a.weeks.len() {
+        if a.weeks[k].key != key { continue }
+        a.weeks[k].seen = g
+        if a.weeks[k].from != from { a.weeks[k].from = from; a.weeks[k].y = y }
+        a.weeks[k].y = std.f32.clamp(a.weeks[k].y, 0.0, 24.0 * HOUR_H - high)
+        return
+    }
+    a.weeks.push(Week { key, y, from, hour: from, seen: g })
+}
+
+priv fn App.week_at(a: App, key: u64) -> Option<u64> { for k in 0..a.weeks.len() { if a.weeks[k].key == key { return .Some(k) } }; .None }
+
+// ---- what a person does ----
+
+fn App.calendar_on(mut a: App, key: u64, does: WeekDo) {
+    let i = a.node_of(key)
+    let .Some(k) = a.week_at(key) else { return }
+    if i == 0 { return }
+    match does {
+        .Take { id, part, day, grid, x, y, event: e } => {
+            // What lies over several days is held at the one under the pointer.
+            let day = if part == .Row { std.f32.floor((e.start_x - e.rect.x + x) / grid.w).to_i64() } else { day }
+            if e.kind == .Start { a.grip = .Some(Grip { key, id: id.clone(), part, day, grid, left: e.rect.x - x, top: e.rect.y - y, rolled: a.weeks[k].y, x0: e.start_x, y0: e.start_y, x: e.x, y: e.y }); return }
+            let .Some(g) = a.grip.take() else { return }
+            if e.kind == .Cancel { return }
+            g.x = e.x
+            g.y = e.y
+            // A press that trembles is still a press.
+            if std.f32.abs(e.x - g.x0) + std.f32.abs(e.y - g.y0) >= 6.0 { g.moved = true }
+            if e.kind != .End { a.grip = .Some(g); return }
+            if g.off { return }
+            if !g.moved { a.calendar_told(i, "@select", id); return }
+            let (days, minutes) = g.by(a.weeks[k].y, a.rt.wide.to_f32(), a.rt.tall.to_f32())
+            a.calendar_moves(i, id, days, minutes, part == .Foot)
+        }
+        .Drop => if a.grip.take() is .Some(g) { g.off = true; a.grip = .Some(g) }
+        .Choose { id } => a.calendar_told(i, "@select", id)
+        .Step { id, days, minutes, foot } => a.calendar_moves(i, id, days, minutes, foot)
+        .Add { day, hour } => {
+            let d = a.rt.str(iso(day))
+            a.rt.fire(a.rt.does(i, "@slot"), [(a.rt.p.syms.id("day"), d), (a.rt.p.syms.id("hour"), .Int(hour))])
+        }
+        .Roll { by, most } => a.weeks[k].y = std.f32.clamp(a.weeks[k].y + by, 0.0, most)
+        .Walk { days, hours, across, high } => {
+            // The first key shows where it is.
+            if a.weeks[k].walks { a.weeks[k].day += days; a.weeks[k].hour += hours }
+            a.weeks[k].walks = true
+            a.weeks[k].day = std.num.clamp(a.weeks[k].day, 0, across - 1)
+            a.weeks[k].hour = std.num.clamp(a.weeks[k].hour, 0, 23)
+            let top = a.weeks[k].hour.to_f32() * HOUR_H
+            a.weeks[k].y = std.f32.clamp(a.weeks[k].y, top + HOUR_H - high, top)
+        }
+    }
+}
+
+priv fn App.calendar_told(mut a: App, i: u64, name: str, id: str) {
+    let v = a.rt.str(id)
+    a.rt.fire(a.rt.does(i, name), [(a.rt.p.syms.id("id"), v)])
+}
+
+/// Tells the new time of an event, as texts with `Z`, as the events came.
+priv fn App.calendar_moves(mut a: App, i: u64, id: str, days: i64, minutes: i64, foot: bool) {
+    if days == 0 && minutes == 0 { return }
+    for e in a.rt.events_of(i) {
+        if e.id != id { continue }
+        let to = e.shifted(days, minutes, foot)
+        if to.from == e.from && to.to == e.to { return }
+        let (v, start, end, day) = (a.rt.str(id), a.rt.str(stamp(to.from * 60)), a.rt.str(stamp(to.to * 60)), a.rt.str(iso(day_of(to.from))))
+        let given: Vec<(u64, Val)> = [(a.rt.p.syms.id("id"), v), (a.rt.p.syms.id("start"), start), (a.rt.p.syms.id("end"), end)]
+        if !foot {
+            let m = to.from - day_of(to.from) * DAY
+            given.push((a.rt.p.syms.id("day"), day))
+            given.push((a.rt.p.syms.id("hour"), .Int(m / 60)))
+            given.push((a.rt.p.syms.id("minute"), .Int(m % 60)))
+        }
+        a.rt.fire(a.rt.does(i, if foot { "@resize" } else { "@move" }), given)
+        return
+    }
+}
+
+/// Near the upper or lower edge a drag rolls the hours. True when it did.
+fn App.calendar_tick(mut a: App) -> bool {
+    let .Some(g) = a.grip else { return false }
+    if g.off || !g.moved || g.part == .Row || g.part == .Chip { return false }
+    let .Some(k) = a.week_at(g.key) else { return false }
+    let by: f32 = if g.y < g.top + 20.0 { -8.0 } else if g.y > g.top + g.grid.high - 20.0 { 8.0 } else { 0.0 }
+    let y = std.f32.clamp(a.weeks[k].y + by, 0.0, 24.0 * HOUR_H - g.grid.high)
+    if y == a.weeks[k].y { return false }
+    a.weeks[k].y = y
+    true
+}
+
+// ---- drawing ----
+
+priv const WEEK_DAYS: [str; 7] = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+
+/// `Tue 5 Jan`.
+priv fn day_word(day: i64) -> str {
+    let (_, m, d) = date_of(day)
+    "${WEEK_DAYS[std.i64.rem_floor(day + 3, 7).to_u64()]} $d ${["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"][(m - 1).to_u64()]}"
+}
+
+priv fn hour_word(minutes: i64) -> str { let m = std.i64.rem_floor(minutes, DAY); "${two(m / 60)}:${two(m % 60)}" }
+
+/// An event for who cannot see where it lies.
+priv fn Event.spoken(e: Event) -> str {
+    let (first, last) = e.days()
+    if e.whole { return if first == last { "${e.title}, ${day_word(first)}, all day" } else { "${e.title}, ${day_word(first)} to ${day_word(last)}" } }
+    "${e.title}, ${day_word(first)} ${hour_word(e.from)} to ${hour_word(e.to)}"
+}
+
+/// The ground and the ink of a calendar: what the happ says in `colors`, else those of the theme.
+priv fn inks(a: App, i: u64, kind: str) -> (hero.core.RgbaColor, hero.core.RgbaColor) {
+    let t = a.theme
+    // Mixed as light, a little of a color goes a long way on a dark ground.
+    let part: f32 = if a.rt.dark { 0.07 } else { 0.2 }
+    let own = a.rt.h.field(a.rt.get(i, "colors"), a.rt.p.syms.find_id(kind))
+    let word = a.rt.show(a.rt.h.at(own, 1))
+    if word == "" { word = kind.clone() }
+    if word.starts_with("#") { if css_color(word, t) is .Some(c) { return (hero.core.mix(t.surface, c, part), hero.core.mix(t.foreground, c, 0.55)) } }
+    let tone: hero.core.Color = if word.contains("ok") || word.contains("partners") { .Success } else if word.contains("warn") || word.contains("personal") { .Warning } else if word.contains("danger") { .Danger } else { .Accent }
+    (hero.core.mix(t.surface, t.role(tone).color, part), t.soft_foreground(tone))
+}
+
+priv fn ground_look(a: App, i: u64, e: Event, seen: f32, over: bool, mut v: ui.View<Msg>) -> ui.StyleId {
+    let t = a.theme
+    let (bg, ink) = inks(a, i, e.kind)
+    let more: f32 = if a.rt.dark { 0.06 } else { 0.2 }
+    let on = e.id != "" && e.id == a.rt.text(i, "selected")
+    v.style(ui.Style { bg: .Some(hero.ink(if on { hero.core.mix(bg, ink, more) } else { bg })), hover_bg: .Some(hero.ink(hero.core.mix(bg, ink, more * 0.6))), border: .Some(hero.ink(if on || over { ink } else { t.surface })), border_w: 1.0, radius: 7.0, opacity: seen, group_opacity: true, clip_children: true, blocks_input: !over })
+}
+
+/// A box at a place of the stack that is open.
+priv fn open_at(key: str, x: f32, y: f32, w: f32, mut v: ui.View<Msg>) -> ui.Group {
+    v.open_col(key, ui.Box { w: .Fixed(x + w), pad: ui.Insets { left: x, top: y }, style: v.style(ui.Style { blocks_input: false }) })
+}
+
+priv fn line_of(a: App, e: Event, text: str, size: f32, bold: bool, w: f32, i: u64, key: str, mut v: ui.View<Msg>) {
+    let (_, ink) = inks(a, i, e.kind)
+    let face = if bold { ui.FACE_MEDIUM } else { ui.FACE_REGULAR }
+    hero.text(mut v, key, fit(mut v, text, ui.Font { size_pt: size, face, explicit_face: true }, w), a.theme, hero.Text { size, face, color: .Some(ink), width: .Fixed(w), line_height: 16.0 })
+}
+
+/// The words of an event among the hours: its title, and under it the time when there is room.
+priv fn face_of_event(a: App, i: u64, e: Event, w: f32, h: f32, mut v: ui.View<Msg>) {
+    let time = "${hour_word(e.from)} – ${hour_word(e.to)}"
+    if v.measure_text(time, ui.Font { size_pt: 11.5, explicit_face: true }) > w - 11.0 { time = hour_word(e.from) }
+    let tight = h < 36.0
+    v.col("face", ui.Box { w: .Fixed(w), h: .Fixed(h), pad: ui.Insets { left: 7.0, right: 4.0, top: if h < 22.0 { 0.0 } else { 3.0 } } }) { mut v =>
+        let room = std.f32.max(8.0, w - 11.0)
+        line_of(a, e, if tight { "${e.title}  ${hour_word(e.from)}" } else { e.title.clone() }, 12.5, true, room, i, "title", mut v)
+        if !tight { line_of(a, e, time, 11.5, false, room, i, "time", mut v) }
+    }
+}
+
+/// What an event answers to. `part`: how it is dragged; `day`: the day it was drawn on, counted from the first.
+priv fn answers(a: App, i: u64, e: Event, part: Part, day: i64, grid: Lattice, x: f32, y: f32, mut v: ui.View<Msg>) {
+    let key = a.rt.nodes[i].key
+    let (id, moves, sizes) = (e.id.clone(), truthy(a.rt.get(i, "moves")), truthy(a.rt.get(i, "sizes")))
+    if moves { v.on_drag { event => .Some(.Calendar { key, does: .Take { id: id.clone(), part, day, grid, x, y, event } }) } }
+    v.on_click(.Calendar { key, does: .Choose { id: id.clone() } })
+    v.on_key(.Enter, ui.Mods {}, .Calendar { key, does: .Choose { id: id.clone() } })
+    let month = part == .Chip
+    if moves {
+        for (k, days, minutes) in [(ui.KeyIn.Left, -1i64, 0i64), (.Right, 1, 0), (.Up, if month { -7 } else { 0 }, 0 - STEP), (.Down, if month { 7 } else { 0 }, STEP)] {
+            let minutes = if part == .All { minutes } else { 0 }
+            if days != 0 || minutes != 0 { v.on_key(k, ui.Mods { opt: true }, .Calendar { key, does: .Step { id: id.clone(), days, minutes, foot: false } }) }
+        }
+    }
+    if sizes && part == .All { for (k, minutes) in [(ui.KeyIn.Up, 0 - STEP), (.Down, STEP)] { v.on_key(k, ui.Mods { opt: true, shift: true }, .Calendar { key, does: .Step { id: id.clone(), days: 0, minutes, foot: true } }) } }
+    v.describe_label(e.spoken())
+}
+
+/// The right button on the event that was just closed.
+priv fn asks_menu(a: App, i: u64, id: str, mut v: ui.View<Msg>) {
+    let key = a.rt.nodes[i].key
+    let id = id.clone()
+    if truthy(a.rt.get(i, "has_menu")) { v.on_input_masked(ui.InputMask.of(.Down)) { move e => match e.kind { .Down { button: .Right, .. } => .Send(.MenuOf { key, id: id.clone(), rect: ui.Rect.new(e.rect.x + e.x, e.rect.y + e.y, 1.0, 1.0) }), _ => .Pass } } }
+}
+
+/// The drag of this calendar that shows, and how far it is.
+priv fn App.grip_of(a: App, key: u64) -> Option<(str, Part, i64, i64)> {
+    let .Some(g) = a.grip else { return .None }
+    if g.key != key || !g.moved || g.off { return .None }
+    let k = a.week_at(key)?
+    let (days, minutes) = g.by(a.weeks[k].y, a.rt.wide.to_f32(), a.rt.tall.to_f32())
+    .Some((g.id.clone(), g.part, days, minutes))
+}
+
+priv fn calendar(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let key = a.rt.nodes[i].key
+    let .Some(k) = a.week_at(key) else { return }
+    let all = a.rt.events_of(i)
+    let g = v.open_col_ix(key, ui.Box { w: .Fixed(w), gap: CELL_GAP })
+    if truthy(a.rt.get(i, "month")) { month(a, i, all, w, mut v) } else { week(a, i, k, all, w, mut v) }
+    // Gives up what is dragged.
+    if a.grip is .Some(h) { if h.key == key && !h.off { v.key(.Escape, ui.Mods {}, .Calendar { key, does: .Drop }) } }
+    v.end(move g)
+}
+
+priv fn week(a: App, i: u64, k: u64, all: Vec<Event>, w: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let key = a.rt.nodes[i].key
+    let (first, days) = a.rt.days_shown(i)
+    let (from, to, high) = a.hours_of(i)
+    let each = std.f32.max(12.0, (w - HOURS_W) / days.to_f32())
+    let today = a.rt.text(i, "today")
+    v.row("head", ui.Box { w: .Fixed(w), h: .Fixed(28.0), align: .Center }) { mut v =>
+        v.spacer("hours", .Fixed(HOURS_W), .Hug)
+        for d in 0..days {
+            let here = iso(first + d) == today
+            let word = day_word(first + d)
+            hero.text(mut v, "d$d", if each < 90.0 { word[0..word.rfind(" ") ?? word.len()].clone() } else { word }, t, hero.Text { size: 12.5, face: if here { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, color: .Some(if here { t.soft_foreground(.Accent) } else { t.foreground }), width: .Fixed(each), align: .Center })
+        }
+    }
+    let grip = a.grip_of(key)
+    days_row(a, i, all, first, days, each, w, grip, mut v)
+    let y = a.weeks[k].y
+    let most = std.f32.max(0.0, 24.0 * HOUR_H - high)
+    let grid = Lattice { w: each, h: HOUR_H, across: days, down: 24, high }
+    let s = v.open_stack("hours", ui.Box { w: .Fixed(w), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(hero.ink(t.surface)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: 10.0, clip_children: true }) })
+    // The wheel is for the page again where there is nothing more to roll.
+    v.on_input_masked(ui.InputMask.of(.Wheel)) { move e => match e.kind {
+        .Wheel { dy, precise, .. } => { let by = if precise { dy } else { dy * 40.0 }; if by < 0.0 && y <= 0.0 || by > 0.0 && y >= most { .Pass } else { .Send(.Calendar { key, does: .Roll { by, most } }) } }
+        _ => .Pass
+    } }
+    ground(a, i, k, first, days, grid, w, from, to, mut v)
+    for d in 0..days {
+        let parts: Vec<(Event, i64, i64)> = []
+        for e in all {
+            if e.whole { continue }
+            let day = (first + d) * DAY
+            let (m0, m1) = (std.num.max(0, e.from - day), std.num.min(DAY, e.to - day))
+            if e.from < day + DAY && (e.to > day || e.from >= day) { parts.push((e.clone(), m0, std.num.max(m1, m0))) }
+        }
+        // What is shorter than a line of text still takes one.
+        let places = beside([(m0, std.num.max(m1, m0 + 24)) for (_, m0, m1) in parts])
+        for n in 0..parts.len() {
+            let (e, m0, m1) = (parts[n].0.clone(), parts[n].1, parts[n].2)
+            let (place, of) = places[n]
+            let wide = (each - 4.0) / of.to_f32()
+            let gone = if grip is .Some((id, _, _, _)) { id == e.id } else { false }
+            hour_event(a, i, e, d, m0, m1, e.to <= (first + d + 1) * DAY, HOURS_W + d.to_f32() * each + 2.0 + place.to_f32() * wide, wide - 1.0, y, grid, if gone { 0.35 } else { 1.0 }, mut v)
+        }
+    }
+    if grip is .Some((id, part, by, minutes)) { if part == .All || part == .Foot { for e in all { if e.id == id {
+        let to = e.shifted(by, minutes, part == .Foot)
+        let col = day_of(to.from) - first
+        let top = (to.from - day_of(to.from) * DAY).to_f32() / 60.0 * HOUR_H - y
+        let tall = std.f32.max(18.0, (to.to - to.from).to_f32() / 60.0 * HOUR_H - 2.0)
+        let cut = std.f32.max(0.0, 0.0 - top)
+        if col >= 0 && col < days && tall > cut {
+            let p = open_at("carried", HOURS_W + col.to_f32() * each + 2.0, top + cut, each - 5.0, mut v)
+            let c = v.open_col("e", ui.Box { w: .Fixed(each - 5.0), h: .Fixed(tall - cut), style: ground_look(a, i, to, 0.95, true, mut v) })
+            face_of_event(a, i, to, each - 5.0, tall - cut, mut v)
+            v.end(move c)
+            v.end(move p)
+        }
+    } } } }
+    now_line(a, i, first, days, each, y, high, mut v)
+    v.end(move s)
+}
+
+/// The hours under the events: a press on one adds, and the keys walk over them.
+priv fn ground(a: App, i: u64, k: u64, first: i64, days: i64, grid: Lattice, w: f32, from: i64, to: i64, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let key = a.rt.nodes[i].key
+    let (y, high, each) = (a.weeks[k].y, grid.high, grid.w)
+    let g = v.open_stack("ground", ui.Box { w: .Fixed(w), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+    let (line, quiet) = (v.style(ui.Style { bg: .Some(hero.ink(t.separator)), blocks_input: false }), v.style(ui.Style { bg: .Some(hero.ink(t.background_secondary())), blocks_input: false }))
+    for h in 0..24i64 {
+        let top = h.to_f32() * HOUR_H - y
+        if top + HOUR_H <= 0.0 || top >= high { continue }
+        if h < from || h >= to {
+            let (up, low) = (std.f32.max(0.0, top), std.f32.min(high, top + HOUR_H))
+            let p = open_at("q$h", HOURS_W, up, w - HOURS_W, mut v)
+            v.rect("r", ui.Box { w: .Fixed(w - HOURS_W), h: .Fixed(low - up), style: quiet })
+            v.end(move p)
+        }
+        if top >= 0.0 {
+            let p = open_at("h$h", 0.0, top, w, mut v)
+            v.row("r", ui.Box { w: .Fixed(w), align: .Start }) { mut v =>
+                hero.text(mut v, "t", "${two(h)}:00", t, hero.Text { size: 11.5, muted: true, width: .Fixed(HOURS_W - 8.0), align: .Right, line_height: 16.0 })
+                v.spacer("s", .Fixed(8.0), .Hug)
+                v.rect("l", ui.Box { w: .Fixed(w - HOURS_W), h: .Fixed(1.0), style: line })
+            }
+            v.end(move p)
+        }
+    }
+    for d in 0..days {
+        let p = open_at("c$d", HOURS_W + d.to_f32() * each, 0.0, 1.0, mut v)
+        v.rect("r", ui.Box { w: .Fixed(1.0), h: .Fixed(high), style: line })
+        v.end(move p)
+    }
+    let (at_day, at_hour, walks) = (a.weeks[k].day, a.weeks[k].hour, a.weeks[k].walks)
+    if walks {
+        let top = at_hour.to_f32() * HOUR_H - y
+        if top > 0.0 - HOUR_H && top < high {
+            let p = open_at("here", HOURS_W + at_day.to_f32() * each + 1.0, std.f32.max(0.0, top), each - 1.0, mut v)
+            v.rect("r", ui.Box { w: .Fixed(each - 1.0), h: .Fixed(std.f32.min(HOUR_H, HOUR_H + top)), style: v.style(ui.Style { border: .Some(hero.ink(t.accent)), border_w: 2.0, radius: 6.0, blocks_input: false }) })
+            v.end(move p)
+        }
+    }
+    v.end(move g)
+    let adds = truthy(a.rt.get(i, "adds"))
+    if adds {
+        v.on_drag { e =>
+            if e.kind != .End || std.f32.abs(e.x - e.start_x) + std.f32.abs(e.y - e.start_y) >= 6.0 || e.x - e.rect.x < HOURS_W { .None }
+            else { .Some(.Calendar { key, does: .Add { day: first + std.num.clamp(std.f32.floor((e.x - e.rect.x - HOURS_W) / each).to_i64(), 0, days - 1), hour: std.num.clamp(std.f32.floor((e.y - e.rect.y + y) / HOUR_H).to_i64(), 0, 23) } }) }
+        }
+        v.on_click(.Calendar { key, does: .Add { day: first + at_day, hour: at_hour } })
+        v.on_key(.Enter, ui.Mods {}, .Calendar { key, does: .Add { day: first + at_day, hour: at_hour } })
+    }
+    for (x, by, hours) in [(ui.KeyIn.Left, -1i64, 0i64), (.Right, 1, 0), (.Up, 0, -1), (.Down, 0, 1), (.PageUp, 0, -6), (.PageDown, 0, 6), (.Home, 0, -24), (.End, 0, 24)] { v.on_key(x, ui.Mods {}, .Calendar { key, does: .Walk { days: by, hours, across: days, high } }) }
+    let here = "${day_word(first + at_day)} ${two(at_hour)}:00"
+    v.describe_label(if adds { "Calendar from ${day_word(first)}, new on $here" } else { "Calendar from ${day_word(first)}, at $here" })
+}
+
+priv fn hour_event(a: App, i: u64, e: Event, day: i64, m0: i64, m1: i64, ends: bool, x: f32, w: f32, y: f32, grid: Lattice, seen: f32, mut v: ui.View<Msg>) {
+    let key = a.rt.nodes[i].key
+    let top = m0.to_f32() / 60.0 * HOUR_H - y
+    let tall = std.f32.max(18.0, (m1 - m0).to_f32() / 60.0 * HOUR_H - 2.0)
+    let cut = std.f32.max(0.0, 0.0 - top)
+    // What begins above the edge keeps its words in sight. What is dragged stays, however far it is rolled away.
+    if tall - cut < 4.0 || top >= grid.high { if seen == 1.0 { return } }
+    let high = std.f32.max(1.0, tall - cut)
+    let p = open_at("e$day ${e.id}", x, top + cut, w, mut v)
+    let m = v.open_stack("m", ui.Box { w: .Fixed(w), h: .Fixed(high) })
+    let b = v.open_col("e", ui.Box { w: .Fixed(w), h: .Fixed(high), style: ground_look(a, i, e, seen, false, mut v) })
+    face_of_event(a, i, e, w, high, mut v)
+    v.end(move b)
+    answers(a, i, e, .All, day, grid, x - HOURS_W, top + cut, mut v)
+    if truthy(a.rt.get(i, "sizes")) && ends && high >= 18.0 {
+        let q = open_at("edge", 0.0, high - 7.0, w, mut v)
+        let id = e.id.clone()
+        let f = v.open_row("foot", ui.Box { w: .Fixed(w), h: .Fixed(7.0), style: v.style(ui.Style { bg: .Some(ui.Color.clear()) }) })
+        v.decorative()
+        v.end(move f)
+        v.on_drag { event => .Some(.Calendar { key, does: .Take { id: id.clone(), part: .Foot, day, grid, x, y: top + tall - 7.0, event } }) }
+        v.cursor(.ResizeNS)
+        v.end(move q)
+    }
+    v.end(move m)
+    asks_menu(a, i, e.id, mut v)
+    v.end(move p)
+}
+
+/// The line for now. The hours of the events are those of UTC, or `utc_offset` seconds ahead of it.
+priv fn now_line(a: App, i: u64, first: i64, days: i64, each: f32, y: f32, high: f32, mut v: ui.View<Msg>) {
+    let now = std.i64.div_floor(a.rt.now / 1000 + int(a.rt.get(i, "utc_offset")), 60)
+    let d = day_of(now) - first
+    let top = (now - day_of(now) * DAY).to_f32() / 60.0 * HOUR_H - y
+    if d < 0 || d >= days || top < 4.0 || top > high - 4.0 { return }
+    let red = hero.ink(a.theme.danger)
+    let p = open_at("now", HOURS_W + d.to_f32() * each - 4.0, top - 4.0, each + 4.0, mut v)
+    v.row("r", ui.Box { w: .Fixed(each + 4.0), align: .Center, style: v.style(ui.Style { blocks_input: false }) }) { mut v =>
+        v.decorative()
+        v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(red), radius: 4.0, blocks_input: false }) })
+        v.rect("line", ui.Box { w: .Fixed(each - 4.0), h: .Fixed(2.0), style: v.style(ui.Style { bg: .Some(red), blocks_input: false }) })
+    }
+    v.end(move p)
+}
+
+/// What is about whole days, or lasts longer than one, lies over the hours, each across its days.
+priv fn days_row(a: App, i: u64, all: Vec<Event>, first: i64, days: i64, each: f32, w: f32, grip: Option<(str, Part, i64, i64)>, mut v: ui.View<Msg>) {
+    let shown: Vec<Event> = []
+    for e in all {
+        if !e.whole { continue }
+        let x = if grip is .Some((id, .Row, by, _)) { if id == e.id { e.shifted(by, 0, false) } else { e.clone() } } else { e.clone() }
+        let (d0, d1) = x.days()
+        if d1 >= first && d0 < first + days || grip.is_some() && a.node_shows(e, first, days) { shown.push(x) }
+    }
+    if shown.len() == 0 { return }
+    // In the places that they have without the drag, so that nothing jumps.
+    let spans: Vec<(i64, i64)> = []
+    for x in shown { for e in all { if e.id == x.id && e.whole { let (d0, d1) = e.days(); spans.push((d0, d1 + 1)); break } } }
+    let places = beside(spans)
+    let lines: u64 = 1
+    for (p, _) in places { lines = std.num.max(lines, p + 1) }
+    let high = lines.to_f32() * BAR_H
+    let grid = Lattice { w: each, h: BAR_H, across: days, down: 1, high }
+    let r = v.open_scroll("days", ui.Box { w: .Fixed(w), h: if high > 150.0 { .Fixed(150.0) } else { .Hug } })
+    let s = v.open_stack("all", ui.Box { w: .Fixed(w), h: .Fixed(high) })
+    let p = open_at("word", 0.0, 3.0, HOURS_W - 8.0, mut v)
+    hero.text(mut v, "t", "all day", a.theme, hero.Text { size: 11.5, muted: true, width: .Fixed(HOURS_W - 8.0), align: .Right, line_height: 16.0 })
+    v.end(move p)
+    for n in 0..shown.len() {
+        let e = shown[n].clone()
+        let (d0, d1) = e.days()
+        let (c0, c1) = (std.num.clamp(d0 - first, 0, days - 1), std.num.clamp(d1 - first, 0, days - 1))
+        let (x, y, wide) = (HOURS_W + c0.to_f32() * each + 2.0, places[n].0.to_f32() * BAR_H, (c1 - c0 + 1).to_f32() * each - 4.0)
+        let p = open_at("e${e.id}", x, y, wide, mut v)
+        let m = v.open_col("m", ui.Box { w: .Fixed(wide) })
+        let b = v.open_row("e", ui.Box { w: .Fixed(wide), h: .Fixed(BAR_H - 3.0), align: .Center, pad: sides(7.0, 0.0), style: ground_look(a, i, e, 1.0, false, mut v) })
+        line_of(a, e, e.title, 12.5, true, std.f32.max(8.0, wide - 14.0), i, "title", mut v)
+        v.end(move b)
+        answers(a, i, e, .Row, 0, grid, x - HOURS_W, y, mut v)
+        v.end(move m)
+        asks_menu(a, i, e.id, mut v)
+        v.end(move p)
+    }
+    v.end(move s)
+    v.end(move r)
+}
+
+priv fn App.node_shows(a: App, e: Event, first: i64, days: i64) -> bool { let (d0, d1) = e.days(); d1 >= first && d0 < first + days }
+
+// ---- a month ----
+
+priv fn month(a: App, i: u64, all: Vec<Event>, w: f32, mut v: ui.View<Msg>) {
+    let t = a.theme
+    let key = a.rt.nodes[i].key
+    let (first, days) = a.rt.days_shown(i)
+    let (_, here, _) = date_of(day_number(a.rt.text(i, "week")) ?? a.rt.today())
+    let each = (w - CELL_GAP * 6.0) / 7.0
+    let today = a.rt.text(i, "today")
+    let grip = a.grip_of(key)
+    let on: Vec<Vec<Event>> = []
+    let most: u64 = 0
+    for d in first..first + days {
+        let own = [e.clone() for e in all if a.node_shows(e, d, 1)]
+        own.sort_by { x, y => if x.whole != y.whole { if x.whole { .Less } else { .Greater } } else if x.from != y.from { x.from.cmp(y.from) } else { std.text.cmp(x.title, y.title) } }
+        most = std.num.max(most, own.len())
+        on.push(own)
+    }
+    // All weeks are equally high, so that a day is found under the pointer.
+    let high = std.f32.max(92.0, 32.0 + std.num.min(most, CHIPS).to_f32() * (CHIP_H + 2.0) + (if most > CHIPS { 18.0 } else { 0.0 }))
+    let grid = Lattice { w: each + CELL_GAP, h: high + CELL_GAP, across: 7, down: 6, high: 6.0 * (high + CELL_GAP) }
+    let from = std.num.clamp(int(a.rt.get(i, "from_hour")), 0, 23)
+    let adds = truthy(a.rt.get(i, "adds"))
+    v.row("head", ui.Box { w: .Fixed(w), gap: CELL_GAP }) { mut v => for d in 0..7u64 { hero.text(mut v, "d$d", WEEK_DAYS[d], t, hero.Text { size: 12.5, muted: true, width: .Fixed(each), align: .Center }) } }
+    for r in 0..6i64 {
+        let q = v.open_row("w$r", ui.Box { w: .Fixed(w), h: .Fixed(high), gap: CELL_GAP })
+        for c in 0..7i64 {
+            let n = r * 7 + c
+            let day = first + n
+            let (_, m, d) = date_of(day)
+            let own = on[n.to_u64()]
+            let aim = if grip is .Some((_, _, by, _)) { if a.grip is .Some(g) { by != 0 && g.day + by == n } else { false } } else { false }
+            let bg = if aim { t.soft(.Accent, false) } else if iso(day) == today { t.surface_secondary } else { t.surface }
+            let look = v.style(ui.Style { bg: .Some(hero.ink(bg)), hover_bg: if adds { .Some(hero.ink(t.surface_hover())) } else { .None }, border: .Some(if aim { hero.ink(t.accent) } else { ui.Color.clear() }), border_w: 1.0, radius: 10.0, clip_children: true })
+            let g = v.open_col("d$n", ui.Box { w: .Fixed(each), h: .Fixed(high), gap: 2.0, pad: sides(5.0, 5.0), style: look })
+            hero.text(mut v, "n", "$d", t, hero.Text { size: 12.5, face: if iso(day) == today { ui.FACE_BOLD } else { ui.FACE_MEDIUM }, color: .Some(if m != here { hero.core.soft_mix(t.muted, 0.8) } else if iso(day) == today { t.soft_foreground(.Accent) } else { t.foreground }), width: .Fixed(each - 10.0), line_height: 18.0 })
+            for j in 0..std.num.min(own.len(), CHIPS) {
+                let e = own[j].clone()
+                let gone = if grip is .Some((id, _, _, _)) { id == e.id } else { false }
+                let wide = each - 10.0
+                let o = v.open_col("e$j ${e.id}", ui.Box { w: .Fixed(wide) })
+                let b = v.open_row("e", ui.Box { w: .Fixed(wide), h: .Fixed(CHIP_H), align: .Center, pad: sides(6.0, 0.0), style: ground_look(a, i, e, if gone { 0.35 } else { 1.0 }, false, mut v) })
+                line_of(a, e, if e.whole || day_of(e.from) != day { e.title.clone() } else { "${hour_word(e.from)} ${e.title}" }, 12.0, true, std.f32.max(8.0, wide - 12.0), i, "title", mut v)
+                v.end(move b)
+                answers(a, i, e, .Chip, n, grid, c.to_f32() * grid.w + 5.0, r.to_f32() * grid.h + 25.0 + j.to_f32() * (CHIP_H + 2.0), mut v)
+                v.end(move o)
+                asks_menu(a, i, e.id, mut v)
+            }
+            if own.len() > CHIPS { hero.text(mut v, "more", "and ${own.len() - CHIPS} more", t, hero.Text { size: 11.5, muted: true }) }
+            v.end(move g)
+            if adds { v.on_click(.Calendar { key, does: .Add { day, hour: from } }); v.describe_click_label("New on ${day_word(day)}") }
+        }
+        v.end(move q)
+    }
+}

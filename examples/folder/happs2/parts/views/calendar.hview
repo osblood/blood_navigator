@@ -1,0 +1,35 @@
+view calendar "Calendar"
+
+state events: [any] = [
+    {id="stand", title="Stand-up", start="2026-09-14T09:00:00Z", end="2026-09-14T09:30:00Z", calendar="work"},
+    {id="plan", title="Planning of the quarter", start="2026-09-14T10:00:00Z", end="2026-09-14T12:00:00Z", calendar="work"},
+    {id="call", title="Call with Ghent", start="2026-09-14T10:30:00Z", end="2026-09-14T11:15:00Z", calendar="partners"},
+    {id="desk", title="Desk hour", start="2026-09-14T11:15:00Z", end="2026-09-14T12:30:00Z", calendar="personal"},
+    {id="lunch", title="Lunch", start="2026-09-15T12:00:00Z", end="2026-09-15T13:00:00Z", calendar="personal"},
+    {id="late", title="Night release", start="2026-09-16T22:00:00Z", end="2026-09-17T02:00:00Z", calendar="danger"},
+    {id="early", title="Flight", start="2026-09-18T05:30:00Z", end="2026-09-18T07:45:00Z", calendar="personal"},
+    {id="review", title="Review", start="2026-09-17T14:00:00Z", end="2026-09-17T15:30:00Z", calendar="work"},
+    {id="fair", title="Trade fair in Brussels", start="2026-09-15T00:00:00Z", end="2026-09-18T00:00:00Z", allday=true, calendar="partners"},
+    {id="off", title="Day off", start="2026-09-18T00:00:00Z", end="2026-09-19T00:00:00Z", allday=true, calendar="personal"}]
+state shown: string = "week"
+state picked: string = ""
+state said: string = "Nothing yet"
+
+Column gap=3 padding=4 width="fill"
+    Row gap=3 align=center width="fill"
+        Segmented ["day", "work", "week", "month"] labels=["Day", "Work days", "Week", "Month"] value<=>shown
+        Text said tone=mut size=13 fill=true
+    Calendar events week="2026-09-14" days=(shown == "day" ? 1 : shown == "work" ? 5 : 7) month=(shown == "month") today="2026-09-16" selected=picked
+        on select
+            set picked = id
+            set said = "Picked " + id
+        on slot: set said = "New on " + day + " at " + string(hour)
+        on move
+            set events = events.map(e, e.id == id ? e.merge({start=start, end=end}) : e)
+            set said = "Moved " + id + " to " + start
+        on resize
+            set events = events.map(e, e.id == id ? e.merge({start=start, end=end}) : e)
+            set said = "Until " + end
+        menu ev
+            Button ("Forget " + ev.title)
+                on click: set events = events.filter(e, e.id != ev.id)
