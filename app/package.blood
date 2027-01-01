@@ -20,6 +20,7 @@ Package {
         Dep { name: "browser", source: .Path { path: "../lib/browser" } }
         Dep { name: "router_client", source: .Path { path: "../lib/router_client" }, caps: [.Env, .Fs, .Net] }
         Dep { name: "toml", source: .Blood }
+        Dep { name: "builds", caps: [.Env, .Fs, .Process] }
         Dep { name: "rpcbin" }
         Dep { name: "command_line" }
         Dep { name: "ui_debug_api" }

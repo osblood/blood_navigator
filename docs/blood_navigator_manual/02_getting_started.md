@@ -18,7 +18,7 @@ To build and publish the browser WebAssembly edition so `hero_router` serves it 
 make install-web
 ```
 
-> **Tip:** Blood Navigator automatically discovers `hero_router` and `hero_proc` over local Unix sockets (`$PATH_SOCKETS/local/`). If neither daemon is running, it starts cleanly in **Standalone Mode** so you can still read Books, edit Markdown, browse Files, and run local `.hflow` apps.
+> **Tip:** Blood Navigator automatically discovers `hero_router` and `hero_proc` over local Unix sockets (`$PATH_SOCKETS/local/`). If they do not answer, it gets `hproc` and `hrouter` from the build master and starts them, and the top bar says **Setting up…** meanwhile. Nothing else has to be installed first. Without a network it starts in **Standalone Mode**, and you can still read Books, edit Markdown, browse Files, and run local `.hflow` apps.
 
 ## First-Run Welcome Setup
 

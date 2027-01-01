@@ -42,9 +42,10 @@ The **Marketplace** screen queries `hero_router` (`services.happ_list` with `kin
 
 The **Heroes** screen manages remote Hero connections through `hero_router`'s remoting domain:
 
+- **Choose a Hero from any screen**: Click the Hero button on the top bar. All Heroes that answer are in the list, and one click takes you to the Desktop of that one.
 - **Switch Active Hero**: Click **Use `<name>`** on any reachable Hero card. Your Marketplace, Desktop happs, and top bar immediately switch to that Hero (saved in `~/.config/hero-blood/hero`).
-- **Join Another Hero**: Paste a `hero://pair/v1/KEY/SECRET` invitation link, give the Hero a short local name (such as `berlin`), set your display identity, and click **Join**.
-- **Let Somebody In**: Click **Make a link** to generate a single-use, 1-hour full-admin invitation link and copy it to your clipboard.
+- **Join Another Hero**: Paste a `hero://pair/v1/KEY/SECRET` invitation link, give the Hero a short local name (such as `berlin`), set your display identity, and click **Join**. A click on such a link in a mail or a browser opens this page with the link filled in.
+- **Let Somebody In**: Type a few words to know it by, such as `planet green`, and click **Make a link** to generate a single-use, 1-hour full-admin invitation link and copy it to your clipboard. The secret begins with your words, and a random part follows, because the words alone could be guessed.
 
 ## Built-In Workspaces
 

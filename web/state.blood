@@ -173,8 +173,8 @@ priv fn State.look(mut s: State, now_ms: i64) -> bool {
         match a {
             .List => s.ask(.Heroes, "local", "remoting", "remote_view_list", "{}")
             .Join { invitation, me } => s.ask(.Join, "local", "remoting", "pairing_connect", navigator.join_ask(invitation, me))
-            .Invite => s.ask(.InviteKey, "local", "remoting", "info_get", "{}")
-            .SystemProbe { .. } | .Store(_) | .StoreCancel(_) | .Update(_) => ()
+            .Invite { .. } => s.ask(.InviteKey, "local", "remoting", "info_get", "{}")
+            .SystemProbe { .. } | .TakeLinks | .Store(_) | .StoreCancel(_) | .Update(_) => ()
         }
     }
     // Lists that somebody looks at are kept fresh.
@@ -372,7 +372,7 @@ priv fn State.heard(mut s: State, id: u64, got: std.Result<str, str>, now_ms: i6
         .Heroes => s.hero_answer(.List(match got { .Ok(b) => navigator.read_fars(b), .Err(why) => .Err(why.clone()) }))
         .Info => if got is .Ok(b) && navigator.read_info(b) is .Ok((_, p)) && p.words() != "" { s.hero_answer(.Me { text: p.words() }) }
         .InviteKey => match read_key(got) {
-            .Ok(key) => s.ask(.Invite { key }, "local", "remoting", "admin_invite_new", navigator.invite_ask("navigator-$now_ms", 3600, 1))
+            .Ok(key) => s.ask(.Invite { key }, "local", "remoting", "admin_invite_new", navigator.invite_ask("navigator-$now_ms", 3600, 1, ""))
             .Err(why) => s.hero_answer(.Invited(.Err(why)))
         }
         .Invite { key } => s.hero_answer(.Invited(match got { .Ok(b) => navigator.read_invite(b, key, "hero"), .Err(why) => .Err(why.clone()) }))

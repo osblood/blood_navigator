@@ -91,6 +91,43 @@ test "a bad link says what is wrong" {
     assert h.model.heroes.bad.contains("no invitation") && !h.model.heroes.busy
 }
 
+test "the secret of an invitation begins with words that a person knows it by" {
+    assert plain_words(" Planet  Green! ") == "planet-green" && plain_words("---") == "" && plain_words("") == ""
+    let chance: Vec<u8> = [0, 1, 31, 32, 10, 255, 7, 8, 9, 64, 65, 66]
+    assert secret_with("planet green", chance) == "planet-green-01Z0-AZ78-9012"
+    // The router takes none below 16.
+    assert secret_with("", chance).len() >= 16
+    let i = Invitation { key: KEY, secret: secret_with("planet green", chance), name: "root" }
+    let .Ok(back) = read_invitation(i.link()) else { assert false; return }
+    assert back == i
+    assert invite_ask("a", 60, 1, "s").contains("\"secret\":\"s\"") && !invite_ask("a", 60, 1, "").contains("secret")
+}
+
+test "the script of a Mac gives the link on as one word, and a path cannot break out of it" {
+    let s = mac_script("/A \"b\"/hnav")
+    assert s[0] == "on open location u" && s[1].contains("quoted form of \"/A \\\"b\\\"/hnav\"") && s[1].contains("quoted form of u")
+}
+
+test "the button on top opens the list of Heroes, and one click chooses" {
+    let snap = router_client.standalone_snapshot("test")
+    snap.mode = .Connected
+    let m = Model.new(true, true, snap)
+    m.screen = .Files
+    let _ = m.heroes.heard(.List(read_fars(FARS)))
+    let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, true)
+    h.redraw()
+    assert h.click("root/shell/workspace/topbar/topbar_row/topbar_right/topbar_hero/action")
+    h.redraw()
+    assert h.model.heroes.menu && h.model.heroes.asks.len() == 1
+    // One that does not answer is not in it.
+    let list = "root/hero_menu/place/panel/list"
+    assert h.find("$list/hero_local").is_some() && h.find("$list/hero_zeta").is_none()
+    assert h.click("$list/hero_berlin/action")
+    assert h.model.heroes.chosen == "berlin" && !h.model.heroes.menu && h.model.screen == .Desktop && h.model.market.wanted
+    h.redraw()
+    assert h.find("root/hero_menu").is_none()
+}
+
 priv struct Barred { a: happ.App }
 
 impl ui.App<happ.Msg> for Barred {

@@ -297,10 +297,10 @@ priv fn draw_topbar(s: Model, mut v: ui.View<Msg>) {
                 hero.button(
                     mut v,
                     "topbar_hero",
-                    if !is_connected { "No router" } else if at == "local" { "This Hero (local)" } else { "Hero $at" },
+                    if s.heroes.setup != "" { "Setting up…" } else if !is_connected { "No router" } else if at == "local" { "This Hero (local)" } else { "Hero $at" },
                     t,
                     hero.Button { variant: if at == "local" { .Outline } else { .Primary }, size: .Sm, icon: .Some(if at == "local" { .Server } else { .Globe }) },
-                    .Navigate { screen: .Heroes },
+                    if is_connected { .HeroEvent { event: .Menu } } else { .Navigate { screen: .Heroes } },
                 )
                 let parent = v.scope_id()
                 hero.button(
@@ -640,6 +640,10 @@ impl ui.App<Msg> for Model {
                 let tab_h: f32 = if s.app_tabs.len() > 0 && !s.alone { 42.0 + s.control_height } else { 0.0 }
                 draw_theme_menu_overlay(mut v, s.theme_mode, s.system_dark, tab_h + TOPBAR - 2.0, 18.0, s.theme, .CloseThemeMenu) { mode => .SetThemeMode { mode } }
             }
+            if s.heroes.menu && s.overlay == .None && s.screen != .AppTab && s.screen != .Happ {
+                let tab_h: f32 = if s.app_tabs.len() > 0 && !s.alone { 42.0 + s.control_height } else { 0.0 }
+                draw_hero_menu(mut v, s.heroes, tab_h + TOPBAR - 2.0, 18.0, s.theme)
+            }
             draw_overlays(s, mut v)
             if s.overlay == .None {
                 v.key(.Escape, ui.Mods {}, .DispatchEscape)
@@ -718,6 +722,7 @@ impl ui.App<Msg> for Model {
         match msg {
             .Navigate { screen } => {
                 s.theme_menu_open = false
+                s.heroes.menu = false
                 go_to(mut s, screen)
                 if screen == .AskAi && s.ai_turns.len() > 0 {
                     s.ai_scroll_to_bottom = true
@@ -733,6 +738,7 @@ impl ui.App<Msg> for Model {
             }
             .ToggleThemeMenu => {
                 s.theme_menu_open = !s.theme_menu_open
+                s.heroes.menu = false
             }
             .CloseThemeMenu => {
                 s.theme_menu_open = false
@@ -750,6 +756,7 @@ impl ui.App<Msg> for Model {
             .ToggleNotificationsEnabled => s.notify_enabled = !s.notify_enabled
             .OpenOverlay { kind, owner } => {
                 s.theme_menu_open = false
+                s.heroes.menu = false
                 open_overlay(mut s, kind, owner, mut cmds)
             }
             .CloseOverlay => close_overlay(mut s, mut cmds)
@@ -940,7 +947,13 @@ impl ui.App<Msg> for Model {
                 launch_app_request(mut s, app, file)
             }
 
-            .HeroEvent { event } => if s.heroes.on(event) { other_hero(mut s) }
+            .HeroEvent { event } => {
+                let from_menu = s.heroes.menu && event is .Pick { .. }
+                if event is .Menu { s.theme_menu_open = false }
+                if s.heroes.on(event) { other_hero(mut s) }
+                // The other screens are about this computer: go where the chosen Hero is seen.
+                if from_menu && !(s.screen == .Desktop || s.screen == .Market || s.screen == .Heroes) { go_to(mut s, .Desktop) }
+            }
             .MarketAsk => {
                 s.market.wanted = true
                 s.market.busy = true
@@ -1285,6 +1298,8 @@ impl ui.App<Msg> for Model {
                     close_overlay(mut s, mut cmds)
                 } else if s.theme_menu_open {
                     s.theme_menu_open = false
+                } else if s.heroes.menu {
+                    s.heroes.menu = false
                 } else if s.screen == .Files && s.file_manager.context_menu_path is .Some(_) {
                     s.file_manager.context_menu_path = .None
                 } else if s.screen == .Browser && s.browser.active_panel != .Page {
@@ -1862,17 +1877,33 @@ priv fn wants_capture(args: [str]) -> bool {
 /// Another Hero was chosen: what is listed belongs to the old one.
 priv fn other_hero(mut s: Model) { s.market = Market { find: s.market.find.clone() } }
 
+/// True: the router answers. What happens meanwhile is shown in the window.
+priv fn set_up(here: router_client.Door, answers: std.sync.Channel<HeroAnswer>) -> bool needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock } {
+    match stand_up(here, { line => { let _ = answers.send(.Setup { doing: line.clone(), bad: "" }) } }) {
+        .Ok(did) => {
+            if did {
+                let _ = answers.send(.Setup { doing: "", bad: "" })
+                let _ = answers.send(.SystemProbed { snap: router_client.probe_system(), note: "hproc and hrouter run on this computer now.", ok: true })
+                let _ = answers.send(.List(ask_fars(here)))
+            }
+            true
+        }
+        .Err(why) => { let _ = answers.send(.Setup { doing: "", bad: why }); false }
+    }
+}
+
 priv fn run_hero_probe(
     here: router_client.Door,
     hero_asks: std.sync.Channel<HeroAsk>,
     hero_answers: std.sync.Channel<HeroAnswer>,
     name: str,
-) needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Clock, std.tasks.Tasks } {
+) needs { std.sys.Env, std.sys.Net, std.sys.Fs, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Clock, std.tasks.Tasks } {
     let at_st = places()
     let home = at_st.home.clone()
     let own_exe = at_st.own.clone()
     let path_env = at_st.path_env.clone()
     let upd_api = default_update_api_url()
+    let _ = set_up(here, hero_answers)
     let _ = hero_answers.send(.Me { text: who_we_are(here) })
     let var_apps = store_var_dir(home)
     let install_bin = store_install_bin_dir(home)
@@ -1901,6 +1932,7 @@ priv fn run_hero_probe(
         }
         while (try hero_asks.recv()) is .Ok(a) {
             match move a {
+                .TakeLinks => { let _ = take_links(true) }
                 .Store(sask) => {
                     let _ = store_asks.send(move sask)
                 }
@@ -1915,6 +1947,8 @@ priv fn run_hero_probe(
                     let _ = hero_answers.send(.SystemProbed { snap: move snap, note: "Refreshed router and service status.", ok: true })
                 }
                 other => {
+                    // Without a router there is no answer: first see to that, again when it did not work before.
+                    if !set_up(here, hero_answers) { if other is .List { continue } }
                     let _ = hero_answers.send(answer_hero(here, other, name, "hnav-${millis()}"))
                 }
             }
@@ -2557,6 +2591,8 @@ priv fn run_window(mut m: Model, reading: docs_view.Places) -> u8 needs { std.os
     let asks = std.sync.Channel.unbounded<router_client.Door>()
     let lists = std.sync.Channel.unbounded<(str, std.Result<Vec<Offer>, str>)>()
     let hero_asks = std.sync.Channel.unbounded<HeroAsk>()
+    // A click on a link that another Hero gave comes to us; not for the window of a test, nor for a build in a checkout.
+    if at.hidden.is_empty() && !at.own.contains("/target/") { let _ = hero_asks.send(.TakeLinks) }
     let hero_answers = std.sync.Channel.unbounded<HeroAnswer>()
     let here = router_client.Door { socket: socket.clone() }
     let chosen_file = chosen_path()

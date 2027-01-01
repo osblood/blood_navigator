@@ -1,0 +1,56 @@
+/// What the Navigator stands on: `hproc`, which keeps services running, and `hrouter`, the door to them and to other Heroes.
+/// Where they are missing they come from the build master, in Blood like all of ours. Where they answer nothing is touched.
+namespace navigator
+
+/// So long a program may take to answer after its start.
+priv const ANSWER_TRIES: u64 = 60
+
+priv fn well(program: str) -> bool needs { std.sys.Process } {
+    let out = std.sys.Process.run_status(std.sys.Command { args: ["--health"], timeout_ns: 10_000_000_000, ..std.sys.command(program) }) catch { std.sys.IoError { .. } => return false }
+    out.status is .Code(0)
+}
+
+priv fn router_answers(door: router_client.Door) -> bool needs { std.sys.Net } { ask_info(router_client.Door { socket: door.socket.clone() }) is .Ok(_) }
+
+/// Brings a program when it is not here. `tell`: a line for who waits.
+priv fn bring(h: builds.Hero, program: str, tell: (str) -> ()) -> std.Result<bool, str> needs { std.sys.Env, std.sys.Fs, std.sys.Process } {
+    if builds.is_there(h, program) { return .Ok(false) }
+    tell("Getting $program from the build master")
+    let said = (std.sys.Env.var("HERO_QUALITY_LEVEL") ?? "").trim().lower()
+    let got = builds.fetch(h, program, if said == "" { "development" } else { said }) catch { builds.Error.Failed { text } => return .Err(text.clone()) }
+    match got {
+        .Ready { .. } => builds.place(h, program) catch { builds.Error.Failed { text } => return .Err(text.clone()) }
+        .Later { .. } => return .Err("$program for this computer is not built yet. The build master has been asked for it; try again later")
+        .None { text } => return .Err(text.clone())
+        .Current | .Bad => return .Err("$program did not come from the build master")
+    }
+    .Ok(true)
+}
+
+/// Starts the supervisor so that it lives on when this window or the terminal closes.
+pub const START_APART: str = "if command -v screen >/dev/null 2>&1; then exec screen -dmS hproc \"$$0\" --server; fi\nif command -v setsid >/dev/null 2>&1; then setsid nohup \"$$0\" --server >/dev/null 2>&1 </dev/null & else nohup \"$$0\" --server >/dev/null 2>&1 </dev/null & fi\n"
+
+/// Sees to it that the router answers. `.Ok(true)`: it had to do something for that.
+pub fn stand_up(door: router_client.Door, tell: (str) -> ()) -> std.Result<bool, str> needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Clock } {
+    if router_answers(door) { return .Ok(false) }
+    let h = builds.here()
+    let (hproc, hrouter) = ("${h.bin}/hproc", "${h.bin}/hrouter")
+    // One that is here may be between two versions: then it is back in a moment.
+    if builds.is_there(h, "hrouter") && builds.is_there(h, "hproc") && well(hproc) {
+        for _ in 0..20u64 { std.sys.Clock.sleep(std.time.millis(500)); if router_answers(door) { return .Ok(false) } }
+    }
+    if bring(h, "hproc", tell) is .Err(why) { return .Err(why) }
+    if bring(h, "hrouter", tell) is .Err(why) { return .Err(why) }
+    if !well(hproc) {
+        tell("Starting hproc")
+        let _ = std.sys.Process.run_status(std.sys.Command { args: ["-c", START_APART.clone(), hproc.clone()], timeout_ns: 20_000_000_000, ..std.sys.command("/bin/sh") }) catch { std.sys.IoError { kind, .. } => return .Err("hproc cannot be started: $kind") }
+        let up = false
+        for _ in 0..ANSWER_TRIES { std.sys.Clock.sleep(std.time.millis(500)); if well(hproc) { up = true; break } }
+        if !up { return .Err("hproc is started and does not answer. See what it says: $hproc --server") }
+    }
+    tell("Starting hrouter")
+    let out = std.sys.Process.run_status(std.sys.Command { args: ["--start"], timeout_ns: 90_000_000_000, ..std.sys.command(hrouter) }) catch { std.sys.IoError { kind, .. } => return .Err("hrouter cannot be started: $kind") }
+    if !(out.status is .Code(0)) { return .Err("hrouter does not start: ${"${out.stderr}${out.stdout}".trim()}") }
+    for _ in 0..ANSWER_TRIES { if router_answers(door) { return .Ok(true) }; std.sys.Clock.sleep(std.time.millis(500)) }
+    .Err("hrouter is started and does not answer. See: $hrouter --logs")
+}

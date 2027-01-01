@@ -63,13 +63,13 @@ Each fault prints as `file:line description`, valid targets print `ok: <path>`, 
 
 | Command | Purpose |
 |---|---|
-| `hnav connect init [--for 1h] [--uses 1] [--name NAME]` | Create an admin invitation link (`hero://pair/v1/…`), key, and secret valid for `1m` to `30d`. |
+| `hnav connect init [WORDS] [--hero local,root] [--for 1h] [--uses 1] [--name NAME]` | Create an admin invitation link (`hero://pair/v1/…`), key, and secret valid for `1m` to `30d`. The secret begins with the words, and `--hero` gives a link for each Hero named. |
 | `hnav connect 'hero://pair/v1/…' [--name NAME] [--as "TEXT"]` | Accept an invitation link and register that Hero on your local `hero_router`. |
 | `hnav connect KEY [SECRET]` | Pair using a 64-hex key and secret (prompts for the secret if omitted). |
 | `hnav connect list` | List `local` and every paired Hero with reachability, role, and profile info. |
 | `hnav connect forget NAME` | Remove a Hero from your local router's list. |
 | `hnav connect me ["NAME"] [--about …] [--place …] [--person …] [--contact …]` | View or update how this Hero introduces itself to peers. |
-| `hnav connect links` | Register `hnav` as the `hero://` URL handler on Linux (`xdg-mime`). |
+| `hnav connect links` | Let a click on a `hero://` link open `hnav`, on Linux and macOS. The window does this by itself at its first start. |
 
 <!-- mdbooklet:page-break -->
 

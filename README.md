@@ -72,6 +72,7 @@ hnav --check .                           # only say what is wrong in it, without
 
 ```bash
 hnav connect init                        # here: a link that lets somebody in, once, for an hour
+hnav connect init planet green --hero local,root   # a link for each of two Heroes; the secrets begin with planet-green
 hnav connect 'hero://pair/v1/…'          # there: use it; you are a full admin of this Hero
 hnav connect list                        # the Heroes you can reach
 hnav --hero berlin                       # the Navigator with the happs of berlin

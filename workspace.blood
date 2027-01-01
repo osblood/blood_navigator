@@ -17,6 +17,7 @@ Workspace {
         // The shared ones: `make libs` brings them.
         "lib/rpcbin",
         "lib/command_line",
+        "lib/builds",
         "lib/ui_debug_api",
         "lib/ui_debug",
         "lib/docgen",

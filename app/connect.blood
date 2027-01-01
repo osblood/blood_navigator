@@ -142,14 +142,48 @@ priv fn plain(move got: std.Result<str, str>) -> std.Result<bool, str> {
     if a.error is .Some(e) { .Err(e.message.clone()) } else { .Ok(true) }
 }
 
-/// Makes an invitation to the Hero behind `door`: who uses it in time is a full admin there. `label`: a name for the
-/// invitation itself, that no other has. `name`: what the other side is advised to call this Hero.
-pub fn invite(door: router_client.Door, label: str, seconds: u64, uses: u64, name: str) -> std.Result<Invitation, str> needs { std.sys.Net } {
-    let key = match ask_info(door) { .Ok((k, _)) => k, .Err(why) => return .Err(why) }
-    match router_client.call(door, "hero_router", "remoting", "admin_invite_new", invite_ask(label, seconds, uses)) { .Ok(b) => read_invite(b, key, name), .Err(why) => .Err(why) }
+priv const LETTERS: str = "0123456789ABCDEFGHJKMNPQRSTVWXYZ"
+
+/// Words as a part of a secret or a name: `Planet  Green!` is `planet-green`.
+pub fn plain_words(words: str) -> str {
+    let out = ""
+    for b in std.bytes.of_str(words.lower()) {
+        if out.len() >= 32 { break }
+        if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') { out.push_char(std.text.Char(b.to_u32())) }
+        else if out != "" && !out.ends_with("-") { out.push("-") }
+    }
+    if out.ends_with("-") { out[0..out.len() - 1].clone() } else { out }
 }
 
-pub fn invite_ask(label: str, seconds: u64, uses: u64) -> str { "{\"req\":{\"name\":${std.json.encode(label)},\"ttl_secs\":$seconds,\"max_uses\":$uses,\"note\":\"made with hnav\"}}" }
+/// A secret that is known by its words: `planet-green-7K3M-9QXA-T2VD`. The words are for people. Nobody can guess the
+/// twelve letters, 60 bits, one from each byte of `chance`.
+pub fn secret_with(words: str, chance: [u8]) -> str {
+    let said = plain_words(words)
+    let out = if said == "" { "hero".clone() } else { said }
+    for i in 0..chance.len() {
+        if i % 4 == 0 { out.push("-") }
+        let at = (chance[i] & 31).to_u64()
+        out = "$out${LETTERS[at..at + 1]}"
+    }
+    out
+}
+
+/// Makes an invitation to the Hero behind `door`: who uses it in time is a full admin there. `label`: a name for the
+/// invitation itself, that no other has. `name`: what the other side is advised to call this Hero. `words`: what its
+/// secret begins with; without them the router thinks of a secret.
+pub fn invite(door: router_client.Door, label: str, seconds: u64, uses: u64, name: str, words: str) -> std.Result<Invitation, str> needs { std.sys.Net, std.sys.Random } {
+    let secret = ""
+    let called = label.clone()
+    if plain_words(words) != "" {
+        let chance = std.sys.Random.bytes(12) catch { _ => return .Err("this computer gave no random numbers for the secret") }
+        secret = secret_with(words, chance)
+        called = "${plain_words(words)}-$label"
+    }
+    let key = match ask_info(door) { .Ok((k, _)) => k, .Err(why) => return .Err(why) }
+    match router_client.call(door, "hero_router", "remoting", "admin_invite_new", invite_ask(called, seconds, uses, secret)) { .Ok(b) => read_invite(b, key, name), .Err(why) => .Err(why) }
+}
+
+pub fn invite_ask(label: str, seconds: u64, uses: u64, secret: str) -> str { "{\"req\":{\"name\":${std.json.encode(label)},\"ttl_secs\":$seconds,\"max_uses\":$uses${if secret == "" { "" } else { ",\"secret\":${std.json.encode(secret)}" }},\"note\":\"made with hnav\"}}" }
 
 /// The invitation to the Hero with this key, in an answer of `admin_invite_new`.
 pub fn read_invite(body: str, key: str, name: str) -> std.Result<Invitation, str> {
@@ -236,7 +270,9 @@ pub fn save_chosen(path: str, name: str) -> bool needs { std.sys.Fs } {
 }
 
 priv const CONNECT_HELP: str = """
-hnav connect init              let somebody in: prints a link, the key and the secret
+hnav connect init [WORDS]      let somebody in: prints a link, the key and the secret.
+                               The secret begins with the words: planet green
+      --hero local,root        which Heroes: a link for each (local)
       --for 1h                 how long it works: 1m to 30d (1h)
       --uses 1                 how many can use it (1)
       --name NAME              what they will call this Hero
@@ -249,7 +285,7 @@ hnav connect list              the Heroes you can reach
 hnav connect forget NAME       take one off your list
 hnav connect me ["NAME"]       how this Hero introduces itself
       --about "TEXT"  --place "TEXT"  --person "WHO"  --contact "HOW"
-hnav connect links             a click on such a link opens hnav (Linux)
+hnav connect links             a click on such a link opens hnav
 
 hnav --hero NAME               the Navigator with the happs of that Hero
 hnav NAME:SERVICE/HAPP         one happ of it
@@ -281,27 +317,35 @@ priv fn words_of(args: [str]) -> Vec<str> {
 }
 
 /// `hnav connect ...`. `.None`: the command line asks for something else.
-pub fn connect_from_args(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Stdio, std.sys.Clock } {
+pub fn connect_from_args(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio, std.sys.Clock } {
     if args.len() == 0 || args[0] != "connect" { return .None }
     let words = words_of(args[1..args.len()])
     let door = router_client.door_to(after(args, "--hero") ?? "local")
     let called = after(args, "--name") ?? ""
     if called != "" && (!router_client.good_hero(called) || called == "local") { return .Some(trouble("--name: small letters, digits, - _ and ., and not local")) }
     if words.is_empty() || words[0] == "help" { say_line(CONNECT_HELP); return .Some(0) }
+    if words[0] != "links" && stand_up(door, { line => std.sys.Stdio.eprintln(line) }) is .Err(why) { return .Some(trouble(why)) }
     match words[0] {
         "init" | "secretinit" | "new" => {
             let .Some(secs) = seconds_of(after(args, "--for") ?? "1h") else { return .Some(trouble("--for: 1m to 30d, such as 30m, 2h or 7d")) }
             let uses: Option<u64> = try std.text.parse_u64(after(args, "--uses") ?? "1")
             let n = uses ?? 0
             if n == 0 || n > 1000 { return .Some(trouble("--uses: a number from 1")) }
-            let name = if called != "" { called } else if door.is_local() { own_name() } else { door.hero.clone() }
-            match invite(door, "hnav-${millis()}", secs, n, name) {
-                .Err(why) => .Some(trouble(why)),
-                .Ok(i) => {
-                    say_line("link    ${i.link()}\nkey     ${i.key}\nsecret  ${i.secret}\n\nOn the other computer:  hnav connect '${i.link()}'\n\nWho has this is a full admin of ${if door.is_local() { "this Hero" } else { door.hero }}. It works for ${after(args, "--for") ?? "1h"}, ${if n == 1 { "once" } else { "$n times" }}. It is shown only now.")
-                    .Some(0)
-                },
+            let heroes = [std.text.trim(h).clone() for h in (after(args, "--hero") ?? "local").split(",") if std.text.trim(h) != ""]
+            if called != "" && heroes.len() > 1 { return .Some(trouble("--name is for one Hero, and --hero names ${heroes.len()}")) }
+            let said = std.text.join(words[1..words.len()].to_vec(), " ")
+            let worst: u8 = 0
+            for h in heroes {
+                let d = router_client.door_to(h)
+                if known_hero(d) is .Err(why) { worst = trouble(why); continue }
+                let name = if called != "" { called.clone() } else if d.is_local() { own_name() } else { h.clone() }
+                match invite(d, "hnav-${millis()}", secs, n, name, said) {
+                    .Err(why) => worst = trouble("$h: $why")
+                    .Ok(i) => say_line("$name\n  link    ${i.link()}\n  key     ${i.key}\n  secret  ${i.secret}\n")
+                }
             }
+            if worst == 0 { say_line("Click on a link on the other computer, or:  hnav connect 'LINK'\n\nWho has a link is a full admin there. It works for ${after(args, "--for") ?? "1h"}, ${if n == 1 { "once" } else { "$n times" }}. It is shown only now.") }
+            .Some(worst)
         }
         "list" => match ask_fars(door) {
             .Err(why) => .Some(trouble(why)),
@@ -327,7 +371,7 @@ pub fn connect_from_args(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys
             say_line("name   ${new.name ?? "-"}\nabout  ${new.description ?? "-"}\nplace  ${new.location ?? "-"}\nperson ${new.person ?? "-"}\nreach  ${new.contact ?? "-"}")
             .Some(0)
         }
-        "links" => .Some(take_links())
+        "links" => .Some(take_links(has_arg(args, "--auto")))
         _ => {
             let text = words[0].clone()
             if words.len() > 1 { text = "$text ${words[1]}" }
@@ -346,16 +390,65 @@ pub fn connect_from_args(args: [str]) -> Option<u8> needs { std.sys.Env, std.sys
     }
 }
 
-/// Makes hnav the program that opens `hero://` links, for this account.
-priv fn take_links() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
-    if std.os.target() is .MacOs { return trouble("on a Mac, paste the link: hnav connect 'LINK'") }
+/// Makes hnav the program that opens `hero://` links, for this account. `auto`: the launcher asks at each start, so say
+/// nothing, and do nothing when it is done already.
+pub fn take_links(auto: bool) -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let at = places()
-    let dir = "${at.home}/.local/share/applications"
-    let text = "[Desktop Entry]\nType=Application\nName=Blood Navigator\nExec=${at.own} %u\nNoDisplay=true\nMimeType=x-scheme-handler/hero;\n"
-    try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic("$dir/hnav-link.desktop", std.bytes.of_str(text))? } catch { std.sys.IoError { path, kind } => return trouble("cannot write $path: $kind") }
-    let cmd = std.sys.command("xdg-mime")
-    for a in ["default", "hnav-link.desktop", "x-scheme-handler/hero"] { cmd.args.push(a.clone()) }
-    try { let _ = std.sys.Process.run(cmd)?; say_line("Links that begin with hero:// open hnav now"); 0 } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => trouble("xdg-mime did not take it: is xdg-utils installed?") }
+    let dir = at.own[0..at.own.rfind("/") ?? 0].clone()
+    // In a package the launcher stands beside us, and it also starts the services.
+    let launcher = "$dir/hero-blood-launch"
+    let open = if (try std.sys.Fs.stat(launcher)) is .Ok(_) { launcher } else { at.own.clone() }
+    // A Mac runs what was just downloaded, or stands on a disk image, from a place that is gone later.
+    if open.contains("/AppTranslocation/") || open.starts_with("/Volumes/") { return if auto { 0 } else { trouble("move the app to Applications first") } }
+    let mark = "${at.home}/.config/hero-blood/links"
+    let mac = std.os.target() is .MacOs
+    let app = if mac { "${at.home}/Applications/Hero Links.app" } else { "${at.home}/.local/share/applications/hnav-link.desktop" }
+    if auto && std.text.trim(std.sys.Fs.read_text(mark) catch { _ => "" }) == open && (try std.sys.Fs.stat(app)) is .Ok(_) { return 0 }
+    let done = if mac { mac_links(app, open) } else { linux_links(app, open) }
+    if done is .Err(why) { return if auto { 0 } else { trouble(why) } }
+    try { std.sys.Fs.make_dir_all("${at.home}/.config/hero-blood")?; std.sys.Fs.write_atomic(mark, std.bytes.of_str("$open\n"))? } catch { std.sys.IoError { path, kind } => return trouble("cannot write $path: $kind") }
+    if !auto { say_line("Links that begin with hero:// open hnav now") }
+    0
+}
+
+priv fn did(program: str, args: [str]) -> std.Result<bool, str> needs { std.sys.Process } {
+    let cmd = std.sys.command(program)
+    for a in args { cmd.args.push(a.clone()) }
+    try { let _ = std.sys.Process.run(cmd)?; .Ok(true) } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => .Err("$program did not work") }
+}
+
+priv fn linux_links(file: str, open: str) -> std.Result<bool, str> needs { std.sys.Fs, std.sys.Process } {
+    let dir = file[0..file.rfind("/") ?? 0].clone()
+    let text = "[Desktop Entry]\nType=Application\nName=Blood Navigator\nExec=\"$open\" %u\nNoDisplay=true\nMimeType=x-scheme-handler/hero;\n"
+    try { std.sys.Fs.make_dir_all(dir)?; std.sys.Fs.write_atomic(file, std.bytes.of_str(text))? } catch { std.sys.IoError { path, kind } => return .Err("cannot write $path: $kind") }
+    if did("xdg-mime", ["default", "hnav-link.desktop", "x-scheme-handler/hero"]) is .Err(_) { return .Err("xdg-mime did not take it: is xdg-utils installed?") }
+    .Ok(true)
+}
+
+/// The script of the small app that a Mac gives a link to. macOS hands a link over as an event and not as an argument, and
+/// only to an app that says in its Info.plist which links it takes.
+pub fn mac_script(open: str) -> Vec<str> {
+    let path = open.replace("\\", "\\\\").replace("\"", "\\\"")
+    ["on open location u", "do shell script quoted form of \"$path\" & \" \" & quoted form of u & \" > /dev/null 2>&1 &\"", "end open location"]
+}
+
+priv fn mac_links(app: str, open: str) -> std.Result<bool, str> needs { std.sys.Fs, std.sys.Process } {
+    let dir = app[0..app.rfind("/") ?? 0].clone()
+    try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { path, kind } => return .Err("cannot make $path: $kind") }
+    let make: Vec<str> = ["-o", app.clone()]
+    for l in mac_script(open) { make.push("-e"); make.push(l.clone()) }
+    let info = "$app/Contents/Info.plist"
+    let steps: Vec<(str, Vec<str>)> = [
+        ("/usr/bin/osacompile", make),
+        ("/usr/bin/plutil", ["-replace", "CFBundleIdentifier", "-string", "tf.ourworld.hero.links", info.clone()]),
+        ("/usr/bin/plutil", ["-replace", "CFBundleURLTypes", "-json", "[{\"CFBundleURLName\":\"Hero link\",\"CFBundleURLSchemes\":[\"hero\"]}]", info.clone()]),
+        ("/usr/bin/plutil", ["-replace", "LSUIElement", "-bool", "true", info.clone()]),
+        // Its Info.plist is part of what is signed.
+        ("/usr/bin/codesign", ["--force", "--sign", "-", app.clone()]),
+        ("/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister", ["-f", app.clone()]),
+    ]
+    for (program, args) in steps { if did(program, args) is .Err(why) { return .Err(why) } }
+    .Ok(true)
 }
 
 /// The link on the command line, when a click on one started us.
