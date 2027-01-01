@@ -9,6 +9,10 @@ pub enum Msg {
     Hush { act: u64, was: str, text: str }
     Pick { key: u64, act: u64, event: hero.PickerEvent }
     Area { key: u64, act: u64, change: ui.FieldChange }
+    /// A stroke in a `CodeEditor`.
+    Source { key: u64, act: u64, stroke: widgets.SyntaxEditorStroke, lie: widgets.SyntaxEditorLie }
+    /// A folder of a tree opens or shuts. `pick`: and it is chosen; `asks`: what it has in it is asked for.
+    Fold { key: u64, id: str, open: bool, pick: u64, asks: u64 }
     Day { key: u64, act: u64, event: hero.DateEvent }
     Chart { key: u64, event: hero.ChartEvent }
     /// A card of a board is dragged.
@@ -70,6 +74,7 @@ pub struct App {
     pub picks: Vec<Choices> = []
     pub terms: Vec<Term> = []
     pub areas: Vec<Area> = []
+    pub sources: Vec<Source> = []
     pub days: Vec<Day> = []
     pub graphs: Vec<Graph> = []
     pub rooms: Vec<Room> = []
@@ -135,7 +140,7 @@ pub fn App.tick(mut a: App, now: i64) -> bool {
 }
 
 pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    match msg { .Tip { .. } | .NoTip | .Left { .. } | .LogBy { .. } | .Sight { .. } | .Space { .. } => {}, .Pick { key, .. } => a.shut(key, mut cmds), _ => a.shut(0, mut cmds) }
+    match msg { .Tip { .. } | .NoTip | .Left { .. } | .LogBy { .. } | .Sight { .. } | .Space { .. } | .Source { stroke: .Focus { .. }, .. } | .Source { stroke: .Roll { .. }, .. } => {}, .Pick { key, .. } => a.shut(key, mut cmds), _ => a.shut(0, mut cmds) }
     // What a tip was about can be gone after a press, and then nobody says that the pointer left it.
     match msg { .Do { .. } | .Say { .. } | .Put { .. } | .Chosen { .. } | .Link { .. } | .Nav { .. } => a.tip = .None, _ => {} }
     match msg {
@@ -170,6 +175,13 @@ pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
             let got: Option<str> = .None
             for i in 0..a.areas.len() { if a.areas[i].key == key && a.areas[i].state.apply(change) { got = .Some(a.areas[i].state.value().to_owned()) } }
             if got is .Some(s) && act > 0 { let v = a.rt.str(s); a.rt.fire_value(act, v) }
+        }
+        .Source { key, act, stroke, lie } => a.source_on(key, act, stroke, lie)
+        .Fold { key, id, open, pick, asks } => {
+            a.rt.fold(key, id, open)
+            let v = a.rt.str(id)
+            if open && asks > 0 { a.rt.fire_value(asks, v) }
+            if pick > 0 { a.rt.fire_value(pick, v) }
         }
         .Day { key, act, event } => {
             let got = ""
@@ -278,6 +290,7 @@ priv fn App.sync(mut a: App) {
             .Select => a.sync_pick(i, g)
             .Palette => a.sync_palette(i, g)
             .TextArea => {
+                if a.rt.p.syms.names[a.rt.nodes[i].name] == "CodeEditor" { a.sync_source(i, g); continue }
                 let key = a.rt.nodes[i].key
                 let text = a.rt.text(i, "value")
                 let at = a.areas.len()
@@ -309,6 +322,7 @@ priv fn App.sync(mut a: App) {
     }
     a.picks.retain { x => x.seen == g }
     a.areas.retain { x => x.seen == g }
+    a.sources.retain { x => x.seen == g }
     a.days.retain { x => x.seen == g }
     a.graphs.retain { x => x.seen == g }
     let k: u64 = 0

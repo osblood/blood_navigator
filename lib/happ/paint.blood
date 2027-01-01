@@ -541,15 +541,14 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
         .Button => button(a, i, w, mut v)
         .Menu => menu_button(a, n, i, w, mut v)
         .TextInput => input(a, i, w, mut v)
-        .TextArea => for x in a.areas {
+        .TextArea => if a.rt.p.syms.names[node.name] == "CodeEditor" { for x in a.sources { if x.key == node.key { source(a, i, x, w, mut v) } } } else { for x in a.areas {
             if x.key != node.key { continue }
-            if a.rt.p.syms.names[node.name] == "CodeEditor" { if k.disabled || truthy(a.rt.get(i, "readonly")) { listing(a, i, w, mut v) } else { editor(a, i, x, w, true, mut v) }; continue }
-            if k.mono && !k.disabled { editor(a, i, x, w, false, mut v); continue }
+            if k.mono && !k.disabled { editor(a, i, x, w, mut v); continue }
             let act = change_of(a, i)
             let rows = num(a.rt.get(i, "rows")).to_f32()
             let h = if k.h > 0.0 { k.h } else { std.f32.max(2.0, if rows > 0.0 { rows } else { 4.0 }) * 21.0 + 18.0 }
             v.col(key, ui.Box { w: .Fixed(w) }) { mut v => hero.text_area(mut v, "text", hint_of(a, i), x.state, h, t, hero.Input { secondary: true, disabled: k.disabled }) { move change => .Area { key: node.key, act, change: move change } } }
-        }
+        } }
         .Check => { let on = truthy(a.rt.get(i, "value")); hero.checkbox(mut v, key, word_beside(a, i), on, seen(t), hero.Choice { disabled: k.disabled, color: if k.tone == .Default { .Accent } else { k.tone }, mixed: truthy(a.rt.get(i, "mixed")) }, .Put { act: change_of(a, i), v: .Bool(!on) }) }
         .Switch => { let on = truthy(a.rt.get(i, "value")); hero.switch(mut v, key, word_beside(a, i), on, t, hero.Choice { disabled: k.disabled, color: if k.tone == .Default { .Accent } else { k.tone } }, .Put { act: change_of(a, i), v: .Bool(!on) }) }
         .Select => for x in a.picks {

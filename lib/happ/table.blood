@@ -269,7 +269,7 @@ priv fn Rt.arms_of(rt: Rt, n: Nd, name: str) -> Vec<u64> {
 }
 
 /// A bound list of texts, or what the table itself remembers.
-priv fn Rt.words(rt: Rt, v: Val, own: Vec<str>) -> Vec<str> {
+fn Rt.words(rt: Rt, v: Val, own: Vec<str>) -> Vec<str> {
     if !(v is .List(_)) { return own.clone() }
     let out: Vec<str> = []
     for i in 0..rt.h.span(v).n { out.push(rt.show(rt.h.at(v, i))) }
@@ -339,6 +339,18 @@ pub fn Rt.table_does(mut rt: Rt, what: Own, key: u64, arg: u64, v: Val) {
         }
         _ => {}
     }
+}
+
+/// Opens or shuts a folder of a tree: in the list that the happ bound to `expanded`, else the tree keeps it itself.
+pub fn Rt.fold(mut rt: Rt, key: u64, id: str, open: bool) {
+    let m = rt.memory(key)
+    let bound = rt.acts.contains(mix(key, rt.p.syms.id("@expanded")))
+    let (yes, no) = if bound { (id.clone(), id.clone()) } else { ("+$id", "-$id") }
+    let out: Vec<str> = []
+    for x in rt.bound_words(key, "expanded", rt.mems[m].opened.clone()) { if x != yes && x != no { out.push(x.clone()) } }
+    if open { out.push(yes) } else if !bound { out.push(no) }
+    rt.keep_words(m, key, false, "expanded", out)
+    rt.dirty = true
 }
 
 /// Runs a bulk action: once for each ticked row.

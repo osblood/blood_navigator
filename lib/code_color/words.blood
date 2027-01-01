@@ -146,6 +146,8 @@ priv fn dashes(l: Lang) -> bool { l == .Yaml || l == .Toml || l == .Otoml || l =
 priv fn starts_note(l: Lang, text: str, i: u64, from_: u64, to: u64) -> bool {
     let b = text.byte(i)
     if slashes(l) && stands(text, i, to, "//") { return true }
+    // A flow that is a screen has these, at the start of a line.
+    if l == .Hflow && stands(text, i, to, "//") { return i == skip_space(text, from_, to) }
     if l == .Lua { return stands(text, i, to, "--") && !stands(text, i, to, "--[[") }
     if b == 59 && l == .Ini { return i == from_ || is_space(text.byte(i - 1)) }
     if b != 35 || l == .Go || l == .Java { return false }
@@ -173,7 +175,9 @@ priv fn tone_of(l: Lang, w: str, s: Spot) -> syntax.Tone {
             else if s.first && s.next == 58 { .Property }
             else if s.first && s.left && is_flow_head(w) { .Keyword }
             else if s.first && !s.left && is_flow_more(w) { .Keyword }
-            else if s.was == s.line && (s.was == "flow" || s.was == "dag" || s.was == "fn") { .Function }
+            else if s.first && !names && s.next != 40 && s.next != 46 && is_screen_word(w) { .Keyword }
+            else if s.was == s.line && s.was == "state" && names { .Variable }
+            else if s.was == s.line && (s.was == "action" || s.was == "flow" || s.was == "dag" || s.was == "fn") { .Function }
             else if s.was == s.line && (s.was == "input" || s.was == "output") { .Variable }
             else if s.typed && (s.line == "input" || s.line == "output" || s.line == "fn") && !call { .Type }
             else if is_flow_word(w) && s.prev != 46 && !names { .Keyword }
@@ -210,6 +214,9 @@ priv fn is_flow_head(w: str) -> bool {
 priv fn is_flow_more(w: str) -> bool {
     match w { "label" | "node" | "key" | "expect" | "guard" | "after" | "when" | "timeout" | "retry" | "no" | "max" | "parallel" | "mode" | "delay" | "every" => true, _ => is_flow_head(w) }
 }
+
+/// The words of a flow that is a screen of the Navigator.
+priv fn is_screen_word(w: str) -> bool { match w { "view" | "state" | "action" | "page" | "set" | "toast" | "rpc" => true, _ => false } }
 
 priv fn is_flow_word(w: str) -> bool {
     match w { "as" | "fn" | "branch" | "join" | "each" | "validate" | "loop" | "else" | "until" | "and" | "or" | "not" | "in" | "err" | "item" | "index" | "fail" => true, _ => false }

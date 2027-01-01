@@ -498,7 +498,7 @@ priv fn Rt.element(mut rt: Rt, nd: u64, env: u64, inst: u64, up: u64, key: u64) 
     if el == .Board { rt.board(n, env, inst, up, key, props); return }
     let i = rt.add(up, el, n.name, key, props)
     rt.nodes[i].line = n.line
-    if el == .Log || el == .Dag { let _ = rt.memory(key) }
+    if el == .Log || el == .Dag || el == .Tree { let _ = rt.memory(key) }
     if el == .Dag || el == .Space {
         // What a graph says under it, or when there is none.
         let some = rt.h.span(value_of(props, rt.p.syms.id("pos"))).n > 0

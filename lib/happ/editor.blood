@@ -1,55 +1,105 @@
-/// `CodeEditor`: a script or JSON, in letters of one width with the numbers of its lines.
+/// `CodeEditor`: a file in the colors of its language, with the numbers of its lines. And a text in letters of one width.
 namespace happ
 
-/// More lines than this scroll inside the field, where numbers beside it could not follow.
-priv const NUMBERED: u64 = 60
+/// An editor without a height of its own is as high as its text, up to this many lines. Then it scrolls.
+priv const GROWS: u64 = 60
 
-priv fn editor(a: App, i: u64, x: Area, w: f32, counted: bool, mut v: ui.View<Msg>) {
+/// A text that is longer is not told to a screen reader at every drawing.
+priv const SPOKEN: u64 = 20000
+
+/// The text of a `CodeEditor`, and how it was last drawn.
+pub struct Source { pub key: u64, pub state: widgets.SyntaxEditorState, pub lie: Option<widgets.SyntaxEditorLie> = .None, pub seen: u64 = 0 }
+
+/// The text as it is in the happ, and its language. What a person did in it stays while it says the same.
+fn App.sync_source(mut a: App, i: u64, g: u64) {
+    let key = a.rt.nodes[i].key
+    let fixed = a.looks[i].disabled || truthy(a.rt.get(i, "readonly"))
+    let raw = a.rt.text(i, "value")
+    let text = if fixed { plain_text(raw) } else { raw }
+    let lang = a.rt.text(i, "lang")
+    // Data is seen by its first sign.
+    if lang == "" && (text.starts_with("{") || text.starts_with("[")) { lang = "json" }
+    let at = a.sources.len()
+    for k in 0..a.sources.len() { if a.sources[k].key == key { at = k } }
+    if at == a.sources.len() { a.sources.push(Source { key, state: widgets.SyntaxEditorState.new(text.clone(), lang) }) }
+    else if a.sources[at].state.language != lang || a.sources[at].state.value() != text {
+        let focus = a.sources[at].state.focus
+        a.sources[at].state = widgets.SyntaxEditorState.new(text.clone(), lang)
+        a.sources[at].state.focus = focus
+    }
+    let bad: Vec<u64> = []
+    let faults = a.rt.get(i, "errors")
+    for j in 0..a.rt.h.span(faults).n { bad.push(int(a.rt.h.at(faults, j)).to_u64()) }
+    a.sources[at].state.fixed = fixed
+    a.sources[at].state.hint = hint_of(a, i)
+    a.sources[at].state.faults = move bad
+    a.sources[at].seen = g
+}
+
+/// A stroke of the keys or the pointer in a `CodeEditor`.
+fn App.source_on(mut a: App, key: u64, act: u64, stroke: widgets.SyntaxEditorStroke, lie: widgets.SyntaxEditorLie) {
+    for i in 0..a.sources.len() {
+        if a.sources[i].key != key { continue }
+        a.sources[i].lie = .Some(lie)
+        match stroke {
+            .CopyIt | .CutIt => { let part = a.sources[i].state.selected(); if part == "" { return }; a.rt.want.push(.Copy { text: part }) }
+            .PasteIt => { if !a.sources[i].state.fixed { a.rt.want.push(.Paste { key }) }; return }
+            _ => {}
+        }
+        let was = a.sources[i].state.rev()
+        a.sources[i].state.stroke(stroke, lie)
+        if act > 0 && a.sources[i].state.rev() != was { let v = a.rt.str(a.sources[i].state.value()); a.rt.fire_value(act, v) }
+        return
+    }
+}
+
+/// What was on the clipboard goes in the `CodeEditor` that asked for it. False when none did.
+fn App.source_pasted(mut a: App, key: u64, bytes: [u8]) -> bool {
+    for i in 0..a.sources.len() {
+        if a.sources[i].key != key { continue }
+        let n = a.node_of(key)
+        if a.sources[i].lie is .Some(lie) && n > 0 {
+            let text = std.text.from_utf8_lossy(bytes).replace("\r\n", "\n")
+            a.source_on(key, change_of(a, n), .Put { text }, lie)
+            if a.rt.dirty { a.renew() }
+        }
+        return true
+    }
+    false
+}
+
+priv fn source(a: App, i: u64, x: Source, w: f32, mut v: ui.View<Msg>) {
+    let k = a.looks[i]
+    let key = a.rt.nodes[i].key
+    let act = change_of(a, i)
+    let own = x.state.tall(widgets.syntax_editor_lie(mut v, x.state, w, 0.0))
+    let asked = num(a.rt.get(i, "rows")).to_f32()
+    let high = if x.state.fixed { std.f32.min(own, if k.h > 0.0 { k.h } else if k.max_h > 0.0 { k.max_h } else { 420.0 }) }
+        else if k.h > 0.0 { k.h }
+        else { std.f32.max(if asked > 0.0 { asked * widgets.SYNTAX_STEP + 20.0 } else { 120.0 }, if x.state.line_count() <= GROWS { own } else { 480.0 }) }
+    let text = x.state.value()
+    let g = v.open_col_ix(key, ui.Box { w: .Fixed(w), h: .Fixed(high) })
+    widgets.syntax_editor_at(mut v, "text", title_of(a, i), if text.len() > SPOKEN { "" } else { text }, x.state, w, high, a.theme) { move stroke, lie => .Source { key, act, stroke: move stroke, lie } }
+    v.end(move g)
+}
+
+/// A `TextArea` in letters of one width.
+priv fn editor(a: App, i: u64, x: Area, w: f32, mut v: ui.View<Msg>) {
     let t = a.theme
     let k = a.looks[i]
     let key = a.rt.nodes[i].key
     let font = ui.Font { size_pt: 12.5, face: ui.FACE_MONO, explicit_face: true, line_height: 18.0 }
-    let each = std.f32.max(1.0, v.measure_text("MMMMMMMMMMMMMMMMMMMM", font) / 20.0)
     let text = x.state.value().to_owned()
-    let lines = text.split("\n")
-    let numbers = counted && lines.len() <= NUMBERED
-    let left: f32 = if numbers { 40.0 } else { 0.0 }
-    let cols = std.num.max(8, std.f32.floor((w - left - 26.0) / each).to_u64())
-    let rows: Vec<u64> = []
-    let all: u64 = 0
-    for l in lines { let r = rows_of(l, cols); rows.push(r); all += r }
     let asked = num(a.rt.get(i, "rows")).to_f32()
-    let least = if k.h > 0.0 { k.h } else if asked > 0.0 { asked * 18.0 + 20.0 } else { 120.0 }
-    let high = if !counted { least } else if numbers { std.f32.max(least, all.to_f32() * 18.0 + 20.0) } else { std.f32.max(least, 480.0) }
-    let bad: Vec<u64> = []
-    let faults = a.rt.get(i, "errors")
-    for j in 0..a.rt.h.span(faults).n { bad.push(int(a.rt.h.at(faults, j)).to_u64()) }
-    let ground = v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), border: .Some(hero.ink(if bad.len() > 0 { t.danger } else { t.border })), border_w: 1.0, radius: 10.0, clip_children: true })
+    let high = if k.h > 0.0 { k.h } else if asked > 0.0 { asked * 18.0 + 20.0 } else { 120.0 }
+    let ground = v.style(ui.Style { bg: .Some(hero.ink(t.surface_secondary)), border: .Some(hero.ink(t.border)), border_w: 1.0, radius: 10.0, clip_children: true })
     let act = change_of(a, i)
     let g = v.open_row_ix(key, ui.Box { w: .Fixed(w), h: .Fixed(high), style: ground })
-    if numbers {
-        v.col("numbers", ui.Box { w: .Fixed(left), pad: ui.Insets { top: 9.0 } }) { mut v =>
-            for n in 0..rows.len() { v.col_ix(n, ui.Box { w: .Fixed(left), h: .Fixed(18.0 * rows[n].to_f32()) }) { mut v => hero.text(mut v, "n", "${n + 1}", t, hero.Text { size: 11.5, face: ui.FACE_MONO, line_height: 18.0, color: .Some(if bad.contains(n + 1) { t.danger } else { hero.core.soft_mix(t.muted, 0.7) }), width: .Fixed(left - 8.0), align: .Right }) } }
-        }
-    }
     let look = v.style(ui.Style { font, pad: ui.Insets { left: 12.0, right: 12.0, top: 9.0, bottom: 9.0 }, clip_children: true, bg: .Some(ui.Color.clear()), color: .Some(hero.ink(if text == "" { t.field_placeholder } else { t.field_foreground })), caret_ink: .Some(hero.ink(t.accent)) })
     let s = x.state
-    v.platform_field_with_hint("text", title_of(a, i), hint_of(a, i), text, s.range(), s.revision(), true, ui.FieldSpec { w: .Fixed(w - left - 2.0), h: .Fixed(high - 2.0), style: look })
+    v.platform_field_with_hint("text", title_of(a, i), hint_of(a, i), text, s.range(), s.revision(), true, ui.FieldSpec { w: .Fixed(w - 2.0), h: .Fixed(high - 2.0), style: look })
     v.on_input { move e => match area_key(s, move e) { .Some(change) => .Send(.Area { key, act, change: move change }), .None => .Pass } }
     v.end(move g)
-}
-
-/// The lines that a text takes in a width of `cols` letters, broken between words.
-pub fn rows_of(s: str, cols: u64) -> u64 {
-    let (rows, at): (u64, u64) = (1, 0)
-    for word in s.split(" ") {
-        let n: u64 = 0
-        for _ in word.chars() { n += 1 }
-        if at > 0 && at + n > cols { rows += 1; at = 0 }
-        while n > cols { rows += 1; n -= cols }
-        at += n + 1
-    }
-    rows
 }
 
 /// What a key does to a text, where the system has no field of its own for it.

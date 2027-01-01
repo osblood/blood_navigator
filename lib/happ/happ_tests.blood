@@ -525,7 +525,6 @@ test "code in parts of a color, and a long line goes on under itself" {
 }
 
 test "lines and arrows of an editor" {
-    assert rows_of("", 10) == 1 && rows_of("one two three", 8) == 2 && rows_of("abcdefghijkl", 5) == 3
     let s = "one\ntwo2\nx"
     assert moved_to(s, 2, .Down) == 6 && moved_to(s, 7, .Down) == 10 && moved_to(s, 6, .Up) == 2 && moved_to(s, 6, .Home) == 4 && moved_to(s, 4, .End) == 8
 }
@@ -816,4 +815,110 @@ test "a graph in space takes what the page gives, and colors by group" {
     // What belongs to a hub has its color, unless it has one of its own.
     assert g.nodes[1].color == g.nodes[0].color && g.nodes[3].color != g.nodes[0].color && g.nodes[2].color == graph3d.rgb(0xff0000u32)
     assert g.links[0].color == graph3d.kind_color("feeds") && g.links[0].weight == 3.0 && g.links[1].dim
+}
+
+/// A happ with this page, as the window has it.
+priv fn opened(view: str) -> App {
+    let p = Prog.new()
+    p.read("kit", "component Confirm(title: string, open: bool = false)\n    event confirm()\n    event cancel()\n    Modal title open=open\n        Text title\n")
+    p.read("views/main", view)
+    App.new(Folder { about: About {}, prog: move p }, "main", 1798761600000, false)
+}
+
+priv fn App.node(a: App, el: E) -> u64 { for i in 1..a.rt.nodes.len() { if a.rt.nodes[i].el == el { return i } }; 0 }
+
+/// A window with only a happ in it.
+priv struct Shown { app: App }
+
+impl ui.App<Msg> for Shown {
+    fn draw(s: Shown, mut v: ui.View<Msg>) { draw(s.app, mut v) }
+    fn on(mut s: Shown, msg: Msg, mut cmds: ui.Cmds<Msg>) { s.app.on(msg.clone(), mut cmds) }
+}
+
+priv fn windowed(view: str) -> hero.scene.Harness<Shown, Msg> {
+    let h = hero.scene.Harness.open<Shown, Msg>(Shown { app: opened(view) }, 1000.0, 800.0, false)
+    h.redraw()
+    move h
+}
+
+/// Where the first element of this kind is in the window.
+priv fn App.place_of(a: App, el: E) -> str {
+    let i = a.node(el)
+    let out = ""
+    while i > 1 { out = "/#${a.rt.nodes[i].key}$out"; i = a.rt.nodes[i].up }
+    "root/page$out"
+}
+
+test "a folder of a tree opens before anything in it was read, and shuts again" {
+    let h = windowed("""
+    view main "T"
+    state open: [string] = []
+    state at: string = ""
+    Tree [{id="ui", label="ui", parent="", folder=true}, {id="a.md", label="a.md", parent="", folder=false}] lazy=true expanded<=>open loading=["ui"] selected=at
+        on select: set at = key
+    Text (open.join(",") + ";" + at)
+    """)
+    let tree = h.model.app.place_of(.Tree)
+    assert h.find("$tree/nui") is .None
+    assert h.click("$tree/tui")
+    h.redraw()
+    assert h.model.app.rt.shown().contains("ui;ui")
+    assert h.find("$tree/nui").is_some() && (h.flags("$tree/tui") ?? 0) & ui.EXPANDED != 0
+    assert h.click("$tree/tui")
+    h.redraw()
+    assert h.model.app.rt.shown().contains(";ui") && !h.model.app.rt.shown().contains("ui;ui")
+    assert h.find("$tree/nui") is .None
+    // A file is only chosen.
+    assert h.click("$tree/ta.md")
+    assert h.model.app.rt.shown().contains(";a.md")
+}
+
+test "an editor has the colors of its language, takes what is typed and pasted, and copies" {
+    let h = windowed("""
+    view main "T"
+    state text: string = "NAME = hcode"
+    CodeEditor value<=>text lang="makefile" height="300"
+    Text ("<" + text + ">")
+    """)
+    let at = "${h.model.app.place_of(.TextArea)}/text"
+    assert h.model.app.sources.len() == 1 && h.model.app.sources[0].state.language == "makefile"
+    assert h.click(at)
+    h.input(.Key { key: .End, mods: ui.Mods { cmd: true } })
+    h.input(.Commit { text: "_ui" })
+    h.redraw()
+    assert h.model.app.rt.shown().contains("<NAME = hcode_ui>")
+    assert h.speak(at).contains("NAME = hcode_ui")
+    h.input(.Key { key: .Char { ch: 97u32 }, mods: ui.Mods { cmd: true } })
+    h.input(.Key { key: .Char { ch: 99u32 }, mods: ui.Mods { cmd: true } })
+    let copied = ""
+    for w in h.model.app.rt.want { if w is .Copy { text } { copied = text.clone() } }
+    assert copied == "NAME = hcode_ui"
+    h.model.app.pasted(h.model.app.sources[0].key, std.bytes.of_str("all:\r\n"))
+    assert h.model.app.rt.shown().contains("<all:\n>")
+    h.input(.Key { key: .Char { ch: 122u32 }, mods: ui.Mods { cmd: true } })
+    assert h.model.app.rt.shown().contains("<NAME = hcode_ui>")
+}
+
+test "an editor that is only to be read does not change, and can be copied from" {
+    let h = windowed("""
+    view main "T"
+    CodeEditor value="a = 1" lang="toml" readonly=true
+    """)
+    assert h.click("${h.model.app.place_of(.TextArea)}/text")
+    h.input(.Commit { text: "x" })
+    h.input(.Key { key: .Backspace, mods: ui.Mods {} })
+    assert h.model.app.sources[0].state.value() == "a = 1" && h.model.app.sources[0].state.focus
+}
+
+test "a tree that nobody keeps the open folders of keeps them itself" {
+    let a = opened("""
+    view main "T"
+    Tree [{id="x", label="x", parent=""}, {id="x.y", label="y", parent="x"}] selected="x.y"
+    """)
+    let key = a.rt.nodes[a.node(.Tree)].key
+    let m = a.rt.memory(key)
+    a.rt.fold(key, "x", false)
+    assert a.rt.mems[m].opened == ["-x"]
+    a.rt.fold(key, "x", true)
+    assert a.rt.mems[m].opened == ["+x"]
 }

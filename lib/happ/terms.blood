@@ -98,6 +98,7 @@ pub fn App.term_types(mut a: App, key: u64, bytes: Vec<u8>) {
 
 /// The text of the clipboard. A program that asks for it gets marks around it, and then does not take a line for typed.
 pub fn App.pasted(mut a: App, key: u64, bytes: [u8]) {
+    if a.source_pasted(key, bytes) { return }
     let marks = false
     for x in 0..a.terms.len() { if a.terms[x].key == key { marks = a.terms[x].vt.paste_marks } }
     a.term_types(key, paste_bytes(bytes, marks))

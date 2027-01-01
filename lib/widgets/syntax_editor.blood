@@ -142,6 +142,9 @@ pub enum SyntaxEditorStroke {
     Roll { by: f32 }
     Focus { on: bool }
     CutIt
+    /// The clipboard is another program: who keeps the state does these two, with `selected` and `Put`.
+    CopyIt
+    PasteIt
 }
 
 /// Geometry of the editor viewport at the time of an input event or paint pass.
@@ -168,6 +171,12 @@ pub struct SyntaxEditorState {
     priv high: f32 = 0.0
     priv held: u8 = 0
     priv typing: str = ""
+    /// Only to be read: no stroke changes the text.
+    pub fixed: bool = false
+    /// What stands there while there is no text.
+    pub hint: str = ""
+    /// Lines with something wrong, from 1.
+    pub faults: Vec<u64> = []
 }
 
 pub fn SyntaxEditorState.new(move text: str, language: str) -> SyntaxEditorState {
@@ -375,6 +384,7 @@ priv fn SyntaxEditorState.follow(mut s: SyntaxEditorState, d: ui.doc.EditDelta) 
 
 /// Replace byte range `[from_, to)` with `text` and place caret after it.
 pub fn SyntaxEditorState.put(mut s: SyntaxEditorState, from_: u64, to: u64, text: str) {
+    if s.fixed { return }
     let base = s.doc.rev()
     let .Some(d) = s.doc.apply(base, .Replace {
         selection: ui.doc.Selection { anchor: from_, caret: to }
@@ -403,6 +413,7 @@ pub fn SyntaxEditorState.apply_field_change(mut s: SyntaxEditorState, change: ui
 }
 
 priv fn SyntaxEditorState.back(mut s: SyntaxEditorState, redo: bool) {
+    if s.fixed { return }
     let base = s.doc.rev()
     let .Some(d) = s.doc.apply(base, if redo { .Redo } else { .Undo }) else { return }
     s.follow(d)
@@ -682,6 +693,7 @@ pub fn SyntaxEditorState.stroke(mut s: SyntaxEditorState, k: SyntaxEditorStroke,
             return
         }
         .CutIt => s.put(a, b, "")
+        .CopyIt | .PasteIt => return
     }
     s.show(lie)
 }
@@ -692,7 +704,8 @@ priv fn SyntaxEditorState.under(s: SyntaxEditorState, x: f32, y: f32, lie: Synta
     s.place(row, col, lie.cols)
 }
 
-priv fn SyntaxEditorState.tall(s: SyntaxEditorState, lie: SyntaxEditorLie) -> f32 {
+/// How high all lines are together.
+pub fn SyntaxEditorState.tall(s: SyntaxEditorState, lie: SyntaxEditorLie) -> f32 {
     s.rows(lie.cols).to_f32() * SYNTAX_STEP + 2.0 * SYNTAX_TOP
 }
 
@@ -746,6 +759,8 @@ priv fn syntax_stroke_of(e: ui.InputEvent) -> Option<SyntaxEditorStroke> {
                     return .None
                 }
                 return match ch {
+                    99 => .Some(.CopyIt)
+                    118 => .Some(.PasteIt)
                     120 => .Some(.CutIt)
                     97 | 122 | 90 | 121 | 47 => .Some(.Key { key, mods: e.mods })
                     _ => .None
@@ -797,8 +812,23 @@ pub fn syntax_editor_surface<Msg: std.Clone + std.Storable>(
     let wide = if avail_w > 40.0 { avail_w } else { 520.0 }
     let avail_h = hero.available_height(mut v)
     let high = if avail_h > min_height { avail_h } else { min_height }
+    syntax_editor_at(mut v, key, name, "", s, wide, high, t, send)
+}
+
+/// The same in a place of `wide` x `high` points. `value`: what a screen reader reads as its text.
+pub fn syntax_editor_at<Msg: std.Clone + std.Storable>(
+    mut v: ui.View<Msg>,
+    key: str,
+    name: str,
+    value: str,
+    s: SyntaxEditorState,
+    wide: f32,
+    high: f32,
+    t: hero.theme.Theme,
+    send: (move SyntaxEditorStroke, SyntaxEditorLie) -> Msg,
+) {
     let lie = syntax_editor_lie(mut v, s, wide, high)
-    let border_col = if s.focus { t.focus } else { t.field_border }
+    let border_col = if s.faults.len() > 0 { t.danger } else if s.focus { t.focus } else { t.field_border }
     let surf_st = v.style(ui.Style {
         bg: .Some(hero.ink(t.field))
         border: .Some(hero.ink(border_col))
@@ -810,11 +840,18 @@ pub fn syntax_editor_surface<Msg: std.Clone + std.Storable>(
     v.stack(key, ui.Box { w: .Fill, h: .Fixed(high), style: surf_st }) { mut v =>
         syntax_draw_painted(mut v, s, lie, high, syntax_mono_font(), t)
     }
-    v.describe(0, name)
+    if value == "" { v.describe(if s.fixed { ui.READ_ONLY } else { 0 }, name) } else {
+        v.describe_label(name)
+        v.describe(if s.fixed { ui.READ_ONLY } else { 0 }, value)
+    }
     let held = s.held
+    let (top, low) = (s.top, s.lowest(SyntaxEditorLie { high, ..lie }))
     v.on_input { move e =>
         if syntax_stroke_of(e) is .Some(k) {
             if (k is .Pull { .. }) && held == 0 {
+                .Pass
+            } else if k is .Roll { by } && (by < 0.0 && top <= 0.0 || by > 0.0 && top >= low || by == 0.0) {
+                // Nothing more to see here: the page around it moves.
                 .Pass
             } else {
                 let rw = if e.rect.w > 40.0 { e.rect.w } else { lie.wide }
@@ -886,7 +923,7 @@ priv fn syntax_draw_painted<Msg>(
                     "${line + 1}",
                     ui.PaintText {
                         at: ui.Rect.new(0.0, y, gutter_w - 8.0, SYNTAX_STEP)
-                        color: hero.ink(if line == mine && s.focus { t.foreground } else { t.muted })
+                        color: hero.ink(if s.faults.contains(line + 1) { t.danger } else if line == mine && s.focus { t.foreground } else { t.muted })
                         font: ui.Font { align: .Right, ..font }
                     },
                 )
@@ -921,6 +958,10 @@ priv fn syntax_draw_painted<Msg>(
             }
         }
         row += n
+    }
+
+    if s.hint != "" && s.typing == "" && s.doc.len() == 0 {
+        let _ = v.paint_text(s.hint, ui.PaintText { at: ui.Rect.new(lie.left, SYNTAX_TOP, lie.wide - lie.left, SYNTAX_STEP), color: hero.ink(t.field_placeholder), font: font })
     }
 
     if s.focus {

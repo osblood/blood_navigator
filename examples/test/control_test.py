@@ -14,6 +14,7 @@ FORM, RUN, PLAN = "test_happ_form", "test_happ_run", "test_happ_plan"
 def button(name): return rf'^(\w+)\s+button "(?:{name})"'
 def part(name): return rf'^(\w+)\s+button "" = "{name}"'
 def field(name): return rf'^(\w+)\s+text field "{name}'
+def code(name): return rf'^(\w+)\s+group ""(?: = |.* = )"(?:{name})"'  # the editor draws its text itself
 def switch(name): return rf'^(\w+)\s+switch "{name}"'
 
 
@@ -126,7 +127,7 @@ def find(s):
 def form(s):
     """A job from its form: a script of two lines, its output and its graph."""
     fill(s, "a name", FORM)
-    s.click(field("[^\"]*[Ss]cript|echo"))
+    s.click(code("[^\"]*[Ss]cript|echo[^\"]*"))
     s.ui("ui_type", text="echo form_said_$((40+2))")
     s.ui("ui_key", keys=["Enter"])
     s.ui("ui_type", text="echo and_more")
@@ -140,11 +141,11 @@ def form(s):
 
 def run(s):
     fill(s, "a run name", RUN)
-    s.click(field("Script"))
+    s.click(code("Script"))
     s.ui("ui_type", text="echo run_said_$((40+2))")
     s.click(button("\\+ Add job"))
     s.wait(button("job2[^\"]*"))
-    s.click(field("Script"))
+    s.click(code("Script"))
     s.ui("ui_type", text="echo second")
     s.ui("ui_scroll", x=700, y=780, dy=250)
     s.click(field("Pick others"))
@@ -269,7 +270,7 @@ def plan(s):
     s.click(button("New schedule"))
     s.wait(r'text "start date"')
     fill(s, "a schedule name", PLAN)
-    s.click(field("Script")); s.ui("ui_type", text="echo never")
+    s.click(code("Script")); s.ui("ui_type", text="echo never")
     s.click(switch("Enabled"))
     s.click(r'^(\w+)\s+\S.*"Active from"[^\n]*size \d+x36'); s.gone(r'text "start date"')
     s.click(button("No date")); s.wait(r'text "start date"')

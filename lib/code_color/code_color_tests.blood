@@ -59,6 +59,9 @@ test "the languages of hero" {
     assert f[2] == "v + .-.-ff-a+.-"
     assert f[3] == "    kkkk .-. + nn"
     assert f[4] == "    pppp- sss" && f[5] == "ss" && f[6] == "sss"
+    let g = seen("hflow", "// a\nview \"b\" {\n  state n = 0\n  action go {\n    set n = 1\n  page {\nstate = q.go()")
+    assert g[0] == "cccc" && g[1] == "kkkk sss -" && g[2] == "  kkkkk v + n" && g[3] == "  kkkkkk ff -"
+    assert g[4].starts_with("    kkk ") && g[5] == "  kkkk -" && g[6].starts_with("vvvvv")
     let h = seen("hview", "view main \"A\"\nstate n: int = 0 route\nButton \"x\" on=(a in b)\n    on click: go(b)")
     assert h[0] == "kkkk ffff sss" && h[1] == "kkkkk v- ttt + n kkkkk"
     assert h[2] == "tttttt sss aa+-. kk .-"
