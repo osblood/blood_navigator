@@ -745,7 +745,7 @@ priv fn draw_settings_about(s: Model, avail: f32, t: hero.theme.Theme, mut v: ui
                     key: "about_hdr"
                     title: "About Blood Navigator"
                     chip_key: "about_ver"
-                    chip_label: "Blood OS v$BLOOD_OS_VERSION · Blood 0.0.28"
+                    chip_label: "Blood OS v$BLOOD_OS_VERSION · Blood 0.0.29"
                     chip_tone: .Neutral
                 },
                 avail,
