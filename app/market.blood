@@ -332,15 +332,42 @@ priv fn category_matches(cat: StoreCategory, raw_cat: str) -> bool {
     }
 }
 
+priv fn all_sort_tier(a: StoreApp) -> u64 {
+    let clean = a.category.trim().lower()
+    let is_infra = clean == "infrastructure" || clean == "infra"
+    let is_bundled = a.bundled_in_os || a.status == .Bundled
+    if is_infra {
+        if is_bundled { 4u64 } else { 3u64 }
+    } else if is_bundled {
+        2u64
+    } else if clean == "creative" {
+        0u64
+    } else {
+        1u64
+    }
+}
+
 pub fn StoreState.shown_apps(st: StoreState, query: str) -> Vec<StoreApp> {
     let q = query.trim().lower()
-    let out: Vec<StoreApp> = []
+    let matched: Vec<StoreApp> = []
     for a in st.apps {
         if !category_matches(st.category, a.category) {
             continue
         }
         if q.is_empty() || "${a.id} ${a.name} ${a.category} ${a.summary} ${std.text.join(a.bins, " ")}".lower().contains(q) {
-            out.push(a.clone())
+            matched.push(a.clone())
+        }
+    }
+    if st.category != .All {
+        return matched
+    }
+    // In All view, surface Creative and installable Core apps first, then bundled Core, then Infrastructure.
+    let out: Vec<StoreApp> = []
+    for tier in 0u64..5u64 {
+        for a in matched {
+            if all_sort_tier(a) == tier {
+                out.push(a.clone())
+            }
         }
     }
     out
@@ -1126,58 +1153,79 @@ pub fn serve_store_worker(
 
 priv fn count(n: u64, one: str) -> str { if n == 1 { "1 $one" } else { "$n ${one}s" } }
 
-priv fn status_badge_spec(status: StoreAppStatus) -> (str, BloodBadgeTone, bool) {
+priv fn status_badge_spec(status: StoreAppStatus) -> (str, BloodBadgeTone, Option<hero.theme.IconName>, bool) {
     match status {
-        .Bundled => ("Bundled", .Neutral, false)
-        .Installed => ("Installed", .Gold, true)
-        .UpdateAvailable => ("Update available", .Crimson, true)
-        .Available => ("Available", .Neutral, false)
+        .Bundled => ("Bundled", .Neutral, .None, false)
+        .Installed => ("Installed", .Neutral, .Some(.Check), false)
+        .UpdateAvailable => ("Update available", .Gold, .None, true)
+        .Available => ("Available", .Neutral, .None, false)
+    }
+}
+
+priv fn draw_store_icon_badge(app: StoreApp, t: hero.theme.Theme, mut v: ui.View<Msg>) {
+    let h_pal = palette_for_color(hero.core.PickerColor.from_linear(t.accent), t.is_dark())
+    let badge_st = v.style(ui.Style {
+        bg: .Some(hero.ink(h_pal.primary_pill.bg))
+        border: .Some(hero.ink(h_pal.primary_pill.border))
+        border_w: 1.0
+        radius: t.radius
+    })
+    v.row("icon_badge", ui.Box { w: .Fixed(32.0), h: .Fixed(32.0), align: .Center, justify: .Center, style: badge_st }) { mut v =>
+        hero.hero_icon(mut v, "icon", store_app_icon(app), 17.0, t.accent, "")
     }
 }
 
 priv fn draw_store_card(s: Model, app: StoreApp, mut v: ui.View<Msg>) {
     let t = s.theme
     let is_selected = s.store.selected_ids.contains(app.id)
-    let (st_label, st_tone, st_dot) = status_badge_spec(app.status)
+    let (st_label, st_tone, st_icon, st_dot) = status_badge_spec(app.status)
     let busy = s.store.install_busy
 
-    hero.card(mut v, "app_${app.id}", t, hero.Card { padding: 16.0, gap: 10.0 }) { mut v =>
+    hero.card(mut v, "app_${app.id}", t, hero.Card { padding: 14.0, gap: 8.0 }) { mut v =>
         v.row("top", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
             v.row("left", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 8.0 }) { mut v =>
                 if app.status == .Available {
                     hero.checkbox(mut v, "sel", "Select ${app.name}", is_selected, t, hero.Choice { color: .Accent, compact: true, disabled: busy }, .StoreToggleSelect { id: app.id.clone() })
                 }
-                hero.hero_icon(mut v, "icon", store_app_icon(app), 18.0, t.accent, "")
-                v.col("title_col", ui.Box { w: .Fill, min_w: 0.0 }) { mut v =>
+                draw_store_icon_badge(app, t, mut v)
+                v.col("title_col", ui.Box { w: .Fill, min_w: 0.0, gap: 2.0 }) { mut v =>
                     hero.card_title(mut v, app.name, t)
+                    if !app.version.is_empty() {
+                        let ver_txt = if app.status == .UpdateAvailable && !app.installed_version.is_empty() {
+                            "v${app.installed_version} -> v${app.version}"
+                        } else {
+                            "v${app.version}"
+                        }
+                        hero.text(mut v, "version", ver_txt, t, hero.Text { size: 11.0, muted: true })
+                    }
                 }
             }
-            draw_blood_badge(mut v, "status", st_label, st_tone, .Sm, .None, st_dot, t)
+            draw_blood_badge(mut v, "status", st_label, st_tone, .Sm, st_icon, st_dot, t)
         }
         hero.card_description(mut v, app.summary, t)
-        v.row("meta", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
-            v.row("meta_left", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+        v.row("foot", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            v.row("meta_left", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 6.0 }) { mut v =>
                 draw_blood_badge(mut v, "cat", app.category, .Neutral, .Sm, .None, false, t)
-                hero.text(mut v, "size", "${format_bytes_mb(app.size_bytes)} · v${app.version}", t, hero.Text { size: t.font_xs, muted: true })
+                hero.text(mut v, "size", format_bytes_mb(app.size_bytes), t, hero.Text { size: t.font_xs, muted: true })
             }
-        }
-        v.row("foot", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
-            match app.status {
-                .Available => {
-                    hero.button(mut v, "install", "Install", t, hero.Button { variant: .Primary, color: .Accent, size: .Sm, icon: .Some(.Download), disabled: busy }, .StoreInstallOne { id: app.id.clone() })
-                }
-                .UpdateAvailable => {
-                    hero.button(mut v, "open", "Open", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowRight), trailing: true }, .LaunchExternalApp { app: app.launch_bin.clone(), file: .None })
-                    hero.button(mut v, "update", "Update", t, hero.Button { variant: .Primary, color: .Success, size: .Sm, icon: .Some(.Download), disabled: busy }, .StoreUpdateOne { id: app.id.clone() })
-                }
-                .Installed => {
-                    if !app.bundled_in_os {
-                        hero.button(mut v, "uninstall", "Uninstall", t, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.Trash2), disabled: busy }, .StoreUninstall { id: app.id.clone() })
+            v.row("actions", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                match app.status {
+                    .Available => {
+                        hero.button(mut v, "install", "Install", t, hero.Button { variant: .Primary, color: .Accent, size: .Sm, icon: .Some(.Download), disabled: busy }, .StoreInstallOne { id: app.id.clone() })
                     }
-                    hero.button(mut v, "open", "Open", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowRight), trailing: true }, .LaunchExternalApp { app: app.launch_bin.clone(), file: .None })
-                }
-                .Bundled => {
-                    hero.button(mut v, "open", "Open", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowRight), trailing: true }, .LaunchExternalApp { app: app.launch_bin.clone(), file: .None })
+                    .UpdateAvailable => {
+                        hero.button(mut v, "open", "Open", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowRight), trailing: true }, .LaunchExternalApp { app: app.launch_bin.clone(), file: .None })
+                        hero.button(mut v, "update", "Update", t, hero.Button { variant: .Primary, color: .Success, size: .Sm, icon: .Some(.Download), disabled: busy }, .StoreUpdateOne { id: app.id.clone() })
+                    }
+                    .Installed => {
+                        if !app.bundled_in_os {
+                            hero.button(mut v, "uninstall", "Uninstall", t, hero.Button { variant: .Outline, size: .Sm, icon: .Some(.Trash2), disabled: busy }, .StoreUninstall { id: app.id.clone() })
+                        }
+                        hero.button(mut v, "open", "Open", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowRight), trailing: true }, .LaunchExternalApp { app: app.launch_bin.clone(), file: .None })
+                    }
+                    .Bundled => {
+                        hero.button(mut v, "open", "Open", t, hero.Button { variant: .Secondary, size: .Sm, icon: .Some(.ArrowRight), trailing: true }, .LaunchExternalApp { app: app.launch_bin.clone(), file: .None })
+                    }
                 }
             }
         }
@@ -1199,8 +1247,8 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
     let all_sel_view = st.all_selected_in_view(m.find)
     let show_legacy_empty = !st.known && st.trouble == "" && !st.busy && st.apps.is_empty()
 
-    v.col("market", ui.Box { w: .Fill, gap: 18.0 }) { mut v =>
-        v.row("head", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+    v.col("market", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+        v.row("head", ui.Box { w: .Fill, align: .Center, gap: 12.0, pad: ui.Insets { bottom: 4.0 } }) { mut v =>
             v.col("titles", ui.Box { w: .Fill, min_w: 0.0, gap: 4.0 }) { mut v =>
                 hero.heading(mut v, "title", "Marketplace", t, .H2)
                 let sub = if st.known {
@@ -1219,7 +1267,7 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
         // Category filter chips
         if st.known || !st.apps.is_empty() {
             v.row("cat_bar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                v.row("cats", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                v.row("cats", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
                     let cats: Vec<StoreCategory> = [.All, .Creative, .Core, .Infrastructure]
                     for cat in cats {
                         let active = st.category == cat
@@ -1237,7 +1285,7 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
             }
 
             // Multi-select & Install All action bar
-            v.row("actions_bar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+            v.row("actions_bar", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween, gap: 10.0, pad: ui.Insets { bottom: 4.0 } }) { mut v =>
                 v.row("sel_left", ui.Box { align: .Center, gap: 10.0 }) { mut v =>
                     if !uninst_in_view.is_empty() {
                         hero.button(

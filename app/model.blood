@@ -770,6 +770,9 @@ priv fn resolve_theme(dark: bool, _blood_red: bool, accent_color: hero.core.Pick
     }
     let b = hero.theme.ThemeBuilder.new(appearance, preset)
     b.accent(harmony.primary)
+    if is_blood_red_color(accent_color) {
+        b.document.accent_foreground = .Some(hero.core.RgbaColor { r: 1.0, g: 1.0, b: 1.0 })
+    }
     b.document.success = .Some(harmony.secondary)
     b.document.danger = .Some(harmony.alert)
     b.build()

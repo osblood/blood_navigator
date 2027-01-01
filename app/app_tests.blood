@@ -3756,6 +3756,117 @@ test "market_multiselect_and_install_all_modal" {
     assert h.model.overlay == .None
 }
 
+test "market_all_view_smart_sort_puts_creative_and_core_before_infrastructure" {
+    let apps: Vec<StoreApp> = [
+        StoreApp { id: "db", name: "Blood DB", category: "Infrastructure", summary: "DB", version: "0.1.17", status: .Available }
+        StoreApp { id: "office", name: "Blood Office", category: "Core", summary: "Office", version: "0.1.17", bundled_in_os: true, status: .Bundled }
+        StoreApp { id: "embedder", name: "Blood Embedder", category: "Infrastructure", summary: "Embedder", version: "0.1.17", status: .Available }
+        StoreApp { id: "code", name: "Blood Code", category: "Core", summary: "IDE", version: "0.1.17", bundled_in_os: false, status: .Available }
+        StoreApp { id: "photo", name: "Blood Photo", category: "Creative", summary: "Photo", version: "0.1.17", status: .Available }
+        StoreApp { id: "indexer", name: "Blood Indexer", category: "Infrastructure", summary: "Indexer", version: "0.1.17", status: .Installed }
+        StoreApp { id: "film", name: "Blood Film", category: "Creative", summary: "Film", version: "0.1.17", status: .UpdateAvailable }
+    ]
+    let st = StoreState { apps: move apps, known: true, wanted: false }
+    let shown = st.shown_apps("")
+    assert shown.len() == 7
+    assert shown[0].id == "photo"
+    assert shown[1].id == "film"
+    assert shown[2].id == "code"
+    assert shown[3].id == "office"
+    assert shown[4].id == "db"
+    assert shown[5].id == "embedder"
+    assert shown[6].id == "indexer"
+
+    st.category = .Infrastructure
+    let infra = st.shown_apps("")
+    assert infra.len() == 3
+    assert infra[0].id == "db" && infra[1].id == "embedder" && infra[2].id == "indexer"
+}
+
+test "market_theme_button_contrast_and_status_semantics" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    let white = hero.core.RgbaColor { r: 1.0, g: 1.0, b: 1.0 }
+    for dark in [false, true] {
+        let m = Model.new(dark, true, router)
+        assert m.theme.accent_foreground.packed() == white.packed()
+        assert hero.core.contrast(m.theme.success, m.theme.success_foreground) >= 4.5
+    }
+
+    let (upd_lbl, upd_tone, _, _) = status_badge_spec(.UpdateAvailable)
+    assert upd_lbl == "Update available" && upd_tone == .Gold
+    let (inst_lbl, inst_tone, _, _) = status_badge_spec(.Installed)
+    assert inst_lbl == "Installed" && inst_tone == .Neutral
+    let (bun_lbl, bun_tone, _, _) = status_badge_spec(.Bundled)
+    assert bun_lbl == "Bundled" && bun_tone == .Neutral
+}
+
+test "market_multiselect_layout_badge_footer_and_no_clipping_1280x820" {
+    let router = router_client.standalone_snapshot("/hero/test/sockets")
+    for is_dark in [false, true] {
+        let m = Model.for_scene(hero.capture.Options { scene: "market_multiselect", dark: is_dark }, router)
+        let h = hero.scene.Harness.open<Model, Msg>(move m, 1280.0, 820.0, is_dark)
+        h.redraw()
+
+        let mkt = "root/shell/workspace/stage_scroll/market"
+        let .Some(cat_bar) = h.find("$mkt/cat_bar") else { assert false; return }
+        let .Some(act_bar) = h.find("$mkt/actions_bar") else { assert false; return }
+        assert cat_bar.y + cat_bar.h <= act_bar.y + 0.5
+        assert act_bar.y - (cat_bar.y + cat_bar.h) <= 12.0
+
+        let .Some(sel_all) = h.find("$mkt/actions_bar/sel_left/select_all_btn/action") else { assert false; return }
+        let .Some(inst_sel) = h.find("$mkt/actions_bar/actions/install_selected_btn/action") else { assert false; return }
+        let .Some(inst_all) = h.find("$mkt/actions_bar/actions/install_all_btn/action") else { assert false; return }
+        let .Some(upd_all) = h.find("$mkt/actions_bar/actions/update_all_btn/action") else { assert false; return }
+        assert sel_all.x >= act_bar.x - 0.5
+        assert inst_sel.x + inst_sel.w <= inst_all.x + 0.5
+        assert inst_all.x + inst_all.w <= upd_all.x + 0.5
+        assert upd_all.x + upd_all.w <= act_bar.x + act_bar.w + 0.5
+
+        for id in ["photo", "vector", "cad", "film", "office", "db"] {
+            let card_p = "$mkt/store_grid/app_$id"
+            let .Some(card) = h.find(card_p) else { assert false; return }
+            let .Some(badge) = h.find("$card_p/top/left/icon_badge") else { assert false; return }
+            assert std.f32.abs(badge.w - 32.0) <= 0.5 && std.f32.abs(badge.h - 32.0) <= 0.5
+
+            let .Some(top_l) = h.find("$card_p/top/left") else { assert false; return }
+            let .Some(top_st) = h.find("$card_p/top/status") else { assert false; return }
+            assert top_l.x + top_l.w <= top_st.x + 0.5
+            assert top_st.x + top_st.w <= card.x + card.w - 8.0
+
+            let .Some(meta) = h.find("$card_p/foot/meta_left") else { assert false; return }
+            let .Some(cat) = h.find("$card_p/foot/meta_left/cat") else { assert false; return }
+            let .Some(sz) = h.find("$card_p/foot/meta_left/size") else { assert false; return }
+            let .Some(acts) = h.find("$card_p/foot/actions") else { assert false; return }
+            let meta_mid = meta.y + meta.h * 0.5
+            let acts_mid = acts.y + acts.h * 0.5
+            assert std.f32.abs(meta_mid - acts_mid) <= 4.0
+            assert cat.x + cat.w + 4.0 <= sz.x
+            assert sz.x + sz.w + 4.0 <= acts.x
+            assert meta.x + meta.w + 4.0 <= acts.x
+            assert meta.x >= card.x + 8.0
+            assert acts.x + acts.w <= card.x + card.w - 8.0
+        }
+    }
+
+    // Even the widest category ("Infrastructure") with two action buttons ("[Uninstall] [Open ->]") fits cleanly on one row.
+    let m2 = Model.for_scene(hero.capture.Options { scene: "market_multiselect", dark: true }, router)
+    for i in 0..m2.store.apps.len() {
+        if m2.store.apps[i].id == "db" {
+            m2.store.apps[i].status = .Installed
+        }
+    }
+    let h2 = hero.scene.Harness.open<Model, Msg>(move m2, 1280.0, 820.0, true)
+    h2.redraw()
+    let db_p = "root/shell/workspace/stage_scroll/market/store_grid/app_db"
+    let .Some(db_card) = h2.find(db_p) else { assert false; return }
+    let .Some(db_cat) = h2.find("$db_p/foot/meta_left/cat") else { assert false; return }
+    let .Some(db_sz) = h2.find("$db_p/foot/meta_left/size") else { assert false; return }
+    let .Some(db_acts) = h2.find("$db_p/foot/actions") else { assert false; return }
+    assert db_cat.x + db_cat.w + 4.0 <= db_sz.x
+    assert db_sz.x + db_sz.w + 4.0 <= db_acts.x
+    assert db_acts.x + db_acts.w <= db_card.x + db_card.w - 8.0
+}
+
 priv fn market_test_root(tag: str) -> str needs { std.sys.Env } {
     let base = if std.sys.Env.var("PATH_VAR") is .Some(v) && !v.trim().is_empty() {
         v.trim()
