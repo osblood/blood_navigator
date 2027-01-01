@@ -1,5 +1,13 @@
 namespace navigator
 
+test "a ledger is a place with apps" {
+    let all = read_ledgers("{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":[{\"sid\":\"0001\",\"name\":\"work\",\"ledger\":\"hledger\",\"nodes\":[],\"apps\":[\"coin\",\"names\"],\"rules\":[]}]}")
+    assert all.len() == 1 && all[0].name == "work" && all[0].about.contains("coin, names")
+    // An older router, or one that says no.
+    assert read_ledgers("{\"error\":{\"code\":-32601,\"message\":\"no such method\"}}").is_empty()
+    assert read_ledgers("nothing").is_empty()
+}
+
 priv const KEY: str = "a9edcc34f88230af7c0644f92ccfa8f3d609246aa4454bc1ab50840ee7694316"
 priv const FARS: str = """
 {"id":1,"result":[
