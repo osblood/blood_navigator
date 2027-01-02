@@ -59,19 +59,23 @@ def logs(s):
 
 def scope(s):
     """The logs of one service, picked by typing, and all of them again."""
-    fill(s, "Type a service, run or job", "hero_rou")
-    s.click(r'^(\w+)\s+list item "" = "hero_router"')
+    fill(s, "Type a service, run or job", "hrou")
+    s.click(r'^(\w+)\s+list item "" = "hrouter"')
     s.wait(button("Clear")); time.sleep(1.2)
-    t = s.ui("ui_elements", find="hero_")
-    assert "hero_forge" not in t, "lines of another service"
+    other = re.search(r'text "(?:hdb|hfoundry|hindex|hplanner|hreflex)"', s.ui("ui_elements"))
+    assert not other, f"lines of another service: {other[0]}"
     s.picture("one")
     s.click(button("Clear")); s.gone(button("Clear"))
 
 
 def deps(s):
+    s.wait(r'text "\d+ dependenc[^"]* between [1-9]\d* service|No service needs another')  # the map is there: before that the switch still moves
     s.click(switch("Every service"))
-    s.wait(r'button "hero_router running"')
+    s.wait(r'switch "Every service" = "On"')
+    s.wait(r'button "hrouter running"', find="hrouter running")
     size = lambda: int(s.wait(r'text "(\d+) %"', find="%")[1])
+    # With many services it opens at the smallest size that can be read, and that is not all of it.
+    s.click(button("Fit"), find="Fit"); time.sleep(0.4)
     a = size()
     s.click(button("Larger"), find="Larger"); time.sleep(0.4)
     assert size() > a, "it is not larger"
@@ -80,8 +84,10 @@ def deps(s):
     s.click(switch("As text"), find="As text")
     s.gone(button("Graph"))
     s.click(switch("As text"), find="As text")
-    s.click(button("hero_router running"))
-    s.wait(r'text "(?:The door of a Hero|[^"]*hero_router)', find="hero_router")
+    # So small that nobody can read it, a service has no name: larger again, then it is there.
+    for _ in range(2): s.click(button("Larger"), find="Larger"); time.sleep(0.4)
+    s.click(button("hrouter running"), find="hrouter running")
+    s.wait(r'text "(?:The door of a Hero|[^"]*hrouter)', find="hrouter")
     s.picture("graph")
 
 
@@ -90,11 +96,11 @@ def services(s):
     s.gone(r'text "inactive"')
     s.click(button(r"All \d+"))
     s.wait(r'text "inactive"')
-    fill(s, "Find a service by name", "hero_router")
+    fill(s, "Find a service by name", "hrouter")
     s.wait(r'text "[1-9] of \d+ shown"')
-    s.click(button("Open hero_router"))
+    s.click(button("Open hrouter"))
     s.picture("open")
-    s.click(button("(?:Actions|More actions)[^\"]*hero_router"))
+    s.click(button("(?:Actions|More actions)[^\"]*hrouter"))
     s.wait(r'button "Restart')
     s.picture("menu")
     s.ui("ui_key", keys=["Escape"])
@@ -116,8 +122,8 @@ def rows(s):
 def find(s):
     s.click(button("Search services, jobs[^\"]*"))
     s.wait(r'text field "')
-    s.ui("ui_type", text="hero_router")
-    s.wait(r'(?:button|option|text) "[^"]*hero_router')
+    s.ui("ui_type", text="hrouter")
+    s.wait(r'(?:button|option|text) "[^"]*hrouter')
     time.sleep(0.6)
     s.picture("found")
     s.ui("ui_key", keys=["Enter"])

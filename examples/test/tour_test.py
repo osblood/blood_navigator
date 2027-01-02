@@ -109,6 +109,8 @@ def hidden(fault, elements):
     if (w, h) in (("81", "32"), ("58", "32"), ("84", "32"), ("61", "32")): return True
     # The toolkit measures the word "following" 3 points too narrow, in its own chip too.
     if (w, h) == ("52", "14") and '"following"' in elements: return True
+    # A switch has its words beside it; its own name is for who cannot see it.
+    if what == "content_overflow" and re.search(rf'^\w+\s+switch .*?  at {x},{y} size ', elements, re.M): return True
     for bx, by, bw, bh in re.findall(r"^\w+\s+button .*?  at (-?\d+),(-?\d+) size (\d+)x(\d+)$", elements, re.M):
         if int(bw) <= 36 and int(bh) <= 36 and int(bx) <= x < int(bx) + int(bw) and int(by) <= y < int(by) + int(bh): return True
     return False

@@ -1310,11 +1310,12 @@ priv fn draw_store_card(s: Model, app: StoreApp, mut v: ui.View<Msg>) {
             draw_blood_badge(mut v, "status", st_label, st_tone, .Sm, st_icon, st_dot, t)
         }
         hero.card_description(mut v, app.summary, t)
-        v.row("foot", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-            v.row("meta_left", ui.Box { w: .Fill, min_w: 0.0, align: .Center, gap: 6.0 }) { mut v =>
-                draw_blood_badge(mut v, "cat", app.category, .Neutral, .Sm, .None, false, t)
-                hero.text(mut v, "size", format_bytes_mb(app.size_bytes), t, hero.Text { size: t.font_xs, muted: true })
-            }
+        // On a line of their own: beside two buttons "Infrastructure" was cut off.
+        v.row("meta", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+            draw_blood_badge(mut v, "cat", app.category, .Neutral, .Sm, .None, false, t)
+            hero.text(mut v, "size", format_bytes_mb(app.size_bytes), t, hero.Text { size: t.font_xs, muted: true })
+        }
+        v.row("foot", ui.Box { w: .Fill, align: .Center, justify: .End, gap: 8.0 }) { mut v =>
             v.row("actions", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
                 match app.status {
                     .Available => {
@@ -1344,7 +1345,9 @@ pub fn draw_market(s: Model, mut v: ui.View<Msg>) {
     let shown_offers = m.shown()
     let has_catalog = !st.apps.is_empty()
     let visible_offers = if has_catalog {
-        [o.clone() for o in shown_offers if !offer_covered_by_store(o, st.apps)]
+        // Who looks for "Processes" finds the happ, also when the catalog has it under another name: "Blood Proc".
+        let over = if m.find.trim() == "" { st.apps.clone() } else { st.shown_apps(m.find) }
+        [o.clone() for o in shown_offers if !offer_covered_by_store(o, over)]
     } else {
         shown_offers.clone()
     }

@@ -3833,22 +3833,19 @@ test "market_multiselect_layout_badge_footer_and_no_clipping_1280x820" {
             assert top_l.x + top_l.w <= top_st.x + 0.5
             assert top_st.x + top_st.w <= card.x + card.w - 8.0
 
-            let .Some(meta) = h.find("$card_p/foot/meta_left") else { assert false; return }
-            let .Some(cat) = h.find("$card_p/foot/meta_left/cat") else { assert false; return }
-            let .Some(sz) = h.find("$card_p/foot/meta_left/size") else { assert false; return }
+            let .Some(meta) = h.find("$card_p/meta") else { assert false; return }
+            let .Some(cat) = h.find("$card_p/meta/cat") else { assert false; return }
+            let .Some(sz) = h.find("$card_p/meta/size") else { assert false; return }
             let .Some(acts) = h.find("$card_p/foot/actions") else { assert false; return }
-            let meta_mid = meta.y + meta.h * 0.5
-            let acts_mid = acts.y + acts.h * 0.5
-            assert std.f32.abs(meta_mid - acts_mid) <= 4.0
+            assert meta.y + meta.h <= acts.y
             assert cat.x + cat.w + 4.0 <= sz.x
-            assert sz.x + sz.w + 4.0 <= acts.x
-            assert meta.x + meta.w + 4.0 <= acts.x
+            assert sz.x + sz.w <= card.x + card.w - 8.0
             assert meta.x >= card.x + 8.0
             assert acts.x + acts.w <= card.x + card.w - 8.0
         }
     }
 
-    // Even the widest category ("Infrastructure") with two action buttons ("[Uninstall] [Open ->]") fits cleanly on one row.
+    // Even the widest category ("Infrastructure") with two action buttons ("[Uninstall] [Open ->]") is whole: it has a line of its own, above them.
     let m2 = Model.for_scene(hero.capture.Options { scene: "market_multiselect", dark: true }, router)
     for i in 0..m2.store.apps.len() {
         if m2.store.apps[i].id == "db" {
@@ -3859,11 +3856,11 @@ test "market_multiselect_layout_badge_footer_and_no_clipping_1280x820" {
     h2.redraw()
     let db_p = "root/shell/workspace/stage_scroll/market/store_grid/app_db"
     let .Some(db_card) = h2.find(db_p) else { assert false; return }
-    let .Some(db_cat) = h2.find("$db_p/foot/meta_left/cat") else { assert false; return }
-    let .Some(db_sz) = h2.find("$db_p/foot/meta_left/size") else { assert false; return }
+    let .Some(db_cat) = h2.find("$db_p/meta/cat") else { assert false; return }
+    let .Some(db_sz) = h2.find("$db_p/meta/size") else { assert false; return }
     let .Some(db_acts) = h2.find("$db_p/foot/actions") else { assert false; return }
     assert db_cat.x + db_cat.w + 4.0 <= db_sz.x
-    assert db_sz.x + db_sz.w + 4.0 <= db_acts.x
+    assert db_cat.y + db_cat.h <= db_acts.y && db_cat.w > 90.0
     assert db_acts.x + db_acts.w <= db_card.x + db_card.w - 8.0
 }
 
@@ -4799,6 +4796,16 @@ test "market draw_market deduplicates catalog apps, shows extra under More Happs
     assert h.find("$mkt/of_custom_org/happs/happ_crm").is_some()
     assert h.find("$mkt/happs_sep").is_some()
     assert h.speak("$mkt/happs_heading").contains("More Happs on This Hero")
+
+    // The catalog says "Blood Proc": who looks for "Hero Proc" finds its happ all the same, and by the name of the app only the app.
+    h.model.market.find = "hero proc"
+    h.redraw()
+    assert h.find("$mkt/store_grid/app_proc").is_none() && h.find("$mkt/of_hero_proc/happs/happ_proc").is_some()
+    h.model.market.find = "blood proc"
+    h.redraw()
+    assert h.find("$mkt/store_grid/app_proc").is_some() && h.find("$mkt/of_hero_proc/happs/happ_proc").is_none()
+    h.model.market.find = ""
+    h.redraw()
 
     // When all Hero offers are already in the catalog, separator and heading disappear completely
     h.model.market.heard(.Ok([

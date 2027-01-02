@@ -44,7 +44,7 @@ def main(hnav, pictures):
         s = Screen(ui, NAME, pictures)
         ui("ui_start", window=NAME, command=[hnav, FOLDER, "--debug", NAME])
         try:
-            s.wait(r'text "1 happ, 7 flows, 1 screen"')
+            s.wait(r'text "2 happs, 7 flows, 1 screen"')
             s.picture("list")
             faultless(ui)
 

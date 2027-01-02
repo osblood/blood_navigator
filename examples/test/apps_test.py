@@ -47,7 +47,7 @@ def contact(s):
     field = s.wait(r'^\w+\s+text "Display name.*  at (\d+),(\d+)')
     s.ui("ui_click", x=int(field[1]) + 40, y=int(field[2]) + 34)
     s.ui("ui_type", text=CONTACT)
-    s.click(r'^(\w+)\s+button "(?:Save|Create|Add)[^"]*"')
+    s.click(r'^(\w+)\s+button "(?:Make it|Save|Create|Add)[^"]*"')
     end = time.time() + 6
     while not contacts() and time.time() < end: time.sleep(0.1)
     assert contacts(), "the form saved nothing"

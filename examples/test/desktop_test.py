@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""The marketplace of hnav, live: it lists exactly the happs2 that the running programs carry, finds one, and opens each
-in a tab that shows it. The files come out of the programs.
+"""The marketplace of hnav, live: a happs2 of a running program is there once, as an app of the catalog or under "More Happs
+on This Hero"; it is found, and opens in a tab that shows it. The files come out of the programs.
 
     desktop_test.py [HNAV]
 """
@@ -16,6 +16,12 @@ SHOWS = {"proc": "Overview", "terminal": "New shell|scroll area|A shell keeps", 
 def offers(kind): return ask("hero_router", "services", "happ_list", {"req": {"hero": "", "kind": kind}})
 
 
+def in_catalog(ui, o):
+    """The catalog names an app after its service: blood_planner and hero_planner are both "Blood Planner"."""
+    words = {re.sub(r"^(blood|hero)_", "", o["service"]).replace("_", " "), o["happ"]["name"], o["happ"]["title"].lower()}
+    return any(f'heading "blood {w}"' in ui("ui_elements", find=w).lower() for w in words)
+
+
 def main(hnav):
     ours, others = offers("happs2"), offers("happs")
     assert ours, "no running program carries happs2"
@@ -28,8 +34,9 @@ def main(hnav):
         ui("ui_start", window=NAME, command=[hnav, "--no-welcome", "--debug", NAME])
         try:
             s.click(r'^(\w+)\s+button "Marketplace"')
-            s.wait(r'heading "Running Hero Happs"', find="Running Hero Happs")
-            for o in ours: s.wait(rf'button "Open {re.escape(o["happ"]["title"])}"', find=f'Open {o["happ"]["title"]}')
+            s.wait(r'heading "More Happs on This Hero"', find="More Happs on This Hero")
+            there = ui("ui_elements", find="Open ")
+            for o in ours: assert f'button "Open {o["happ"]["title"]}"' in there or in_catalog(ui, o), f'not in the marketplace: {o["service"]} {o["happ"]["title"]}'
             found = ui("ui_check")
             # The name of a tick box of a card is there for who cannot see it: that it is wider than the box harms nobody.
             boxes = set(re.findall(r'switch "Select .*?  at (\d+,\d+)', ui("ui_elements", find="Select ")))
@@ -41,8 +48,8 @@ def main(hnav):
                 s.click(r'^(\w+)\s+text field "Find apps or programs"')
                 ui("ui_key", keys=["cmd+a"])
                 ui("ui_type", text=title)
-                s.click(rf'^(\w+)\s+button "Open {title}"')
-                shut = rf'^(\w+)\s+button "" = "Close {re.escape(title)}"'
+                s.click(rf'^(\w+)\s+button "Open(?: {re.escape(title)})?"', find="Open")
+                shut = rf'^(\w+)\s+button "" = "Close (?:Blood )?{re.escape(title)}"'
                 s.wait(shut)
                 s.wait(SHOWS[name], 12)
                 s.click(shut)
