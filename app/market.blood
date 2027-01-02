@@ -137,7 +137,7 @@ priv fn norm_app_token(raw: str) -> str {
         "hcad" | "hcad_ui" | "cad" => "cad"
         "hfilm" | "hfilm_ui" | "film" => "film"
         "hmusic" | "hmusic_ui" | "music" => "music"
-        "hmeet" | "blood_videoconf" | "videoconf" | "meet" => "meet"
+        "hmeet" | "blood_meet" | "meet" => "meet"
         "hvideo" | "hvideo_ui" | "video_director" => "video_director"
         _ => s
     }

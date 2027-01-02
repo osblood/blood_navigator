@@ -5029,7 +5029,7 @@ test "desktop includes Blood Meet launcher once without duplicating Installed or
         ]
     }
     h.model.market.heard(.Ok([
-        test_offer("blood_videoconf", "Blood VideoConf", "meet", "hero.meet", "Meet")
+        test_offer("blood_meet", "hmeet", "meet", "hero.meet", "Meet")
         test_offer("hero_router", "Hero Router", "router", "hero.router", "Router")
     ]))
     h.redraw()
@@ -5039,7 +5039,7 @@ test "desktop includes Blood Meet launcher once without duplicating Installed or
     assert h.speak("$card/native_btns/launch_blood_meet/action").contains("Open Blood Meet")
     assert h.find("$card/installed_apps_btns/installed_meet").is_none()
     assert h.find("$card/installed_apps_btns/installed_vector").is_some()
-    assert h.find("$card/happs_btns/happ_blood_videoconf_meet").is_none()
+    assert h.find("$card/happs_btns/happ_blood_meet_meet").is_none()
     assert h.find("$card/happs_btns/happ_hero_router_router").is_some()
 
     assert h.click("$card/native_btns/launch_blood_meet")

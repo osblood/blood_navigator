@@ -65,7 +65,7 @@ priv fn binary_candidates(app_name: str) -> (Vec<str>, str) {
         "hcad" | "hcad_ui" | "cad" | "blood_cad" => (["hcad_ui", "hcad"], "")
         "hfilm" | "hfilm_ui" | "film" | "blood_film" => (["hfilm_ui", "hfilm"], "")
         "hmusic" | "hmusic_ui" | "music" | "blood_music" => (["hmusic_ui", "hmusic"], "")
-        "hmeet" | "meet" | "blood_meet" | "blood_videoconf" => (["hmeet"], "")
+        "hmeet" | "meet" | "blood_meet" => (["hmeet"], "")
         "hvideo" | "hvideo_ui" | "video_director" | "blood_video_director" => (["hvideo_ui", "hvideo"], "")
         "hdb" | "db" | "blood_db" => (["hdb"], "")
         "hembed" | "embedder" | "blood_embedder" => (["hembed"], "")
