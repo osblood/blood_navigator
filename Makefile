@@ -66,18 +66,7 @@ test-happ: libs ## Test the happ engine
 	@$(BLOOD) test --guard lib/happ
 
 test-live: build ## Use the happs in the running programs of this Hero. HAPPS2=disk: from the repos beside this one
-	@! $(PROGRAM) --check $(wildcard ../blood_*/services/*/happs2/*) | grep -v "ADVICE\|^ok"
-	@python3 examples/test/tour_test.py --hnav $(PROGRAM)
-	@python3 examples/test/walk_test.py $(PROGRAM)
-	@python3 examples/test/control_test.py $(PROGRAM)
-	@python3 examples/test/use_test.py $(PROGRAM)
-	@python3 examples/test/terminal_test.py $(PROGRAM)
-	@python3 examples/test/planner_test.py $(PROGRAM)
-	@python3 examples/test/desktop_test.py $(PROGRAM)
-	@python3 examples/test/books_test.py $(PROGRAM)
-	@python3 examples/test/reader_test.py $(PROGRAM)
-	@python3 examples/test/apps_test.py $(PROGRAM)
-	@python3 examples/test/folder_test.py $(PROGRAM)
+	@scripts/test_live.sh $(PROGRAM)
 
 test-browser: libs ## Test browser package
 	@$(BLOOD) test --guard lib/browser
