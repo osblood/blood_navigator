@@ -212,7 +212,7 @@ priv fn least_of(a: App, n: Vec<f32>, i: u64, mut v: ui.View<Msg>) -> f32 {
             let side = k.left + k.right
             if (el == .Row || k.sideways) && !k.wrap { sum + k.gap * (count - 1).to_f32() + side } else { most + side }
         }
-        .Button | .Menu | .Pill | .Switch | .Check | .Icon | .Text | .Segmented | .Avatar | .Ring => n[i]
+        .Button | .ToggleButton | .Menu | .Pill | .Kbd | .Switch | .Check | .Icon | .Text | .Segmented | .Avatar | .Ring | .ColorSwatch => n[i]
         _ => std.f32.min(n[i], 120.0)
     }
 }
