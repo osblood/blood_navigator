@@ -61,9 +61,9 @@ pub fn App.sync_terms(mut a: App) {
 }
 
 /// Whether it stands in something that does not show.
-priv fn App.unseen(a: App, i: u64) -> bool { let c = i; while c > 0 { if c < a.looks.len() && a.looks[c].hidden { return true }; c = a.rt.nodes[c].up }; false }
+fn App.unseen(a: App, i: u64) -> bool { let c = i; while c > 0 { if c < a.looks.len() && a.looks[c].hidden { return true }; c = a.rt.nodes[c].up }; false }
 
-priv fn in_json(s: str) -> str { std.json.encode(s) }
+fn in_json(s: str) -> str { std.json.encode(s) }
 
 priv fn App.term_opens(mut a: App, k: u64) {
     let id = a.rt.id()
@@ -99,7 +99,7 @@ pub fn App.term_types(mut a: App, key: u64, bytes: Vec<u8>) {
 
 /// The text of the clipboard. A program that asks for it gets marks around it, and then does not take a line for typed.
 pub fn App.pasted(mut a: App, key: u64, bytes: [u8]) {
-    if a.source_pasted(key, bytes) { return }
+    if a.source_pasted(key, bytes) || a.live_pasted(key, bytes) { return }
     let marks = false
     for x in 0..a.terms.len() { if a.terms[x].key == key { marks = a.terms[x].vt.paste_marks } }
     a.term_types(key, paste_bytes(bytes, marks))
@@ -162,10 +162,11 @@ pub fn App.reply(mut a: App, id: u64, body: std.Result<str, str>) {
             return
         }
     }
+    if a.live_reply(id, body) { return }
     a.rt.reply(id, body)
 }
 
-priv fn App.word(mut a: App, v: Val, name: str) -> str { let n = a.rt.p.syms.id(name); let x = a.rt.h.field(v, n); if is_nil(x) { "" } else { a.rt.show(x) } }
+fn App.word(mut a: App, v: Val, name: str) -> str { let n = a.rt.p.syms.id(name); let x = a.rt.h.field(v, n); if is_nil(x) { "" } else { a.rt.show(x) } }
 
 priv fn App.term_answer(mut a: App, k: u64, what: Ask, body: std.Result<str, str>) {
     let text = match body { .Ok(t) => t.clone(), .Err(e) => { a.terms[k].trouble = e.clone(); return } }

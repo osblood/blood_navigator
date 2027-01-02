@@ -45,6 +45,9 @@ pub enum Msg {
     Keys { key: u64, bytes: Vec<u8> }
     Roll { key: u64, by: i64 }
     Paste { key: u64 }
+    /// What a hand did in a live tab, and its selected text on the clipboard.
+    Hand { key: u64, event: str, moves: bool }
+    CopyLive { key: u64 }
     /// A log: what is looked for, whether long lines fold, the first line that shows, lines up or down, and all of it on the clipboard.
     LogFind { key: u64, text: str }
     LogWrap { key: u64 }
@@ -85,6 +88,9 @@ pub struct App {
     priv opened: Vec<u64> = []
     pub picks: Vec<Choices> = []
     pub terms: Vec<Term> = []
+    pub lives: Vec<Live> = []
+    /// Pictures of live tabs that the window can let go of.
+    pub gone: Vec<ui.ImageId> = []
     pub areas: Vec<Area> = []
     pub sources: Vec<Source> = []
     /// Files that were shown in a `CodeEditor` before the one of now.
@@ -151,12 +157,13 @@ pub fn App.renew(mut a: App) {
     a.looks = looks(mut a.rt, a.theme)
     a.sync()
     a.sync_terms()
+    a.sync_lives()
 }
 
 /// The time passes. True when the window is to be drawn again.
 pub fn App.tick(mut a: App, now: i64) -> bool {
     let resized = a.rt.wide != std.sync.Atomic.load(a.width, .Relaxed).to_i64() || a.rt.tall != std.sync.Atomic.load(a.height, .Relaxed).to_i64()
-    let screens = a.term_tick(now)
+    let screens = a.term_tick(now) || a.live_tick(now)
     let moves = a.space_tick(now)
     let jumps = a.source_tick(now)
     let rolls = a.calendar_tick()
@@ -165,7 +172,7 @@ pub fn App.tick(mut a: App, now: i64) -> bool {
 }
 
 pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
-    match msg { .Tip { .. } | .NoTip | .Left { .. } | .LogBy { .. } | .Sight { .. } | .Space { .. } | .Calendar { does: .Roll { .. }, .. } | .Source { stroke: .Focus { .. }, .. } | .Source { stroke: .Roll { .. }, .. } => {}, .Pick { key, .. } => a.shut(key, mut cmds), _ => a.shut(0, mut cmds) }
+    match msg { .Tip { .. } | .NoTip | .Left { .. } | .LogBy { .. } | .Sight { .. } | .Hand { moves: true, .. } | .Space { .. } | .Calendar { does: .Roll { .. }, .. } | .Source { stroke: .Focus { .. }, .. } | .Source { stroke: .Roll { .. }, .. } => {}, .Pick { key, .. } => a.shut(key, mut cmds), _ => a.shut(0, mut cmds) }
     // What a tip was about can be gone after a press, and then nobody says that the pointer left it.
     match msg { .Do { .. } | .Say { .. } | .Put { .. } | .Chosen { .. } | .Link { .. } | .Nav { .. } => a.tip = .None, _ => {} }
     match msg {
@@ -267,6 +274,8 @@ pub fn App.on(mut a: App, move msg: Msg, mut cmds: ui.Cmds<Msg>) {
         }
         .Keys { key, bytes } => a.term_types(key, bytes)
         .Roll { key, by } => a.term_rolls(key, by)
+        .Hand { key, event, moves } => a.live_hand(key, event, moves)
+        .CopyLive { key } => a.live_copies(key)
         .Paste { key } => a.rt.want.push(.Paste { key })
         .LogFind { key, text } => { let m = a.rt.memory(key); a.rt.mems[m].find = text.clone(); a.rt.mems[m].top = -1; a.rt.dirty = true }
         .LogWrap { key } => { let m = a.rt.memory(key); a.rt.mems[m].open = !a.rt.mems[m].open; a.rt.dirty = true }

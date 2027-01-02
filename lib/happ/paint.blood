@@ -85,7 +85,7 @@ priv fn natural(a: App, n: Vec<f32>, i: u64, k: Look, mut v: ui.View<Msg>) -> f3
         .Avatar | .Ring => if k.size > 0.0 { k.size } else { 36.0 }
         .Spark => 100.0
         .Image => { let (wide, _) = a.shot_size(i, 2000.0); if wide > 0.0 { wide } else { 240.0 } }
-        .Table | .Board | .Log | .Dag | .Space | .Terminal | .Days | .Diff => 2000.0
+        .Table | .Board | .Log | .Dag | .Space | .Terminal | .Live | .Days | .Diff => 2000.0
         .Code => 600.0
         .Markdown | .Chart | .Skeleton | .Tree => 320.0
         _ => 0.0
@@ -284,7 +284,7 @@ priv fn shared_width(k: Look, w: f32) -> f32 { std.f32.clamp(w * k.share + k.mor
 priv fn hugs(e: E) -> bool { match e { .Button | .ToggleButton | .Pill | .Kbd | .Switch | .Check | .Icon | .Menu | .Segmented | .Spinner | .ColorSwatch => true, _ => false } }
 
 /// These take the room that a row has left.
-priv fn stretches(a: App, c: u64) -> bool { let k = a.looks[c]; if k.w > 0.0 && !k.fill && !k.grow { return false }; k.fill || k.grow || k.w < 0.0 || (match a.rt.nodes[c].el { .Spacer | .Table | .Board | .Log | .Dag | .Space | .Terminal | .Days | .Diff => true, _ => false }) }
+priv fn stretches(a: App, c: u64) -> bool { let k = a.looks[c]; if k.w > 0.0 && !k.fill && !k.grow { return false }; k.fill || k.grow || k.w < 0.0 || (match a.rt.nodes[c].el { .Spacer | .Table | .Board | .Log | .Dag | .Space | .Terminal | .Live | .Days | .Diff => true, _ => false }) }
 
 priv fn softly(a: App, c: u64) -> bool { let k = a.looks[c]; if k.w > 0.0 || k.share > 0.0 { return false }; if k.grid { return true }; match a.rt.nodes[c].el { .TextInput | .TextArea | .Bar | .Chart | .Grid | .Code | .Markdown | .Skeleton => true, _ => false } }
 
@@ -706,6 +706,7 @@ pub fn one(a: App, n: Vec<f32>, i: u64, w: f32, tall: bool, mut v: ui.View<Msg>)
         .Dag => dag(a, n, i, w, mut v)
         .Space => in_space(a, n, i, w, mut v)
         .Terminal => terminal(a, i, w, mut v)
+        .Live => live_tab(a, i, w, mut v)
         .Days => calendar(a, i, w, mut v)
         .Diff => difference(a, i, w, mut v)
         .Kbd => hero.kbd(mut v, key, label_of(a, i), t)

@@ -36,7 +36,8 @@ fn App.sync_shot(mut a: App, i: u64, g: u64) {
 /// What the window has to take and to let go of. `given`: what became of the pictures of the round before. One at a time, so that the window stays quick.
 pub fn App.pictures(mut a: App, given: Vec<ui.ImageId>) -> (Vec<Canvas>, Vec<ui.ImageId>) {
     let out: Vec<Canvas> = []
-    let gone: Vec<ui.ImageId> = []
+    let live = a.live_picture(given)
+    let gone: Vec<ui.ImageId> = std.mem.take(mut a.gone)
     for k in 0..a.shots.len() { if a.shots[k].asked { a.shots[k].asked = false; if given.len() > 0 { a.shots[k].id = .Some(given[0]) } else if a.shots[k].tries > 2 { a.shots[k].why = "The window could not show this picture" } } }
     if a.shots.len() > MOST_SHOTS {
         let kept: Vec<Shot> = []
@@ -47,6 +48,7 @@ pub fn App.pictures(mut a: App, given: Vec<ui.ImageId>) -> (Vec<Canvas>, Vec<ui.
     }
     // The window goes round twelve times at most before it draws: what it took in the last round would be lost.
     a.in_a_row = if given.len() > 0 { a.in_a_row + 1 } else { 0 }
+    if live is .Some(c) { out.push(c.clone()); return (out, gone) }
     if a.in_a_row > 7 { a.in_a_row = 0; return (out, gone) }
     for k in 0..a.shots.len() {
         if a.shots[k].id.is_some() || a.shots[k].why != "" || a.shots[k].seen != a.rt.gen { continue }
@@ -59,8 +61,9 @@ pub fn App.pictures(mut a: App, given: Vec<ui.ImageId>) -> (Vec<Canvas>, Vec<ui.
     (out, gone)
 }
 
-fn Rt.canvas(rt: Rt, v: Val) -> Option<Canvas> {
-    let b = rt.raw(v)?
+fn Rt.canvas(rt: Rt, v: Val) -> Option<Canvas> { canvas_of(rt.raw(v)?) }
+
+fn canvas_of(b: Vec<u8>) -> Option<Canvas> {
     let .Ok(m) = (try image.decode(b, image.Caps { max_pixels: 100_000_000 })) else { return .None }
     if m.w.to_u64() > WIDEST {
         let .Ok(less) = (try image.resample(m, WIDEST.to_u32(), std.num.max(m.h.to_u64() * WIDEST / m.w.to_u64(), 1).to_u32(), .Lanczos)) else { return .None }
@@ -74,6 +77,10 @@ pub fn App.let_go(mut a: App) -> Vec<ui.ImageId> {
     let out: Vec<ui.ImageId> = []
     for s in std.mem.replace(mut a.shots, []) { if s.id is .Some(id) { out.push(id) } }
     a.shot_at.clear()
+    for x in a.lives { if x.id is .Some(id) { out.push(id) } }
+    for id in a.gone { out.push(id) }
+    a.lives.clear()
+    a.gone.clear()
     out
 }
 

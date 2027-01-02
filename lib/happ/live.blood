@@ -1,0 +1,275 @@
+/// `LiveTab sid`: an open tab of blood_browser, to look at and to use with mouse and keyboard. The pictures come one after
+/// the other, each only when the one before is here, and do not go through the happ. What a hand does goes in calls.
+namespace happ
+
+pub struct Live {
+    pub key: u64
+    pub sid: str
+    pub seen: u64 = 0
+    pub id: Option<ui.ImageId> = .None
+    /// Of the page, in its own pixels.
+    pub wide: f32 = 0.0
+    pub high: f32 = 0.0
+    pub cursor: str = "arrow"
+    pub trouble: str = ""
+    priv fresh: Option<Canvas> = .None
+    priv asked: bool = false
+    priv tries: u64 = 0
+    priv service: str
+    priv hero: str
+    priv revision: str = "0"
+    priv again: i64 = 0
+    priv calls: Vec<(u64, LiveAsk)> = []
+    /// What a hand did and was not sent yet, as JSON.
+    priv waiting: Vec<str> = []
+    /// The last of them is a move: the next move takes its place.
+    priv moving: bool = false
+}
+
+@derive(Copy, Eq)
+priv enum LiveAsk { Frame, Input, Selection }
+
+/// The number of the call for the next picture. 0: none is under way.
+pub fn Live.waits_for_frame(x: Live) -> u64 { for (id, what) in x.calls { if what == .Frame { return id } }; 0 }
+
+priv const MOST_WAITING: u64 = 400
+
+/// Keeps a picture going for each tab that shows, and lets go of the others.
+pub fn App.sync_lives(mut a: App) {
+    let g = a.rt.gen
+    for i in 1..a.rt.nodes.len() {
+        if a.rt.nodes[i].el != .Live || a.unseen(i) { continue }
+        let key = a.rt.nodes[i].key
+        let sid = a.rt.text(i, "pos")
+        if sid == "" { sid = a.rt.text(i, "sid") }
+        if sid == "" { continue }
+        let at = a.lives.len()
+        for k in 0..a.lives.len() { if a.lives[k].key == key && a.lives[k].sid == sid && a.lives[k].hero == a.rt.hero { at = k } }
+        if at == a.lives.len() {
+            let service = a.rt.text(i, "service")
+            a.lives.push(Live { key, sid, service: if service == "" { "blood_browser" } else { service }, hero: a.rt.hero.clone() })
+            a.live_asks(at)
+        }
+        a.lives[at].seen = g
+    }
+    let k: u64 = 0
+    while k < a.lives.len() {
+        if a.lives[k].seen == g { k += 1; continue }
+        if a.lives[k].id is .Some(id) { a.gone.push(id) }
+        let _ = try a.lives.remove(k)
+    }
+}
+
+priv fn App.live_call(mut a: App, k: u64, what: LiveAsk, method: str, params: str) {
+    let id = a.rt.id()
+    a.rt.want.push(.Call { id, service: a.lives[k].service.clone(), domain: "live", method: method.clone(), params: params.clone(), hero: a.lives[k].hero.clone() })
+    a.lives[k].calls.push((id, what))
+}
+
+priv fn App.live_asks(mut a: App, k: u64) {
+    for (_, what) in a.lives[k].calls { if what == .Frame { return } }
+    a.lives[k].again = 0
+    a.live_call(k, .Frame, "live_frame", "{\"ask\":{\"tab_sid\":${in_json(a.lives[k].sid)},\"after\":${a.lives[k].revision}}}")
+}
+
+/// Something that a hand did, as the service wants it.
+pub fn App.live_hand(mut a: App, key: u64, event: str, moves: bool) {
+    for k in 0..a.lives.len() {
+        if a.lives[k].key != key || a.lives[k].trouble != "" { continue }
+        let n = a.lives[k].waiting.len()
+        if moves && a.lives[k].moving && n > 0 { a.lives[k].waiting[n - 1] = event.clone() } else if n < MOST_WAITING { a.lives[k].waiting.push(event.clone()) }
+        a.lives[k].moving = moves
+        a.live_sends(k)
+    }
+}
+
+/// One call after the other: so the order stays, and a slow line gets few large ones.
+priv fn App.live_sends(mut a: App, k: u64) {
+    if a.lives[k].waiting.is_empty() { return }
+    for (_, what) in a.lives[k].calls { if what == .Input { return } }
+    let all = std.text.join(std.mem.take(mut a.lives[k].waiting), ",")
+    a.lives[k].moving = false
+    a.live_call(k, .Input, "live_input", "{\"input\":{\"tab_sid\":${in_json(a.lives[k].sid)},\"events\":[$all]}}")
+}
+
+/// What is selected in the page goes on the clipboard.
+pub fn App.live_copies(mut a: App, key: u64) {
+    for k in 0..a.lives.len() { if a.lives[k].key == key { a.live_call(k, .Selection, "live_selection", "{\"tab_sid\":${in_json(a.lives[k].sid)}}") } }
+}
+
+/// The text of the clipboard, when `key` is a live tab.
+fn App.live_pasted(mut a: App, key: u64, bytes: [u8]) -> bool {
+    if !(a.lives.any({ x => x.key == key })) { return false }
+    let text = std.text.from_utf8_lossy(bytes)
+    if text != "" { a.live_hand(key, hand_json("text", 0.0, 0.0, "", text, ui.Mods {}, 0.0, 0.0, 0), false) }
+    true
+}
+
+/// True when a picture that broke off is asked for again.
+pub fn App.live_tick(mut a: App, now: i64) -> bool {
+    for k in 0..a.lives.len() { if a.lives[k].again > 0 && now >= a.lives[k].again { a.live_asks(k) } }
+    false
+}
+
+/// An answer that is for a live tab. False: it is not.
+fn App.live_reply(mut a: App, id: u64, body: std.Result<str, str>) -> bool {
+    for k in 0..a.lives.len() {
+        for j in 0..a.lives[k].calls.len() {
+            let (own, what) = a.lives[k].calls[j]
+            if own != id { continue }
+            let _ = try a.lives[k].calls.remove(j)
+            a.live_answer(k, what, body)
+            return true
+        }
+    }
+    false
+}
+
+priv fn App.live_answer(mut a: App, k: u64, what: LiveAsk, body: std.Result<str, str>) {
+    let text = match body { .Ok(t) => t.clone(), .Err(e) => { a.live_fails(k, what, e.clone()); return } }
+    if what == .Frame && frame_of(text) is .Some(f) {
+        a.lives[k].trouble = ""
+        a.lives[k].revision = f.revision.clone()
+        if f.wide > 0.0 { a.lives[k].wide = f.wide; a.lives[k].high = f.high }
+        a.lives[k].cursor = f.cursor.clone()
+        if f.picture.len() > 0 && canvas_of(f.picture) is .Some(c) { a.lives[k].fresh = .Some(c); a.lives[k].tries = 0 }
+        a.rt.dirty = true
+        a.live_asks(k)
+        return
+    }
+    let v = a.rt.h.parse(mut a.rt.p.syms, text) ?? Val.Nil
+    let error = a.rt.h.field(v, a.rt.names.error)
+    if !is_nil(error) { let why = a.word(error, "message"); a.live_fails(k, what, why); return }
+    match what {
+        .Selection => { let s = a.rt.show(a.rt.h.field(v, a.rt.names.result)); if s != "" { a.rt.want.push(.Copy { text: s }) } }
+        .Input => a.live_sends(k)
+        .Frame => a.live_fails(k, what, "The picture could not be read")
+    }
+}
+
+priv fn App.live_fails(mut a: App, k: u64, what: LiveAsk, why: str) {
+    a.lives[k].waiting.clear()
+    if what == .Frame { a.lives[k].trouble = why.clone(); a.lives[k].again = a.rt.now + 2000; a.rt.dirty = true }
+}
+
+/// A picture for the window to keep, at most one at a time. `given`: what became of the one before.
+fn App.live_picture(mut a: App, given: Vec<ui.ImageId>) -> Option<Canvas> {
+    for k in 0..a.lives.len() {
+        if !a.lives[k].asked { continue }
+        a.lives[k].asked = false
+        if given.len() > 0 { if a.lives[k].id is .Some(old) { a.gone.push(old) }; a.lives[k].id = .Some(given[0]) }
+    }
+    for k in 0..a.lives.len() {
+        if a.lives[k].fresh is .None { continue }
+        a.lives[k].asked = true
+        return std.mem.replace(mut a.lives[k].fresh, .None)
+    }
+    .None
+}
+
+// ---- what comes ----
+
+pub struct LiveFrameNow { pub revision: str, pub wide: f32, pub high: f32, pub cursor: str, pub picture: Vec<u8> }
+
+/// The text after `"name":`, to the next comma or end of the record.
+priv fn plain_field(s: str, name: str) -> str {
+    let at = s.find_from("\"$name\":", 0) ?? return ""
+    let from = at + name.len() + 3
+    let to = from
+    while to < s.len() && s.byte(to) != ',' && s.byte(to) != '}' { to += 1 }
+    let cut = s[from..to].clone()
+    let out = cut.replace("\"", "")
+    std.text.trim(out).clone()
+}
+
+/// Reads a `LiveFrame` without making a value of each byte of the picture. `.None`: this is none.
+pub fn frame_of(s: str) -> Option<LiveFrameNow> {
+    let at = s.find_from("\"picture\":", 0) ?? return .None
+    let i = at + 10
+    let picture: Vec<u8> = []
+    if i < s.len() && s.byte(i) == '"' {
+        let end = s.find_from("\"", i + 1) ?? return .None
+        picture = std.enc.base64_decode_vec(std.bytes.of_str(s[i + 1..end]), .Standard) ?? return .None
+        i = end
+    } else {
+        i += 1
+        let (n, any): (u32, bool) = (0, false)
+        while i < s.len() {
+            let c = s.byte(i)
+            if c >= '0' && c <= '9' { n = n * 10 + (c - '0').to_u32(); any = true } else if c == ',' || c == ']' {
+                if any { if n > 255 { return .None }; picture.push(n.to_u8()) }
+                n = 0
+                any = false
+                if c == ']' { break }
+            }
+            i += 1
+        }
+    }
+    // The picture is long, and the fields stand before and behind it.
+    let rest = s[..at].clone()
+    rest.push(",")
+    rest.push(s[std.num.min(i + 1, s.len())..])
+    let revision = plain_field(rest, "revision")
+    let _ = std.num.parse_u64(revision) catch { _ => return .None }
+    .Some(LiveFrameNow { revision, wide: (std.num.parse_f64(plain_field(rest, "width")) ?? 0.0).to_f32(), high: (std.num.parse_f64(plain_field(rest, "height")) ?? 0.0).to_f32(), cursor: plain_field(rest, "cursor"), picture })
+}
+
+// ---- what goes ----
+
+pub fn hand_json(kind: str, x: f32, y: f32, key: str, text: str, held: ui.Mods, dx: f32, dy: f32, button: u32) -> str {
+    let m = held
+    // Elsewhere than on a Mac the toolkit calls the Ctrl key `cmd`.
+    if !(std.os.target() is .MacOs) && m.cmd { m.cmd = false; m.ctrl = true }
+    "{\"kind\":\"$kind\",\"x\":$x,\"y\":$y,\"button\":$button,\"dx\":$dx,\"dy\":$dy,\"key\":${in_json(key)},\"text\":${in_json(text)},\"ctrl\":${m.ctrl},\"shift\":${m.shift},\"alt\":${m.opt},\"meta\":${m.cmd}}"
+}
+
+/// The name of a key as a page knows it. "": not for the page.
+pub fn page_key(k: ui.KeyIn) -> str {
+    match k {
+        .Enter => "Enter", .Tab => "Tab", .Escape => "Escape", .Backspace => "Backspace", .Delete => "Delete", .Space => " ", .Insert => "Insert"
+        .Up => "ArrowUp", .Down => "ArrowDown", .Left => "ArrowLeft", .Right => "ArrowRight", .Home => "Home", .End => "End", .PageUp => "PageUp", .PageDown => "PageDown"
+        .Char { ch } => if ch < 128u32 { let b: Vec<u8> = [ch.to_u8()]; std.text.from_utf8_lossy(b) } else { "" }
+        _ => ""
+    }
+}
+
+priv fn button_of(b: ui.Button) -> u32 { match b { .Left => 0, .Middle => 1, .Right => 2 } }
+
+fn live_tab(a: App, i: u64, w: f32, mut v: ui.View<Msg>) {
+    let key = a.rt.nodes[i].key
+    let t = a.theme
+    let most = if a.looks[i].h > 0.0 { a.looks[i].h } else { 4000.0 }
+    let (wide, high, id, why, cursor) = (w, std.f32.min(most, w * 0.5625), Option<ui.ImageId>.None, "", "arrow")
+    let k: f32 = 1.0
+    for x in a.lives {
+        if x.key != key { continue }
+        if x.wide > 0.0 && x.high > 0.0 { k = std.f32.min(w / x.wide, most / x.high); wide = x.wide * k; high = x.high * k }
+        id = x.id
+        why = x.trouble.clone()
+        cursor = x.cursor.clone()
+    }
+    let label = a.rt.text(i, "label")
+    let g = v.open_col_ix(key, ui.Box { w: .Fixed(wide), h: .Fixed(high), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(hero.ink(t.default)) }) })
+    if id is .Some(p) && why == "" { v.image("picture", ui.Size { w: wide, h: high }, p); v.describe_image(if label == "" { "The page" } else { label }) } else { hero.text(mut v, "why", if why == "" { "…" } else { why }, t, hero.Text { size: 12.5, muted: true }) }
+    v.end(move g)
+    v.on_input { move e =>
+        let (x, y) = (e.x / k, e.y / k)
+        match e.kind {
+            .Down { button, .. } => .Send(.Hand { key, event: hand_json("down", x, y, "", "", e.mods, 0.0, 0.0, button_of(button)), moves: false })
+            .Up { button } => .Send(.Hand { key, event: hand_json("up", x, y, "", "", e.mods, 0.0, 0.0, button_of(button)), moves: false })
+            .Move => .Send(.Hand { key, event: hand_json("move", x, y, "", "", e.mods, 0.0, 0.0, 0), moves: true })
+            .Wheel { dx, dy, .. } => .Send(.Hand { key, event: hand_json("wheel", x, y, "", "", e.mods, dx, dy, 0), moves: false })
+            .Text { text } => .Send(.Hand { key, event: hand_json("text", 0.0, 0.0, "", text, e.mods, 0.0, 0.0, 0), moves: false })
+            .Key { key: n, .. } => {
+                let chord = e.mods.cmd || e.mods.ctrl
+                if chord && (n is .Char { ch: 118u32 }) { return .Send(.Paste { key }) }
+                if chord && (n is .Char { ch: 99u32 }) { return .Send(.CopyLive { key }) }
+                let name = page_key(n)
+                if name == "" { .Pass } else { .Send(.Hand { key, event: hand_json("key_down", 0.0, 0.0, name, "", e.mods, 0.0, 0.0, 0), moves: false }) }
+            }
+            .KeyUp { key: n } => { let name = page_key(n); if name == "" { .Pass } else { .Send(.Hand { key, event: hand_json("key_up", 0.0, 0.0, name, "", e.mods, 0.0, 0.0, 0), moves: false }) } }
+            _ => .Pass
+        }
+    }
+    v.describe_label(if label == "" { "Live page" } else { label })
+}

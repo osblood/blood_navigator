@@ -1791,6 +1791,47 @@ test "a picture is read once, goes to the window one at a time, and stands in it
     assert h.model.app.let_go() == [ui.ImageId { raw: 7 }, ui.ImageId { raw: 8 }]
 }
 
+test "a live frame is read with its picture as numbers or as text" {
+    let f = frame_of("{\"id\":1,\"result\":{\"cursor\":\"hand\",\"height\":720,\"page_height\":800.5,\"picture\":[255,0, 7],\"revision\":12,\"width\":1280}}")
+    assert f is .Some(x) && x.picture == [255u8, 0u8, 7u8] && x.revision == "12" && x.cursor == "hand" && x.wide == 1280.0 && x.high == 720.0
+    assert frame_of("{\"result\":{\"picture\":\"AAEC\",\"revision\":3,\"width\":1,\"height\":1}}") is .Some(y) && y.picture == [0u8, 1u8, 2u8]
+    assert frame_of("{\"result\":{\"picture\":[],\"revision\":3}}") is .Some(z) && z.picture.is_empty()
+    assert frame_of("{\"error\":{\"message\":\"gone\"}}") is .None
+    assert frame_of("{\"result\":{\"picture\":[256],\"revision\":3}}") is .None
+}
+
+test "a live tab asks for a picture, shows it, asks for the next, and sends what a hand does" {
+    let h = kitted("view main \"T\"\nLiveTab \"test_tab\" label=\"Page\"\n")
+    assert h.model.app.rt.asked().contains("live_frame")
+    let bytes = std.text.join(["$x" for x in image.png_encode(image.Image { w: 4, h: 2, pixels: Vec.filled<u8>(32, 9u8) })?], ",")
+    let none: Vec<ui.ImageId> = []
+    let first = h.model.app.lives[0].waits_for_frame()
+    h.model.app.rt.want.clear()
+    h.model.app.reply(first, .Ok("{\"result\":{\"cursor\":\"arrow\",\"height\":400,\"picture\":[$bytes],\"revision\":5,\"width\":800}}"))
+    // The next one is asked for with the number of this one.
+    assert h.model.app.rt.want.any({ w => w is .Call { params, .. } && params.contains("\"after\":5") })
+    let (given, _) = h.model.app.pictures(none)
+    assert given.len() == 1 && given[0].wide == 4
+    let (more, _) = h.model.app.pictures([ui.ImageId { raw: 7 }])
+    assert more.is_empty() && h.model.app.lives[0].id == .Some(ui.ImageId { raw: 7 })
+    h.model.app.renew()
+    h.redraw()
+    h.model.app.rt.want.clear()
+    assert h.click(h.model.app.place_of(.Live))
+    h.redraw()
+    assert h.model.app.rt.asked().contains("live_input") && h.model.app.rt.asked().contains("test_tab")
+    // One call at a time: what came meanwhile goes together in the next.
+    let call: u64 = 0
+    for w in h.model.app.rt.want { if w is .Call { id, method, .. } && method == "live_input" { call = id } }
+    h.model.app.reply(call, .Ok("{\"result\":5}"))
+    assert h.model.app.rt.asked().contains("\"kind\":\"down\"") && h.model.app.rt.asked().contains("\"kind\":\"up\"")
+    // The second picture takes the place of the first, and the window lets go of that.
+    h.model.app.reply(h.model.app.lives[0].waits_for_frame(), .Ok("{\"result\":{\"cursor\":\"arrow\",\"height\":400,\"picture\":[$bytes],\"revision\":6,\"width\":800}}"))
+    assert h.model.app.pictures(none).0.len() == 1
+    assert h.model.app.pictures([ui.ImageId { raw: 8 }]).1 == [ui.ImageId { raw: 7 }]
+    assert h.model.app.let_go() == [ui.ImageId { raw: 8 }]
+}
+
 /// Lab asks what would be pushed, and once more before the push. The answers look alike.
 priv fn two_looks() -> Rt {
     let rt = started("""
