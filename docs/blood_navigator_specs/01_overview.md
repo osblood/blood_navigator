@@ -40,7 +40,7 @@ blood_navigator/
 ├── workspace.blood          # Blood 0.0.25 workspace manifest
 ├── package.lock             # Locked BloodHeroUI v0.2.0 + blood_lib deps
 ├── hero_repo.toml           # Hero fleet manifest & docs registration
-├── Makefile / lib.mk        # Standard Blood build, test, snap, and push targets
+├── hlab.toml, Makefile      # What is built here; the Makefile hands each word on to `hlab make`
 ├── docs/
 │   ├── .collection_docs     # Collection marker ("blood_navigator")
 │   └── blood_navigator_specs/
