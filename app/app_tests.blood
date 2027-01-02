@@ -5209,7 +5209,7 @@ test "files open routing and inline Quick-Look audio player bar work without cli
 }
 
 test "image quick-look preview modal decodes PNG, aspect-fits cleanly, routes actions, and dismisses on Escape and backdrop" {
-    assert BLOOD_OS_VERSION == "0.1.20"
+    assert BLOOD_OS_VERSION == "0.1.21"
 
     // 1. Pure Blood PNG decode + fallback error handling + aspect-fit geometry
     let png_bytes = sample_quicklook_png_bytes()
